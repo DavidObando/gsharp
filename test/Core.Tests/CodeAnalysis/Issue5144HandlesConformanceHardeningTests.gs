@@ -775,6 +775,37 @@ class BadTarget {}
             }
         }
         Assert.Equal(2, cachedFieldMemberRefCount)
+
+        // Linear scaling + formal substitution for nested named delegates whose signature wraps
+        // a handle-backed ConstructedMetadataTypeSymbol (Phantom[T]): `Wrap[Wrap[...Actual]]`
+        // visits each delegate construction exactly once and substitutes formal T -> Actual.
+        let formalT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let wrapDef = DelegateTypeSymbol(
+            "Wrap",
+            "PhantomCached5144",
+            Accessibility.Public,
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Void,
+            nil
+        )
+        wrapDef.SetTypeParameters(ImmutableArray.Create(formalT))
+        let phantomOfFormal = ctx.GetConstructed(phantomDef, ImmutableArray.Create[TypeSymbol](formalT))
+        wrapDef.SetSignature(ImmutableArray.Create(ParameterSymbol("p", phantomOfFormal, false)), phantomOfFormal)
+        let actualT = TypeParameterSymbol("Actual", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        var nestedWrap TypeSymbol = actualT
+        let depth = 12
+        for var i = 0; i < depth; i++ {
+            nestedWrap = DelegateTypeSymbol.Construct(wrapDef, ImmutableArray.Create(nestedWrap))
+        }
+        let collected = List[TypeParameterSymbol]()
+        var delegateVisits = 0
+        LambdaEnclosingTypeParameterCollector.CollectReferencedTypeParameters(
+            nestedWrap,
+            collected,
+            (_ DelegateTypeSymbol) -> delegateVisits++
+        )
+        Assert.Equal(depth, delegateVisits)
+        Assert.Equal([]TypeParameterSymbol{actualT}, collected)
     }
 
     @Fact
