@@ -19,6 +19,7 @@ import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.IO
 import GSharp.Core.CodeAnalysis
 import GSharp.Repl.Engine
+import GSharp.CommandLine
 
 /// Entry point for the G# TUI REPL.
 shared class Program {
@@ -36,32 +37,6 @@ shared class Program {
             }
             return RunInteractive(List[string](), List[string](), defaultUi)
         }
-        switch args[0] {
-            case "--help", "-h", "/?" {
-                Console.WriteLine(
-                    "Usage: gsi [file.gs] [/r:<assembly> ...] [/targetingpack:<dir> ...] [--ui <name>] [--engine <name>] [--help] [--version]"
-                )
-                Console.WriteLine("  file.gs                Run the given G# script and exit.")
-                Console.WriteLine("  /r:<file>              Reference an assembly (repeatable).")
-                Console.WriteLine("  /reference:<file>      Alias for /r: (also -r: and --reference:).")
-                Console.WriteLine(
-                    "  /targetingpack:<dir>   Targeting-pack root for framework effect trust (repeatable)."
-                )
-                Console.WriteLine("  --ui <name>            Interactive UI: 'sharptui' (default) or 'spectre'")
-                Console.WriteLine("                         (also via GSI_UI). Switch live with :ui.")
-                Console.WriteLine("  --engine <name>        Interactive engine: 'emit' (the default and only")
-                Console.WriteLine("                         engine; also via GSI_ENGINE). The legacy 'evaluator'")
-                Console.WriteLine("                         engine has been removed.")
-                Console.WriteLine("  --help, -h             Show this help and exit.")
-                Console.WriteLine("  --version              Show the gsi version and exit.")
-                Console.WriteLine("  (no args)              Start the interactive REPL.")
-                return 0
-            }
-            case "--version" {
-                Console.WriteLine(ReplHost.GetVersion())
-                return 0
-            }
-        }
         let references = List[string]()
         let targetingPacks = List[string]()
         var scriptPath string? = nil
@@ -69,32 +44,45 @@ shared class Program {
         var uiChoice string? = nil
         for var i = 0; i < args.Length; i++ {
             let arg = args[i]
-            if TryParseReferenceSwitch(arg, out var referencePath) {
-                references.Add(referencePath)
-                continue
-            }
-            if TryParseTargetingPackSwitch(arg, out var targetingPackPath) {
-                if string.IsNullOrWhiteSpace(targetingPackPath) {
-                    Console.Error.WriteLine("/targetingpack requires a path: /targetingpack:<dir>.")
-                    return 1
+            if ReplOptions.Read(arg) is {} option {
+                let entry = option.Entry
+                var value = option.InlineValue ?? string.Empty
+                if option.InlineValue == nil && entry.ValueKind != OptionValueKind.None {
+                    if i + 1 >= args.Length {
+                        Console.Error.WriteLine("$arg requires a value.")
+                        return 1
+                    }
+                    value = args[(i += 1)]
                 }
-                targetingPacks.Add(targetingPackPath)
-                continue
-            }
-            if arg == "--engine" && i + 1 < args.Length {
-                engineChoice = args[(i += 1)]
-                continue
-            }
-            if arg.StartsWith("--engine=", StringComparison.Ordinal) {
-                engineChoice = arg.Substring("--engine=".Length)
-                continue
-            }
-            if arg == "--ui" && i + 1 < args.Length {
-                uiChoice = args[(i += 1)]
-                continue
-            }
-            if arg.StartsWith("--ui=", StringComparison.Ordinal) {
-                uiChoice = arg.Substring("--ui=".Length)
+                switch entry.Name {
+                    case "help" {
+                        Console.WriteLine(ReplOptions.HelpText())
+                        return 0
+                    }
+                    case "version" {
+                        Console.WriteLine(ReplHost.GetVersion())
+                        return 0
+                    }
+                    case "r" {
+                        references.Add(value)
+                    }
+                    case "targetingpack" {
+                        if string.IsNullOrWhiteSpace(value) {
+                            Console.Error.WriteLine("/targetingpack requires a path: /targetingpack:<dir>.")
+                            return 1
+                        }
+                        targetingPacks.Add(value)
+                    }
+                    case "engine" {
+                        engineChoice = value
+                    }
+                    case "ui" {
+                        uiChoice = value
+                    }
+                    default {
+                        throw InvalidOperationException("The gsi option '${entry.Name}' has no handler in Main.")
+                    }
+                }
                 continue
             }
             if scriptPath == nil && arg.EndsWith(".gs", StringComparison.OrdinalIgnoreCase) {
@@ -254,59 +242,6 @@ shared class Program {
             []GSharp.Core.CodeAnalysis.Diagnostic{Compilation.CreateInternalErrorDiagnostic(ex)}
         )
         return 1
-    }
-
-    /// Parses gsc-style reference switches: `/r:<file>` or
-    /// `/reference:<file>` (also accepted with a leading dash).
-    private func TryParseReferenceSwitch(arg string, @NotNullWhen(true) out referencePath string?) bool {
-        referencePath = nil
-        if !TrySplitSwitch(arg, out var name, out var value) {
-            return false
-        }
-        if !name.Equals("r", StringComparison.OrdinalIgnoreCase) && !name.Equals(
-            "reference",
-            StringComparison.OrdinalIgnoreCase
-        ) {
-            return false
-        }
-        referencePath = value
-        return true
-    }
-
-    /// Parses gsc-style targeting-pack switches: `/targetingpack:<dir>`
-    /// (also accepted with `-` or `--` and `:` or `=`).
-    private func TryParseTargetingPackSwitch(arg string, @NotNullWhen(true) out targetingPackPath string?) bool {
-        targetingPackPath = nil
-        if !TrySplitSwitch(arg, out var name, out var value) {
-            return false
-        }
-        if !name.Equals("targetingpack", StringComparison.OrdinalIgnoreCase) {
-            return false
-        }
-        targetingPackPath = value
-        return true
-    }
-
-    private func TrySplitSwitch(arg string, out name string, out value string) bool {
-        name = string.Empty
-        value = string.Empty
-        if arg.Length < 2 || (arg[0] != '/' && arg[0] != '-') {
-            return false
-        }
-        let body = arg.Substring(
-            if arg.StartsWith("--", StringComparison.Ordinal) {
-                2
-            } else {
-                1
-            }
-        )
-        let separator = body.IndexOfAny([]char{':', '='})
-        if separator <= 0 {
-            return false
-        }
-        name = body.Substring(0, separator)
-        value = body.Substring(separator + 1)
-        return true
     }
 
     // CoreLib and reference assemblies cannot load into a collectible runtime AssemblyLoadContext, so
