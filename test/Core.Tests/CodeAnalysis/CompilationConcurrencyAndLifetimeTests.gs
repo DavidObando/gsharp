@@ -316,34 +316,47 @@ interface IB[T] {
         let totalThreads = threadsPerSide * 2
         for var round = 0; round < rounds; round++ {
             let tree = SyntaxTree.Parse(SourceText.From(source, "Mutual_${round}.gs"))
-            using let compilation = Compilation(tree)
-            let globalScope = compilation.GlobalScope
-            let iA = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IA")
-            let iB = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IB")
-            let typeArgs = ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            // Dispose the compilation only after every worker exits to uphold Compilation.Dispose's contract.
+            let compilation = Compilation(tree)
+            var allWorkersJoined = true
+            try {
+                let globalScope = compilation.GlobalScope
+                let iA = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IA")
+                let iB = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IB")
+                let typeArgs = ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
 
-            let aResults = [threadsPerSide]FunctionSymbol?
-            let bResults = [threadsPerSide]FunctionSymbol?
+                let aResults = [threadsPerSide]FunctionSymbol?
+                let bResults = [threadsPerSide]FunctionSymbol?
 
-            RunConcurrentlyOnDedicatedThreads(
-                totalThreads,
-                TimeSpan.FromSeconds(10),
-                "Mutually recursive interface construction (round $round)",
-                (slot int32) -> {
-                    if slot < threadsPerSide {
-                        let constructedA = InterfaceSymbol.Construct(iA, typeArgs)
-                        aResults[slot] = constructedA.Methods[0]
-                    } else {
-                        let constructedB = InterfaceSymbol.Construct(iB, typeArgs)
-                        bResults[slot - threadsPerSide] = constructedB.Methods[0]
-                    }
+                let timeoutFailure = RunConcurrentlyOnDedicatedThreadsCore(
+                    totalThreads,
+                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromSeconds(10),
+                    "Mutually recursive interface construction (round $round)",
+                    (slot int32) -> {
+                        if slot < threadsPerSide {
+                            let constructedA = InterfaceSymbol.Construct(iA, typeArgs)
+                            aResults[slot] = constructedA.Methods[0]
+                        } else {
+                            let constructedB = InterfaceSymbol.Construct(iB, typeArgs)
+                            bResults[slot - threadsPerSide] = constructedB.Methods[0]
+                        }
+                    },
+                    out allWorkersJoined
+                )
+                if timeoutFailure != nil {
+                    Assert.Fail(timeoutFailure)
                 }
-            )
-            Assert.NotNull(aResults[0])
-            Assert.NotNull(bResults[0])
-            for var i = 1; i < threadsPerSide; i++ {
-                Assert.Same(aResults[0], aResults[i])
-                Assert.Same(bResults[0], bResults[i])
+                Assert.NotNull(aResults[0])
+                Assert.NotNull(bResults[0])
+                for var i = 1; i < threadsPerSide; i++ {
+                    Assert.Same(aResults[0], aResults[i])
+                    Assert.Same(bResults[0], bResults[i])
+                }
+            } finally {
+                if allWorkersJoined {
+                    compilation.Dispose()
+                }
             }
         }
     }
@@ -908,123 +921,163 @@ func Keep() int32 {
     }
 
     // Run barrier workers on dedicated OS threads so ThreadPool pressure cannot starve them (#6536).
+    // Join all workers before returning so callers never dispose a queried compilation.
     private func RunConcurrentlyOnDedicatedThreads(
         workerCount int32,
-        timeout TimeSpan,
+        barrierTimeout TimeSpan,
         operationName string,
         work Action[int32]
     ) {
-        using let barrier = Barrier(workerCount)
-        using let cts = CancellationTokenSource()
-        let token = cts.Token
-        let errors = ConcurrentBag[Exception]()
-        let threads = [workerCount]Thread
-        var startedCount = 0
+        let _ = RunConcurrentlyOnDedicatedThreadsCore(workerCount, barrierTimeout, nil, operationName, work, out _)
+    }
 
-        let cancelBarrier = () -> {
-            try {
-                cts.Cancel()
-            } catch (ObjectDisposedException) { }
-        }
-
+    private func RunConcurrentlyOnDedicatedThreadsCore(
+        workerCount int32,
+        barrierTimeout TimeSpan,
+        joinTimeout TimeSpan?,
+        operationName string,
+        work Action[int32],
+        out allWorkersJoined bool
+    ) string? {
+        allWorkersJoined = true
+        let barrier = Barrier(workerCount)
+        var shouldDisposeSync = true
         try {
-            for var i = 0; i < workerCount; i++ {
-                let slot = i
-                let thread = Thread(
-                    () -> {
-                        var passedBarrier = false
-                        try {
-                            if !barrier.SignalAndWait(timeout, token) {
-                                errors.Add(
-                                    TimeoutException(
-                                        "$operationName barrier timed out after ${timeout.TotalSeconds}s on worker $slot."
-                                    )
-                                )
-                                cancelBarrier()
-                                return
+            let cts = CancellationTokenSource()
+            try {
+                let token = cts.Token
+                let errors = ConcurrentBag[Exception]()
+                let threads = [workerCount]Thread
+                var startedCount = 0
+
+                let cancelBarrier = () -> {
+                    try {
+                        cts.Cancel()
+                    } catch (ObjectDisposedException) { }
+                }
+
+                allWorkersJoined = false
+                shouldDisposeSync = false
+                try {
+                    for var i = 0; i < workerCount; i++ {
+                        let slot = i
+                        let thread = Thread(
+                            () -> {
+                                var passedBarrier = false
+                                try {
+                                    if !barrier.SignalAndWait(barrierTimeout, token) {
+                                        errors.Add(
+                                            TimeoutException(
+                                                "$operationName barrier timed out after ${barrierTimeout.TotalSeconds}s on worker $slot."
+                                            )
+                                        )
+                                        cancelBarrier()
+                                        return
+                                    }
+                                    passedBarrier = true
+                                    work(slot)
+                                } catch (ex OperationCanceledException) {
+                                    if passedBarrier || !token.IsCancellationRequested {
+                                        errors.Add(ex)
+                                    }
+                                } catch (ex Exception) {
+                                    errors.Add(ex)
+                                    if !passedBarrier {
+                                        cancelBarrier()
+                                    }
+                                }
                             }
-                            passedBarrier = true
-                            work(slot)
-                        } catch (ex OperationCanceledException) {
-                            if passedBarrier || !token.IsCancellationRequested {
-                                errors.Add(ex)
-                            }
-                        } catch (ex Exception) {
-                            errors.Add(ex)
-                            if !passedBarrier {
-                                cancelBarrier()
-                            }
+                        )
+                        thread.IsBackground = true
+                        threads[slot] = thread
+                        thread.Start()
+                        startedCount++
+                    }
+                } catch (Exception) {
+                    cancelBarrier()
+                    for var i = 0; i < startedCount; i++ {
+                        threads[i].Join()
+                    }
+                    allWorkersJoined = true
+                    shouldDisposeSync = true
+                    rethrow
+                }
+
+                if joinTimeout == nil {
+                    for var i = 0; i < startedCount; i++ {
+                        threads[i].Join()
+                    }
+                    allWorkersJoined = true
+                    shouldDisposeSync = true
+                } else {
+                    let effectiveJoinTimeout = joinTimeout.Value
+                    let stopwatch = Stopwatch.StartNew()
+                    var timedOutWorkers = 0
+                    for var i = 0; i < startedCount; i++ {
+                        let remaining = effectiveJoinTimeout - stopwatch.Elapsed
+                        let waitSlice = if remaining > TimeSpan.Zero {
+                            remaining
+                        } else {
+                            TimeSpan.Zero
+                        }
+                        if !threads[i].Join(waitSlice) {
+                            timedOutWorkers++
                         }
                     }
-                )
-                thread.IsBackground = true
-                threads[slot] = thread
-                thread.Start()
-                startedCount++
-            }
-        } catch (Exception) {
-            cancelBarrier()
-            let cleanupStopwatch = Stopwatch.StartNew()
-            let cleanupTimeout = TimeSpan.FromSeconds(1)
-            for var i = 0; i < startedCount; i++ {
-                let remaining = cleanupTimeout - cleanupStopwatch.Elapsed
-                let waitSlice = if remaining > TimeSpan.Zero {
-                    remaining
-                } else {
-                    TimeSpan.Zero
-                }
-                let _ = threads[i].Join(waitSlice)
-            }
-            rethrow
-        }
 
-        let stopwatch = Stopwatch.StartNew()
-        var timedOutWorkers = 0
-        for var i = 0; i < startedCount; i++ {
-            let remaining = timeout - stopwatch.Elapsed
-            let waitSlice = if remaining > TimeSpan.Zero {
-                remaining
-            } else {
-                TimeSpan.Zero
-            }
-            if !threads[i].Join(waitSlice) {
-                timedOutWorkers++
-            }
-        }
-
-        if timedOutWorkers > 0 {
-            cancelBarrier()
-            let graceStopwatch = Stopwatch.StartNew()
-            let graceTimeout = TimeSpan.FromMilliseconds(500)
-            var stillRunning = 0
-            for var i = 0; i < startedCount; i++ {
-                let remaining = graceTimeout - graceStopwatch.Elapsed
-                let waitSlice = if remaining > TimeSpan.Zero {
-                    remaining
-                } else {
-                    TimeSpan.Zero
+                    if timedOutWorkers == 0 {
+                        allWorkersJoined = true
+                        shouldDisposeSync = true
+                    } else {
+                        cancelBarrier()
+                        let graceStopwatch = Stopwatch.StartNew()
+                        let graceTimeout = TimeSpan.FromMilliseconds(500)
+                        var stillRunning = 0
+                        for var i = 0; i < startedCount; i++ {
+                            let remaining = graceTimeout - graceStopwatch.Elapsed
+                            let waitSlice = if remaining > TimeSpan.Zero {
+                                remaining
+                            } else {
+                                TimeSpan.Zero
+                            }
+                            if !threads[i].Join(waitSlice) {
+                                stillRunning++
+                            }
+                        }
+                        if stillRunning == 0 {
+                            allWorkersJoined = true
+                            shouldDisposeSync = true
+                        }
+                        let recorded = errors.ToArray()
+                        let errorSummary = if recorded.Length == 0 {
+                            string.Empty
+                        } else {
+                            " Worker errors: " + string.Join("; ", recorded.Select((e Exception) -> e.Message))
+                        }
+                        return "$operationName timed out after ${effectiveJoinTimeout.TotalSeconds}s ($timedOutWorkers timed out, $stillRunning still running).$errorSummary"
+                    }
                 }
-                if !threads[i].Join(waitSlice) {
-                    stillRunning++
+
+                let recordedErrors = errors.ToArray()
+                if recordedErrors.Length == 1 {
+                    ExceptionDispatchInfo.Capture(recordedErrors[0]).Throw()
+                }
+                if recordedErrors.Length > 1 {
+                    throw AggregateException(
+                        "$operationName failed on ${recordedErrors.Length} workers.",
+                        recordedErrors
+                    )
+                }
+                return nil
+            } finally {
+                if shouldDisposeSync {
+                    cts.Dispose()
                 }
             }
-            let recorded = errors.ToArray()
-            let errorSummary = if recorded.Length == 0 {
-                string.Empty
-            } else {
-                " Worker errors: " + string.Join("; ", recorded.Select((e Exception) -> e.Message))
+        } finally {
+            if shouldDisposeSync {
+                barrier.Dispose()
             }
-            Assert.Fail(
-                "$operationName timed out after ${timeout.TotalSeconds}s ($timedOutWorkers timed out, $stillRunning still running).$errorSummary"
-            )
-        }
-
-        let recordedErrors = errors.ToArray()
-        if recordedErrors.Length == 1 {
-            ExceptionDispatchInfo.Capture(recordedErrors[0]).Throw()
-        }
-        if recordedErrors.Length > 1 {
-            throw AggregateException("$operationName failed on ${recordedErrors.Length} workers.", recordedErrors)
         }
     }
 }
