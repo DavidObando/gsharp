@@ -260,7 +260,8 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             }
             TypeSymbol.CollectReferencedTypeParameters(type, sink)
             var visited HashSet[TypeSymbol]? = nil
-            CollectMetadataTypeParametersCore(type, sink, ref visited)
+            var visitCount = 0
+            CollectMetadataTypeParametersCore(type, sink, ref visited, ref visitCount)
         }
 
         /// Expands [`referenced`](paramref) with any type parameters reached through
@@ -275,10 +276,25 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             }
         }
 
+        private func MarkCompositeVisited(
+            node TypeSymbol,
+            ref visited HashSet[TypeSymbol]?,
+            ref visitCount int32
+        ) bool {
+            visitCount++
+            if visitCount < 8 && visited == nil {
+                return true
+            }
+            let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            visited = seen
+            return seen.Add(node)
+        }
+
         private func CollectMetadataTypeParametersCore(
             type TypeSymbol?,
             sink List[TypeParameterSymbol],
-            ref visited HashSet[TypeSymbol]?
+            ref visited HashSet[TypeSymbol]?,
+            ref visitCount int32
         ) {
             var current = type
             while current != nil {
@@ -340,94 +356,198 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                     current = ptr.PointeeType
                     continue
                 }
-                if current is MetadataTypeSymbol {
-                    return
-                }
-                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-                visited = seen
-                if !seen.Add(current) {
-                    return
-                }
                 switch current {
                     case constructed is ConstructedMetadataTypeSymbol {
-                        if !constructed.TypeArguments.IsDefaultOrEmpty {
-                            for arg in constructed.TypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
-                            }
+                        if constructed.TypeArguments.IsDefaultOrEmpty ||
+                            !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        for arg in constructed.TypeArguments {
+                            CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
                         }
                     }
                     case mdFnPtr is MetadataFunctionPointerTypeSymbol {
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
                         if !mdFnPtr.ParameterTypes.IsDefaultOrEmpty {
                             for param in mdFnPtr.ParameterTypes {
-                                CollectMetadataTypeParametersCore(param, sink, ref visited)
+                                CollectMetadataTypeParametersCore(param, sink, ref visited, ref visitCount)
                             }
                         }
-                        CollectMetadataTypeParametersCore(mdFnPtr.ReturnType, sink, ref visited)
+                        CollectMetadataTypeParametersCore(mdFnPtr.ReturnType, sink, ref visited, ref visitCount)
                     }
                     case mapSym is MapTypeSymbol {
-                        CollectMetadataTypeParametersCore(mapSym.KeyType, sink, ref visited)
-                        CollectMetadataTypeParametersCore(mapSym.ValueType, sink, ref visited)
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        CollectMetadataTypeParametersCore(mapSym.KeyType, sink, ref visited, ref visitCount)
+                        CollectMetadataTypeParametersCore(mapSym.ValueType, sink, ref visited, ref visitCount)
                     }
                     case tupleSym is TupleTypeSymbol {
-                        if !tupleSym.ElementTypes.IsDefaultOrEmpty {
-                            for elem in tupleSym.ElementTypes {
-                                CollectMetadataTypeParametersCore(elem, sink, ref visited)
-                            }
+                        if tupleSym.ElementTypes.IsDefaultOrEmpty ||
+                            !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        for elem in tupleSym.ElementTypes {
+                            CollectMetadataTypeParametersCore(elem, sink, ref visited, ref visitCount)
                         }
                     }
                     case fnSym is FunctionTypeSymbol {
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
                         if !fnSym.ParameterTypes.IsDefaultOrEmpty {
                             for param in fnSym.ParameterTypes {
-                                CollectMetadataTypeParametersCore(param, sink, ref visited)
+                                CollectMetadataTypeParametersCore(param, sink, ref visited, ref visitCount)
                             }
                         }
-                        CollectMetadataTypeParametersCore(fnSym.ReturnType, sink, ref visited)
+                        CollectMetadataTypeParametersCore(fnSym.ReturnType, sink, ref visited, ref visitCount)
                     }
                     case fpSym is FunctionPointerTypeSymbol {
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
                         if !fpSym.ParameterTypes.IsDefaultOrEmpty {
                             for param in fpSym.ParameterTypes {
-                                CollectMetadataTypeParametersCore(param, sink, ref visited)
+                                CollectMetadataTypeParametersCore(param, sink, ref visited, ref visitCount)
                             }
                         }
-                        CollectMetadataTypeParametersCore(fpSym.ReturnType, sink, ref visited)
+                        CollectMetadataTypeParametersCore(fpSym.ReturnType, sink, ref visited, ref visitCount)
                     }
                     case imported is ImportedTypeSymbol {
-                        if !imported.TypeArguments.IsDefaultOrEmpty {
-                            for arg in imported.TypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                        if imported.TypeArguments.IsDefaultOrEmpty ||
+                            !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        for arg in imported.TypeArguments {
+                            CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
+                        }
+                    }
+                    case enumSym is EnumSymbol {
+                        if !enumSym.EnclosingTypeArguments.IsDefaultOrEmpty {
+                            if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                                return
+                            }
+                            for arg in enumSym.EnclosingTypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
+                            }
+                        } else if enumSym.ContainingType != nil {
+                            let enclosingTPs = StructSymbol.CollectEnclosingTypeParameters(enumSym)
+                            if !enclosingTPs.IsDefaultOrEmpty {
+                                for tp in enclosingTPs {
+                                    if !sink.Contains(tp) {
+                                        sink.Add(tp)
+                                    }
+                                }
                             }
                         }
                     }
                     case structSym is StructSymbol {
-                        if !structSym.TypeArguments.IsDefaultOrEmpty {
-                            for arg in structSym.TypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                        let hasEnclosingArgs = !structSym.EnclosingTypeArguments.IsDefaultOrEmpty
+                        let hasTypeArgs = !structSym.TypeArguments.IsDefaultOrEmpty
+                        let hasTypeParams = !hasTypeArgs && !structSym.TypeParameters.IsDefaultOrEmpty
+                        let enclosingTPs = if !hasEnclosingArgs && structSym.ContainingType != nil {
+                            StructSymbol.CollectEnclosingTypeParameters(structSym)
+                        } else {
+                            ImmutableArray[TypeParameterSymbol].Empty
+                        }
+                        if !hasEnclosingArgs && !hasTypeArgs && !hasTypeParams && enclosingTPs.IsDefaultOrEmpty {
+                            return
+                        }
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        if hasEnclosingArgs {
+                            for arg in structSym.EnclosingTypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
+                            }
+                        } else {
+                            for tp in enclosingTPs {
+                                if !sink.Contains(tp) {
+                                    sink.Add(tp)
+                                }
                             }
                         }
-                        if !structSym.EnclosingTypeArguments.IsDefaultOrEmpty {
-                            for arg in structSym.EnclosingTypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                        if hasTypeArgs {
+                            for arg in structSym.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
+                            }
+                        } else if hasTypeParams {
+                            for tp in structSym.TypeParameters {
+                                if !sink.Contains(tp) {
+                                    sink.Add(tp)
+                                }
                             }
                         }
                     }
                     case ifaceSym is InterfaceSymbol {
-                        if !ifaceSym.TypeArguments.IsDefaultOrEmpty {
-                            for arg in ifaceSym.TypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                        let hasEnclosingArgs = !ifaceSym.EnclosingTypeArguments.IsDefaultOrEmpty
+                        let hasTypeArgs = !ifaceSym.TypeArguments.IsDefaultOrEmpty
+                        let hasTypeParams = !hasTypeArgs && !ifaceSym.TypeParameters.IsDefaultOrEmpty
+                        let enclosingTPs = if !hasEnclosingArgs && ifaceSym.ContainingType != nil {
+                            StructSymbol.CollectEnclosingTypeParameters(ifaceSym)
+                        } else {
+                            ImmutableArray[TypeParameterSymbol].Empty
+                        }
+                        if !hasEnclosingArgs && !hasTypeArgs && !hasTypeParams && enclosingTPs.IsDefaultOrEmpty {
+                            return
+                        }
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        if hasEnclosingArgs {
+                            for arg in ifaceSym.EnclosingTypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
+                            }
+                        } else {
+                            for tp in enclosingTPs {
+                                if !sink.Contains(tp) {
+                                    sink.Add(tp)
+                                }
                             }
                         }
-                        if !ifaceSym.EnclosingTypeArguments.IsDefaultOrEmpty {
-                            for arg in ifaceSym.EnclosingTypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                        if hasTypeArgs {
+                            for arg in ifaceSym.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
+                            }
+                        } else if hasTypeParams {
+                            for tp in ifaceSym.TypeParameters {
+                                if !sink.Contains(tp) {
+                                    sink.Add(tp)
+                                }
                             }
                         }
                     }
                     case delSym is DelegateTypeSymbol {
+                        if !MarkCompositeVisited(current, ref visited, ref visitCount) {
+                            return
+                        }
+                        TypeSymbol.CollectReferencedTypeParameters(delSym, sink)
                         if !delSym.TypeArguments.IsDefaultOrEmpty {
                             for arg in delSym.TypeArguments {
-                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited, ref visitCount)
                             }
                         }
+                        let definition = delSym.Definition ?? delSym
+                        let boundCount = Math.Min(definition.TypeParameters.Length, delSym.TypeArguments.Length)
+                        let sigSink = List[TypeParameterSymbol]()
+                        for param in definition.Parameters {
+                            CollectMetadataTypeParametersCore(param.Type, sigSink, ref visited, ref visitCount)
+                        }
+                        CollectMetadataTypeParametersCore(definition.ReturnType, sigSink, ref visited, ref visitCount)
+                        for tp in sigSink {
+                            let idx = definition.TypeParameters.IndexOf(tp)
+                            if idx < 0 || idx >= boundCount {
+                                if !sink.Contains(tp) {
+                                    sink.Add(tp)
+                                }
+                            }
+                        }
+                    }
+                    default {
+                        // Terminal leaves (built-ins, MetadataTypeSymbol, etc.) return with zero allocations.
+                        return
                     }
                 }
                 return

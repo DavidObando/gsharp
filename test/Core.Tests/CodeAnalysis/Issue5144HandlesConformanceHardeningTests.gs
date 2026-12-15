@@ -620,6 +620,30 @@ class BadTarget {}
         let phantomOfT = ctx.GetConstructed(phantomDef, ImmutableArray.Create[TypeSymbol](methodT))
         Assert.Null(phantomOfT.ClrType)
 
+        // Second shape: Phantom[Box[T].Kind] where Kind is a source EnumSymbol nested inside generic Box[T].
+        let boxT = TypeParameterSymbol("TBox", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let boxClass = StructSymbol(
+            "Box",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            nil,
+            "PhantomCached5144",
+            false,
+            false,
+            true,
+            ImmutableArray[ParameterSymbol].Empty,
+            false,
+            nil
+        )
+        boxClass.SetTypeParameters(ImmutableArray.Create(boxT))
+        let enumTree = SyntaxTree.Parse(SourceText.From("package PhantomCached5144\nenum Kind { A = 1 }\n", "kind.gs"))
+        let enumDecl = enumTree.Root.Members.OfType[EnumDeclarationSyntax]().First()
+        let kindEnumDef = EnumSymbol("Kind", Accessibility.Public, "PhantomCached5144", enumDecl)
+        kindEnumDef.SetContainingType(boxClass)
+        let kindOfMethodT = EnumSymbol.ConstructNested(kindEnumDef, ImmutableArray.Create[TypeSymbol](methodT))
+        let phantomOfNestedEnum = ctx.GetConstructed(phantomDef, ImmutableArray.Create[TypeSymbol](kindOfMethodT))
+        Assert.Null(phantomOfNestedEnum.ClrType)
+
         let pkg = PackageSymbol("PhantomCached5144", declaration: nil)
         let hostClass = StructSymbol(
             "NonGenericHost",
@@ -662,13 +686,47 @@ class BadTarget {}
             accessibility: Accessibility.Public,
             receiverType: cast[TypeSymbol](hostClass)
         ){TypeParameters = ImmutableArray.Create(methodT)}
-        hostClass.SetMethods(ImmutableArray.Create(genericMethod))
+
+        let lambdaParam2 = ParameterSymbol("x", TypeSymbol.Int32)
+        let lambdaSym2 = FunctionSymbol(
+            "<lambda_phantom_nested_enum>",
+            ImmutableArray.Create(lambdaParam2),
+            TypeSymbol.Int32,
+            $package: pkg
+        ){LexicalEnclosingType = hostClass}
+        let lambdaBody2 = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, BoundVariableExpression(nil, lambdaParam2)))
+        )
+        let lambdaLit2 = BoundFunctionLiteralExpression(
+            nil,
+            lambdaSym2,
+            lambdaFnType,
+            lambdaBody2,
+            ImmutableArray[VariableSymbol].Empty
+        )
+        let genericMethod2 = FunctionSymbol(
+            "MakePhantomNestedEnum",
+            ImmutableArray[ParameterSymbol].Empty,
+            phantomOfNestedEnum,
+            declaration: nil,
+            $package: pkg,
+            accessibility: Accessibility.Public,
+            receiverType: cast[TypeSymbol](hostClass)
+        ){TypeParameters = ImmutableArray.Create(methodT)}
+        hostClass.SetMethods(ImmutableArray.Create(genericMethod, genericMethod2))
 
         let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
         functions[genericMethod] = BoundBlockStatement(
             nil,
             ImmutableArray.Create[BoundStatement](
                 BoundReturnStatement(nil, BoundConversionExpression(nil, phantomOfT, lambdaLit))
+            )
+        )
+        functions[genericMethod2] = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundReturnStatement(nil, BoundConversionExpression(nil, phantomOfNestedEnum, lambdaLit2))
             )
         )
         let program = BoundProgram(
@@ -678,8 +736,9 @@ class BadTarget {}
             functions.ToImmutableDictionary(),
             entryPoint: nil,
             statement: BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
-            structs: ImmutableArray.Create(hostClass),
-            interfaces: ImmutableArray[InterfaceSymbol].Empty
+            structs: ImmutableArray.Create(boxClass, hostClass),
+            interfaces: ImmutableArray[InterfaceSymbol].Empty,
+            enums: ImmutableArray.Create(kindEnumDef)
         )
         using let ms = MemoryStream()
         ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: "PhantomCached5144")
@@ -687,13 +746,13 @@ class BadTarget {}
 
         using let pe = PEReader(MemoryStream(peBytes))
         let reader = pe.GetMetadataReader()
-        var foundCachedField = false
+        var cachedFieldCount = 0
         for th in reader.TypeDefinitions {
             let td = reader.GetTypeDefinition(th)
             for fh in td.GetFields() {
                 let fd = reader.GetFieldDefinition(fh)
                 if reader.GetString(fd.Name) == "<>9__cached" {
-                    foundCachedField = true
+                    cachedFieldCount++
                     Assert.Equal(1, td.GetGenericParameters().Count)
                     let sigBytes = reader.GetBlobBytes(fd.Signature)
                     Assert.Contains(uint8(0x13), sigBytes) // ELEMENT_TYPE_VAR (!0)
@@ -702,20 +761,20 @@ class BadTarget {}
                 }
             }
         }
-        Assert.True(foundCachedField, "Expected a '<>9__cached' field on the generic lambda host.")
+        Assert.Equal(2, cachedFieldCount)
 
-        var foundCachedFieldMemberRef = false
+        var cachedFieldMemberRefCount = 0
         for mrh in reader.MemberReferences {
             let mr = reader.GetMemberReference(mrh)
             if reader.GetString(mr.Name) == "<>9__cached" {
-                foundCachedFieldMemberRef = true
+                cachedFieldMemberRefCount++
                 let sigBytes = reader.GetBlobBytes(mr.Signature)
                 Assert.Contains(uint8(0x13), sigBytes) // ELEMENT_TYPE_VAR (!0)
                 Assert.DoesNotContain(uint8(0x1E), sigBytes) // never ELEMENT_TYPE_MVAR (!!0)
 
             }
         }
-        Assert.True(foundCachedFieldMemberRef, "Expected a MemberRef to '<>9__cached' on the constructed generic host.")
+        Assert.Equal(2, cachedFieldMemberRefCount)
     }
 
     @Fact
