@@ -47,21 +47,21 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
         // construction, so no legitimate reference is lost.
         if node is BoundFunctionLiteralExpression{Function: {IsGeneric: true}} ownTPLiteral {
             let filtered = List[TypeParameterSymbol]()
-            TypeSymbol.CollectReferencedTypeParameters(node.Type, filtered)
+            CollectReferencedTypeParameters(node.Type, filtered)
             for tp in filtered {
                 if !ownTPLiteral.Function.TypeParameters.Contains(tp) {
                     this.sink.Add(tp)
                 }
             }
         } else {
-            TypeSymbol.CollectReferencedTypeParameters(node.Type, this.sink)
+            CollectReferencedTypeParameters(node.Type, this.sink)
         }
         switch node {
             case BoundLiteralExpression{Value: BoundConstructorCallExpression constructor} {
-                TypeSymbol.CollectReferencedTypeParameters(constructor.StructType, this.sink)
+                CollectReferencedTypeParameters(constructor.StructType, this.sink)
             }
             case BoundLiteralExpression{Value: BoundClrConstructorCallExpression constructor} {
-                TypeSymbol.CollectReferencedTypeParameters(constructor.Type, this.sink)
+                CollectReferencedTypeParameters(constructor.Type, this.sink)
             }
             case BoundLiteralExpression{Value: BoundClrPropertyAccessExpression member} {
                 this.VisitExpression(member)
@@ -84,7 +84,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                     }
                 }
                 if literal.RuntimeInternStaticOwner is {} internStaticOwner {
-                    TypeSymbol.CollectReferencedTypeParameters(internStaticOwner, this.sink)
+                    CollectReferencedTypeParameters(internStaticOwner, this.sink)
                 }
                 this.CheckNullableTypeArguments(literal.RuntimeInternStaticMethodTypeArguments)
                 if literal.Function?.IsGeneric != true {
@@ -92,7 +92,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                 }
             }
             case clrMethodGroup is BoundClrMethodGroupExpression {
-                TypeSymbol.CollectReferencedTypeParameters(clrMethodGroup.DeclaringTypeSymbol, this.sink)
+                CollectReferencedTypeParameters(clrMethodGroup.DeclaringTypeSymbol, this.sink)
                 this.CheckNullableTypeArguments(clrMethodGroup.SymbolicMethodTypeArguments)
             }
             case call is BoundCallExpression {
@@ -109,7 +109,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                 // Mirrors `LambdaBinder.EnclosingTypeParameterReferenceWalker`'s
                 // identical `checkOwners` check.
                 if !call.IsConditionalElided {
-                    TypeSymbol.CollectReferencedTypeParameters(
+                    CollectReferencedTypeParameters(
                         cast[TypeSymbol?](call.StaticGenericOwnerType) ??
                             call.StaticGenericInterfaceOwnerType ??
                             call.Function.StaticOwnerType,
@@ -137,7 +137,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                 this.CheckTypeArguments(userInstanceCall.MethodTypeArguments)
             }
             case BoundMethodGroupExpression{Function: {} methodGroupFunction} methodGroup {
-                TypeSymbol.CollectReferencedTypeParameters(
+                CollectReferencedTypeParameters(
                     methodGroup.StaticOwnerType ?? methodGroupFunction.StaticOwnerType,
                     this.sink
                 )
@@ -149,7 +149,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                 }
             }
             case functionPointer is BoundFunctionPointerFromMethodExpression {
-                TypeSymbol.CollectReferencedTypeParameters(functionPointer.Method.StaticOwnerType, this.sink)
+                CollectReferencedTypeParameters(functionPointer.Method.StaticOwnerType, this.sink)
                 if this.getPromotedExtras != nil {
                     for extra in this.getPromotedExtras(functionPointer.Method) {
                         this.sink.Add(extra)
@@ -157,57 +157,57 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                 }
             }
             case fieldAccess is BoundFieldAccessExpression {
-                TypeSymbol.CollectReferencedTypeParameters(
+                CollectReferencedTypeParameters(
                     cast[TypeSymbol?](fieldAccess.StructType) ?? fieldAccess.InterfaceType,
                     this.sink
                 )
             }
             case fieldAssignment is BoundFieldAssignmentExpression {
-                TypeSymbol.CollectReferencedTypeParameters(
+                CollectReferencedTypeParameters(
                     cast[TypeSymbol?](fieldAssignment.StructType) ?? fieldAssignment.InterfaceType,
                     this.sink
                 )
             }
             case propertyAccess is BoundPropertyAccessExpression {
-                TypeSymbol.CollectReferencedTypeParameters(
+                CollectReferencedTypeParameters(
                     cast[TypeSymbol?](propertyAccess.StructType) ?? propertyAccess.InterfaceType,
                     this.sink
                 )
             }
             case propertyAssignment is BoundPropertyAssignmentExpression {
-                TypeSymbol.CollectReferencedTypeParameters(
+                CollectReferencedTypeParameters(
                     cast[TypeSymbol?](propertyAssignment.StructType) ?? propertyAssignment.InterfaceType,
                     this.sink
                 )
             }
             case member is BoundClrPropertyAccessExpression {
-                TypeSymbol.CollectReferencedTypeParameters(member.StaticContainerType, this.sink)
-                TypeSymbol.CollectReferencedTypeParameters(member.ConstrainedInterfaceType, this.sink)
-                TypeSymbol.CollectReferencedTypeParameters(member.ConstrainedReceiverTypeParameter, this.sink)
+                CollectReferencedTypeParameters(member.StaticContainerType, this.sink)
+                CollectReferencedTypeParameters(member.ConstrainedInterfaceType, this.sink)
+                CollectReferencedTypeParameters(member.ConstrainedReceiverTypeParameter, this.sink)
             }
             case importedCall is BoundImportedCallExpression {
                 this.CheckNullableTypeArguments(importedCall.TypeArgumentSymbols)
                 if importedCall.StaticContainerType is {} staticContainerType {
-                    TypeSymbol.CollectReferencedTypeParameters(staticContainerType, this.sink)
+                    CollectReferencedTypeParameters(staticContainerType, this.sink)
                 }
             }
             case importedInstanceCall is BoundImportedInstanceCallExpression {
                 this.CheckNullableTypeArguments(importedInstanceCall.TypeArgumentSymbols)
                 if importedInstanceCall.ConstrainedReceiverTypeParameter is {} receiverTypeParameter {
-                    TypeSymbol.CollectReferencedTypeParameters(receiverTypeParameter, this.sink)
+                    CollectReferencedTypeParameters(receiverTypeParameter, this.sink)
                 }
                 if importedInstanceCall.ConstrainedInterfaceType is {} interfaceType {
-                    TypeSymbol.CollectReferencedTypeParameters(interfaceType, this.sink)
+                    CollectReferencedTypeParameters(interfaceType, this.sink)
                 }
             }
             case typeOfExpression is BoundTypeOfExpression {
-                TypeSymbol.CollectReferencedTypeParameters(typeOfExpression.OperandType, this.sink)
+                CollectReferencedTypeParameters(typeOfExpression.OperandType, this.sink)
             }
             case sizeOfExpression is BoundSizeOfExpression {
-                TypeSymbol.CollectReferencedTypeParameters(sizeOfExpression.MeasuredType, this.sink)
+                CollectReferencedTypeParameters(sizeOfExpression.MeasuredType, this.sink)
             }
             case constrainedStaticCall is BoundConstrainedStaticCallExpression {
-                TypeSymbol.CollectReferencedTypeParameters(constrainedStaticCall.TypeParameter, this.sink)
+                CollectReferencedTypeParameters(constrainedStaticCall.TypeParameter, this.sink)
                 this.CheckNullableTypeArguments(constrainedStaticCall.TypeArgumentSymbols)
             }
         }
@@ -218,15 +218,15 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
         if node == nil {
             return
         }
-        TypeSymbol.CollectReferencedTypeParameters(node.Type, this.sink)
+        CollectReferencedTypeParameters(node.Type, this.sink)
         if node is BoundTypePattern typePattern {
-            TypeSymbol.CollectReferencedTypeParameters(typePattern.TargetType, this.sink)
+            CollectReferencedTypeParameters(typePattern.TargetType, this.sink)
         }
         base.VisitPattern(node)
     }
 
     protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
-        TypeSymbol.CollectReferencedTypeParameters(node.Variable.Type, this.sink)
+        CollectReferencedTypeParameters(node.Variable.Type, this.sink)
         base.VisitVariableDeclaration(node)
     }
 
@@ -235,7 +235,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             return
         }
         for typeArgument in typeArguments {
-            TypeSymbol.CollectReferencedTypeParameters(typeArgument, this.sink)
+            CollectReferencedTypeParameters(typeArgument, this.sink)
         }
     }
 
@@ -244,11 +244,196 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
             return
         }
         for typeArgument in typeArguments {
-            TypeSymbol.CollectReferencedTypeParameters(typeArgument, this.sink)
+            CollectReferencedTypeParameters(typeArgument, this.sink)
         }
     }
 
     shared {
+        /// Collects referenced (cref:TypeParameterSymbol)s from [`type`](paramref),
+        /// traversing handle-backed metadata types (`ConstructedMetadataTypeSymbol`,
+        /// `MetadataArrayTypeSymbol`, `MetadataFunctionPointerTypeSymbol`,
+        /// `MetadataModifiedTypeSymbol`) in addition to the shapes covered by
+        /// (cref:TypeSymbol.CollectReferencedTypeParameters).
+        internal func CollectReferencedTypeParameters(type TypeSymbol?, sink List[TypeParameterSymbol]) {
+            if type == nil {
+                return
+            }
+            TypeSymbol.CollectReferencedTypeParameters(type, sink)
+            var visited HashSet[TypeSymbol]? = nil
+            CollectMetadataTypeParametersCore(type, sink, ref visited)
+        }
+
+        /// Expands [`referenced`](paramref) with any type parameters reached through
+        /// handle-backed metadata constraint bounds.
+        internal func ExpandMetadataConstraintDependencies(referenced List[TypeParameterSymbol]) {
+            for var i = 0; i < referenced.Count; i++ {
+                let parameter = referenced[i]
+                CollectReferencedTypeParameters(parameter.TypeParameterBound, referenced)
+                CollectReferencedTypeParameters(parameter.ClassConstraint, referenced)
+                CollectReferencedTypeParameters(parameter.InterfaceConstraint, referenced)
+                CollectReferencedTypeParameters(parameter.ClrInterfaceConstraint, referenced)
+            }
+        }
+
+        private func CollectMetadataTypeParametersCore(
+            type TypeSymbol?,
+            sink List[TypeParameterSymbol],
+            ref visited HashSet[TypeSymbol]?
+        ) {
+            var current = type
+            while current != nil {
+                if current is TypeParameterSymbol tp {
+                    if !sink.Contains(tp) {
+                        sink.Add(tp)
+                    }
+                    return
+                }
+                if current is MetadataModifiedTypeSymbol modified {
+                    current = modified.Unmodified
+                    continue
+                }
+                if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    current = annotatedBase
+                    continue
+                }
+                if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    current = nullableUnderlying
+                    continue
+                }
+                if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    current = platformUnderlying
+                    continue
+                }
+                if current is MetadataArrayTypeSymbol mdArray {
+                    current = mdArray.ElementType
+                    continue
+                }
+                if current is SliceTypeSymbol slice {
+                    current = slice.ElementType
+                    continue
+                }
+                if current is ArrayTypeSymbol array {
+                    current = array.ElementType
+                    continue
+                }
+                if current is RectangularArrayTypeSymbol rect {
+                    current = rect.ElementType
+                    continue
+                }
+                if current is SequenceTypeSymbol seq {
+                    current = seq.ElementType
+                    continue
+                }
+                if current is AsyncSequenceTypeSymbol asyncSeq {
+                    current = asyncSeq.ElementType
+                    continue
+                }
+                if current is ChannelTypeSymbol ch {
+                    current = ch.ElementType
+                    continue
+                }
+                if current is ByRefTypeSymbol byRef {
+                    current = byRef.PointeeType
+                    continue
+                }
+                if current is PointerTypeSymbol ptr {
+                    current = ptr.PointeeType
+                    continue
+                }
+                if current is MetadataTypeSymbol {
+                    return
+                }
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(current) {
+                    return
+                }
+                switch current {
+                    case constructed is ConstructedMetadataTypeSymbol {
+                        if !constructed.TypeArguments.IsDefaultOrEmpty {
+                            for arg in constructed.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                    }
+                    case mdFnPtr is MetadataFunctionPointerTypeSymbol {
+                        if !mdFnPtr.ParameterTypes.IsDefaultOrEmpty {
+                            for param in mdFnPtr.ParameterTypes {
+                                CollectMetadataTypeParametersCore(param, sink, ref visited)
+                            }
+                        }
+                        CollectMetadataTypeParametersCore(mdFnPtr.ReturnType, sink, ref visited)
+                    }
+                    case mapSym is MapTypeSymbol {
+                        CollectMetadataTypeParametersCore(mapSym.KeyType, sink, ref visited)
+                        CollectMetadataTypeParametersCore(mapSym.ValueType, sink, ref visited)
+                    }
+                    case tupleSym is TupleTypeSymbol {
+                        if !tupleSym.ElementTypes.IsDefaultOrEmpty {
+                            for elem in tupleSym.ElementTypes {
+                                CollectMetadataTypeParametersCore(elem, sink, ref visited)
+                            }
+                        }
+                    }
+                    case fnSym is FunctionTypeSymbol {
+                        if !fnSym.ParameterTypes.IsDefaultOrEmpty {
+                            for param in fnSym.ParameterTypes {
+                                CollectMetadataTypeParametersCore(param, sink, ref visited)
+                            }
+                        }
+                        CollectMetadataTypeParametersCore(fnSym.ReturnType, sink, ref visited)
+                    }
+                    case fpSym is FunctionPointerTypeSymbol {
+                        if !fpSym.ParameterTypes.IsDefaultOrEmpty {
+                            for param in fpSym.ParameterTypes {
+                                CollectMetadataTypeParametersCore(param, sink, ref visited)
+                            }
+                        }
+                        CollectMetadataTypeParametersCore(fpSym.ReturnType, sink, ref visited)
+                    }
+                    case imported is ImportedTypeSymbol {
+                        if !imported.TypeArguments.IsDefaultOrEmpty {
+                            for arg in imported.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                    }
+                    case structSym is StructSymbol {
+                        if !structSym.TypeArguments.IsDefaultOrEmpty {
+                            for arg in structSym.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                        if !structSym.EnclosingTypeArguments.IsDefaultOrEmpty {
+                            for arg in structSym.EnclosingTypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                    }
+                    case ifaceSym is InterfaceSymbol {
+                        if !ifaceSym.TypeArguments.IsDefaultOrEmpty {
+                            for arg in ifaceSym.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                        if !ifaceSym.EnclosingTypeArguments.IsDefaultOrEmpty {
+                            for arg in ifaceSym.EnclosingTypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                    }
+                    case delSym is DelegateTypeSymbol {
+                        if !delSym.TypeArguments.IsDefaultOrEmpty {
+                            for arg in delSym.TypeArguments {
+                                CollectMetadataTypeParametersCore(arg, sink, ref visited)
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
+
         /// Collects every type parameter referenced anywhere in [`body`](paramref)
         /// into [`sink`](paramref) (order/duplicates are the caller's concern;
         /// (cref:SynthesizedClosureReifier.CollectOrdered) deduplicates and

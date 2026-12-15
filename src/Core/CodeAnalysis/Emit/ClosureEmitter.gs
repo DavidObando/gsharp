@@ -753,6 +753,15 @@ internal class ClosureEmitter {
         let bodyTypeParameters = List[TypeParameterSymbol]()
         LambdaEnclosingTypeParameterCollector.Collect(body, bodyTypeParameters, getPromotedExtras)
         enclosingRefSink.AddRange(bodyTypeParameters)
+        let metadataTypeParameters = List[TypeParameterSymbol]()
+        for referencedType in enclosingRefSink {
+            LambdaEnclosingTypeParameterCollector.CollectReferencedTypeParameters(
+                referencedType,
+                metadataTypeParameters
+            )
+        }
+        LambdaEnclosingTypeParameterCollector.ExpandMetadataConstraintDependencies(metadataTypeParameters)
+        enclosingRefSink.AddRange(metadataTypeParameters)
         var origTPs = SynthesizedClosureReifier
             .CollectOrdered(enclosingRefSink)
             .Where(

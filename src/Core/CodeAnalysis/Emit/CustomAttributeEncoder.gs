@@ -3909,8 +3909,7 @@ internal class CustomAttributeEncoder {
                 }
             }
             if TryGetHandleBackedEnumDefinition(unwrappedDeclared, out _) {
-                return if TryGetHandleBackedEnumDefinition(unwrappedSupplied, out _) &&
-                    DeclarationBinderHandleQueries.AreSameImportedType(unwrappedDeclared, unwrappedSupplied) {
+                return if DeclarationBinderHandleQueries.AreSameImportedType(unwrappedDeclared, unwrappedSupplied) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -3927,8 +3926,10 @@ internal class CustomAttributeEncoder {
             let declaredArrayElement = GetOneDimensionalArrayElementType(unwrappedDeclared)
             if TryGetHandleBackedEnumDefinition(declaredArrayElement, out _) {
                 let suppliedArrayElement = GetOneDimensionalArrayElementType(unwrappedSupplied)
-                return if TryGetHandleBackedEnumDefinition(suppliedArrayElement, out _) &&
-                    DeclarationBinderHandleQueries.AreSameImportedType(declaredArrayElement, suppliedArrayElement) {
+                return if DeclarationBinderHandleQueries.AreSameImportedType(
+                    declaredArrayElement,
+                    suppliedArrayElement
+                ) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -4102,8 +4103,10 @@ internal class CustomAttributeEncoder {
             let declaredArrayElement = GetOneDimensionalArrayElementType(unwrappedDeclared)
             if TryGetHandleBackedEnumDefinition(declaredArrayElement, out _) {
                 let suppliedArrayElement = GetOneDimensionalArrayElementType(unwrappedSupplied)
-                return if TryGetHandleBackedEnumDefinition(suppliedArrayElement, out _) &&
-                    DeclarationBinderHandleQueries.AreSameImportedType(declaredArrayElement, suppliedArrayElement) {
+                return if DeclarationBinderHandleQueries.AreSameImportedType(
+                    declaredArrayElement,
+                    suppliedArrayElement
+                ) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
