@@ -1037,7 +1037,8 @@ internal class ClosureEmitter {
             if type == nil {
                 return false
             }
-            if type is FunctionTypeSymbol fn {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
+            if bare is FunctionTypeSymbol fn {
                 if fn.ParameterTypes.Length > 16 ||
                     !CanUseInSystemDelegateTypeArgument(fn.ReturnType, allowVoid: true) {
                     return false
@@ -1049,10 +1050,14 @@ internal class ClosureEmitter {
                 }
                 return true
             }
-            if type is DelegateTypeSymbol {
+            if bare is DelegateTypeSymbol {
                 return true
             }
-            if type is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr) {
+            if MethodBodyHandleQueries.IsHandleBackedDelegateType(bare) {
+                let fullName = MetadataSymbolEmitter.GetHandleBackedFullName(bare)
+                return fullName != "System.Delegate" && fullName != "System.MulticastDelegate"
+            }
+            if bare is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr) {
                 return clr.FullName != "System.Delegate" && clr.FullName != "System.MulticastDelegate"
             }
             return false

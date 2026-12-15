@@ -2115,27 +2115,10 @@ internal partial class DeclarationBinder {
         /// (cref:MetadataArrayTypeSymbol)); `null` for a scalar type or a
         /// multi-dimensional array (ECMA-335 II.23.3 permits only a 1-D SZ array).
         private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? {
-            if type == nil {
-                return nil
+            if DeclarationBinderHandleQueries.TryGetVectorElementTypeForAttr(type, out var elementType) {
+                return elementType
             }
-            if type is MetadataModifiedTypeSymbol modified {
-                return GetOneDimensionalArrayElementType(modified.Unmodified)
-            }
-            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-                return GetOneDimensionalArrayElementType(annotatedBase)
-            }
-            if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
-                return GetOneDimensionalArrayElementType(refNullableUnderlying)
-            }
-            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-                return GetOneDimensionalArrayElementType(platformUnderlying)
-            }
-            return switch type {
-                case slice is SliceTypeSymbol: slice.ElementType
-                case array is ArrayTypeSymbol: array.ElementType
-                case metaArray is MetadataArrayTypeSymbol when metaArray.IsVector: metaArray.ElementType
-                default: default(TypeSymbol?)
-            }
+            return nil
         }
 
         private func IsScalarAttributeParameterType(type TypeSymbol?) bool {

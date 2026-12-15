@@ -249,7 +249,8 @@ internal partial class MethodBodyEmitter {
         // user-declared named delegate dispatches through that delegate's
         // emitted Invoke MethodDef directly (no DynamicInvoke marshalling
         // needed — the signature is concrete, not type-erased).
-        if call.Target.Type is DelegateTypeSymbol namedDelegate {
+        let bareTargetType = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(call.Target.Type) ?? call.Target.Type
+        if bareTargetType is DelegateTypeSymbol namedDelegate {
             // Issue #1503: a generic named delegate (constructed or open)
             // dispatches through a MemberRef parented at the delegate TypeSpec;
             // a non-generic delegate uses the bare Invoke MethodDef handle.
