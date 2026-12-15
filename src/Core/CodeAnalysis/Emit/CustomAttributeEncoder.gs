@@ -3908,9 +3908,9 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.NotApplicable
                 }
             }
-            if TryGetHandleBackedEnumDefinition(unwrappedDeclared, out var declaredMdEnum) {
-                return if TryGetHandleBackedEnumDefinition(unwrappedSupplied, out var suppliedMdEnum) &&
-                    MetadataTypeSymbolQueries.AreSameDefinition(declaredMdEnum, suppliedMdEnum) {
+            if TryGetHandleBackedEnumDefinition(unwrappedDeclared, out _) {
+                return if TryGetHandleBackedEnumDefinition(unwrappedSupplied, out _) &&
+                    DeclarationBinderHandleQueries.AreSameImportedType(unwrappedDeclared, unwrappedSupplied) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -3924,15 +3924,11 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.NotApplicable
                 }
             }
-            if TryGetHandleBackedEnumDefinition(
-                GetOneDimensionalArrayElementType(unwrappedDeclared),
-                out var declaredArrayMdEnum
-            ) {
-                return if TryGetHandleBackedEnumDefinition(
-                    GetOneDimensionalArrayElementType(unwrappedSupplied),
-                    out var suppliedArrayMdEnum
-                ) &&
-                    MetadataTypeSymbolQueries.AreSameDefinition(declaredArrayMdEnum, suppliedArrayMdEnum) {
+            let declaredArrayElement = GetOneDimensionalArrayElementType(unwrappedDeclared)
+            if TryGetHandleBackedEnumDefinition(declaredArrayElement, out _) {
+                let suppliedArrayElement = GetOneDimensionalArrayElementType(unwrappedSupplied)
+                return if TryGetHandleBackedEnumDefinition(suppliedArrayElement, out _) &&
+                    DeclarationBinderHandleQueries.AreSameImportedType(declaredArrayElement, suppliedArrayElement) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -3943,33 +3939,31 @@ internal class CustomAttributeEncoder {
             }
             if unwrappedSupplied != nil {
                 let suppliedClr = unwrappedSupplied.ClrType
-                let suppliedHasMdEnum = TryGetHandleBackedEnumDefinition(unwrappedSupplied, out var suppliedMdEnumDef)
+                let suppliedHasMdEnum = TryGetHandleBackedEnumDefinition(unwrappedSupplied, out _)
                 let suppliedIsEnum = suppliedHasMdEnum || (suppliedClr != nil && suppliedClr.IsEnumSafe())
-                let suppliedEnumFullName = if suppliedHasMdEnum {
-                    suppliedMdEnumDef!!.FullName
-                } else {
-                    suppliedClr?.FullName
-                }
                 let paramIsEnum = paramType.IsEnumSafe()
                 if paramIsEnum != suppliedIsEnum {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
-                if paramIsEnum && !string.Equals(suppliedEnumFullName, paramType.FullName, StringComparison.Ordinal) {
+                if paramIsEnum &&
+                    !(
+                    if suppliedHasMdEnum {
+                        DeclarationBinderHandleQueries.MatchesReflectionType(
+                            unwrappedSupplied,
+                            paramType,
+                            references: nil
+                        )
+                    } else {
+                        string.Equals(suppliedClr?.FullName, paramType.FullName, StringComparison.Ordinal)
+                    }
+                ) {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
                 let suppliedElementType = GetOneDimensionalArrayElementType(unwrappedSupplied)
                 let suppliedElementClr = suppliedElementType?.ClrType
-                let suppliedElementHasMdEnum = TryGetHandleBackedEnumDefinition(
-                    suppliedElementType,
-                    out var suppliedElemMdEnumDef
-                )
+                let suppliedElementHasMdEnum = TryGetHandleBackedEnumDefinition(suppliedElementType, out _)
                 let suppliedElementIsEnum = suppliedElementHasMdEnum ||
                     (suppliedElementClr != nil && suppliedElementClr.IsEnumSafe())
-                let suppliedElementEnumFullName = if suppliedElementHasMdEnum {
-                    suppliedElemMdEnumDef!!.FullName
-                } else {
-                    suppliedElementClr?.FullName
-                }
                 let paramElementType = if paramType.IsArray && paramType.GetArrayRank() == 1 {
                     paramType.GetElementType()
                 } else {
@@ -3979,10 +3973,21 @@ internal class CustomAttributeEncoder {
                 if paramElementIsEnum != suppliedElementIsEnum {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
-                if paramElementIsEnum && !string.Equals(
-                    suppliedElementEnumFullName,
-                    paramElementType?.FullName,
-                    StringComparison.Ordinal
+                if paramElementIsEnum &&
+                    !(
+                    if suppliedElementHasMdEnum {
+                        DeclarationBinderHandleQueries.MatchesReflectionType(
+                            suppliedElementType,
+                            paramElementType!!,
+                            references: nil
+                        )
+                    } else {
+                        string.Equals(
+                            suppliedElementClr?.FullName,
+                            paramElementType?.FullName,
+                            StringComparison.Ordinal
+                        )
+                    }
                 ) {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
@@ -4094,15 +4099,11 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.NotApplicable
                 }
             }
-            if TryGetHandleBackedEnumDefinition(
-                GetOneDimensionalArrayElementType(unwrappedDeclared),
-                out var declaredArrayMdEnum
-            ) {
-                return if TryGetHandleBackedEnumDefinition(
-                    GetOneDimensionalArrayElementType(unwrappedSupplied),
-                    out var suppliedArrayMdEnum
-                ) &&
-                    MetadataTypeSymbolQueries.AreSameDefinition(declaredArrayMdEnum, suppliedArrayMdEnum) {
+            let declaredArrayElement = GetOneDimensionalArrayElementType(unwrappedDeclared)
+            if TryGetHandleBackedEnumDefinition(declaredArrayElement, out _) {
+                let suppliedArrayElement = GetOneDimensionalArrayElementType(unwrappedSupplied)
+                return if TryGetHandleBackedEnumDefinition(suppliedArrayElement, out _) &&
+                    DeclarationBinderHandleQueries.AreSameImportedType(declaredArrayElement, suppliedArrayElement) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable

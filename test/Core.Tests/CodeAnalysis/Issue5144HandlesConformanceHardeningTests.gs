@@ -504,6 +504,99 @@ class BadTarget {}
         Assert.Contains("PureAttr5144.ExtKind", blobText)
     }
 
+    @Fact
+    func PureHandleBacked_UserDeclaredAttribute_ConstructedNestedEnum_DistinguishesTypeArguments_AcrossAllThreePaths() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace NestedEnum5144 {\n" +
+                "    public class Outer<T> {\n" +
+                "        public enum Kind : byte { A = 1, B = 2 }\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "NestedEnum5144Lib"
+        )
+        using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let extMod = set.Modules.Single((m MetadataModule) -> m.Identity.Name == "NestedEnum5144Lib")
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let attributeDef = RequireType(coreLib, "System.Attribute")
+        let kindDef = RequireType(extMod, "NestedEnum5144.Outer`1+Kind")
+        let kindOfInt = set.GetConstructed(kindDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let kindOfString = set.GetConstructed(kindDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let kindOfIntVec = set.GetArray(kindOfInt)
+        let kindOfStringVec = set.GetArray(kindOfString)
+
+        Assert.Null(kindOfInt.ClrType)
+        Assert.Null(kindOfString.ClrType)
+        Assert.Null(kindOfIntVec.ClrType)
+        Assert.Null(kindOfStringVec.ClrType)
+
+        let dummyTree = SyntaxTree.Parse(
+            SourceText.From("package P\n@NestedEnumAttr\nclass Target {}\n", "nested_enum.gs")
+        )
+        let annotationSyntax = dummyTree.Root.Members.OfType[StructDeclarationSyntax]().First().Annotations[0]
+
+        // Path 1: direct constructed nested enum argument.
+        AssertUserAttributeRejectsIncompatibleNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "DirectReject5144",
+            kindOfInt,
+            BoundAttributeArgument(nil, uint8(2), kindOfString, annotationSyntax)
+        )
+        AssertUserAttributeOverloadSelectsMatchingNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "DirectOverload5144",
+            kindOfInt,
+            kindOfString,
+            BoundAttributeArgument(nil, uint8(2), kindOfString, annotationSyntax)
+        )
+
+        // Path 2: constructed nested enum array argument.
+        AssertUserAttributeRejectsIncompatibleNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "ArrayReject5144",
+            kindOfIntVec,
+            BoundAttributeArgument(nil, []uint8{uint8(1), uint8(2)}, kindOfStringVec, annotationSyntax)
+        )
+        AssertUserAttributeOverloadSelectsMatchingNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "ArrayOverload5144",
+            kindOfIntVec,
+            kindOfStringVec,
+            BoundAttributeArgument(nil, []uint8{uint8(1), uint8(2)}, kindOfStringVec, annotationSyntax)
+        )
+
+        // Path 3: typed-null constructed nested enum array argument.
+        AssertUserAttributeRejectsIncompatibleNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "TypedNullArrayReject5144",
+            kindOfIntVec,
+            BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(kindOfStringVec), annotationSyntax)
+        )
+        AssertUserAttributeOverloadSelectsMatchingNestedEnum(
+            resolver,
+            attributeDef,
+            annotationSyntax,
+            "TypedNullArrayOverload5144",
+            kindOfIntVec,
+            kindOfStringVec,
+            BoundAttributeArgument(nil, nil, NullableTypeSymbol.Get(kindOfStringVec), annotationSyntax)
+        )
+    }
+
     shared {
         private func AssertMlcHandlesCompareParity(
             referencePath string,
@@ -657,6 +750,201 @@ class BadTarget {}
                 }
             }
             return ""
+        }
+
+        private func AssertUserAttributeRejectsIncompatibleNestedEnum(
+            resolver ReferenceResolver,
+            attributeDef MetadataTypeSymbol,
+            annotationSyntax AnnotationSyntax,
+            assemblyName string,
+            declaredParamType TypeSymbol,
+            suppliedArg BoundAttributeArgument
+        ) {
+            let pkg = PackageSymbol(assemblyName, declaration: nil)
+            let attrClass = StructSymbol(
+                "SingleNestedEnumAttribute",
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                nil,
+                assemblyName,
+                false,
+                false,
+                true,
+                ImmutableArray[ParameterSymbol].Empty,
+                false,
+                nil
+            )
+            attrClass.SetImportedBaseType(attributeDef)
+            let ctorFn = FunctionSymbol(
+                ".ctor",
+                ImmutableArray.Create(ParameterSymbol("k", declaredParamType)),
+                TypeSymbol.Void,
+                declaration: nil,
+                $package: pkg,
+                accessibility: Accessibility.Public,
+                receiverType: cast[TypeSymbol](attrClass)
+            )
+            attrClass.SetExplicitConstructors(ImmutableArray.Create(ConstructorSymbol(ctorFn, nil)))
+
+            let targetClass = StructSymbol(
+                "Target",
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                nil,
+                assemblyName,
+                false,
+                false,
+                true,
+                ImmutableArray[ParameterSymbol].Empty,
+                false,
+                nil
+            )
+            targetClass.SetAttributes(
+                ImmutableArray.Create(
+                    BoundAttribute(
+                        annotationSyntax,
+                        attrClass,
+                        AttributeTargetKind.Type,
+                        ImmutableArray.Create(suppliedArg),
+                        ImmutableArray[BoundAttributeArgument].Empty
+                    )
+                )
+            )
+            let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+            let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+            functions[ctorFn] = emptyBlock
+            let program = BoundProgram(
+                pkg,
+                ImmutableArray.Create(pkg),
+                ImmutableArray[Diagnostic].Empty,
+                functions.ToImmutableDictionary(),
+                entryPoint: nil,
+                statement: emptyBlock,
+                structs: ImmutableArray.Create(attrClass, targetClass),
+                interfaces: ImmutableArray[InterfaceSymbol].Empty
+            )
+            using let ms = MemoryStream()
+            let ex = Assert.Throws[EmitDiagnosticException](
+                () -> {
+                    ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: assemblyName)
+                }
+            )
+            Assert.Equal("GS0583", ex.DiagnosticId)
+        }
+
+        private func AssertUserAttributeOverloadSelectsMatchingNestedEnum(
+            resolver ReferenceResolver,
+            attributeDef MetadataTypeSymbol,
+            annotationSyntax AnnotationSyntax,
+            assemblyName string,
+            firstCtorParamType TypeSymbol,
+            secondCtorParamType TypeSymbol,
+            suppliedArg BoundAttributeArgument
+        ) {
+            let pkg = PackageSymbol(assemblyName, declaration: nil)
+            let attrClass = StructSymbol(
+                "OverloadedNestedEnumAttribute",
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                nil,
+                assemblyName,
+                false,
+                false,
+                true,
+                ImmutableArray[ParameterSymbol].Empty,
+                false,
+                nil
+            )
+            attrClass.SetImportedBaseType(attributeDef)
+            let firstCtorFn = FunctionSymbol(
+                ".ctor",
+                ImmutableArray.Create(ParameterSymbol("k", firstCtorParamType)),
+                TypeSymbol.Void,
+                declaration: nil,
+                $package: pkg,
+                accessibility: Accessibility.Public,
+                receiverType: cast[TypeSymbol](attrClass)
+            )
+            let secondCtorFn = FunctionSymbol(
+                ".ctor",
+                ImmutableArray.Create(ParameterSymbol("k", secondCtorParamType)),
+                TypeSymbol.Void,
+                declaration: nil,
+                $package: pkg,
+                accessibility: Accessibility.Public,
+                receiverType: cast[TypeSymbol](attrClass)
+            )
+            attrClass.SetExplicitConstructors(
+                ImmutableArray.Create(ConstructorSymbol(firstCtorFn, nil), ConstructorSymbol(secondCtorFn, nil))
+            )
+
+            let targetClass = StructSymbol(
+                "Target",
+                ImmutableArray[FieldSymbol].Empty,
+                Accessibility.Public,
+                nil,
+                assemblyName,
+                false,
+                false,
+                true,
+                ImmutableArray[ParameterSymbol].Empty,
+                false,
+                nil
+            )
+            targetClass.SetAttributes(
+                ImmutableArray.Create(
+                    BoundAttribute(
+                        annotationSyntax,
+                        attrClass,
+                        AttributeTargetKind.Type,
+                        ImmutableArray.Create(suppliedArg),
+                        ImmutableArray[BoundAttributeArgument].Empty
+                    )
+                )
+            )
+            let emptyBlock = BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+            let functions = Dictionary[FunctionSymbol, BoundBlockStatement]()
+            functions[firstCtorFn] = emptyBlock
+            functions[secondCtorFn] = emptyBlock
+            let program = BoundProgram(
+                pkg,
+                ImmutableArray.Create(pkg),
+                ImmutableArray[Diagnostic].Empty,
+                functions.ToImmutableDictionary(),
+                entryPoint: nil,
+                statement: emptyBlock,
+                structs: ImmutableArray.Create(attrClass, targetClass),
+                interfaces: ImmutableArray[InterfaceSymbol].Empty
+            )
+            using let ms = MemoryStream()
+            ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: assemblyName)
+            let peBytes = ms.ToArray()
+            Assert.Equal(1, CountCustomAttributesByTypeName(peBytes, "Target", "OverloadedNestedEnumAttribute"))
+            // Verify the second constructor overload (Outer[string].Kind), not the first (Outer[int32].Kind), was bound.
+            using let pe = PEReader(MemoryStream(peBytes))
+            let reader = pe.GetMetadataReader()
+            var attrCtors = List[MethodDefinitionHandle]()
+            var selectedCtor = default(EntityHandle)
+            for th in reader.TypeDefinitions {
+                let td = reader.GetTypeDefinition(th)
+                let name = reader.GetString(td.Name)
+                if name == "OverloadedNestedEnumAttribute" {
+                    for mh in td.GetMethods() {
+                        if reader.GetString(reader.GetMethodDefinition(mh).Name) == ".ctor" {
+                            attrCtors.Add(mh)
+                        }
+                    }
+                } else if name == "Target" {
+                    for cah in td.GetCustomAttributes() {
+                        let ca = reader.GetCustomAttribute(cah)
+                        if GetCustomAttributeTypeName(reader, ca) == "OverloadedNestedEnumAttribute" {
+                            selectedCtor = ca.Constructor
+                        }
+                    }
+                }
+            }
+            Assert.Equal(2, attrCtors.Count)
+            Assert.Equal(EntityHandle(attrCtors[1]), selectedCtor)
         }
     }
 }
