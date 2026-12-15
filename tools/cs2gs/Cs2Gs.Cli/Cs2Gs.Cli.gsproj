@@ -43,6 +43,8 @@
          seams (GenerateReport, DetermineMigrateExitCode) directly instead of
          shelling out a full corpus migration just to exercise a failure path. -->
     <InternalsVisibleTo Include="GSharp.Cs2Gs.Tests" />
+    <!-- The option-table types that every tool shares (#6529). -->
+    <Compile Include="../../../src/Shared/OptionTable.gs" Link="OptionTable.gs" />
   </ItemGroup>
 
 </Project>

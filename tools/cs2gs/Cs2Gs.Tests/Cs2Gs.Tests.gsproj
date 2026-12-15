@@ -56,6 +56,8 @@
 
   <ItemGroup>
     <Compile Include="..\..\..\test\Shared\EmittedFixture.gs" Link="EmittedFixture.cs" />
+    <Compile Include="..\..\..\test\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\..\..\test\Shared\DocumentationOptionTable.gs" Link="DocumentationOptionTable.cs" />
     <Compile Include="..\..\..\test\Core.Tests\CSharpFixture.gs" Link="CSharpFixture.cs" />
     <!-- ADR-0156 Phase 3c (#3176): the shared emitted oracle replaces the
          retired Compilation.Evaluate for semantic round-trip checks. -->

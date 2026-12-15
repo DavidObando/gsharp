@@ -7,6 +7,7 @@ package Cs2Gs.Cli
 import Cs2Gs.Pipeline
 import Cs2Gs.Report
 import Cs2Gs.Translator
+import GSharp.CommandLine
 import System
 import System.Collections.Generic
 import System.IO
@@ -470,21 +471,27 @@ internal shared class Program {
         try {
             for var i = 0; i < args.Length; i++ {
                 let arg = args[i]
-                switch arg {
-                    case "-h", "--help" {
+                let entry = DashSyntax.Find(CommandOptions.Report, arg)
+                if entry == nil {
+                    Console.Error.WriteLine("cs2gs: unknown option '$arg'.")
+                    PrintUsage()
+                    return 1
+                }
+                switch entry.Name {
+                    case "help" {
                         PrintUsage()
                         return 0
                     }
-                    case "--run" {
+                    case "run" {
                         runDir = NextValue(args, &i, arg)
                     }
-                    case "--out" {
+                    case "out" {
                         outPath = NextValue(args, &i, arg)
                     }
                     default {
-                        Console.Error.WriteLine("cs2gs: unknown option '$arg'.")
-                        PrintUsage()
-                        return 1
+                        throw InvalidOperationException(
+                            "The report option '${entry.Name}' has no handler in RunReport."
+                        )
                     }
                 }
             }
@@ -582,64 +589,70 @@ internal shared class Program {
         let options = PipelineOptions{OutputLayout: MigrationOutputLayout.Repository}
         for var i = 0; i < args.Length; i++ {
             let arg = args[i]
+            let entry = DashSyntax.Find(CommandOptions.Migrate, arg)
+            if entry == nil {
+                Console.Error.WriteLine("cs2gs: unknown option '$arg'.")
+                PrintUsage()
+                return nil
+            }
             try {
-                switch arg {
-                    case "-h", "--help" {
+                switch entry.Name {
+                    case "help" {
                         helpRequested = true
                         PrintUsage()
                         return nil
                     }
-                    case "--corpus" {
+                    case "corpus" {
                         corpus = NextValue(args, &i, arg)
                     }
-                    case "--app" {
+                    case "app" {
                         appIds.Add(NextValue(args, &i, arg))
                     }
-                    case "--gsc" {
+                    case "gsc" {
                         options.GscPath = NextValue(args, &i, arg)
                     }
-                    case "--gsgen" {
+                    case "gsgen" {
                         options.GsgenPath = NextValue(args, &i, arg)
                     }
-                    case "--out" {
+                    case "out" {
                         options.OutputRoot = NextValue(args, &i, arg)
                     }
-                    case "--artifacts" {
+                    case "artifacts" {
                         options.ArtifactRoot = NextValue(args, &i, arg)
                     }
-                    case "--diagnostic-run" {
+                    case "diagnostic-run" {
                         options.OutputLayout = MigrationOutputLayout.DiagnosticRun
                     }
-                    case "--config" {
+                    case "config" {
                         options.Config = NextValue(args, &i, arg)
                     }
-                    case "--exclude" {
+                    case "exclude" {
                         options.ExcludeAppIdPrefixes.Add(NextValue(args, &i, arg).Replace('\\', '/').TrimEnd('/'))
                     }
-                    case "--passthrough" {
+                    case "passthrough" {
                         options.PassthroughAppIdPrefixes.Add(NextValue(args, &i, arg).Replace('\\', '/').TrimEnd('/'))
                     }
-                    case "--baseline" {
+                    case "baseline" {
                         baselinePath = NextValue(args, &i, arg)
                     }
-                    case "--test-allowlist" {
+                    case "test-allowlist" {
                         allowListPath = NextValue(args, &i, arg)
                     }
-                    case "--csharp-test-oracle" {
+                    case "csharp-test-oracle" {
                         options.CSharpTestOracleDirectory = Path.GetFullPath(NextValue(args, &i, arg))
                     }
-                    case "--test-name-baseline" {
+                    case "test-name-baseline" {
                         options.TestNameParityBaseline = TestNameParityBaseline.Load(
                             Path.GetFullPath(NextValue(args, &i, arg))
                         )
                     }
-                    case "--baseline-strict" {
+                    case "baseline-strict" {
                         baselineStrict = true
                     }
-                    case "--translate-only" {
+                    case "translate-only" {
                         translateOnly = true
                     }
-                    case "--stop-after" {
+                    case "stop-after" {
                         let stopAfterName = NextValue(args, &i, arg)
                         if !TriageSerialization.TryParseStageName(stopAfterName, out var stopAfterKind) {
                             Console.Error.WriteLine(
@@ -649,22 +662,22 @@ internal shared class Program {
                         }
                         stopAfter = stopAfterKind
                     }
-                    case "--format" {
+                    case "format" {
                         options.FormatOutput = true
                     }
-                    case "--no-format" {
+                    case "no-format" {
                         options.FormatOutput = false
                     }
-                    case "--via-sdk" {
+                    case "via-sdk" {
                         options.CompileViaSdk = true
                     }
-                    case "--no-via-sdk" {
+                    case "no-via-sdk" {
                         options.CompileViaSdk = false
                     }
-                    case "--allow-conditional-compilation" {
+                    case "allow-conditional-compilation" {
                         options.ConditionalCompilation = ConditionalCompilationPolicy.Warn
                     }
-                    case "--sdk-version" {
+                    case "sdk-version" {
                         options.SdkVersion = NextValue(args, &i, arg)
                         if !SdkPinArguments.IsValidVersion(options.SdkVersion) {
                             Console.Error.WriteLine(
@@ -673,7 +686,7 @@ internal shared class Program {
                             return nil
                         }
                     }
-                    case "--sdk-pin" {
+                    case "sdk-pin" {
                         sdkPinSpecified = true
                         let pin = NextValue(args, &i, arg)
                         if !SdkPinArguments.TryParseLocation(pin, out var location) {
@@ -683,9 +696,9 @@ internal shared class Program {
                         options.SdkPinLocation = location
                     }
                     default {
-                        Console.Error.WriteLine("cs2gs: unknown option '$arg'.")
-                        PrintUsage()
-                        return nil
+                        throw InvalidOperationException(
+                            "The migrate option '${entry.Name}' has no handler in ParseMigrateArgs."
+                        )
                     }
                 }
             } catch (ex MissingOptionValueException) {
@@ -781,68 +794,11 @@ internal shared class Program {
         )
         Console.WriteLine("  cs2gs triage sync [--gaps <file>] [--write] [--no-test-reason <why>]")
         Console.WriteLine()
-        Console.WriteLine("migrate options:")
-        Console.WriteLine("  --corpus <dir>    Source repository root (default: tools/cs2gs/corpus).")
-        Console.WriteLine("  --out <dir>       Empty destination repository (required by default).")
-        Console.WriteLine("  --artifacts <dir> Validation runs root (default: <out>.cs2gs-runs).")
-        Console.WriteLine("  --diagnostic-run  Preserve the historical timestamped corpus/CI layout.")
-        Console.WriteLine("  --app <id>        Diagnostic-run only; migrate one app (repeatable).")
-        Console.WriteLine("  --gsc <path>      Override gsc.dll (default: out/bin/<Config>/Compiler/gsc.dll).")
-        Console.WriteLine("  --gsgen <path>    Override gsgen.dll (default: out/bin/<Config>/Gsgen.Cli/gsgen.dll).")
-        Console.WriteLine("                    With --diagnostic-run, --out is the runs root.")
-        Console.WriteLine("  --config <name>   Build config used to find gsc (default: Release).")
-        Console.WriteLine("  --exclude <path>  Repository migration only: exclude apps whose repo-relative id")
-        Console.WriteLine("                    starts with <path> (repeatable; e2e fixtures, non-app projects).")
-        Console.WriteLine("  --passthrough <path>  Repository migration only: exclude matching apps from")
-        Console.WriteLine("                    translation but preserve their original C# project and sources.")
-        Console.WriteLine("  --baseline <file> Gate on the gap ledger (tools/cs2gs/triage/gaps.json): fail only on")
-        Console.WriteLine("                    NEW or REGRESSED fingerprints; known-open gaps are tolerated.")
-        Console.WriteLine("  --baseline-strict Also fail on STALE ledger entries.")
-        Console.WriteLine("  --test-allowlist <file>  Test-parity failure allow-list; default:")
-        Console.WriteLine("                    <corpus>/" + TestParityAllowList.DefaultRelativePath + " when present.")
-        Console.WriteLine("  --csharp-test-oracle <dir>  Check mirrored test projects name for name against the")
-        Console.WriteLine("                    C# case lists `cs2gs capture-test-oracle` wrote; the")
-        Console.WriteLine(
-            "                    justified differences are read from <corpus>/" +
-                TestNameParityBaseline.DefaultRelativePath
-        )
-        Console.WriteLine("  --test-name-baseline <file>  Use this per-test-name baseline instead of the default.")
-        Console.WriteLine("  --via-sdk         Build emitted G# via 'dotnet build' + Gsharp.NET.Sdk (default).")
-        Console.WriteLine("  --no-via-sdk      Use the legacy direct-gsc compile path.")
-        Console.WriteLine("  --allow-conditional-compilation  Report each C# #if/#elif as a non-fatal")
-        Console.WriteLine("                    CS2GS-CONDITIONAL-COMPILATION warning and translate the active arm,")
-        Console.WriteLine("                    instead of failing translation. Only for a pinned external corpus")
-        Console.WriteLine("                    that cannot be edited; G# has no conditional compilation.")
-        Console.WriteLine("                    Applies to the Translate stage only: test-parity, orphan-source")
-        Console.WriteLine("                    and analyzer-snippet translation still reject #if.")
-        Console.WriteLine("  --translate-only  Repository migration only: run stage 1 across the WHOLE")
-        Console.WriteLine("                    repository and stop, writing a per-app validation-context.json so")
-        Console.WriteLine("                    'cs2gs validate' shards can run stages 2-4 in parallel elsewhere.")
-        Console.WriteLine("  --stop-after <s>  Run the stages up to and including <s> (translate, compile, ilverify or")
-        Console.WriteLine("                    test-parity; default test-parity). 'compile' includes the redundant-!!")
-        Console.WriteLine("                    polish, so the migrated tree is final without running test parity.")
-        Console.WriteLine("                    --translate-only selects the same stages as")
-        Console.WriteLine("                    --stop-after translate but does not mark apps unverified.")
-        Console.WriteLine("  --sdk-version <v> Repository migration only: pin Gsharp.NET.Sdk to exactly <v> (default:")
-        Console.WriteLine("                    the newest local nupkg). A local nupkg of <v> is staged into .nugs;")
-        Console.WriteLine("                    otherwise <v> must be on nuget.org (e.g. a published release).")
-        Console.WriteLine("  --sdk-pin <where> Repository migration only: 'project' (default) writes the version into")
-        Console.WriteLine("                    every generated project's Sdk declaration; 'global-json' writes it")
-        Console.WriteLine("                    under msbuild-sdks in the root and nested global.json files")
-        Console.WriteLine("                    and keeps Gsharp.NET.Sdk declarations unversioned.")
-        Console.WriteLine("  --format          Run the gsfmt post-pass (default).")
-        Console.WriteLine("  --no-format       Keep the printer layout instead (A/B measurement only).")
+        Console.WriteLine("migrate options:" + DashSyntax.HelpLines(CommandOptions.Migrate))
         Console.WriteLine()
         Console.WriteLine("validate options: run 'cs2gs validate --help'.")
         Console.WriteLine()
-        Console.WriteLine("report options:")
-        Console.WriteLine("  --run <dir>       Existing run directory containing run.json (required).")
-        Console.WriteLine("  --out <file-or-dir>")
-        Console.WriteLine("                    Output location for report.html + summary.json (default: the run dir).")
-        Console.WriteLine("                    A trailing slash or an existing directory is always a directory.")
-        Console.WriteLine("                    A path ending in .html/.htm/.json (or an existing file) names that one")
-        Console.WriteLine("                    output file directly; the other artifact keeps its default name")
-        Console.WriteLine("                    alongside it. Any other path is created as a directory.")
+        Console.WriteLine("report options:" + DashSyntax.HelpLines(CommandOptions.Report))
         Console.WriteLine()
         Console.WriteLine("coverage options:")
         Console.WriteLine("  --write           Append skeleton rows for new Roslyn node kinds, canonicalize the")
