@@ -252,8 +252,37 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
                     AppendNamedTypeSegment(builder, type!!)
                 }
                 case imported is ImportedTypeSymbol {
-                    AppendClrKey(builder, imported.OpenDefinition ?? imported.ClrType)
+                    AppendClrKey(builder, imported.OpenDefinition ?? imported.Type)
                     AppendArguments(builder, imported.TypeArguments)
+                }
+                case metadataType is MetadataTypeSymbol {
+                    AppendMetadataTypeKey(builder, metadataType)
+                }
+                case constructed is ConstructedMetadataTypeSymbol {
+                    AppendMetadataTypeKey(builder, constructed.Definition)
+                    AppendArguments(builder, constructed.TypeArguments)
+                }
+                case modified is MetadataModifiedTypeSymbol {
+                    AppendTypeKey(builder, modified.Unmodified)
+                }
+                case metaArray is MetadataArrayTypeSymbol {
+                    builder.Append(
+                        if metaArray.IsVector {
+                            "meta-vec:"
+                        } else {
+                            "meta-arr:"
+                        }
+                    )
+                    AppendTypeKey(builder, metaArray.ElementType)
+                }
+                case metaFnPtr is MetadataFunctionPointerTypeSymbol {
+                    builder.Append("meta-fnptr:")
+                    AppendTypeKey(builder, metaFnPtr.ReturnType)
+                    AppendArguments(builder, metaFnPtr.ParameterTypes)
+                }
+                case missing is MissingTypeSymbol {
+                    AppendSegment(builder, "missing-assembly", missing.AssemblyIdentity?.ToString() ?? string.Empty)
+                    AppendSegment(builder, "missing-type", missing.FullName)
                 }
                 default {
                     // Reuse the cache's shape walker, never its allocation-dependent
@@ -265,11 +294,18 @@ internal class SymbolSourceOrderComparer : IComparer[Symbol], IComparer[Function
         }
 
         private func AppendLeafKey(builder StringBuilder, type TypeSymbol?) {
-            if type?.ClrType is {} clrType {
+            if type is MetadataTypeSymbol metadataType {
+                AppendMetadataTypeKey(builder, metadataType)
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
                 AppendClrKey(builder, clrType)
             } else {
                 AppendSegment(builder, "builtin", type?.Name ?? string.Empty)
             }
+        }
+
+        private func AppendMetadataTypeKey(builder StringBuilder, type MetadataTypeSymbol) {
+            AppendSegment(builder, "assembly", type.Module.Identity.ToString())
+            AppendSegment(builder, "clr", type.FullName)
         }
 
         private func AppendClrKey(builder StringBuilder, type Type?) {

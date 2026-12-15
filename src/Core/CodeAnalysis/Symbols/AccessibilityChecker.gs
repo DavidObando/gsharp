@@ -55,6 +55,11 @@ internal shared class AccessibilityChecker {
                 (candidate InterfaceSymbol) -> SameDeclaringInterface(candidate, declaringInterface)
             ) == true
         }
+        let bareDeclaring = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(declaringType)
+        if bareDeclaring is {} nonNullDeclaring &&
+            (nonNullDeclaring is MetadataTypeSymbol || nonNullDeclaring is ConstructedMetadataTypeSymbol) {
+            return IsMetadataTypeAccessibleFromType(accessibility, nonNullDeclaring, GetEnclosingClass(currentFunction))
+        }
         return IsAccessibleFromType(accessibility, declaringType as StructSymbol, GetEnclosingClass(currentFunction))
     }
 
@@ -160,13 +165,137 @@ internal shared class AccessibilityChecker {
             if SameDeclaringType(t, declaringType) {
                 return true
             }
-            if declaringType.ClrType is Type declaringClrType &&
-                t.ImportedBaseType?.ClrType is Type importedBaseClrType &&
-                IsClrTypeInHierarchy(importedBaseClrType, declaringClrType) {
+            if t.ImportedBaseType is {} importedBase && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                declaringType,
+                out var declaringClrType
+            ) {
+                if IsImportedBaseInLegacyHierarchy(importedBase, declaringClrType) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsMetadataTypeAccessibleFromType(
+        accessibility Accessibility,
+        declaringType TypeSymbol,
+        enclosingType StructSymbol?
+    ) bool {
+        if accessibility != Accessibility.Protected && accessibility != Accessibility.Private {
+            return true
+        }
+        if accessibility == Accessibility.Private || enclosingType == nil {
+            return false
+        }
+        let targetDef = switch declaringType {
+            case md is MetadataTypeSymbol: md
+            case con is ConstructedMetadataTypeSymbol: con.Definition
+            default: default(MetadataTypeSymbol?)
+        }
+        if targetDef == nil {
+            return false
+        }
+        for t in enclosingType.GetHierarchy() {
+            if t.ImportedBaseType is {} importedBase && IsImportedBaseInMetadataHierarchy(importedBase, targetDef) {
                 return true
             }
         }
         return false
+    }
+
+    private func IsImportedBaseInMetadataHierarchy(importedBase TypeSymbol, targetDef MetadataTypeSymbol) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+        let startDef = switch bare {
+            case md is MetadataTypeSymbol: md
+            case con is ConstructedMetadataTypeSymbol: con.Definition
+            default: default(MetadataTypeSymbol?)
+        }
+        if startDef != nil {
+            var visited HashSet[MetadataTypeSymbol]? = nil
+            var current MetadataTypeSymbol? = startDef
+            var steps = 0
+            while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+                if MetadataTypeSymbolQueries.AreSameDefinition(current, targetDef) {
+                    return true
+                }
+                if visited != nil && !visited.Add(current) {
+                    return false
+                }
+                steps++
+                if visited == nil && steps > 16 {
+                    visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                    visited.Add(current)
+                }
+                let nextBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current.BaseType)
+                current = switch nextBase {
+                    case md is MetadataTypeSymbol: md
+                    case con is ConstructedMetadataTypeSymbol: con.Definition
+                    default: default(MetadataTypeSymbol?)
+                }
+            }
+            return false
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var importedBaseClr) {
+            var current Type? = importedBaseClr
+            while current != nil {
+                let currentDef = if current.IsGenericType {
+                    current.GetGenericTypeDefinition()
+                } else {
+                    current
+                }
+                if MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(targetDef, currentDef) {
+                    return true
+                }
+                try {
+                    current = current.BaseType
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                    return false
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsImportedBaseInLegacyHierarchy(importedBase TypeSymbol, target Type) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(importedBase)
+        let startDef = switch bare {
+            case md is MetadataTypeSymbol: md
+            case con is ConstructedMetadataTypeSymbol: con.Definition
+            default: default(MetadataTypeSymbol?)
+        }
+        if startDef != nil {
+            let targetDef = if target.IsGenericType {
+                target.GetGenericTypeDefinition()
+            } else {
+                target
+            }
+            var visited HashSet[MetadataTypeSymbol]? = nil
+            var current MetadataTypeSymbol? = startDef
+            var steps = 0
+            while current != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+                if MetadataTypeSymbolQueries.MetadataDefinitionMatchesReflectionType(current, targetDef) {
+                    return true
+                }
+                if visited != nil && !visited.Add(current) {
+                    return false
+                }
+                steps++
+                if visited == nil && steps > 16 {
+                    visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+                    visited.Add(current)
+                }
+                let nextBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(current.BaseType)
+                current = switch nextBase {
+                    case md is MetadataTypeSymbol: md
+                    case con is ConstructedMetadataTypeSymbol: con.Definition
+                    default: default(MetadataTypeSymbol?)
+                }
+            }
+            return false
+        }
+        return MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBase, out var importedBaseClrType) &&
+            IsClrTypeInHierarchy(importedBaseClrType, target)
     }
 
     private func IsClrTypeInHierarchy(start Type, target Type) bool {

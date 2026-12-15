@@ -343,7 +343,60 @@ shared class TupleElementNamesReader {
                     }
                 }
             }
-            case {ClrType: {IsSZArray: true}} {
+            case metaArray is MetadataArrayTypeSymbol when metaArray.IsVector {
+                let elementLayout = if layoutType != nil && layoutType.IsArray {
+                    layoutType.GetElementType()
+                } else {
+                    default(Type?)
+                }
+                let applied = Apply(metaArray.ElementType, names, &position, elementLayout)
+                return if object.ReferenceEquals(applied, metaArray.ElementType) {
+                    type
+                } else {
+                    SliceTypeSymbol.Get(applied)
+                }
+            }
+            case constructed is ConstructedMetadataTypeSymbol {
+                {
+                    if TryFlattenMetadataValueTuple(constructed, out var flattenedMetaTuple) &&
+                        flattenedMetaTuple != nil {
+                        return Apply(flattenedMetaTuple, names, &position, layoutType)
+                    }
+                    let layoutArguments = TryGetGenericArguments(layoutType)
+                    let arguments = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+                    var changed = false
+                    for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                        let argument = constructed.TypeArguments[i]
+                        let argumentLayout = if layoutArguments != nil && i < layoutArguments.Length {
+                            layoutArguments[i]
+                        } else {
+                            default(Type?)
+                        }
+                        let applied = Apply(argument, names, &position, argumentLayout)
+                        arguments.Add(applied)
+                        changed |= !object.ReferenceEquals(applied, argument)
+                    }
+                    if !changed {
+                        return type
+                    }
+                    let set = constructed.OwnerImageSet ?? constructed.Definition.Module.Set
+                    let rebuiltArgs = arguments.MoveToImmutable()
+                    let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(set, constructed)
+                    return if MetadataTypeSubstitution.TryConstruct(
+                        set,
+                        constructed.Definition,
+                        rebuiltArgs,
+                        out var rebuilt,
+                        context
+                    ) &&
+                        rebuilt != nil {
+                        rebuilt
+                    } else {
+                        type
+                    }
+                }
+            }
+            case _ when MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var arrayClr) && arrayClr.IsSZArray {
                 let elementLayout = if layoutType != nil && layoutType.IsArray {
                     layoutType.GetElementType()
                 } else {
@@ -357,7 +410,9 @@ shared class TupleElementNamesReader {
                     SliceTypeSymbol.Get(applied)
                 }
             }
-            case {ClrType: {IsGenericType: true, IsGenericTypeDefinition: false} closedClr} {
+            case _ when MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var closedClr) &&
+                closedClr.IsGenericType &&
+                !closedClr.IsGenericTypeDefinition {
                 {
                     let clrArguments = TryGetGenericArguments(closedClr)
                     if clrArguments == nil {
@@ -400,6 +455,19 @@ shared class TupleElementNamesReader {
         }
     }
 
+    private func TryFlattenMetadataValueTuple(
+        constructed ConstructedMetadataTypeSymbol,
+        out tupleTypeSymbol TupleTypeSymbol?
+    ) bool {
+        tupleTypeSymbol = nil
+        let elementTypes = ImmutableArray.CreateBuilder[TypeSymbol]()
+        if !TryCollectValueTupleElements(constructed, elementTypes, allowSingleElementRest: false) {
+            return false
+        }
+        tupleTypeSymbol = TupleTypeSymbol.Get(elementTypes.ToImmutable())
+        return true
+    }
+
     private func TryFlattenValueTuple(imported ImportedTypeSymbol, out tupleTypeSymbol TupleTypeSymbol?) bool {
         tupleTypeSymbol = nil
         let elementTypes = ImmutableArray.CreateBuilder[TypeSymbol]()
@@ -422,8 +490,37 @@ shared class TupleElementNamesReader {
             elementTypes.AddRange(tuple.ElementTypes)
             return true
         }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            if !MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclTypePrefix(
+                constructed.Definition,
+                "System.ValueTuple`"
+            ) {
+                return false
+            }
+            let arguments = constructed.TypeArguments
+            if arguments.Length == 1 {
+                if !allowSingleElementRest {
+                    return false
+                }
+                elementTypes.Add(arguments[0])
+                return true
+            }
+            if (arguments.Length is < 2 or > 8) {
+                return false
+            }
+            let directCount = if arguments.Length == 8 {
+                7
+            } else {
+                arguments.Length
+            }
+            for var i = 0; i < directCount; i++ {
+                elementTypes.Add(arguments[i])
+            }
+            return arguments.Length != 8 ||
+                TryCollectValueTupleElements(arguments[7], elementTypes, allowSingleElementRest: true)
+        }
         if type is not ImportedTypeSymbol imported ||
-            imported.ClrType is not{IsGenericType: true, IsGenericTypeDefinition: false} clrType {
+            imported.Type is not{IsGenericType: true, IsGenericTypeDefinition: false} clrType {
             return false
         }
         let openDefinition = imported.OpenDefinition ?? clrType.UnderlyingSystemType.GetGenericTypeDefinition()

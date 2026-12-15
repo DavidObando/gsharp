@@ -118,10 +118,16 @@ class MapTypeSymbol : TypeSymbol {
                     valueType = map_.ValueType
                     return true
                 }
+                case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 2 &&
+                    MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(constructed.Definition, DictionaryFullName) {
+                    keyType = constructed.TypeArguments[0]
+                    valueType = constructed.TypeArguments[1]
+                    return true
+                }
                 case imported is ImportedTypeSymbol {
                     {
                         var open_ Type? = imported.OpenDefinition
-                        if open_ == nil && imported.ClrType is {IsGenericType: true} closed {
+                        if open_ == nil && imported.Type is {IsGenericType: true} closed {
                             open_ = closed.GetGenericTypeDefinition()
                         }
                         if open_?.FullName != DictionaryFullName {
@@ -132,7 +138,7 @@ class MapTypeSymbol : TypeSymbol {
                             valueType = imported.TypeArguments[1]
                             return true
                         }
-                        if imported.ClrType is {IsGenericType: true} closedShape {
+                        if imported.Type is {IsGenericType: true} closedShape {
                             let arguments = closedShape.GetGenericArguments()
                             if arguments.Length != 2 {
                                 return false
@@ -218,7 +224,7 @@ class MapTypeSymbol : TypeSymbol {
             probeMethodName string,
             elementType TypeSymbol
         ) Type? {
-            if elementType.ClrType is not{} elementClrType {
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(elementType, out var elementClrType) {
                 return nil
             }
             return TryMakeSingleArgumentClrTypeInReferenceContext(
@@ -303,7 +309,8 @@ class MapTypeSymbol : TypeSymbol {
             if TypeSymbol.ContainsTypeParameter(keyType) || TypeSymbol.ContainsTypeParameter(valueType) {
                 return nil
             }
-            if keyType.ClrType == nil || valueType.ClrType == nil {
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(keyType, out var keyRawClr) ||
+                !MetadataTypeSymbolQueries.TryGetLegacyClrType(valueType, out var valueRawClr) {
                 return nil
             }
             // Issue #4035: a `NullableTypeSymbol` passes its UNDERLYING type's
@@ -362,9 +369,9 @@ class MapTypeSymbol : TypeSymbol {
             // cannot name its own context. Pass the underlying and a flag instead,
             // and project the open `Nullable<>` alongside the open `Dictionary<,>`.
             return TryMakeClrTypeInReferenceContext(
-                keyType.ClrType!!,
+                keyRawClr,
                 IsNullableValueType(keyType),
-                valueType.ClrType!!,
+                valueRawClr,
                 IsNullableValueType(valueType)
             )
         }
@@ -380,7 +387,7 @@ class MapTypeSymbol : TypeSymbol {
         private func IsNullableValueType(type TypeSymbol) bool -> type.TryGetStatedNullableUnderlying(
             out var underlying
         ) &&
-            underlying.ClrType?.IsValueType == true
+            MetadataTypeSymbolQueries.IsValueType(underlying)
 
         /// Issue #4023: builds the backing `Dictionary<K, V>` inside the
         /// reflection context that [`keyClrType`](paramref) /

@@ -1332,6 +1332,13 @@ class InterfaceSymbol : TypeSymbol {
                     del
                 }
             }
+            if MetadataTypeSymbolQueries.TrySubstituteMetadataCompositeType(
+                type,
+                (nested TypeSymbol) -> SubstituteType(nested, subst, mapClrType),
+                out var metaComposite
+            ) {
+                return metaComposite
+            }
             // Issue #974: a member type that is a constructed imported generic over
             // the interface's type parameter (e.g. `func Iter() IEnumerator[T]`)
             // must have its symbolic type arguments rewritten so the constructed
@@ -1362,7 +1369,7 @@ class InterfaceSymbol : TypeSymbol {
                     let clr = if MemberLookup.TryProjectErasedClrType(substitutedArgs[i], out var projected) {
                         projected
                     } else {
-                        substitutedArgs[i].ClrType ?? typeof(object)
+                        MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(substitutedArgs[i]) ?? typeof(object)
                     }
                     resolvedClrArgs[i] = if mapClrType != nil {
                         mapClrType(clr)
@@ -1391,9 +1398,9 @@ class InterfaceSymbol : TypeSymbol {
                     }
                     return ImportedTypeSymbol.GetConstructed(
                         Invariant.Required(
-                            imported.ClrType,
+                            imported.Type,
                             "a constructed imported type has a CLR representation",
-                            expression: "imported.ClrType"
+                            expression: "imported.Type"
                         ),
                         imported.OpenDefinition,
                         substitutedArgs.MoveToImmutable()

@@ -459,7 +459,7 @@ class ImportedClassSymbol : Symbol {
                     byRefPointee is TypeParameterSymbol &&
                     byRefPointee.HasValueTypeConstraint == true
             ) &&
-                byRefPointee.ClrType == nil {
+                !MetadataTypeSymbolQueries.HasLegacyClrType(byRefPointee) {
                 argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
                 continue
             }
@@ -505,7 +505,7 @@ class ImportedClassSymbol : Symbol {
                     continue
                 }
                 if arguments[i].Type is StructSymbol{IsClass: true} ss {
-                    t = TypeMemberModel.GetNearestImportedBase(ss)?.ClrType ?? typeof(object)
+                    t = GetNearestImportedBaseReflectionType(ss) ?? typeof(object)
                     hasUserClassArg = true
                 } else if arguments[i].Type is InterfaceSymbol || arguments[i].Type is DelegateTypeSymbol {
                     // Issue #1421 / ADR-0087 §3 R5: a user-defined G# interface or
@@ -1032,7 +1032,7 @@ class ImportedClassSymbol : Symbol {
                 return clrType
             }
             if type is StructSymbol{IsClass: true} userClass {
-                return TypeMemberModel.GetNearestImportedBase(userClass)?.ClrType ?? typeof(object)
+                return GetNearestImportedBaseReflectionType(userClass) ?? typeof(object)
             }
             if type is EnumSymbol {
                 return typeof(int32)
@@ -1041,6 +1041,26 @@ class ImportedClassSymbol : Symbol {
                 erased
             } else {
                 default(Type?)
+            }
+        }
+
+        private func GetNearestImportedBaseReflectionType(userClass StructSymbol) Type? {
+            let nearestBase = TypeMemberModel.GetNearestImportedBase(userClass)
+            if nearestBase == nil {
+                return nil
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(nearestBase, out var legacyClr) {
+                return legacyClr
+            }
+            return if MetadataTypeSymbolQueries.TryGetReflectionType(
+                nearestBase,
+                references: nil,
+                out var bridgedClr,
+                allowSymbolicErasure: true
+            ) {
+                bridgedClr
+            } else {
+                nil
             }
         }
 
@@ -1080,7 +1100,7 @@ class ImportedClassSymbol : Symbol {
         /// @returns `true` when the sentinel applies.
         private func IsSameCompilationUserReferencePointee(pointee TypeSymbol) bool {
             let unwrapped = pointee.StripTopLevelReferenceNullability()
-            return unwrapped.ClrType == nil &&
+            return !MetadataTypeSymbolQueries.HasLegacyClrType(unwrapped) &&
                 (
                 unwrapped is StructSymbol &&
                     unwrapped.IsClass == true ||
@@ -1104,22 +1124,44 @@ class ImportedClassSymbol : Symbol {
                 if boundArguments[i].Type is StructSymbol{IsClass: true} ss {
                     for current in ss.GetHierarchy() {
                         for iface in current.ImplementedClrInterfaces {
-                            if iface.ClrType != nil &&
-                                (
-                                ClrTypeUtilities.AreSame(iface.ClrType, target) ||
-                                    ClrTypeUtilities.ImplementsInterfaceByName(iface.ClrType, target)
-                            ) {
+                            if ImportedTypeMatchesOrImplementsInterface(iface, target, includeSelf: true) {
                                 return true
                             }
                         }
                     }
-                    if ss.ImportedBaseType?.ClrType != nil && ClrTypeUtilities.ImplementsInterfaceByName(
-                        ss.ImportedBaseType!!.ClrType,
-                        target
-                    ) {
+                    if ss.ImportedBaseType is {} importedBase &&
+                        ImportedTypeMatchesOrImplementsInterface(importedBase, target, includeSelf: false) {
                         return true
                     }
                 }
+            }
+            return false
+        }
+
+        private func ImportedTypeMatchesOrImplementsInterface(
+            candidate TypeSymbol,
+            target Type,
+            includeSelf bool
+        ) bool {
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(candidate, out var imageSet) {
+                let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate)
+                if bare == nil {
+                    return false
+                }
+                if includeSelf && MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(bare, target) {
+                    return true
+                }
+                let context = MetadataTypeSymbolQueries.GetOrCreateImportContext(imageSet, bare)
+                for implemented in MetadataAssignability.GetAllInterfaces(imageSet, bare, context) {
+                    if MetadataTypeSymbolQueries.OwnerTypeMatchesReflectionType(implemented, target) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(candidate, out var candidateClr) {
+                return (includeSelf && ClrTypeUtilities.AreSame(candidateClr, target)) ||
+                    ClrTypeUtilities.ImplementsInterfaceByName(candidateClr, target)
             }
             return false
         }

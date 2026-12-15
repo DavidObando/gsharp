@@ -26,11 +26,33 @@ internal shared class DataEqualityMemberModel {
         let hierarchy = owner.GetHierarchy()
         for var level = 0; level < hierarchy.Count; level++ {
             let ancestor = hierarchy[level]
-            if level > 0 && (ancestor != nil && ancestor.IsData == true && ancestor.ClrType == nil) {
+            if level > 0 &&
+                (
+                ancestor != nil && ancestor.IsData == true && !MetadataTypeSymbolQueries.IsImportedAggregate(ancestor)
+            ) {
                 if FindSealedIntermediaryOverride(hierarchy, level, ancestor) != nil {
                     return nil
                 }
                 return ancestor
+            }
+            if TryGetImportedMetadataDataBase(ancestor, out var metaBase, out var metaDef) && metaDef != nil {
+                if FindSealedIntermediaryOverride(hierarchy, level + 1, metaBase) != nil {
+                    return nil
+                }
+                for method in metaDef.GetMethods("Equals") {
+                    let flags = method.Flags
+                    if (flags & MethodAttributes.Static) == 0 &&
+                        (flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
+                        (flags & MethodAttributes.Virtual) != 0 &&
+                        (flags & MethodAttributes.Final) == 0 &&
+                        method.GenericParameters.Parameters.IsEmpty &&
+                        MetadataTypeSymbolQueries.IsBoolType(method.Signature.ReturnType) &&
+                        method.Signature.Parameters.Length == 1 &&
+                        MatchesMetadataSelfType(method.Signature.Parameters[0].Type, metaDef) {
+                        return metaBase
+                    }
+                }
+                continue
             }
             if GetImportedDataBase(ancestor) is not{} importedDataBase {
                 continue
@@ -69,8 +91,11 @@ internal shared class DataEqualityMemberModel {
         let hierarchy = owner.GetHierarchy()
         for var level = 1; level < hierarchy.Count; level++ {
             let ancestor = hierarchy[level]
-            if ancestor is {IsData: true, ClrType: nil} dataBase {
-                return FindSealedIntermediaryOverride(hierarchy, level, dataBase)
+            if ancestor != nil && ancestor.IsData && !MetadataTypeSymbolQueries.IsImportedAggregate(ancestor) {
+                return FindSealedIntermediaryOverride(hierarchy, level, ancestor)
+            }
+            if TryGetImportedMetadataDataBase(ancestor, out var metaBase, out _) {
+                return FindSealedIntermediaryOverride(hierarchy, level + 1, metaBase)
             }
             if GetImportedDataBase(ancestor) is {} importedDataBase {
                 return FindSealedIntermediaryOverride(hierarchy, level + 1, importedDataBase.Symbol)
@@ -111,7 +136,10 @@ internal shared class DataEqualityMemberModel {
     )
 
     internal func GetImportedDataBase(ancestor StructSymbol)(Symbol TypeSymbol, Clr Type)? {
-        if !(ancestor.ImportedBaseType is {ClrType: {} clrBase} importedBase) ||
+        if ancestor.ImportedBaseType is not{} importedBase || !MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            importedBase,
+            out var clrBase
+        ) ||
             (
             (
                 !ImportedAssemblySemantics.TryGetTypeSemantics(clrBase, out var semantics) &&
@@ -122,6 +150,56 @@ internal shared class DataEqualityMemberModel {
             return nil
         }
         return (importedBase, clrBase)
+    }
+
+    private func TryGetImportedMetadataDataBase(
+        ancestor StructSymbol,
+        out importedBase TypeSymbol,
+        out definition MetadataTypeSymbol?
+    ) bool {
+        importedBase = TypeSymbol.Error
+        definition = nil
+        if ancestor.ImportedBaseType is not{} rawBase {
+            return false
+        }
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(rawBase)
+        var isConstructed = false
+        let metaDef = switch bare {
+            case md is MetadataTypeSymbol: md
+            case con is ConstructedMetadataTypeSymbol: {
+                isConstructed = true
+                con.Definition
+            }
+            default: default(MetadataTypeSymbol?)
+        }
+        if metaDef == nil {
+            return false
+        }
+        if (
+            !ImportedAssemblySemantics.TryGetTypeSemantics(metaDef, out var semantics) &&
+                !ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(
+                metaDef,
+                out semantics,
+                allowGenericDefinition: isConstructed
+            )
+        ) ||
+            !semantics.IsData {
+            return false
+        }
+        importedBase = rawBase
+        definition = metaDef
+        return true
+    }
+
+    private func MatchesMetadataSelfType(candidate TypeSymbol?, selfDef MetadataTypeSymbol) bool {
+        let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(candidate)
+        if bare is MetadataTypeSymbol meta {
+            return MetadataTypeSymbolQueries.AreSameDefinition(meta, selfDef)
+        }
+        if bare is ConstructedMetadataTypeSymbol con {
+            return MetadataTypeSymbolQueries.AreSameDefinition(con.Definition, selfDef)
+        }
+        return false
     }
 
     /// Creates a self or inherited typed-base equality member.

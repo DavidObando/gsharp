@@ -23,7 +23,10 @@ import System.Linq
 /// Example — `Dictionary<string, string?>`:<br />
 /// flags = { 1 (Dictionary non-null), 1 (string key non-null), 2 (string? value nullable) }.
 class NullabilityAnnotatedTypeSymbol : TypeSymbol {
-    internal init(baseType TypeSymbol, nullableFlags ImmutableArray[uint8]) : base(baseType.Name, baseType.ClrType) {
+    internal init(baseType TypeSymbol, nullableFlags ImmutableArray[uint8]) : base(
+        baseType.Name,
+        MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(baseType)
+    ) {
         _baseType = baseType
         NullableFlags = nullableFlags
     }
@@ -47,7 +50,13 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
     /// outer CLR type is not a closed generic.
     @NullabilityFunnel
     func GetTypeArgumentSymbol(argIndex int32) TypeSymbol {
-        let clr Type? = ClrType
+        if BaseType is ConstructedMetadataTypeSymbol constructed {
+            if uint32(argIndex) >= uint32(constructed.TypeArguments.Length) {
+                return TypeSymbol.Error
+            }
+            return constructed.TypeArguments[argIndex]
+        }
+        let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(this)
         if clr == nil || !clr.IsGenericType || clr.IsGenericTypeDefinition {
             return TypeSymbol.Error
         }
@@ -86,7 +95,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         if targetClrType == nil {
             return TypeSymbol.Error
         }
-        let clr Type? = ClrType
+        let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(this)
         if clr?.IsArray == true {
             let elementType Type? = clr.GetElementType()
             return if elementType != nil &&
@@ -167,7 +176,13 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
         if (BaseType is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) {
             return DecodeSymbolicPositions()
         }
-        let clr Type? = ClrType
+        if BaseType is MetadataArrayTypeSymbol {
+            return DecodeSymbolicPositions()
+        }
+        if BaseType is ConstructedMetadataTypeSymbol constructed {
+            return constructed.TypeArguments
+        }
+        let clr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(this)
         if clr?.IsArray == true && clr.GetElementType() is {} element {
             return ImmutableArray.Create(GetTypeArgumentSymbolForClrType(element))
         }
@@ -299,7 +314,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             }
             if source is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} namedImported &&
                 target is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} unnamedImported &&
-                unnamedImported.ClrType is Type unnamedImportedClr &&
+                unnamedImported.Type is Type unnamedImportedClr &&
                 namedImported.TypeArguments.Length == unnamedImported.TypeArguments.Length &&
                 TypeSymbol.ContainsNamedTupleElements(namedImported) {
                 let arguments = ImmutableArray.CreateBuilder[TypeSymbol](unnamedImported.TypeArguments.Length)
@@ -329,7 +344,7 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             // names onto each, one recursive level at a time.
             if target is NullabilityAnnotatedTypeSymbol annotatedTarget &&
                 source is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}} namedSourceGeneric &&
-                annotatedTarget.ClrType is Type annotatedTargetClr &&
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(annotatedTarget, out var annotatedTargetClr) &&
                 annotatedTargetClr.IsGenericType &&
                 !annotatedTargetClr.IsGenericTypeDefinition &&
                 TypeSymbol.ContainsNamedTupleElements(namedSourceGeneric) {

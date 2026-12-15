@@ -1276,10 +1276,16 @@ internal shared class MetadataStructLayout {
         for attr in structSym.Attributes {
             let attrType = attr.AttributeType
             let isInlineArray = (
-                attrType is MetadataTypeSymbol metaAttr &&
-                    metaAttr.FullName == "System.Runtime.CompilerServices.InlineArrayAttribute"
+                attrType is MetadataTypeSymbol metaAttr && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                    metaAttr,
+                    "System.Runtime.CompilerServices.InlineArrayAttribute"
+                )
             ) ||
-                attrType.ClrType.IsSameAs(typeof(InlineArrayAttribute))
+                (
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var attrClr) && attrClr.IsSameAs(
+                    typeof(InlineArrayAttribute)
+                )
+            )
             if !isInlineArray {
                 continue
             }

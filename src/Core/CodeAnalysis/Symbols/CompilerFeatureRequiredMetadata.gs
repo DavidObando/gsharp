@@ -618,7 +618,7 @@ internal shared class CompilerFeatureRequiredMetadata {
                 return false
             }
             case imported is ImportedTypeSymbol {
-                let definition = imported.OpenDefinition ?? imported.ClrType
+                let definition = imported.OpenDefinition ?? imported.Type
                 if TryGetUnsupportedTypeDefinitionFeature(definition, out unsupported) {
                     return true
                 }
@@ -633,10 +633,10 @@ internal shared class CompilerFeatureRequiredMetadata {
                     }
                     return false
                 }
-                return TryGetUnsupportedTypeFeature(imported.ClrType, out unsupported)
+                return TryGetUnsupportedTypeFeature(imported.Type, out unsupported)
             }
             default {
-                if type.ClrType is {} clrType {
+                if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
                     return if includeTypeArguments {
                         TryGetUnsupportedTypeFeature(clrType, out unsupported)
                     } else {

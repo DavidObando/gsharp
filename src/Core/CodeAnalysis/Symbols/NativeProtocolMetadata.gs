@@ -33,6 +33,8 @@ internal shared class NativeProtocolMetadata {
 
     private let cache ConditionalWeakTable[Assembly, NativeProtocolAssemblyContract] =
     ConditionalWeakTable[Assembly, NativeProtocolAssemblyContract]()
+    private let metadataProtocolNames ConditionalWeakTable[MetadataModule, ImmutableHashSet[string]] =
+    ConditionalWeakTable[MetadataModule, ImmutableHashSet[string]]()
     private let nativeImages ConditionalWeakTable[Assembly, StrongBox[bool]] =
     ConditionalWeakTable[Assembly, StrongBox[bool]]()
     private let assemblyMetadataOwner AssemblyIdentity = IdentityOf(typeof(AssemblyMetadataAttribute).Assembly)
@@ -84,12 +86,14 @@ internal shared class NativeProtocolMetadata {
 
     internal func IsPublic(type TypeSymbol) bool -> if type is StructSymbol aggregate {
         aggregate.Accessibility == Accessibility.Public && aggregate.ContainingType == nil
+    } else if type is InterfaceSymbol protocol {
+        protocol.Accessibility == Accessibility.Public && protocol.ContainingType == nil
+    } else if type is MetadataTypeSymbol metaType {
+        metaType.Module.IsExternallyVisible(metaType.Handle)
+    } else if type is ConstructedMetadataTypeSymbol conMeta {
+        conMeta.Definition.Module.IsExternallyVisible(conMeta.Definition.Handle)
     } else {
-        if type is InterfaceSymbol protocol {
-            protocol.Accessibility == Accessibility.Public && protocol.ContainingType == nil
-        } else {
-            type.ClrType?.IsVisible == true
-        }
+        MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) && clr.IsVisible
     }
 
     internal func TypeName(type TypeSymbol) string -> if type.ContainingType is {} parent {
@@ -102,7 +106,11 @@ internal shared class NativeProtocolMetadata {
         }
     }
 
-    internal func Identity(type TypeSymbol, localAssembly string) string -> if type.ClrType is {} imported {
+    internal func Identity(type TypeSymbol, localAssembly string) string -> if type is MetadataTypeSymbol metaType {
+        metaType.Module.Identity.ToString() + "|" + metaType.FullName
+    } else if type is ConstructedMetadataTypeSymbol conMeta {
+        conMeta.Definition.Module.Identity.ToString() + "|" + conMeta.Definition.FullName
+    } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) {
         imported.Assembly.FullName + "|" + imported.FullName
     } else {
         localAssembly + "|" + TypeName(type)
@@ -124,11 +132,15 @@ internal shared class NativeProtocolMetadata {
     TypeShape(type, localAssembly) + "[" + string.Join(",", NullableFlagsBuilder.Build(type)) + "]"
 
     internal func TypesMatch(left TypeSymbol, right TypeSymbol) bool -> left == right ||
-        left.ClrType != nil &&
-        right.ClrType != nil &&
+        MetadataTypeSymbolQueries.IsImportedOrBuiltInType(left) && MetadataTypeSymbolQueries.IsImportedOrBuiltInType(
+        right
+    ) &&
         TypeSignature(left, string.Empty) == TypeSignature(right, string.Empty)
 
     private func TypeShape(type TypeSymbol, localAssembly string) string {
+        if type is MetadataModifiedTypeSymbol modified {
+            return TypeShape(modified.Unmodified, localAssembly)
+        }
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
             return TypeShape(annotatedBase, localAssembly)
         }
@@ -155,7 +167,50 @@ internal shared class NativeProtocolMetadata {
                 TypeShape(rectangular.ElementType, localAssembly) +
                 ")"
         }
-        let clr = type.ClrType
+        if type is MetadataArrayTypeSymbol metaArray {
+            return (
+                if metaArray.IsVector {
+                    "array[0]"
+                } else {
+                    "rectangular[1]"
+                }
+            ) +
+                "(" +
+                TypeShape(metaArray.ElementType, localAssembly) +
+                ")"
+        }
+        if type is MetadataTypeSymbol metaType {
+            return metaType.Module.Identity.ToString() + "|" + metaType.FullName
+        }
+        if type is ConstructedMetadataTypeSymbol conMeta {
+            if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclTypePrefix(conMeta.Definition, "System.ValueTuple`") {
+                let tuplePositions = if TupleTypeSymbol.TryGetTupleShape(conMeta, out var flattened) {
+                    flattened
+                } else {
+                    conMeta.TypeArguments
+                }
+                return "tuple(" + string.Join(
+                    ",",
+                    tuplePositions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
+                ) +
+                    ")"
+            }
+            let positions = conMeta.TypeArguments
+            let metaIdentity = conMeta.Definition.Module.Identity.ToString() + "|" + conMeta.Definition.FullName
+            return metaIdentity +
+                (
+                if positions.IsDefaultOrEmpty {
+                    string.Empty
+                } else {
+                    "<" + string.Join(
+                        ",",
+                        positions.Select((position TypeSymbol) -> TypeShape(position, localAssembly))
+                    ) +
+                        ">"
+                }
+            )
+        }
+        let clr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
         let definition = if clr is {IsGenericType: true} generic {
             generic.GetGenericTypeDefinition()
         } else {
@@ -224,6 +279,9 @@ internal shared class NativeProtocolMetadata {
     }
 
     internal func IsProtocol(type TypeSymbol) bool {
+        if type is MetadataModifiedTypeSymbol modified {
+            return IsProtocol(modified.Unmodified)
+        }
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
             return IsProtocol(annotatedBase)
         }
@@ -235,7 +293,16 @@ internal shared class NativeProtocolMetadata {
         if type is InterfaceSymbol source {
             return source.IsProtocol
         }
-        if type.ClrType is not{} imported {
+        if type is MetadataTypeSymbol metaType {
+            if !metaType.IsInterface || !metaType.GenericParameters.IsEmpty {
+                return false
+            }
+            if ReadMetadataProtocolNames(metaType.Module).Contains(metaType.FullName) {
+                return true
+            }
+            return HasFeatureMarker(metaType) && !HasStorageMarker(metaType)
+        }
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) {
             return false
         }
         return Read(imported.Assembly).Protocols.Any(
@@ -244,6 +311,111 @@ internal shared class NativeProtocolMetadata {
             imported.IsInterface &&
             HasFeatureMarker(imported) &&
             !HasStorageMarker(imported)
+    }
+
+    private func ReadMetadataProtocolNames(module MetadataModule) ImmutableHashSet[
+        string
+    ] -> metadataProtocolNames.GetValue(module, ReadMetadataProtocolNamesCore)
+
+    private func ReadMetadataProtocolNamesCore(module MetadataModule) ImmutableHashSet[string] {
+        let reader = module.Reader
+        var found = false
+        var featureCount = 0
+        var manifestPayload string? = nil
+        for attrHandle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
+            let attr = reader.GetCustomAttribute(attrHandle)
+            if !MetadataAttributes.IsAttribute(
+                reader,
+                attr,
+                MetadataAttributes.ReflectionNamespace,
+                MetadataAttributes.AssemblyMetadataName
+            ) ||
+                attr.Value.IsNil {
+                continue
+            }
+            try {
+                var blob = reader.GetBlobReader(attr.Value)
+                if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                    continue
+                }
+                let key = blob.ReadSerializedString()
+                let value = blob.ReadSerializedString()
+                if key == FeatureKey {
+                    featureCount++
+                    if featureCount > 1 || value != Schema {
+                        return ImmutableHashSet[string].Empty
+                    }
+                } else if key == Key {
+                    if found {
+                        return ImmutableHashSet[string].Empty
+                    }
+                    found = true
+                    manifestPayload = value
+                }
+            } catch (BadImageFormatException) {
+                return ImmutableHashSet[string].Empty
+            }
+        }
+        if !found || featureCount != 1 || manifestPayload == nil {
+            return ImmutableHashSet[string].Empty
+        }
+        let builder = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
+        try {
+            using let document = JsonDocument.Parse(manifestPayload)
+            let root = document.RootElement
+            RequireFields(root, "schema", "declarations", "entries")
+            if Require(root, "schema", JsonValueKind.String).GetString() != Schema {
+                return ImmutableHashSet[string].Empty
+            }
+            let declarations = Require(root, "declarations", JsonValueKind.Array)
+            Require(root, "entries", JsonValueKind.Array)
+            for declaration in declarations.EnumerateArray() {
+                RequireFields(declaration, "type", "slots")
+                let name = Require(declaration, "type", JsonValueKind.String).GetString()
+                Require(declaration, "slots", JsonValueKind.Array)
+                if name == nil || !builder.Add(name) {
+                    return ImmutableHashSet[string].Empty
+                }
+                if !module.TryGetDefinition(name, out var defHandle) {
+                    return ImmutableHashSet[string].Empty
+                }
+                let def = module.GetTypeSymbol(defHandle)
+                if !def.IsInterface || !def.GenericParameters.IsEmpty {
+                    return ImmutableHashSet[string].Empty
+                }
+            }
+        } catch {
+            return ImmutableHashSet[string].Empty
+        }
+        return builder.ToImmutable()
+    }
+
+    private func HasStorageMarker(type MetadataTypeSymbol) bool {
+        let reader = type.Module.Reader
+        for attrHandle in reader.GetCustomAttributes(type.Handle) {
+            let attr = reader.GetCustomAttribute(attrHandle)
+            if !MetadataAttributes.IsAttribute(
+                reader,
+                attr,
+                MetadataAttributes.CompilerServicesNamespace,
+                "CompilerFeatureRequiredAttribute"
+            ) ||
+                attr.Value.IsNil {
+                continue
+            }
+            try {
+                var blob = reader.GetBlobReader(attr.Value)
+                if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                    continue
+                }
+                if blob.ReadSerializedString() == StorageFeatureName {
+                    return true
+                }
+            } catch (BadImageFormatException) {
+                continue
+            }
+        }
+        return false
     }
 
     private func HasStorageMarker(member MemberInfo) bool -> member.GetCustomAttributesData().Any(

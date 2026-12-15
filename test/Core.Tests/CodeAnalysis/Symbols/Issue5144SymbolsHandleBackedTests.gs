@@ -1,0 +1,1125 @@
+// <copyright file="Issue5144SymbolsHandleBackedTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.Tests
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics
+import System.IO
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import System.Text
+import System.Text.RegularExpressions
+import Xunit
+
+/// ADR-0209 PR 6f (#5144): source-level `.ClrType` regression guard and handle-backed (`ClrType == nil`)
+/// behavioral & security tests for all migrated `Symbols/` consumer files.
+open class Issue5144SymbolsHandleBackedTests {
+    // -------------------------------------------------------------------------
+    // 1. Source-level regression guard: 0 `.ClrType` / `ClrType:` code reads
+    //    across all 27 migrated TypeSymbol.ClrType consumer files in Symbols/
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func No_ClrType_References_In_Migrated_6f_Symbols_Files() {
+        let offenders = List[string]()
+        let targets = []string{
+            "src/Core/CodeAnalysis/Symbols/TypeMemberModel",
+            "src/Core/CodeAnalysis/Symbols/ImportedClassSymbol",
+            "src/Core/CodeAnalysis/Symbols/MapTypeSymbol",
+            "src/Core/CodeAnalysis/Symbols/NativeProtocolMetadata",
+            "src/Core/CodeAnalysis/Symbols/TupleTypeSymbol",
+            "src/Core/CodeAnalysis/Symbols/StructSymbol",
+            "src/Core/CodeAnalysis/Symbols/NullableLifting",
+            "src/Core/CodeAnalysis/Symbols/ManagedReferenceTypes",
+            "src/Core/CodeAnalysis/Symbols/FixedArrayAbi",
+            "src/Core/CodeAnalysis/Symbols/FunctionSymbol",
+            "src/Core/CodeAnalysis/Symbols/ChannelTypeSymbol",
+            "src/Core/CodeAnalysis/Symbols/NullabilityAnnotatedTypeSymbol",
+            "src/Core/CodeAnalysis/Symbols/LayoutHostTypes",
+            "src/Core/CodeAnalysis/Symbols/InterfaceSymbol",
+            "src/Core/CodeAnalysis/Symbols/DataPrintMembersModel",
+            "src/Core/CodeAnalysis/Symbols/CompilerFeatureRequiredMetadata",
+            "src/Core/CodeAnalysis/Symbols/SymbolSourceOrderComparer",
+            "src/Core/CodeAnalysis/Symbols/SequenceTypeSymbol",
+            "src/Core/CodeAnalysis/Symbols/AsyncReturnTypeNormalizer",
+            "src/Core/CodeAnalysis/Symbols/AccessibilityChecker",
+            "src/Core/CodeAnalysis/Symbols/TypeParameterSymbol",
+            "src/Core/CodeAnalysis/Symbols/TupleElementNamesReader",
+            "src/Core/CodeAnalysis/Symbols/NativeSliceTypes",
+            "src/Core/CodeAnalysis/Symbols/MetadataStructLayout",
+            "src/Core/CodeAnalysis/Symbols/LocalVariableSymbol",
+            "src/Core/CodeAnalysis/Symbols/DataEqualityMemberModel",
+            "src/Core/CodeAnalysis/Symbols/AsyncSequenceTypeSymbol"
+        }
+        Assert.Equal(27, targets.Length)
+        for rel in targets {
+            let fullPath = TestSource.SourcePath(rel)
+            Assert.True(File.Exists(fullPath), "Expected source file not found: $fullPath")
+            ScanFileForClrType(fullPath, offenders)
+        }
+        // StructSymbol and NullabilityAnnotatedTypeSymbol also had bare `ClrType` reads; verify 0 bare reads too.
+        for bareTarget in[]string{
+            "src/Core/CodeAnalysis/Symbols/StructSymbol",
+            "src/Core/CodeAnalysis/Symbols/NullabilityAnnotatedTypeSymbol"
+        } {
+            let fullPath = TestSource.SourcePath(bareTarget)
+            ScanFileForBareClrType(fullPath, offenders)
+        }
+        if offenders.Count > 0 {
+            let sb = StringBuilder()
+            sb.AppendLine(
+                "ADR-0209 PR 6f regression: found ${offenders.Count} `ClrType` code reference(s) in migrated Symbols files:"
+            )
+            for offender in offenders {
+                sb.AppendLine("  $offender")
+            }
+            Assert.Fail(sb.ToString())
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. TypeMemberModel: GetNearestImportedBase, ResolveInheritedDataPositionalProperty
+    //    (protected, protected internal, private protected, InternalsVisibleTo,
+    //    generic base substitution), and ArePositionalRuntimeTypesEquivalent
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func TypeMemberModel_HandleBacked_InheritedDataPositionalProperty_Visibility_And_GenericSubstitution() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System.Runtime.CompilerServices;\n" +
+                "[assembly: InternalsVisibleTo(\"FriendConsumer5144\")]\n" +
+                "namespace Sym5144 {\n" +
+                "    public class BaseModel<T> {\n" +
+                "        public T PublicProp { get; init; } = default!;\n" +
+                "        protected int ProtectedProp { get; }\n" +
+                "        protected internal string ProtInternalProp { get; set; } = \"\";\n" +
+                "        private protected int PrivateProtProp { get; }\n" +
+                "        internal int InternalProp { get; }\n" +
+                "        public int ShadowedByField;\n" +
+                "    }\n" +
+                "    public class DerivedHolder {\n" +
+                "        public BaseModel<string> ClosedBase => null!;\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "Sym5144Lib"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("Sym5144Lib")!!
+        let holder = RequireType(mod_, "Sym5144.DerivedHolder")
+        let closedBase = holder.GetProperties("ClosedBase")[0].Signature.ReturnType
+        Assert.Null(closedBase.ClrType)
+        Assert.IsType[ConstructedMetadataTypeSymbol](closedBase)
+
+        let derived = StructSymbol(
+            name: "DerivedData",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: true,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derived.SetImportedBaseType(closedBase)
+
+        // GetNearestImportedBase must recognize handle-backed ImportedBaseType (ClrType == nil).
+        Assert.Same(closedBase, TypeMemberModel.GetNearestImportedBase(derived))
+
+        // Public generic-substituted init-only property (`T` -> `string`).
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("PublicProp", TypeSymbol.String),
+                resolver,
+                out var publicProp,
+                out _,
+                consumerAssemblyName: "ExternalConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.NotNull(publicProp)
+        Assert.NotNull(publicProp.MetadataMember)
+        Assert.Equal(Accessibility.Public, publicProp.GetterAccessibility)
+        Assert.True(publicProp.IsInitOnly)
+
+        // Protected property accessible from derived class in any assembly.
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("ProtectedProp", TypeSymbol.Int32),
+                resolver,
+                out var protProp,
+                out _,
+                consumerAssemblyName: "ExternalConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.Equal(Accessibility.Protected, protProp.GetterAccessibility)
+
+        // `protected internal` property accessible from both external and friend consumers.
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("ProtInternalProp", TypeSymbol.String),
+                resolver,
+                out var protIntExternal,
+                out _,
+                consumerAssemblyName: "ExternalConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.Equal(Accessibility.Protected, protIntExternal.GetterAccessibility)
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("ProtInternalProp", TypeSymbol.String),
+                resolver,
+                out var protIntFriend,
+                out _,
+                consumerAssemblyName: "FriendConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.Equal(Accessibility.Internal, protIntFriend.GetterAccessibility)
+
+        // `private protected` and `internal` denied to non-friend, allowed to InternalsVisibleTo friend.
+        Assert.False(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("PrivateProtProp", TypeSymbol.Int32),
+                resolver,
+                out _,
+                out _,
+                consumerAssemblyName: "ExternalConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("PrivateProtProp", TypeSymbol.Int32),
+                resolver,
+                out var privProtFriend,
+                out _,
+                consumerAssemblyName: "FriendConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.Equal(Accessibility.Protected, privProtFriend.GetterAccessibility)
+
+        Assert.False(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("InternalProp", TypeSymbol.Int32),
+                resolver,
+                out _,
+                out _,
+                consumerAssemblyName: "ExternalConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.True(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("InternalProp", TypeSymbol.Int32),
+                resolver,
+                out var intFriend,
+                out _,
+                consumerAssemblyName: "FriendConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+        Assert.Equal(Accessibility.Internal, intFriend.GetterAccessibility)
+
+        // Field with same name blocks positional property reuse.
+        Assert.False(
+            TypeMemberModel.ResolveInheritedDataPositionalProperty(
+                derived,
+                ParameterSymbol("ShadowedByField", TypeSymbol.Int32),
+                resolver,
+                out _,
+                out _,
+                consumerAssemblyName: "FriendConsumer5144",
+                hasExplicitConsumerAssemblyName: true
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. FixedArrayAbi, NativeSliceTypes, ManagedReferenceTypes: handle-backed
+    //    validation, 100-level deep generic fixed arrays, distinct elements
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func FixedArrayAbi_And_NativeValues_HandleBacked_Validation_And_DeepFixedArrays() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace Vals5144 {\n" +
+                "    public class Alpha {}\n" +
+                "    public class Beta {}\n" +
+                "}\n",
+            assemblyName: "Vals5144Lib"
+        )
+        let valuesPath = typeof(Gsharp.Values.Slice[_]).Assembly.Location
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{valuesPath, fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let valuesMod = set.FindModule(NativeSliceTypes.AssemblyName)!!
+        let userMod = set.FindModule("Vals5144Lib")!!
+        let alpha = RequireType(userMod, "Vals5144.Alpha")
+        let beta = RequireType(userMod, "Vals5144.Beta")
+        let emptyDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Empty`1")
+        let leafDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Leaf`1")
+        let branchDef = RequireType(valuesMod, "Gsharp.Values.FixedArrays.V1.Branch`3")
+        let sliceDef = RequireType(valuesMod, "Gsharp.Values.Slice`1")
+        let roSliceDef = RequireType(valuesMod, "Gsharp.Values.ReadOnlySlice`1")
+        let refDef = RequireType(valuesMod, "Gsharp.Values.ManagedRef`1")
+        let roRefDef = RequireType(valuesMod, "Gsharp.Values.ReadOnlyManagedRef`1")
+        let context = CompilationImportContext(set)
+
+        let abi = FixedArrayAbi(typeof(Gsharp.Values.Slice[_]).Assembly)
+
+        // Valid handle-backed Leaf<Alpha> and Branch<Alpha, Leaf<Alpha>, Leaf<Alpha>>.
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](alpha),
+                out var leafAlpha,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](beta),
+                out var leafBeta,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                emptyDef,
+                ImmutableArray.Create[TypeSymbol](alpha),
+                out var emptyAlpha,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](alpha, leafAlpha, leafAlpha),
+                out var validBranch,
+                context
+            )
+        )
+        Assert.Null(validBranch.ClrType)
+        Assert.True(FixedArrayAbi.IsCandidate(validBranch))
+        Assert.True(FixedArrayAbi.ContainsCandidate(validBranch))
+        Assert.False(FixedArrayAbi.IsCandidate(alpha))
+        Assert.False(FixedArrayAbi.ContainsCandidate(alpha))
+        abi.ValidateSignature(emptyAlpha)
+        abi.ValidateSignature(leafAlpha)
+        abi.ValidateSignature(validBranch)
+
+        // Mismatched handle-backed elements (both have ClrType == nil) MUST be rejected!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](alpha, leafAlpha, leafBeta),
+                out var mismatchedBranch,
+                context
+            )
+        )
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(mismatchedBranch))
+
+        // Contradictory element nullability on handle-backed Branch MUST be rejected!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                leafDef,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(alpha)),
+                out var leafNullableAlpha,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                branchDef,
+                ImmutableArray.Create[TypeSymbol](alpha, leafAlpha, leafNullableAlpha),
+                out var contradictoryBranch,
+                context
+            )
+        )
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(contradictoryBranch))
+
+        // Pointer to handle-backed fixed array MUST be rejected!
+        Assert.Throws[InvalidDataException](() -> abi.ValidateSignature(PointerTypeSymbol.Get(leafAlpha)))
+
+        // 100-level deep nested generic fixed array (Leaf<Leaf<...<Alpha>...>>) validates cleanly!
+        var deep TypeSymbol = alpha
+        for var i = 0; i < 100; i++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    leafDef,
+                    ImmutableArray.Create[TypeSymbol](deep),
+                    out var wrapped,
+                    context
+                )
+            )
+            deep = wrapped
+        }
+        Assert.Null(deep.ClrType)
+        Assert.True(FixedArrayAbi.ContainsCandidate(deep))
+        abi.ValidateSignature(deep)
+
+        // NativeSliceTypes.TryGetElement on handle-backed Slice<Alpha> / ReadOnlySlice<Alpha>
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                sliceDef,
+                ImmutableArray.Create[TypeSymbol](alpha),
+                out var sliceAlpha,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                roSliceDef,
+                ImmutableArray.Create[TypeSymbol](alpha),
+                out var roSliceAlpha,
+                context
+            )
+        )
+        Assert.Null(sliceAlpha.ClrType)
+        Assert.True(NativeSliceTypes.TryGetElement(sliceAlpha, out var sliceElem, out var sliceRo))
+        Assert.False(sliceRo)
+        Assert.Same(alpha, sliceElem)
+        Assert.True(NativeSliceTypes.TryGetElement(roSliceAlpha, out var roSliceElem, out var roSliceRo))
+        Assert.True(roSliceRo)
+        Assert.Same(alpha, roSliceElem)
+        Assert.False(NativeSliceTypes.TryGetElement(NullableTypeSymbol.Get(sliceAlpha), out _, out _))
+
+        // ManagedReferenceTypes.TryGetElement on handle-backed ManagedRef<Alpha> / ReadOnlyManagedRef<Alpha>
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                refDef,
+                ImmutableArray.Create[TypeSymbol](alpha),
+                out var refAlpha,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                roRefDef,
+                ImmutableArray.Create[TypeSymbol](alpha),
+                out var roRefAlpha,
+                context
+            )
+        )
+        Assert.Null(refAlpha.ClrType)
+        Assert.True(ManagedReferenceTypes.TryGetElement(refAlpha, out var refElem, out var refRo))
+        Assert.False(refRo)
+        Assert.Same(alpha, refElem)
+        Assert.True(ManagedReferenceTypes.TryGetElement(roRefAlpha, out var roRefElem, out var roRefRo))
+        Assert.True(roRefRo)
+        Assert.Same(alpha, roRefElem)
+        Assert.False(ManagedReferenceTypes.TryGetElement(NullableTypeSymbol.Get(refAlpha), out _, out _))
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. AccessibilityChecker, CompilerFeatureRequiredMetadata, NativeProtocolMetadata,
+    //    DataPrintMembersModel, DataEqualityMemberModel, StructSymbol, FunctionSymbol,
+    //    TypeParameterSymbol, LocalVariableSymbol, SymbolSourceOrderComparer
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Symbols_Consumers_HandleBacked_Accessibility_Records_Protocols_And_Attributes() {
+        using let fixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace SymConsumers5144 {\n" +
+                "    public class BaseSvc {\n" +
+                "        protected int Secret => 1;\n" +
+                "    }\n" +
+                "    public class MidSvc : BaseSvc {}\n" +
+                "    public class OtherSvc {}\n" +
+                "    public record class ImportedRec(int X, string Name);\n" +
+                "    public class MyCustomAttr : Attribute {}\n" +
+                "    public class CustomCtx {}\n" +
+                "    public interface IPlainProto {}\n" +
+                "    internal class HiddenType {}\n" +
+                "}\n",
+            assemblyName: "SymConsumers5144Lib"
+        )
+        let featureDir = Path.Combine(Path.GetDirectoryName(fixture.AssemblyPath)!!, "feature5144")
+        Directory.CreateDirectory(featureDir)
+        let featureDllPath = Path.Combine(featureDir, "FeatureProto5144.dll")
+        EmitFeatureAndProtocolAssembly(featureDllPath, "FeatureProto5144")
+
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath, featureDllPath})
+        let set = resolver.ImageSet!!
+        let mod_ = set.FindModule("SymConsumers5144Lib")!!
+        let featureMod = set.FindModule("FeatureProto5144")!!
+        let baseSvc = RequireType(mod_, "SymConsumers5144.BaseSvc")
+        let midSvc = RequireType(mod_, "SymConsumers5144.MidSvc")
+        let otherSvc = RequireType(mod_, "SymConsumers5144.OtherSvc")
+        let importedRec = RequireType(mod_, "SymConsumers5144.ImportedRec")
+        let myAttr = RequireType(mod_, "SymConsumers5144.MyCustomAttr")
+        let customCtx = RequireType(mod_, "SymConsumers5144.CustomCtx")
+        let plainProto = RequireType(mod_, "SymConsumers5144.IPlainProto")
+        let hiddenType = RequireType(mod_, "SymConsumers5144.HiddenType")
+        let futureType = RequireType(featureMod, "FeatureProto5144.FutureFeatureType")
+        let nativeProto = RequireType(featureMod, "FeatureProto5144.INativeProto")
+
+        Assert.Null(baseSvc.ClrType)
+        Assert.Null(importedRec.ClrType)
+        Assert.Null(futureType.ClrType)
+
+        // AccessibilityChecker on handle-backed MetadataTypeSymbol hierarchy
+        let derivedClass = StructSymbol(
+            name: "DerivedFromMid",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derivedClass.SetImportedBaseType(midSvc)
+        let derivedMethod = FunctionSymbol(
+            "Work",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public,
+            receiverType: derivedClass
+        )
+        let unrelatedClass = StructSymbol(
+            name: "Unrelated",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        unrelatedClass.SetImportedBaseType(otherSvc)
+        let unrelatedMethod = FunctionSymbol(
+            "Work",
+            ImmutableArray[ParameterSymbol].Empty,
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil,
+            accessibility: Accessibility.Public,
+            receiverType: unrelatedClass
+        )
+
+        Assert.True(AccessibilityChecker.IsAccessible(Accessibility.Protected, baseSvc, derivedMethod))
+        Assert.False(AccessibilityChecker.IsAccessible(Accessibility.Protected, baseSvc, unrelatedMethod))
+        Assert.False(AccessibilityChecker.IsAccessible(Accessibility.Private, baseSvc, derivedMethod))
+        Assert.True(AccessibilityChecker.IsAccessible(Accessibility.Public, baseSvc, unrelatedMethod))
+
+        // CompilerFeatureRequiredMetadata on handle-backed type
+        Assert.True(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(futureType, out var unsupported))
+        Assert.Equal("UnsupportedFutureFeature5144", unsupported.FeatureName)
+        Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(baseSvc, out _))
+
+        // NativeProtocolMetadata on handle-backed types
+        Assert.True(NativeProtocolMetadata.IsPublic(baseSvc))
+        Assert.False(NativeProtocolMetadata.IsPublic(hiddenType))
+        Assert.True(NativeProtocolMetadata.IsProtocol(nativeProto))
+        Assert.False(NativeProtocolMetadata.IsProtocol(plainProto))
+        Assert.True(NativeProtocolMetadata.TypesMatch(baseSvc, baseSvc))
+        Assert.False(NativeProtocolMetadata.TypesMatch(baseSvc, otherSvc))
+        Assert.Contains(
+            "SymConsumers5144.BaseSvc",
+            NativeProtocolMetadata.Identity(baseSvc, "Local"),
+            StringComparison.Ordinal
+        )
+
+        // DataEqualityMemberModel & DataPrintMembersModel on source data class inheriting handle-backed C# record
+        let derivedData = StructSymbol(
+            name: "DerivedRec",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: true,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derivedData.SetImportedBaseType(importedRec)
+        Assert.Same(importedRec, DataEqualityMemberModel.GetDirectBase(derivedData, out _))
+        Assert.Same(importedRec, DataPrintMembersModel.GetBase(derivedData, out _))
+        Assert.Equal(Accessibility.Protected, DataPrintMembersModel.GetRequiredAccessibility(derivedData))
+
+        // StructSymbol.DerivesFromSystemAttribute on handle-backed Attribute subclass
+        let derivedAttr = StructSymbol(
+            name: "DerivedAttr",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        derivedAttr.SetImportedBaseType(myAttr)
+        Assert.True(derivedAttr.DerivesFromSystemAttribute())
+        Assert.False(derivedClass.DerivesFromSystemAttribute())
+
+        // FunctionSymbol context parameter adoption with handle-backed Context type
+        let fnWithCtx = FunctionSymbol(
+            "Run",
+            ImmutableArray.Create(ParameterSymbol("ctx", customCtx)),
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil
+        )
+        let adopted = fnWithCtx.AdoptDeclaredContextParameter(customCtx)
+        Assert.NotNull(adopted)
+        Assert.Equal("ctx", adopted!!.Name)
+        let fnWithoutCtx = FunctionSymbol(
+            "RunOther",
+            ImmutableArray.Create(ParameterSymbol("x", baseSvc)),
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil
+        )
+        Assert.Null(fnWithoutCtx.AdoptDeclaredContextParameter(customCtx))
+        let hidden = fnWithoutCtx.AddHiddenContextParameter(customCtx)
+        Assert.NotNull(hidden)
+        Assert.Same(customCtx, hidden!!.Type)
+
+        // TypeParameterSymbol.IsNonUniversalReferenceClassConstraint on handle-backed types
+        let objectMeta = RequireCoreLibType(set, "System.Object")
+        let valueTypeMeta = RequireCoreLibType(set, "System.ValueType")
+        let enumMeta = RequireCoreLibType(set, "System.Enum")
+        Assert.True(TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(baseSvc))
+        Assert.False(TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(plainProto))
+        Assert.False(TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(objectMeta))
+        Assert.False(TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(valueTypeMeta))
+        Assert.False(TypeParameterSymbol.IsNonUniversalReferenceClassConstraint(enumMeta))
+
+        // LocalVariableSymbol.CanInlineConstantValue with handle-backed Nullable<int>
+        let nullableDef = RequireCoreLibType(set, "System.Nullable`1")
+        let context = CompilationImportContext(set)
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                nullableDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var metaNullableInt,
+                context
+            )
+        )
+        let nullConstNullableVt = LocalVariableSymbol("c1", isReadOnly: true, metaNullableInt){
+            IsConst = true,
+            ConstantValue = nil
+        }
+        let nullConstRef = LocalVariableSymbol("c2", isReadOnly: true, baseSvc){IsConst = true, ConstantValue = nil}
+        Assert.False(nullConstNullableVt.CanInlineConstantValue)
+        Assert.True(nullConstRef.CanInlineConstantValue)
+
+        // SymbolSourceOrderComparer deterministic ordering over handle-backed parameter types
+        let fnA = FunctionSymbol(
+            "Overload",
+            ImmutableArray.Create(ParameterSymbol("p", baseSvc)),
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil
+        )
+        let fnB = FunctionSymbol(
+            "Overload",
+            ImmutableArray.Create(ParameterSymbol("p", otherSvc)),
+            TypeSymbol.Void,
+            declaration: nil,
+            $package: nil
+        )
+        let cmpAB = SymbolSourceOrderComparer.Instance.Compare(fnA, fnB)
+        let cmpBA = SymbolSourceOrderComparer.Instance.Compare(fnB, fnA)
+        Assert.NotEqual(0, cmpAB)
+        Assert.Equal(-cmpAB, cmpBA)
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Security & soundness: unsigned framework-name spoof rejection AND
+    //    30-level shared generic DAG linear-time guarantee!
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Unsigned_Framework_Spoof_Types_Are_Rejected_Across_Symbols_Consumers() {
+        using let spoofFixture = CSharpFixture(
+            "#nullable enable\n" +
+                "namespace System {\n" +
+                "    public class Attribute {}\n" +
+                "    public struct ValueTuple<T1, T2> { public T1 Item1; public T2 Item2; }\n" +
+                "}\n" +
+                "namespace System.Text {\n" +
+                "    public class StringBuilder {}\n" +
+                "}\n" +
+                "namespace System.Threading.Tasks {\n" +
+                "    public class Task {}\n" +
+                "    public class Task<T> {}\n" +
+                "    public struct ValueTask {}\n" +
+                "    public struct ValueTask<T> {}\n" +
+                "}\n" +
+                "namespace System.Collections.Generic {\n" +
+                "    public class Dictionary<TKey, TValue> {}\n" +
+                "    public interface IEnumerable<out T> {}\n" +
+                "}\n" +
+                "namespace System.Threading.Channels {\n" +
+                "    public class Channel<T> {}\n" +
+                "}\n" +
+                "namespace SpoofConsumer {\n" +
+                "    public class FakeAttrSub : System.Attribute {}\n" +
+                "    public class Pair<T1, T2> {}\n" +
+                "}\n",
+            assemblyName: "UnsignedSpoof5144"
+        )
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{spoofFixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let spoofMod = set.FindModule("UnsignedSpoof5144")!!
+        let context = CompilationImportContext(set)
+
+        let spoofTask = RequireType(spoofMod, "System.Threading.Tasks.Task")
+        let spoofTask1 = RequireType(spoofMod, "System.Threading.Tasks.Task`1")
+        let spoofValueTask = RequireType(spoofMod, "System.Threading.Tasks.ValueTask")
+        let spoofValueTask1 = RequireType(spoofMod, "System.Threading.Tasks.ValueTask`1")
+        let spoofSb = RequireType(spoofMod, "System.Text.StringBuilder")
+        let spoofDict = RequireType(spoofMod, "System.Collections.Generic.Dictionary`2")
+        let spoofEnum = RequireType(spoofMod, "System.Collections.Generic.IEnumerable`1")
+        let spoofVt2 = RequireType(spoofMod, "System.ValueTuple`2")
+        let spoofChan = RequireType(spoofMod, "System.Threading.Channels.Channel`1")
+        let fakeAttrSub = RequireType(spoofMod, "SpoofConsumer.FakeAttrSub")
+        let pairDef = RequireType(spoofMod, "SpoofConsumer.Pair`2")
+
+        // Real BCL Task / ValueTask / StringBuilder / Dictionary / IEnumerable / ValueTuple MUST succeed.
+        let realTask = RequireCoreLibType(set, "System.Threading.Tasks.Task")
+        let realTask1 = RequireCoreLibType(set, "System.Threading.Tasks.Task`1")
+        let realValueTask = RequireCoreLibType(set, "System.Threading.Tasks.ValueTask")
+        let realValueTask1 = RequireCoreLibType(set, "System.Threading.Tasks.ValueTask`1")
+        let realSb = RequireCoreLibType(set, "System.Text.StringBuilder")
+        let realDict = RequireCoreLibType(set, "System.Collections.Generic.Dictionary`2")
+        let realEnum = RequireCoreLibType(set, "System.Collections.Generic.IEnumerable`1")
+        let realVt2 = RequireCoreLibType(set, "System.ValueTuple`2")
+
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                realTask1,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var realTaskInt,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                realValueTask1,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                out var realVtStr,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                realDict,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32),
+                out var realDictSI,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                realEnum,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var realEnumI,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                realVt2,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String),
+                out var realTupleIS,
+                context
+            )
+        )
+
+        Assert.True(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(realTask, out var a1, out var vt1))
+        Assert.Same(TypeSymbol.Void, a1)
+        Assert.False(vt1)
+        Assert.True(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(realTaskInt, out var a2, out var vt2))
+        Assert.Same(TypeSymbol.Int32, a2)
+        Assert.False(vt2)
+        Assert.True(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(realValueTask, out var a3, out var vt3))
+        Assert.Same(TypeSymbol.Void, a3)
+        Assert.True(vt3)
+        Assert.True(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(realVtStr, out var a4, out var vt4))
+        Assert.Same(TypeSymbol.String, a4)
+        Assert.True(vt4)
+        Assert.True(DataPrintMembersModel.IsStringBuilder(realSb))
+        Assert.True(MapTypeSymbol.TryGetMapShape(realDictSI, out var dk, out var dv))
+        Assert.Same(TypeSymbol.String, dk)
+        Assert.Same(TypeSymbol.Int32, dv)
+        Assert.True(SequenceTypeSymbol.TryGetEnumerableInterfaceShape(realEnumI, out _, out var seqElem))
+        Assert.Same(TypeSymbol.Int32, seqElem)
+        Assert.True(TupleTypeSymbol.TryGetTupleShape(realTupleIS, out var realTupleElems))
+        Assert.Equal(2, realTupleElems.Length)
+
+        // Unsigned spoofs MUST be rejected by every consumer!
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spoofTask1,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var spoofTaskInt,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spoofValueTask1,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String),
+                out var spoofVtStr,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spoofDict,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32),
+                out var spoofDictSI,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spoofEnum,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var spoofEnumI,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spoofVt2,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String),
+                out var spoofTupleIS,
+                context
+            )
+        )
+        Assert.True(
+            MetadataTypeSubstitution.TryConstruct(
+                set,
+                spoofChan,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                out var spoofChanI,
+                context
+            )
+        )
+
+        Assert.False(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(spoofTask, out _, out _))
+        Assert.False(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(spoofTaskInt, out _, out _))
+        Assert.False(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(spoofValueTask, out _, out _))
+        Assert.False(AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(spoofVtStr, out _, out _))
+        Assert.False(DataPrintMembersModel.IsStringBuilder(spoofSb))
+        Assert.False(MapTypeSymbol.TryGetMapShape(spoofDictSI, out _, out _))
+        Assert.False(SequenceTypeSymbol.TryGetEnumerableInterfaceShape(spoofEnumI, out _, out _))
+        Assert.False(TupleTypeSymbol.TryGetTupleShape(spoofTupleIS, out _))
+        Assert.False(ChannelTypeSymbol.TryGetChannelShape(spoofChanI, out _, out _, out _))
+
+        let fakeAttrClass = StructSymbol(
+            name: "FakeDerivedAttr",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "TestPkg",
+            isData: false,
+            isInline: false,
+            isClass: true,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: nil
+        )
+        fakeAttrClass.SetImportedBaseType(fakeAttrSub)
+        Assert.False(fakeAttrClass.DerivesFromSystemAttribute())
+
+        // 30-level shared generic DAG (`Pair[P, P]`) MUST complete in linear time (never exponential!).
+        var dagLeft TypeSymbol = TypeSymbol.Int32
+        var dagRight TypeSymbol = TypeSymbol.Int32
+        for var level = 0; level < 30; level++ {
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    pairDef,
+                    ImmutableArray.Create[TypeSymbol](dagLeft, dagLeft),
+                    out var nextLeft,
+                    context
+                )
+            )
+            // Build a distinct-instance sibling DAG of the same shape so ReferenceEquals short-circuit is bypassed!
+            let altContext = CompilationImportContext(set)
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    pairDef,
+                    ImmutableArray.Create[TypeSymbol](dagRight, dagRight),
+                    out var nextRight,
+                    altContext
+                )
+            )
+            dagLeft = nextLeft
+            dagRight = nextRight
+        }
+        let sw = Stopwatch.StartNew()
+        Assert.True(TypeMemberModel.ArePositionalRuntimeTypesEquivalent(dagLeft, dagRight))
+        Assert.False(CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(dagLeft, out _))
+        Assert.True(MetadataTypeSymbolQueries.ContainsHandleBackedSymbol(dagLeft))
+        sw.Stop()
+        Assert.True(
+            sw.ElapsedMilliseconds < 2000,
+            "30-level shared generic DAG took ${sw.ElapsedMilliseconds} ms (expected linear time < 2000 ms)."
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private func EmitFeatureAndProtocolAssembly(outputPath string, assemblyName string) {
+        let mb = MetadataBuilder()
+        let _ = mb.AddModule(
+            0,
+            mb.GetOrAddString("$assemblyName.dll"),
+            mb.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let _ = mb.AddAssembly(
+            mb.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let coreRef = mb.AddAssemblyReference(
+            mb.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            mb.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = mb.AddTypeReference(
+            cast[EntityHandle](coreRef),
+            mb.GetOrAddString("System"),
+            mb.GetOrAddString("Object")
+        )
+        let cfrRef = mb.AddTypeReference(
+            cast[EntityHandle](coreRef),
+            mb.GetOrAddString("System.Runtime.CompilerServices"),
+            mb.GetOrAddString("CompilerFeatureRequiredAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().String()
+        )
+        let cfrCtor = mb.AddMemberReference(
+            cast[EntityHandle](cfrRef),
+            mb.GetOrAddString(".ctor"),
+            mb.GetOrAddBlob(ctorSig)
+        )
+
+        let _ = mb.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            mb.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let futureDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.BeforeFieldInit,
+            mb.GetOrAddString(assemblyName),
+            mb.GetOrAddString("FutureFeatureType"),
+            cast[EntityHandle](objectRef),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let protoDef = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            mb.GetOrAddString(assemblyName),
+            mb.GetOrAddString("INativeProto"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+
+        let BuildStringAttr = func (value string) BlobHandle {
+            let b = BlobBuilder()
+            b.WriteUInt16(1)
+            b.WriteSerializedString(value)
+            b.WriteUInt16(0)
+            return mb.GetOrAddBlob(b)
+        }
+        let _ = mb.AddCustomAttribute(
+            cast[EntityHandle](futureDef),
+            cast[EntityHandle](cfrCtor),
+            BuildStringAttr("UnsupportedFutureFeature5144")
+        )
+        let _ = mb.AddCustomAttribute(
+            cast[EntityHandle](protoDef),
+            cast[EntityHandle](cfrCtor),
+            BuildStringAttr("GSharp.NativeProtocols.v1")
+        )
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(mb), BlobBuilder())
+        let peBlob = BlobBuilder()
+        let _ = peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
+    private func RequireType(module MetadataModule, fullName string) MetadataTypeSymbol {
+        for handle in module.Reader.TypeDefinitions {
+            if string.Equals(module.GetFullName(handle), fullName, StringComparison.Ordinal) {
+                return module.GetTypeSymbol(handle)
+            }
+        }
+        throw InvalidOperationException("Type '$fullName' not found in module '${module.Identity.Name}'.")
+    }
+
+    private func RequireWellKnown(set ReferenceImageSet, fullName string) MetadataTypeSymbol {
+        let key = set.WellKnown.TryGet(fullName) ?? set.TryResolveName(fullName)
+        Assert.NotNull(key)
+        let sym = set.GetTypeSymbol(key!!)
+        Assert.NotNull(sym)
+        return sym!!
+    }
+
+    private func RequireCoreLibType(set ReferenceImageSet, fullName string) MetadataTypeSymbol {
+        for mod_ in set.Modules {
+            if mod_.IsCoreLibrary {
+                for handle in mod_.Reader.TypeDefinitions {
+                    if string.Equals(mod_.GetFullName(handle), fullName, StringComparison.Ordinal) {
+                        return mod_.GetTypeSymbol(handle)
+                    }
+                }
+            }
+        }
+        throw InvalidOperationException("Core library type '$fullName' not found in ReferenceImageSet.")
+    }
+
+    private func ScanFileForClrType(filePath string, offenders List[string]) {
+        let lines = File.ReadAllLines(filePath)
+        let relative = Path.GetRelativePath(TestSource.Root, filePath)
+        let rx = Regex("(\\.ClrType\\b|\\bClrType\\s*:)")
+        for var i = 0; i < lines.Length; i++ {
+            let stripped = StripLineCommentAndStrings(lines[i])
+            if rx.IsMatch(stripped) {
+                offenders.Add("$relative:${i + 1}: ${lines[i].Trim()}")
+            }
+        }
+    }
+
+    private func ScanFileForBareClrType(filePath string, offenders List[string]) {
+        let lines = File.ReadAllLines(filePath)
+        let relative = Path.GetRelativePath(TestSource.Root, filePath)
+        let rx = Regex("\\bClrType\\b")
+        for var i = 0; i < lines.Length; i++ {
+            let stripped = StripLineCommentAndStrings(lines[i])
+            if rx.IsMatch(stripped) {
+                offenders.Add("$relative:${i + 1}: ${lines[i].Trim()}")
+            }
+        }
+    }
+
+    private func StripLineCommentAndStrings(line string) string {
+        let sb = StringBuilder(line.Length)
+        var inString = false
+        var escaped = false
+        for var i = 0; i < line.Length; i++ {
+            let ch = line[i]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == '\\' {
+                    escaped = true
+                } else if ch == '"' {
+                    inString = false
+                }
+                continue
+            }
+            if ch == '/' && i + 1 < line.Length && line[i + 1] == '/' {
+                break
+            }
+            if ch == '"' {
+                inString = true
+                continue
+            }
+            sb.Append(ch)
+        }
+        return sb.ToString()
+    }
+}

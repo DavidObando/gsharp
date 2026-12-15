@@ -74,28 +74,93 @@ internal shared class AsyncReturnTypeNormalizer {
         // so read through reference-nullability and platform wrappers — and read
         // the symbolic argument below, not the erased `ClrType`, or the awaited
         // `Shape` / `string!` silently becomes `object` / `string`.
-        let current TypeSymbol = type.StripTopLevelReferenceNullability()
+        let current TypeSymbol = (
+            if MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(
+                type.StripTopLevelReferenceNullability()
+            ) is {} bare &&
+                !type.StripTopLevelReferenceNullability().TryGetNullabilityAnnotationBase(out _) {
+                bare
+            } else {
+                type.StripTopLevelReferenceNullability()
+            }
+        )
         if current.IsValueTypeNullable {
             return false
         }
         if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            let bareAnnotatedBase = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(annotatedBase)
+            if bareAnnotatedBase is ConstructedMetadataTypeSymbol conAnnotated &&
+                conAnnotated.TypeArguments.Length == 1 {
+                let isTask = MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                    conAnnotated.Definition,
+                    "System.Threading.Tasks.Task`1"
+                )
+                let isValTask = !isTask && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                    conAnnotated.Definition,
+                    "System.Threading.Tasks.ValueTask`1"
+                )
+                if isTask || isValTask {
+                    let arg = if current.TryGetAnnotatedTypeArgument(0, out var annotatedArg) {
+                        annotatedArg
+                    } else {
+                        conAnnotated.TypeArguments[0]
+                    }
+                    awaited = arg.StripTopLevelPlatform()
+                    isValueTask = isValTask
+                    return true
+                }
+            }
             let annotatedOpen = if annotatedBase is ImportedTypeSymbol{OpenDefinition: {} baseOpen} {
                 baseOpen
-            } else if current.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} closedTask {
-                closedTask.GetGenericTypeDefinition()
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var currentClr) &&
+                currentClr.IsGenericType &&
+                !currentClr.IsGenericTypeDefinition {
+                currentClr.GetGenericTypeDefinition()
             } else {
                 default(Type?)
             }
-            let annotatedOpenName = annotatedOpen?.FullName
-            if (
-                annotatedOpenName == "System.Threading.Tasks.Task`1" ||
-                    annotatedOpenName == "System.Threading.Tasks.ValueTask`1"
-            ) &&
+            if annotatedOpen != nil &&
+                (annotatedOpen.IsSameAs(typeof(Task[_])) || annotatedOpen.IsSameAs(typeof(ValueTask[_]))) &&
                 current.TryGetAnnotatedTypeArgument(0, out var annotatedArg) {
                 awaited = annotatedArg.StripTopLevelPlatform()
-                isValueTask = annotatedOpenName == "System.Threading.Tasks.ValueTask`1"
+                isValueTask = annotatedOpen.IsSameAs(typeof(ValueTask[_]))
                 return true
             }
+        }
+        if current is MetadataTypeSymbol metadataType {
+            if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(metadataType, "System.Threading.Tasks.Task") {
+                awaited = TypeSymbol.Void
+                isValueTask = false
+                return true
+            }
+            if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                metadataType,
+                "System.Threading.Tasks.ValueTask"
+            ) {
+                awaited = TypeSymbol.Void
+                isValueTask = true
+                return true
+            }
+            return false
+        }
+        if current is ConstructedMetadataTypeSymbol constructedMeta && constructedMeta.TypeArguments.Length == 1 {
+            if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                constructedMeta.Definition,
+                "System.Threading.Tasks.Task`1"
+            ) {
+                awaited = constructedMeta.TypeArguments[0]
+                isValueTask = false
+                return true
+            }
+            if MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                constructedMeta.Definition,
+                "System.Threading.Tasks.ValueTask`1"
+            ) {
+                awaited = constructedMeta.TypeArguments[0]
+                isValueTask = true
+                return true
+            }
+            return false
         }
         // #313 symbolic construction: a Task[T] / ValueTask[T] over an in-scope
         // generic type parameter is type-erased in its ClrType, so recover the
@@ -104,15 +169,14 @@ internal shared class AsyncReturnTypeNormalizer {
             imported.OpenDefinition != nil &&
             !imported.TypeArguments.IsDefaultOrEmpty &&
             imported.TypeArguments.Length == 1 {
-            let openName = imported.OpenDefinition.FullName
-            if openName == "System.Threading.Tasks.Task`1" || openName == "System.Threading.Tasks.ValueTask`1" {
+            let openDef = imported.OpenDefinition
+            if openDef.IsSameAs(typeof(Task[_])) || openDef.IsSameAs(typeof(ValueTask[_])) {
                 awaited = imported.TypeArguments[0]
-                isValueTask = openName == "System.Threading.Tasks.ValueTask`1"
+                isValueTask = openDef.IsSameAs(typeof(ValueTask[_]))
                 return true
             }
         }
-        let clr Type? = current.ClrType
-        if clr == nil {
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) {
             return false
         }
         if clr.IsSameAs(typeof(Task)) || clr.IsSameAs(typeof(ValueTask)) {

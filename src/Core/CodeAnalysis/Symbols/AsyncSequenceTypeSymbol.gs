@@ -53,7 +53,9 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
         )
 
         private func MakeClrType(elementType TypeSymbol) Type? {
-            if TypeSymbol.ContainsTypeParameter(elementType) || elementType.ClrType == nil {
+            if TypeSymbol.ContainsTypeParameter(elementType) || !MetadataTypeSymbolQueries.HasLegacyClrType(
+                elementType
+            ) {
                 return nil
             }
             let elementClrType Type? = NullableTypeSymbol.GetEffectiveClrType(elementType)

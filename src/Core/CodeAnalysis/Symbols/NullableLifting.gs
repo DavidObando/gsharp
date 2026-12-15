@@ -26,7 +26,9 @@ shared class NullableLifting {
     @NullabilityRepresentation("Maps value-type Nullable<T> to CLR Nullable<T> for overload resolution")
     func GetEffectiveClrType(typeSymbol TypeSymbol?) Type? {
         if typeSymbol is NullableTypeSymbol nullable &&
-            TryMakeNullableClrType(nullable.UnderlyingType?.ClrType) is {} nullableClr {
+            TryMakeNullableClrType(
+            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(nullable.UnderlyingType)
+        ) is {} nullableClr {
             return nullableClr
         }
         // Issue #4422: the address of value-type `int32?` storage is a
@@ -38,7 +40,7 @@ shared class NullableLifting {
             GetEffectiveClrType(byRef.PointeeType) is {IsGenericType: true} nullablePointee {
             return nullablePointee.MakeByRefType()
         }
-        return typeSymbol?.ClrType
+        return MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(typeSymbol)
     }
 
     internal func TryMakeNullableClrType(underlying Type?) Type? {
@@ -124,14 +126,13 @@ shared class NullableLifting {
             }
         }
         if typeSymbol is NullableTypeSymbol nullable {
-            let innerVt = nullable.UnderlyingType?.ClrType
-            if ClrTypeUtilities.SafeIsValueType(innerVt) &&
-                TryConstructNullable(references, innerVt!!, out var nullableClr) {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(nullable.UnderlyingType, out var innerVt) &&
+                ClrTypeUtilities.SafeIsValueType(innerVt) &&
+                TryConstructNullable(references, innerVt, out var nullableClr) {
                 return nullableClr
             }
         }
-        let clr Type? = typeSymbol?.ClrType
-        if clr != nil {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(typeSymbol, out var clr) {
             return references.ProjectClrType(clr, consumerAssemblyName)
         }
         return nil
@@ -185,7 +186,8 @@ shared class NullableLifting {
                 return true
             }
         }
-        if ClrTypeUtilities.SafeIsValueType(nullable.UnderlyingType?.ClrType) {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(nullable.UnderlyingType, out var underlyingClr) &&
+            ClrTypeUtilities.SafeIsValueType(underlyingClr) {
             return true
         }
         // Issue #814 / ADR-0084 §L5: `T?` over an open type parameter
@@ -246,7 +248,7 @@ shared class NullableLifting {
             return false
         }
         return IsUserValueTypeNullable(nullable) ||
-            (nullable.UnderlyingType is TupleTypeSymbol and {ClrType: nil}) ||
+            (nullable.UnderlyingType is TupleTypeSymbol tuple && !MetadataTypeSymbolQueries.HasLegacyClrType(tuple)) ||
             (
             nullable.UnderlyingType is ImportedTypeSymbol imported && ClrTypeUtilities.SafeIsValueType(
                 imported.OpenDefinition
