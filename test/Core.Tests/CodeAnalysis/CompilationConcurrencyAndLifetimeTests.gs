@@ -13,10 +13,12 @@ import System
 import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
+import System.Runtime.ExceptionServices
 import System.Text
 import System.Threading
 import System.Threading.Tasks
@@ -123,31 +125,21 @@ func BuildSummary(box Box[RecordItem]) string {
         using let sharedCompilation = Compilation(tree1, tree2){RecordMemberGroups = true}
         const workerCount = 10
         const roundsPerWorker = 3
-        let barrier = Barrier(workerCount)
         let snapshots = [workerCount]string
-        let errors = ConcurrentBag[Exception]()
 
-        let tasks = [workerCount]Task
-        for var w = 0; w < workerCount; w++ {
-            let slot = w
-            tasks[slot] = Task.Run(
-                () -> {
-                    try {
-                        barrier.SignalAndWait()
-                        var latest = string.Empty
-                        for var r = 0; r < roundsPerWorker; r++ {
-                            latest = CaptureSemanticSnapshot(sharedCompilation, tree1, tree2, speculativeExpression)
-                            Assert.Equal(serialSnapshot, latest)
-                        }
-                        snapshots[slot] = latest
-                    } catch (ex Exception) {
-                        errors.Add(ex)
-                    }
+        RunConcurrentlyOnDedicatedThreads(
+            workerCount,
+            TimeSpan.FromSeconds(30),
+            "Concurrent semantic queries",
+            (slot int32) -> {
+                var latest = string.Empty
+                for var r = 0; r < roundsPerWorker; r++ {
+                    latest = CaptureSemanticSnapshot(sharedCompilation, tree1, tree2, speculativeExpression)
+                    Assert.Equal(serialSnapshot, latest)
                 }
-            )
-        }
-        Task.WaitAll(tasks)
-        Assert.Empty(errors)
+                snapshots[slot] = latest
+            }
+        )
         Assert.NotEmpty(serialSnapshot)
         for var w = 0; w < workerCount; w++ {
             Assert.Equal(serialSnapshot, snapshots[w])
@@ -330,41 +322,23 @@ interface IB[T] {
             let iB = globalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IB")
             let typeArgs = ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
 
-            let barrier = Barrier(totalThreads)
             let aResults = [threadsPerSide]FunctionSymbol?
             let bResults = [threadsPerSide]FunctionSymbol?
-            let errors = ConcurrentBag[Exception]()
-            let tasks = [totalThreads]Task
 
-            for var i = 0; i < threadsPerSide; i++ {
-                let slot = i
-                tasks[slot] = Task.Run(
-                    () -> {
-                        try {
-                            barrier.SignalAndWait(TimeSpan.FromSeconds(5))
-                            let constructedA = InterfaceSymbol.Construct(iA, typeArgs)
-                            aResults[slot] = constructedA.Methods[0]
-                        } catch (ex Exception) {
-                            errors.Add(ex)
-                        }
+            RunConcurrentlyOnDedicatedThreads(
+                totalThreads,
+                TimeSpan.FromSeconds(10),
+                "Mutually recursive interface construction (round $round)",
+                (slot int32) -> {
+                    if slot < threadsPerSide {
+                        let constructedA = InterfaceSymbol.Construct(iA, typeArgs)
+                        aResults[slot] = constructedA.Methods[0]
+                    } else {
+                        let constructedB = InterfaceSymbol.Construct(iB, typeArgs)
+                        bResults[slot - threadsPerSide] = constructedB.Methods[0]
                     }
-                )
-                tasks[threadsPerSide + slot] = Task.Run(
-                    () -> {
-                        try {
-                            barrier.SignalAndWait(TimeSpan.FromSeconds(5))
-                            let constructedB = InterfaceSymbol.Construct(iB, typeArgs)
-                            bResults[slot] = constructedB.Methods[0]
-                        } catch (ex Exception) {
-                            errors.Add(ex)
-                        }
-                    }
-                )
-            }
-
-            let finished = Task.WaitAll(tasks, TimeSpan.FromSeconds(10))
-            Assert.True(finished, "Mutually recursive interface construction deadlocked on round $round.")
-            Assert.Empty(errors)
+                }
+            )
             Assert.NotNull(aResults[0])
             Assert.NotNull(bResults[0])
             for var i = 1; i < threadsPerSide; i++ {
@@ -637,7 +611,6 @@ delegate Mapper[T](input T) T;
         let constructedIBox = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](recordItem))
 
         const threadCount = 10
-        let barrier = Barrier(threadCount)
         let dataEqualsResults = [threadCount]FunctionSymbol?
         let dataEqualsBaseResults = [threadCount]FunctionSymbol?
         let dataEqualsObjectResults = [threadCount]FunctionSymbol?
@@ -647,32 +620,23 @@ delegate Mapper[T](input T) T;
         let boxFieldResults = [threadCount]FieldSymbol?
         let boxPropResults = [threadCount]PropertySymbol?
         let iBoxMethodResults = [threadCount]FunctionSymbol?
-        let errors = ConcurrentBag[Exception]()
 
-        let tasks = [threadCount]Task
-        for var t = 0; t < threadCount; t++ {
-            let slot = t
-            tasks[slot] = Task.Run(
-                () -> {
-                    try {
-                        barrier.SignalAndWait()
-                        dataEqualsResults[slot] = recordItem.DataEqualsSelf
-                        dataEqualsBaseResults[slot] = recordItem.DataEqualsBase
-                        dataEqualsObjectResults[slot] = recordItem.DataEqualsObject
-                        dataHashCodeResults[slot] = recordItem.DataGetHashCode
-                        dataToStringResults[slot] = recordItem.DataToString
-                        dataPrintMembersResults[slot] = recordItem.DataPrintMembers
-                        boxFieldResults[slot] = constructedBox.Fields[0]
-                        boxPropResults[slot] = constructedBox.Properties[0]
-                        iBoxMethodResults[slot] = constructedIBox.Methods[0]
-                    } catch (ex Exception) {
-                        errors.Add(ex)
-                    }
-                }
-            )
-        }
-        Task.WaitAll(tasks)
-        Assert.Empty(errors)
+        RunConcurrentlyOnDedicatedThreads(
+            threadCount,
+            TimeSpan.FromSeconds(30),
+            "Concurrent lazy data and constructed member reads",
+            (slot int32) -> {
+                dataEqualsResults[slot] = recordItem.DataEqualsSelf
+                dataEqualsBaseResults[slot] = recordItem.DataEqualsBase
+                dataEqualsObjectResults[slot] = recordItem.DataEqualsObject
+                dataHashCodeResults[slot] = recordItem.DataGetHashCode
+                dataToStringResults[slot] = recordItem.DataToString
+                dataPrintMembersResults[slot] = recordItem.DataPrintMembers
+                boxFieldResults[slot] = constructedBox.Fields[0]
+                boxPropResults[slot] = constructedBox.Properties[0]
+                iBoxMethodResults[slot] = constructedIBox.Methods[0]
+            }
+        )
         Assert.NotNull(dataEqualsResults[0])
         Assert.NotNull(dataEqualsBaseResults[0])
         Assert.NotNull(dataPrintMembersResults[0])
@@ -940,6 +904,127 @@ func Keep() int32 {
             GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
             GC.WaitForPendingFinalizers()
             GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true)
+        }
+    }
+
+    // Run barrier workers on dedicated OS threads so ThreadPool pressure cannot starve them (#6536).
+    private func RunConcurrentlyOnDedicatedThreads(
+        workerCount int32,
+        timeout TimeSpan,
+        operationName string,
+        work Action[int32]
+    ) {
+        using let barrier = Barrier(workerCount)
+        using let cts = CancellationTokenSource()
+        let token = cts.Token
+        let errors = ConcurrentBag[Exception]()
+        let threads = [workerCount]Thread
+        var startedCount = 0
+
+        let cancelBarrier = () -> {
+            try {
+                cts.Cancel()
+            } catch (ObjectDisposedException) { }
+        }
+
+        try {
+            for var i = 0; i < workerCount; i++ {
+                let slot = i
+                let thread = Thread(
+                    () -> {
+                        var passedBarrier = false
+                        try {
+                            if !barrier.SignalAndWait(timeout, token) {
+                                errors.Add(
+                                    TimeoutException(
+                                        "$operationName barrier timed out after ${timeout.TotalSeconds}s on worker $slot."
+                                    )
+                                )
+                                cancelBarrier()
+                                return
+                            }
+                            passedBarrier = true
+                            work(slot)
+                        } catch (ex OperationCanceledException) {
+                            if passedBarrier || !token.IsCancellationRequested {
+                                errors.Add(ex)
+                            }
+                        } catch (ex Exception) {
+                            errors.Add(ex)
+                            if !passedBarrier {
+                                cancelBarrier()
+                            }
+                        }
+                    }
+                )
+                thread.IsBackground = true
+                threads[slot] = thread
+                thread.Start()
+                startedCount++
+            }
+        } catch (Exception) {
+            cancelBarrier()
+            let cleanupStopwatch = Stopwatch.StartNew()
+            let cleanupTimeout = TimeSpan.FromSeconds(1)
+            for var i = 0; i < startedCount; i++ {
+                let remaining = cleanupTimeout - cleanupStopwatch.Elapsed
+                let waitSlice = if remaining > TimeSpan.Zero {
+                    remaining
+                } else {
+                    TimeSpan.Zero
+                }
+                let _ = threads[i].Join(waitSlice)
+            }
+            rethrow
+        }
+
+        let stopwatch = Stopwatch.StartNew()
+        var timedOutWorkers = 0
+        for var i = 0; i < startedCount; i++ {
+            let remaining = timeout - stopwatch.Elapsed
+            let waitSlice = if remaining > TimeSpan.Zero {
+                remaining
+            } else {
+                TimeSpan.Zero
+            }
+            if !threads[i].Join(waitSlice) {
+                timedOutWorkers++
+            }
+        }
+
+        if timedOutWorkers > 0 {
+            cancelBarrier()
+            let graceStopwatch = Stopwatch.StartNew()
+            let graceTimeout = TimeSpan.FromMilliseconds(500)
+            var stillRunning = 0
+            for var i = 0; i < startedCount; i++ {
+                let remaining = graceTimeout - graceStopwatch.Elapsed
+                let waitSlice = if remaining > TimeSpan.Zero {
+                    remaining
+                } else {
+                    TimeSpan.Zero
+                }
+                if !threads[i].Join(waitSlice) {
+                    stillRunning++
+                }
+            }
+            let recorded = errors.ToArray()
+            let errorSummary = if recorded.Length == 0 {
+                string.Empty
+            } else {
+                " Worker errors: " + string.Join("; ", recorded.Select((e Exception) -> e.Message))
+            }
+            Assert.Fail(
+                "$operationName timed out after ${timeout.TotalSeconds}s ($timedOutWorkers timed out, $stillRunning still running).$errorSummary"
+            )
+        }
+
+        let recordedErrors = errors.ToArray()
+        if recordedErrors.Length == 1 {
+            ExceptionDispatchInfo.Capture(recordedErrors[0]).Throw()
+        }
+        if recordedErrors.Length > 1 {
+            throw AggregateException("$operationName failed on ${recordedErrors.Length} workers.", recordedErrors)
         }
     }
 }
