@@ -184,7 +184,9 @@ internal shared class CallerInfo {
         parameters ImmutableArray[ParameterSymbol],
         parameterSyntax[]ExpressionSyntax?,
         parameterOffset int32 = 0,
-        receiverText string? = nil
+        receiverText string? = nil,
+        receiverCallSyntax CallExpressionSyntax? = nil,
+        receiverExpression BoundExpression? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -194,7 +196,7 @@ internal shared class CallerInfo {
                 targetName,
                 StringComparison.Ordinal
             ) {
-                return receiverText
+                return receiverText ?? ResolveExtensionReceiverText(receiverCallSyntax, receiverExpression)
             }
             for var i = parameterOffset; i < parameters.Length; i++ {
                 if !string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
@@ -250,7 +252,9 @@ internal shared class CallerInfo {
         sourceArguments SeparatedSyntaxList[ExpressionSyntax],
         parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
         receiverArgCount int32 = 0,
-        receiverText string? = nil
+        receiverText string? = nil,
+        receiverCallSyntax CallExpressionSyntax? = nil,
+        receiverExpression BoundExpression? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -266,7 +270,7 @@ internal shared class CallerInfo {
                 return default(string?)
             }
             if receiverArgCount == 1 && targetSlot == 0 {
-                return receiverText
+                return receiverText ?? ResolveExtensionReceiverText(receiverCallSyntax, receiverExpression)
             }
             if parameterMapping.IsDefault {
                 let argIndex = targetSlot - receiverArgCount
@@ -281,7 +285,7 @@ internal shared class CallerInfo {
                     continue
                 }
                 if receiverArgCount == 1 && sourceIndex == 0 {
-                    return receiverText
+                    return receiverText ?? ResolveExtensionReceiverText(receiverCallSyntax, receiverExpression)
                 }
                 let argIndex = sourceIndex - receiverArgCount
                 return if argIndex >= 0 && argIndex < sourceArguments.Count {
@@ -301,20 +305,23 @@ internal shared class CallerInfo {
         parameters[]ParameterInfo,
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
         suppliedCount int32,
-        receiverText string? = nil
+        receiverText string? = nil,
+        resolveReceiverText(() -> string?)? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
-        if argumentSyntaxAt == nil && receiverText == nil {
+        if argumentSyntaxAt == nil && receiverText == nil && resolveReceiverText == nil {
             default(((string) -> string?)?)
         } else {
             (targetName string) -> {
-                if receiverText != nil && parameters.Length > 0 && string.Equals(
+                if (receiverText != nil || resolveReceiverText != nil) && parameters.Length > 0 && string.Equals(
                     parameters[0].Name,
                     targetName,
                     StringComparison.Ordinal
                 ) {
-                    return receiverText
+                    if (receiverText ?? resolveReceiverText?()) is {} resolved {
+                        return resolved
+                    }
                 }
                 if argumentSyntaxAt == nil {
                     return default(string?)

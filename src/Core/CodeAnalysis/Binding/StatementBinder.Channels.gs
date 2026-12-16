@@ -236,7 +236,13 @@ internal partial class StatementBinder {
         $scope = BoundScope($scope)
         let valueVariable = bindLocalVariable(syntax.FirstIdentifier, false, elementType)
         let prelude = bindLoopPrelude?(valueVariable) ?? ImmutableArray[BoundStatement].Empty
-        var body = BindLoopBody(syntax.Body, labelName, out var breakLabel, out var continueLabel)
+        var body = BindLoopBody(
+            syntax.Body,
+            labelName,
+            out var breakLabel,
+            out var continueLabel,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax)
+        )
         if !prelude.IsEmpty {
             body = BoundBlockStatement(originatingSyntax, prelude.Add(body))
         }

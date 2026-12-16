@@ -18,6 +18,9 @@ open class SyntaxTree {
     private var parents Dictionary[SyntaxNode, SyntaxNode]?
     private var root CompilationUnitSyntax?
     private var mayContainAnonymousClasses bool
+    private var mayContainCheckedExpressions bool
+    private var mayContainNullCoalescingAssignments bool
+    private var mayContainScopedDeclarations bool
 
     private init(text SourceText) {
         Text = text
@@ -61,6 +64,18 @@ open class SyntaxTree {
 
     internal func RecordAnonymousClassExpression() -> mayContainAnonymousClasses = true
 
+    internal prop MayContainCheckedExpressions bool -> mayContainCheckedExpressions
+
+    internal func RecordCheckedExpression() -> mayContainCheckedExpressions = true
+
+    internal prop MayContainNullCoalescingAssignments bool -> mayContainNullCoalescingAssignments
+
+    internal func RecordNullCoalescingAssignment() -> mayContainNullCoalescingAssignments = true
+
+    internal prop MayContainScopedDeclarations bool -> mayContainScopedDeclarations
+
+    internal func RecordScopedDeclaration() -> mayContainScopedDeclarations = true
+
     /// Returns the parent of [`node`](paramref) within this tree, or
     /// `null` for the root (ADR-0169: backs
     /// (cref:SyntaxNode.Parent)). The parent index is built lazily on
@@ -98,7 +113,40 @@ open class SyntaxTree {
         }
     }
 
-    private func FindParentBySpan(root SyntaxNode, target SyntaxNode, targetSpan TextSpan) SyntaxNode? {
+    private const MaxFindParentRecursionDepth = 64
+
+    private func FindParentBySpan(root SyntaxNode, target SyntaxNode, targetSpan TextSpan) SyntaxNode? ->
+    FindParentBySpanRecursive(root, target, targetSpan, 0)
+
+    private func FindParentBySpanRecursive(
+        current SyntaxNode,
+        target SyntaxNode,
+        targetSpan TextSpan,
+        depth int32
+    ) SyntaxNode? {
+        if depth >= MaxFindParentRecursionDepth {
+            return FindParentBySpanIterative(current, target, targetSpan)
+        }
+        let count = current.ChildCount
+        for var i = 0; i < count; i++ {
+            let child = current.GetChild(i)
+            if object.ReferenceEquals(child, target) {
+                return current
+            }
+            if child is SyntaxToken {
+                continue
+            }
+            let childSpan = child.Span
+            if childSpan.Start <= targetSpan.Start && targetSpan.End <= childSpan.End {
+                if FindParentBySpanRecursive(child, target, targetSpan, depth + 1) is {} found {
+                    return found
+                }
+            }
+        }
+        return nil
+    }
+
+    private func FindParentBySpanIterative(root SyntaxNode, target SyntaxNode, targetSpan TextSpan) SyntaxNode? {
         let pending = Stack[SyntaxNode]()
         pending.Push(root)
         while pending.Count > 0 {
@@ -152,7 +200,8 @@ open class SyntaxTree {
 
     private func BuildParentIndex() Dictionary[SyntaxNode, SyntaxNode] {
         CompilationMeasurements.Count("syntax.parent-index-builds")
-        let index = Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
+        let estimatedCapacity = Math.Clamp(Text.Length / 24, 16, 16384)
+        let index = Dictionary[SyntaxNode, SyntaxNode](estimatedCapacity, ReferenceEqualityComparer.Instance)
         let pending = Stack[SyntaxNode]()
         pending.Push(Root)
         while pending.Count > 0 {
@@ -161,7 +210,9 @@ open class SyntaxTree {
             for var i = 0; i < count; i++ {
                 let child = current.GetChild(i)
                 index[child] = current
-                pending.Push(child)
+                if !(child is SyntaxToken) {
+                    pending.Push(child)
+                }
             }
         }
         return index

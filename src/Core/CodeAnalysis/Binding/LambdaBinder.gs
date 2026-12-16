@@ -1091,9 +1091,12 @@ internal class LambdaBinder {
         discardedTargetDiagnostics List[ImmutableArray[Diagnostic]]? = nil,
         isExpressionTreeTarget bool = false
     ) BoundExpression {
-        var checkedParent = syntax.Parent
-        while checkedParent is ParenthesizedExpressionSyntax {
-            checkedParent = checkedParent.Parent
+        var checkedParent SyntaxNode? = nil
+        if syntax.SyntaxTree.MayContainCheckedExpressions {
+            checkedParent = syntax.Parent
+            while checkedParent is ParenthesizedExpressionSyntax {
+                checkedParent = checkedParent.Parent
+            }
         }
         let bound = if checkedParent is CheckedExpressionSyntax checkedExpression {
             BindCheckedLambdaExpression(
@@ -1218,7 +1221,7 @@ internal class LambdaBinder {
         parameterType TypeSymbol,
         refKind RefKind,
         allowStructurallyCompatibleDelegate bool,
-        owningCall TextLocation?,
+        getOwningCall() -> TextLocation?,
         out requiresAdapter bool
     ) bool {
         let runtimeEquivalent = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -1254,7 +1257,7 @@ internal class LambdaBinder {
                 Diagnostics.ReportCannotConvert(location, targetParameterType, parameterType)
             }
             // Issue #6396: a GS0159 for this call repeats this error.
-            Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, owningCall)
+            Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, getOwningCall())
             return false
         }
         requiresAdapter = !runtimeEquivalent && !structurallyCompatibleDelegate
@@ -1274,7 +1277,15 @@ internal class LambdaBinder {
             boundLiteral.Function.Parameters.Length != syntax.Parameters.Count {
             return false
         }
-        let owningCall = GetOwningCallLocation(syntax)
+        var owningCall TextLocation? = nil
+        var owningCallResolved = false
+        let getOwningCall = func () TextLocation? {
+            if !owningCallResolved {
+                owningCall = GetOwningCallLocation(syntax)
+                owningCallResolved = true
+            }
+            return owningCall
+        }
         var reported = false
         for var i = 0; i < syntax.Parameters.Count; i++ {
             let p = syntax.Parameters[i]
@@ -1304,7 +1315,7 @@ internal class LambdaBinder {
                     parameterType,
                     RefKind.None,
                     allowStructurallyCompatibleDelegate: false,
-                    owningCall,
+                    getOwningCall,
                     out _
                 ) {
                     reported = true
@@ -1316,7 +1327,7 @@ internal class LambdaBinder {
                     parameterType,
                     boundParam.RefKind,
                     allowStructurallyCompatibleDelegate: true,
-                    owningCall,
+                    getOwningCall,
                     out _
                 ) {
                     reported = true
@@ -1456,7 +1467,7 @@ internal class LambdaBinder {
                         tupleParameterType,
                         RefKind.None,
                         allowStructurallyCompatibleDelegate: false,
-                        GetOwningCallLocation(syntax),
+                        () -> GetOwningCallLocation(syntax),
                         out var patternNeedsAdapter
                     ) {
                         // Issue #5569: held as for an ordinary written parameter type.
@@ -1601,7 +1612,7 @@ internal class LambdaBinder {
                     parameterType,
                     refKind,
                     allowStructurallyCompatibleDelegate: true,
-                    GetOwningCallLocation(syntax),
+                    () -> GetOwningCallLocation(syntax),
                     out var parameterNeedsAdapter
                 ) {
                     if naturalTypeAvailable {

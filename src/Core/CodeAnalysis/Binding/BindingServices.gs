@@ -172,7 +172,7 @@ internal class BindingServices {
         CallEffectSummary
     ](ReferenceEqualityComparer.Instance)
     var CachedComparerCreateCalls List[(ElemType TypeSymbol?, Call CallExpressionSyntax)]?
-    var CachedDeferredLinqCalls List[CallExpressionSyntax]?
+    var CachedDeferredLinqCalls List[(Call CallExpressionSyntax, IsStaticEnumerable bool)]?
     var CachedDeferredLinqOperatorNames HashSet[string]?
     var CachedDeferredLinqCallbackPositions Dictionary[string, HashSet[int32]]?
     var CachedYieldFunctionDecls List[FunctionDeclarationSyntax]?

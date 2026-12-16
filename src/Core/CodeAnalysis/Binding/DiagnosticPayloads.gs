@@ -240,7 +240,14 @@ internal shared class DiagnosticPayloads {
             if !string.IsNullOrEmpty(candidates) {
                 builder[DiagnosticPropertyKeys.CandidateOverloads] = candidates
             }
-            AddReceiverProperties(builder, callCtx.ReceiverSpan, callCtx.ReceiverType, callCtx.ClrReceiverType)
+            let resolvedReceiverSpan = callCtx.ReceiverSpan ??
+                ResolveReceiverSpan(
+                callCtx.ReceiverMemberNode,
+                callCtx.ReceiverSyntax,
+                callCtx.ReceiverStart,
+                callCtx.CallText
+            )
+            AddReceiverProperties(builder, resolvedReceiverSpan, callCtx.ReceiverType, callCtx.ClrReceiverType)
         }
         return builder.ToImmutable()
     }

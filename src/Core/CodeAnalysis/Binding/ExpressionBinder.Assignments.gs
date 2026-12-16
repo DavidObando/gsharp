@@ -4058,6 +4058,17 @@ internal partial class ExpressionBinder {
     private func BindIndirectCompoundAssignmentExpression(
         syntax IndirectCompoundAssignmentExpressionSyntax
     ) BoundExpression {
+        let tracked = binderCtx.TrackCompoundRhsEntrySnapshot(syntax.Value)
+        try {
+            return BindIndirectCompoundAssignmentExpressionCore(syntax)
+        } finally {
+            binderCtx.UntrackCompoundRhsEntrySnapshot(syntax.Value, tracked)
+        }
+    }
+
+    private func BindIndirectCompoundAssignmentExpressionCore(
+        syntax IndirectCompoundAssignmentExpressionSyntax
+    ) BoundExpression {
         let incrementOperatorText string? = if syntax.IsIncrementDecrement {
             (
                 if syntax.OperatorToken.Kind == SyntaxKind.PlusEqualsToken {
@@ -6021,6 +6032,17 @@ internal partial class ExpressionBinder {
     }
 
     private func BindCompoundIndexAssignmentExpression(syntax CompoundIndexAssignmentExpressionSyntax) BoundExpression {
+        let tracked = binderCtx.TrackCompoundRhsEntrySnapshot(syntax.Value)
+        try {
+            return BindCompoundIndexAssignmentExpressionCore(syntax)
+        } finally {
+            binderCtx.UntrackCompoundRhsEntrySnapshot(syntax.Value, tracked)
+        }
+    }
+
+    private func BindCompoundIndexAssignmentExpressionCore(
+        syntax CompoundIndexAssignmentExpressionSyntax
+    ) BoundExpression {
         if syntax.Target.IsNullConditional {
             // ADR-0073 / issue #710: reject `a?[i] op= v` for the same reason
             // we reject `a?[i] = v` — the null-conditional indexer cannot be

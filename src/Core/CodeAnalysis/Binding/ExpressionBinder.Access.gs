@@ -729,7 +729,7 @@ internal partial class ExpressionBinder {
                 return if index.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
                     BindRectangularIndexAgainstTarget(indexTarget, index.Indices, index.Target.Location)
                 } else {
-                    BindIndexAgainstTarget(indexTarget, index.Index, index.Target.Location)
+                    BindIndexAgainstTarget(indexTarget, index.Index, index.Target.Location, targetSyntax: index.Target)
                 }
             }
             case accessor is AccessorExpressionSyntax when accessor.LeftPart is CallExpressionSyntax or
@@ -750,7 +750,7 @@ internal partial class ExpressionBinder {
             }
             case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
                 if sourceType is EnumSymbol enumeration {
-                    return BindEnumAccessorStep(enumeration, accessor.RightPart)
+                    return BindEnumAccessorStep(enumeration, accessor.RightPart, accessor.LeftPart)
                 }
                 return BindConstructedGenericTypeAccessorStep(
                     structure,

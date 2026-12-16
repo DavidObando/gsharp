@@ -101,7 +101,8 @@ internal shared class PatternVariables {
         binderCtx BinderContext,
         variables ImmutableArray[LocalVariableSymbol],
         bind() -> T,
-        regionSyntax SyntaxNode? = nil
+        regionSyntax SyntaxNode? = nil,
+        regionOwner SyntaxNode? = nil
     ) T {
         if variables.IsDefaultOrEmpty {
             return bind()
@@ -115,7 +116,7 @@ internal shared class PatternVariables {
                     regionSyntax != nil &&
                     variable is PatternVariableSymbol patternVariable {
                     patternVariable.AddRegion(
-                        regionSyntax.Parent ?? regionSyntax,
+                        regionOwner ?? regionSyntax.Parent ?? regionSyntax,
                         regionSyntax.Span.Start,
                         regionSyntax.Span.End
                     )

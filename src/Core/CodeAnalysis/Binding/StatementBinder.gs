@@ -382,7 +382,14 @@ internal partial class StatementBinder {
             using let _ = binderCtx.PushUnsafeContext(entersUnsafe)
             let blockFrameIndex = binderCtx.NarrowedVariables.Count
             let blockAliasesAtEntry = externalCallableAliases.ToImmutableArray()
-            let fallsThrough = BindBlockStatements(syntax.Statements, 0, statements)
+            let previousEnclosingBlock = currentEnclosingBlock
+            currentEnclosingBlock = syntax
+            var fallsThrough bool
+            try {
+                fallsThrough = BindBlockStatements(syntax.Statements, 0, statements)
+            } finally {
+                currentEnclosingBlock = previousEnclosingBlock
+            }
             let block = BoundBlockStatement(syntax, statements.ToImmutable())
             if binderCtx.LoopStack.Count > 0 {
                 boundStatementEntries[block] = (blockFrameIndex, blockAliasesAtEntry)
@@ -400,13 +407,14 @@ internal partial class StatementBinder {
         statementSyntaxes ImmutableArray[StatementSyntax],
         beforeBind((StatementSyntax) -> void)? = nil,
         trailingStatement(() -> BoundStatement)? = nil,
-        trailingSyntax SyntaxNode? = nil
+        trailingSyntax SyntaxNode? = nil,
+        isTopLevelOrStaticInitializer bool = false
     ) ImmutableArray[BoundStatement] {
         let previousTopLevelStatements = topLevelStatementList
-        if statementSyntaxes.Length > 0 &&
-            statementSyntaxes[0].Parent is GlobalStatementSyntax or
-            StaticInitializerBlockSyntax {
+        let previousEnclosingBlock = currentEnclosingBlock
+        if statementSyntaxes.Length > 0 && isTopLevelOrStaticInitializer {
             topLevelStatementList = statementSyntaxes
+            currentEnclosingBlock = statementSyntaxes[0].SyntaxTree.Root
         }
         let reachableOnEntry = currentStatementListFallsThrough
         try {
@@ -424,6 +432,7 @@ internal partial class StatementBinder {
             }
             return statements.ToImmutable()
         } finally {
+            currentEnclosingBlock = previousEnclosingBlock
             topLevelStatementList = previousTopLevelStatements
         }
     }

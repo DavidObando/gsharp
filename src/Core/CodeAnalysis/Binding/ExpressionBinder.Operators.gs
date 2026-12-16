@@ -783,7 +783,8 @@ internal partial class ExpressionBinder {
                     applyShortCircuitOperandEffects(syntax.WhenTrue, boundTrue, whenTrueAliases)
                     return boundTrue
                 },
-                syntax.WhenTrue
+                syntax.WhenTrue,
+                syntax
             )
             ApplySubExpressionNarrowingEffects(syntax.WhenTrue, bound)
             trueExitNarrowing = CaptureNarrowingBindSnapshot()
@@ -804,7 +805,8 @@ internal partial class ExpressionBinder {
                     applyShortCircuitOperandEffects(syntax.WhenFalse, boundFalse, whenFalseAliases)
                     return boundFalse
                 },
-                syntax.WhenFalse
+                syntax.WhenFalse,
+                syntax
             )
             ApplySubExpressionNarrowingEffects(syntax.WhenFalse, bound)
             falseExitNarrowing = CaptureNarrowingBindSnapshot()
@@ -882,7 +884,8 @@ internal partial class ExpressionBinder {
             whenTrue = BindWithPatternVariables(
                 patternWhenTrue,
                 () -> BoundDefaultExpression(syntax.WhenTrue, whenFalse.Type),
-                syntax.WhenTrue
+                syntax.WhenTrue,
+                syntax
             )
             trueExitNarrowing = CaptureNarrowingBindSnapshot()
             TruncateBranchSiblingExpressions(afterCondition)
@@ -926,7 +929,8 @@ internal partial class ExpressionBinder {
             whenFalse = BindWithPatternVariables(
                 patternWhenFalse,
                 () -> BoundDefaultExpression(syntax.WhenFalse, whenTrue.Type),
-                syntax.WhenFalse
+                syntax.WhenFalse,
+                syntax
             )
             falseExitNarrowing = CaptureNarrowingBindSnapshot()
             TruncateBranchSiblingExpressions(afterCondition)
@@ -1037,7 +1041,8 @@ internal partial class ExpressionBinder {
             whenTrue,
             resultType,
             thenArmExitFrame,
-            patternWhenTrue
+            patternWhenTrue,
+            syntax
         )
         thenExit = CaptureExpressionNarrowingFrames()
         RestoreExpressionNarrowingFrames(falseExit)
@@ -1046,7 +1051,8 @@ internal partial class ExpressionBinder {
             whenFalse,
             resultType,
             elseArmExitFrame,
-            patternWhenFalse
+            patternWhenFalse,
+            syntax
         )
         let finalFalseExit = CaptureExpressionNarrowingFrames()
         JoinConditionalBranchExpressionNarrowingFrames(thenExit, finalFalseExit, thenCompletes, falseCompletes)
@@ -1188,14 +1194,14 @@ internal partial class ExpressionBinder {
         let bindWhenFalseNarrowed() -> BoundExpression = () -> {
             return BindWithNarrowing(whenFalseNarrowing, bindWhenFalse, out elseArmExitFrame, whenFalseAliases)
         }
-        var whenTrue = BindWithPatternVariables(patternWhenTrue, bindWhenTrueNarrowed, syntax.ThenBlock)
+        var whenTrue = BindWithPatternVariables(patternWhenTrue, bindWhenTrueNarrowed, syntax.ThenBlock, syntax)
         ApplySubExpressionNarrowingEffects(syntax.ThenBlock, whenTrue)
         let trueExitNarrowing = CaptureNarrowingBindSnapshot()
         TruncateBranchSiblingExpressions(afterCondition)
         var thenExit = CaptureExpressionNarrowingFrames()
         RestoreExpressionNarrowingFrames(afterCondition)
         RestoreNarrowingBindSnapshot(postConditionNarrowing)
-        var whenFalse = BindWithPatternVariables(patternWhenFalse, bindWhenFalseNarrowed, elseSyntax)
+        var whenFalse = BindWithPatternVariables(patternWhenFalse, bindWhenFalseNarrowed, elseSyntax, syntax)
         if elseSyntax != nil {
             ApplySubExpressionNarrowingEffects(elseSyntax, whenFalse)
         }
@@ -1270,7 +1276,8 @@ internal partial class ExpressionBinder {
             whenTrue,
             resultType,
             thenArmExitFrame,
-            patternWhenTrue
+            patternWhenTrue,
+            syntax
         )
         thenExit = CaptureExpressionNarrowingFrames()
         RestoreExpressionNarrowingFrames(falseExit)
@@ -1279,7 +1286,8 @@ internal partial class ExpressionBinder {
             whenFalse,
             resultType,
             elseArmExitFrame,
-            patternWhenFalse
+            patternWhenFalse,
+            syntax
         )
         let finalFalseExit = CaptureExpressionNarrowingFrames()
         JoinConditionalBranchExpressionNarrowingFrames(thenExit, finalFalseExit, thenCompletes, falseCompletes)
@@ -1848,7 +1856,8 @@ internal partial class ExpressionBinder {
         branch BoundExpression,
         target TypeSymbol?,
         branchExitFrame Dictionary[AccessPath, TypeSymbol]?,
-        patternVariables ImmutableArray[LocalVariableSymbol] = default(ImmutableArray[LocalVariableSymbol])
+        patternVariables ImmutableArray[LocalVariableSymbol] = default(ImmutableArray[LocalVariableSymbol]),
+        regionOwner SyntaxNode? = nil
     ) BoundExpression {
         let convert = () -> {
             if branchExitFrame == nil || branchExitFrame.Count == 0 {
@@ -1864,7 +1873,7 @@ internal partial class ExpressionBinder {
         return if patternVariables.IsDefaultOrEmpty {
             convert()
         } else {
-            BindWithPatternVariables(patternVariables, convert, branch.Syntax)
+            BindWithPatternVariables(patternVariables, convert, branch.Syntax, regionOwner)
         }
     }
 
@@ -2117,7 +2126,8 @@ internal partial class ExpressionBinder {
                 () -> {
                     return BindExpressionWithNarrowing(syntax.Right, rightFrame, aliases: rightAliases)
                 },
-                syntax.Right
+                syntax.Right,
+                syntax
             )
             applyShortCircuitOperandEffects(syntax.Right, boundRight, rightAliases)
             MergeBranchExpressionNarrowingFrames(beforeRight)
@@ -2140,7 +2150,8 @@ internal partial class ExpressionBinder {
                 () -> {
                     return BindExpressionWithNarrowing(syntax.Right, rightFrame, aliases: rightAliases)
                 },
-                syntax.Right
+                syntax.Right,
+                syntax
             )
             applyShortCircuitOperandEffects(syntax.Right, boundRight, rightAliases)
             MergeBranchExpressionNarrowingFrames(beforeRight)

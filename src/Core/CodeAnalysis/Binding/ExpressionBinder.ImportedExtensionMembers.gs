@@ -6188,7 +6188,6 @@ internal partial class ExpressionBinder {
                 }
             } else {
                 // Fill omitted optional index parameter with its metadata default value.
-                let effectiveReceiverText = CallerInfo.ResolveIndexerReceiverText(boundIndices, receiverSyntax)
                 let defExpr = ConversionClassifier.CreateOptionalDefaultArgument(
                     paramInfo,
                     closedAccessor,
@@ -6205,7 +6204,7 @@ internal partial class ExpressionBinder {
                             default(ExpressionSyntax?)
                         },
                         boundIndices.Length + 1,
-                        receiverText: effectiveReceiverText
+                        resolveReceiverText: () -> CallerInfo.ResolveIndexerReceiverText(boundIndices, receiverSyntax)
                     )
                 )
                 if rk == RefKind.In {

@@ -335,7 +335,13 @@ partial class Binder {
                 arguments ImmutableArray[BoundExpression],
                 preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot
             ) -> {
-                return Expressions.BindUserTypeStaticCall(structSym, ce, arguments, preArgumentsNarrowing)
+                return Expressions.BindUserTypeStaticCall(
+                    structSym,
+                    ce,
+                    arguments,
+                    preArgumentsNarrowing,
+                    hasStaticQualifier: false
+                )
             },
             bindImportedClrStaticCall: (clrType Type, ce CallExpressionSyntax) -> {
                 return Expressions.BindAccessorCall(receiver: nil, $scope.CreateImportedClassSymbol(clrType, ce), ce)
@@ -8370,7 +8376,8 @@ partial class Binder {
                                     binder.$scope.SetCurrentReferencingSyntaxTree(tree)
                                 }
                                 return
-                            }
+                            },
+                            isTopLevelOrStaticInitializer: true
                         )
                     )
                 } finally {
@@ -10035,6 +10042,60 @@ partial class Binder {
             }
         }
 
+        private func ResolveEnclosingMemberDeclaration(
+            member FunctionSymbol,
+            bodySyntax StatementSyntax,
+            owner StructSymbol?,
+            convenienceConstructor ConstructorSymbol?
+        ) SyntaxNode? {
+            if member.Declaration is {} fnDecl {
+                return fnDecl
+            }
+            if convenienceConstructor?.Declaration is {} ctorDecl {
+                return ctorDecl
+            }
+            if owner != nil {
+                if owner.Deinitializer is {} deinit && object.ReferenceEquals(deinit.Function, member) {
+                    return deinit.Declaration
+                }
+                if !owner.Properties.IsDefaultOrEmpty {
+                    for prop in owner.Properties {
+                        if (
+                            object.ReferenceEquals(prop.GetterSymbol, member) || object.ReferenceEquals(
+                                prop.SetterSymbol,
+                                member
+                            )
+                        ) &&
+                            prop.Declaration is {} propDecl {
+                            for accessor in propDecl.Accessors {
+                                if object.ReferenceEquals(accessor.Body, bodySyntax) {
+                                    return accessor
+                                }
+                            }
+                        }
+                    }
+                }
+                if !owner.Events.IsDefaultOrEmpty {
+                    for ev in owner.Events {
+                        if (
+                            object.ReferenceEquals(ev.AddMethodSymbol, member) || object.ReferenceEquals(
+                                ev.RemoveMethodSymbol,
+                                member
+                            )
+                        ) &&
+                            ev.Declaration is {} evDecl {
+                            for accessor in evDecl.Accessors {
+                                if object.ReferenceEquals(accessor.Body, bodySyntax) {
+                                    return accessor
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return nil
+        }
+
         private func BindAndLowerMemberBody(
             parentScope BoundScope,
             member FunctionSymbol,
@@ -10049,6 +10110,15 @@ partial class Binder {
             services.CurrentCallEffectConsumer = member
             try {
                 let binder = Binder(parentScope, member)
+                binder
+                    .binderCtx
+                    .EnclosingMemberDeclaration = ResolveEnclosingMemberDeclaration(
+                    member,
+                    bodySyntax,
+                    owner,
+                    convenienceConstructor
+                )
+                binder.binderCtx.EnclosingMemberInUnsafeType = owner?.Declaration?.IsUnsafe == true
                 binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
                     bodySyntax,
                     binder.$scope.ConditionalCompilation
@@ -10558,7 +10628,8 @@ partial class Binder {
                         // Issue #3336: merged partial blocks retain the declaring part's tree.
                         parentScope.SetCurrentReferencingSyntaxTree(statement.SyntaxTree)
                         return
-                    }
+                    },
+                    isTopLevelOrStaticInitializer: true
                 )
                 // ADR-0225: an open block, or a later part of the type, can still define the label.
                 let labelsPushed = binder.Diagnostics.PushPremiseIf(

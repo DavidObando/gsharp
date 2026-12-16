@@ -2580,12 +2580,8 @@ internal partial class ExpressionBinder {
                             calleeName: methodName,
                             calleeMethod: best,
                             methodCandidates: inheritedCandidates,
-                            receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(
-                                ce,
-                                receiver.Syntax,
-                                nil,
-                                ce.Location.Text
-                            ),
+                            receiverMemberNode: ce,
+                            receiverSyntax: receiver.Syntax,
                             receiverType: receiver.Type,
                             symbolicDeclaringType: symbolicReceiverType,
                             symbolicMethodTypeArguments: inheritedTypeArgSymbolsForCall
@@ -3382,7 +3378,8 @@ internal partial class ExpressionBinder {
                     calleeName: methodName,
                     calleeMethod: best,
                     methodCandidates: extensionCandidates,
-                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                    receiverMemberNode: ce,
+                    receiverSyntax: receiver.Syntax,
                     receiverType: receiver.Type,
                     symbolicDeclaringType: extensionDeclaringType,
                     symbolicMethodTypeArguments: extensionTypeArgSymbolsForCall
@@ -3425,7 +3422,8 @@ internal partial class ExpressionBinder {
                     ce.Arguments,
                     downstreamMapping,
                     receiverArgCount: 1,
-                    receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+                    receiverCallSyntax: ce,
+                    receiverExpression: receiver
                 )
             )
         }
@@ -3619,7 +3617,8 @@ internal partial class ExpressionBinder {
                     call.Arguments,
                     parameterMapping,
                     receiverArgCount,
-                    CallerInfo.ResolveExtensionReceiverText(call, receiver)
+                    receiverCallSyntax: call,
+                    receiverExpression: receiver
                 )
             )
             parameterMapping = default(ImmutableArray[int32])
@@ -3900,6 +3899,7 @@ internal partial class ExpressionBinder {
     /// On success, returns a (cref:BoundBaseInterfaceCallExpression)
     /// whose receiver is the enclosing method's `this` parameter.
     private func BindBaseInterfaceCallExpression(syntax BaseInterfaceCallExpressionSyntax) BoundExpression {
+        binderCtx.ExpectCallArguments(syntax.Arguments)
         let frame = CallCandidateRecorder.Begin(syntax)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics

@@ -245,6 +245,15 @@ internal partial class ExpressionBinder {
         IsFamilyAccessibleClrMember(declaringType, receiver)
 
     private func BindEventSubscriptionExpression(syntax EventSubscriptionExpressionSyntax) BoundExpression {
+        let tracked = binderCtx.TrackCompoundRhsEntrySnapshot(syntax.Value)
+        try {
+            return BindEventSubscriptionExpressionCore(syntax)
+        } finally {
+            binderCtx.UntrackCompoundRhsEntrySnapshot(syntax.Value, tracked)
+        }
+    }
+
+    private func BindEventSubscriptionExpressionCore(syntax EventSubscriptionExpressionSyntax) BoundExpression {
         // Bare identifier `EventName += handler` / `EventName -= handler`:
         // the parser now emits this form for all `id +=/-=` patterns. Try to
         // resolve as an event on the implicit `this`; if not an event, fall

@@ -1315,7 +1315,8 @@ partial class Binder {
                     (statement StatementSyntax) -> {
                         parentScope.SetCurrentReferencingSyntaxTree(statement.SyntaxTree)
                         return
-                    }
+                    },
+                    isTopLevelOrStaticInitializer: true
                 )
                 binder.statements.FinalizeUserLabels()
                 let combined = BoundBlockStatement(nil, boundBlocks)
@@ -1426,7 +1427,8 @@ partial class Binder {
                         parentScope.SetCurrentDeclaringPackage(stmtPackage)
                         parentScope.SetCurrentReferencingSyntaxTree(st)
                         return
-                    }
+                    },
+                    isTopLevelOrStaticInitializer: true
                 )
                 tlsBinder.statements.FinalizeUserLabels()
                 return Lowerer.Lower(BoundBlockStatement(nil, boundStatements), references)

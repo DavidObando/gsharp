@@ -224,13 +224,14 @@ internal partial class StatementBinder {
         iterationRunsUserCode bool = false,
         loopCondition(() -> BoundExpression?)? = nil,
         enumeratorDisposalRunsUserCode bool = false,
-        loopPost(() -> BoundStatement?)? = nil
+        loopPost(() -> BoundStatement?)? = nil,
+        loopSyntax SyntaxNode? = nil
     ) BoundStatement {
         // ADR-0213 section 13 (#5461): the external callable aliases are part of the entry state.
         // A loop that reassigns an alias must remove it even when no fact is in force.
         // ADR-0213 section 6 (J6): a forward `goto` into the loop body is also an entry edge.
         if HasAnyActiveNarrowings() || externalCallableAliases.Count > 0 || binderCtx.NarrowingFlow.HasPendingJumps {
-            ApplyLoopEntryLowerBound(body, iterationRunsUserCode)
+            ApplyLoopEntryLowerBound(body, iterationRunsUserCode, loopSyntax)
         }
         let loopEntryState = binderCtx.Narrowing
         let loopEntryAliases = externalCallableAliases.ToImmutableArray()
@@ -279,7 +280,8 @@ internal partial class StatementBinder {
             boundBody,
             loopEntryState,
             loopEntryAliases,
-            loopPost?()
+            loopPost?(),
+            loopSyntax
         )
         return boundBody
     }
@@ -8374,7 +8376,11 @@ internal partial class StatementBinder {
 
         private func IsExplicitlyScopedLocal(local LocalVariableSymbol) bool ->
         local.DeclaringSyntax is VariableDeclarationSyntax{ScopedModifier: not nil} ||
-            local.DeclaringSyntax?.Parent is VariableDeclarationSyntax{ScopedModifier: not nil}
+            (
+            local.DeclaringSyntax is {} decl &&
+                decl.SyntaxTree.MayContainScopedDeclarations &&
+                decl.Parent is VariableDeclarationSyntax{ScopedModifier: not nil}
+        )
 
         private func HasFunctionLocalStructLiteralReferentScope(
             lit BoundStructLiteralExpression,

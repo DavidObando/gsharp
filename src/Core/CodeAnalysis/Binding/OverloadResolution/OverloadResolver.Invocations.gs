@@ -1248,6 +1248,7 @@ internal partial class OverloadResolver {
         calleeLocation TextLocation,
         bracketIsIndex bool = false
     ) BoundExpression {
+        binderCtx.ExpectCallArguments(syntax.Arguments)
         let bound = BindNullConditionalIndirectCallExpressionCore(
             syntax,
             callee,
@@ -1319,6 +1320,7 @@ internal partial class OverloadResolver {
         nullSafeInvocation string?,
         bracketIsIndex bool = false
     ) BoundExpression {
+        binderCtx.ExpectCallArguments(syntax.Arguments)
         let bound = BindIndirectCallExpressionCore(
             syntax,
             callee,
@@ -1655,7 +1657,8 @@ internal partial class OverloadResolver {
                 extension.Parameters,
                 permutedSyntax,
                 parameterOffset: 1,
-                receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+                receiverCallSyntax: ce,
+                receiverExpression: receiver
             )
             for var i = 0; i < filledArguments.Count; i++ {
                 filledArguments[i] ??= CreateOptionalUserDefaultArgument(
@@ -1677,7 +1680,8 @@ internal partial class OverloadResolver {
             extension.Parameters,
             permutedSyntax,
             parameterOffset: 1,
-            receiverText: CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+            receiverCallSyntax: ce,
+            receiverExpression: receiver
         )
         // Pad only fixed optional parameters; the carrier is synthesized below.
         if (argumentNames.IsDefault || isVariadic) && permutedArguments.Length < fixedUserParamCount {
@@ -1789,7 +1793,8 @@ internal partial class OverloadResolver {
                 callSpan: ce.Location.Span,
                 calleeName: extension.Name,
                 calleeFunction: extension,
-                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverMemberNode: ce,
+                receiverSyntax: receiver.Syntax,
                 receiverType: receiver.Type,
                 sourceTypeSubstitution: substitution
             )
@@ -2174,7 +2179,8 @@ internal partial class OverloadResolver {
                 method.Parameters,
                 permutedSyntax,
                 parameterOffset,
-                CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+                receiverCallSyntax: ce,
+                receiverExpression: receiver
             )
             for var i = 0; i < filledArguments.Count; i++ {
                 filledArguments[i] ??= CreateOptionalUserDefaultArgument(
@@ -2196,7 +2202,8 @@ internal partial class OverloadResolver {
             method.Parameters,
             permutedSyntax,
             parameterOffset,
-            CallerInfo.ResolveExtensionReceiverText(ce, receiver)
+            receiverCallSyntax: ce,
+            receiverExpression: receiver
         )
         // ADR-0063 / issue #1319: pad any omitted trailing optional parameters
         // with their captured default values so the per-position conversion loop
@@ -2340,7 +2347,8 @@ internal partial class OverloadResolver {
                 callSpan: ce.Location.Span,
                 calleeName: method.Name,
                 calleeFunction: method,
-                receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, receiver.Syntax, nil, ce.Location.Text),
+                receiverMemberNode: ce,
+                receiverSyntax: receiver.Syntax,
                 receiverType: receiver.Type,
                 sourceTypeSubstitution: substitution
             )

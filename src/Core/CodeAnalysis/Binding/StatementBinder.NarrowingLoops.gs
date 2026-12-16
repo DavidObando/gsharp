@@ -5143,8 +5143,12 @@ internal partial class StatementBinder {
     /// `R` the region of the loop. A fact that the consumer rule of section 7 removes leaves its
     /// frame, and stays out of it after the loop. The external callable aliases that the region may
     /// reassign leave their set.
-    private func ApplyLoopEntryLowerBound(body StatementSyntax, iterationRunsUserCode bool) {
-        let loop = body.Parent
+    private func ApplyLoopEntryLowerBound(
+        body StatementSyntax,
+        iterationRunsUserCode bool,
+        loopSyntax SyntaxNode? = nil
+    ) {
+        let loop = loopSyntax ?? body.Parent
         let frameCount = binderCtx.NarrowedVariables.Count
         let invalidations = List[(FrameIndex int32, Path AccessPath)]()
         if loop == nil || RegionEffectKindTable.Classify(loop.Kind) != RegionEffectClass.Loop {
@@ -5633,10 +5637,11 @@ internal partial class StatementBinder {
         boundBody BoundStatement,
         loopEntryState NarrowingState,
         loopEntryAliases ImmutableArray[VariableSymbol],
-        boundPost BoundStatement? = nil
+        boundPost BoundStatement? = nil,
+        loopSyntax SyntaxNode? = nil
     ) {
         let rawBreaks = binderCtx.NarrowingFlow.TakeBreaks(breakLabel)
-        let loop = loopBody.Parent
+        let loop = loopSyntax ?? loopBody.Parent
         if loop == nil {
             return
         }
@@ -8219,30 +8224,46 @@ internal partial class StatementBinder {
         var linqCalls = services.CachedDeferredLinqCalls
         var yieldDecls = services.CachedYieldFunctionDecls
         if linqCalls == nil || yieldDecls == nil {
-            let builtLinqCalls = List[CallExpressionSyntax]()
+            let builtLinqCalls = List[(Call CallExpressionSyntax, IsStaticEnumerable bool)]()
             let builtYieldDecls = List[FunctionDeclarationSyntax]()
             let scannedYieldFunctions = HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
+            let pending = Stack[(Node SyntaxNode, Parent SyntaxNode?, EnclosingFn SyntaxNode?)]()
             for tree in CollectCompilationSyntaxTrees() {
-                for node in tree.Root.DescendantNodesAndSelf() {
+                pending.Push((tree.Root, nil, nil))
+                while pending.Count > 0 {
+                    let (node, parent, enclosingFn) = pending.Pop()
                     if !$scope.ConditionalCompilation.IsActive(node) {
                         continue
                     }
                     if node is YieldStatementSyntax {
-                        var p SyntaxNode? = node.Parent
-                        while p != nil &&
-                            p is not FunctionDeclarationSyntax &&
-                            p is not FunctionLiteralExpressionSyntax &&
-                            p is not LambdaExpressionSyntax {
-                            p = p.Parent
-                        }
-                        if p is FunctionDeclarationSyntax yieldFnDecl &&
+                        if enclosingFn is FunctionDeclarationSyntax yieldFnDecl &&
                             yieldFnDecl.Body != nil &&
                             scannedYieldFunctions.Add(yieldFnDecl) {
                             builtYieldDecls.Add(yieldFnDecl)
                         }
                     } else if node is CallExpressionSyntax call &&
                         IsDeferredLinqOperatorName(call.Identifier.ValueText) {
-                        builtLinqCalls.Add(call)
+                        let isStaticEnumerable = parent is AccessorExpressionSyntax parentAcc && object.ReferenceEquals(
+                            parentAcc.RightPart,
+                            call
+                        ) &&
+                            parentAcc.LeftPart is NameExpressionSyntax leftName &&
+                            leftName.IdentifierToken.ValueText == "Enumerable"
+                        builtLinqCalls.Add((call, isStaticEnumerable))
+                    }
+                    let nextEnclosingFn SyntaxNode? = if node is FunctionDeclarationSyntax or
+                        FunctionLiteralExpressionSyntax or
+                        LambdaExpressionSyntax {
+                        node
+                    } else {
+                        enclosingFn
+                    }
+                    let count = node.ChildCount
+                    for var i = count - 1; i >= 0; i-- {
+                        let child = node.GetChild(i)
+                        if !(child is SyntaxToken) {
+                            pending.Push((child, node, nextEnclosingFn))
+                        }
                     }
                 }
             }
@@ -8288,7 +8309,7 @@ internal partial class StatementBinder {
                 }
             }
         }
-        for call in linqCalls {
+        for (call, isStaticEnumerableCall) in linqCalls {
             let mName = call.Identifier.ValueText
             if MayInvokeEqualityOrComparerCallback("System.Linq.Enumerable", mName) {
                 MergeEqualityOrComparerCallbackEffects("System.Linq.Enumerable", mName, nil, nil, visiting, summary)
@@ -8320,12 +8341,6 @@ internal partial class StatementBinder {
                 summary.WritesAnyStorage = true
                 return
             }
-            let isStaticEnumerableCall = call.Parent is AccessorExpressionSyntax parentAcc && object.ReferenceEquals(
-                parentAcc.RightPart,
-                call
-            ) &&
-                parentAcc.LeftPart is NameExpressionSyntax leftName &&
-                leftName.IdentifierToken.ValueText == "Enumerable"
             for var argIdx = 0; argIdx < call.Arguments.Count; argIdx++ {
                 let arg = call.Arguments[argIdx]
                 if arg is not NamedArgumentExpressionSyntax &&

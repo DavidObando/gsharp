@@ -33,6 +33,7 @@ partial class CheckedExpressionSyntax : ExpressionSyntax {
         Expression = expression
         CloseParenthesis = closeParenthesis
         IsChecked = isChecked
+        syntaxTree.RecordCheckedExpression()
     }
 
     /// ```xmldoc

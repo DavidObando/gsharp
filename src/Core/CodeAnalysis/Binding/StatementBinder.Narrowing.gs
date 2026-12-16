@@ -2676,7 +2676,13 @@ internal partial class StatementBinder {
         expression BoundExpression,
         callableAliases IReadOnlyCollection[VariableSymbol]? = nil
     ) Dictionary[AccessPath, TypeSymbol]? {
+        if binderCtx.NullCoalescingAssignmentBindCount == 0 {
+            return nil
+        }
         var anchor = expression.Syntax ?? FindSyntaxAnchor(expression)
+        if anchor == nil || !anchor.SyntaxTree.MayContainNullCoalescingAssignments {
+            return nil
+        }
         // A member's syntax excludes its receiver. Include the receiver when checking for assignment facts.
         while anchor?.Parent is AccessorExpressionSyntax accessor {
             anchor = accessor
@@ -12693,24 +12699,37 @@ internal partial class StatementBinder {
         // function: a binder that spans several syntax trees (top-level code,
         // merged static initializers) cannot be scanned from one anchor.
         private func ComputeClosureAssignedNames(anchor SyntaxNode, binderCtx BinderContext? = nil) HashSet[string]? {
-            var root SyntaxNode? = nil
-            for var current SyntaxNode? = cast[SyntaxNode?](anchor); current != nil; current = current!!.Parent {
-                if (
-                    current is FunctionDeclarationSyntax or
-                        ConstructorDeclarationSyntax or
-                        PropertyAccessorSyntax or
-                        EventAccessorSyntax or
-                        DeinitDeclarationSyntax
-                ) {
-                    root = current
+            var root SyntaxNode? = binderCtx?.EnclosingMemberDeclaration
+            if root == nil {
+                for var current SyntaxNode? = cast[SyntaxNode?](anchor); current != nil; current = current!!.Parent {
+                    if (
+                        current is FunctionDeclarationSyntax or
+                            ConstructorDeclarationSyntax or
+                            PropertyAccessorSyntax or
+                            EventAccessorSyntax or
+                            DeinitDeclarationSyntax
+                    ) {
+                        root = current
+                    }
                 }
             }
             if root == nil {
                 return nil
             }
             let names = HashSet[string]()
-            CollectClosureAssignedNames(root, root, names, ClosureScopeIndex())
-            CollectAddressTakenNames(root, names, binderCtx)
+            let ancestors = List[SyntaxNode]()
+            CollectClosureAssignedNames(root, root, names, ClosureScopeIndex(), ancestors)
+            let knownUnsafe = binderCtx != nil && (binderCtx.InUnsafeContext || binderCtx.EnclosingMemberInUnsafeType)
+            let unsafeKnownFromRoot = knownUnsafe || binderCtx?.EnclosingMemberDeclaration != nil
+            CollectAddressTakenNames(
+                root,
+                names,
+                binderCtx,
+                parent: nil,
+                grandParent: nil,
+                inUnsafe: knownUnsafe,
+                unsafeKnownFromRoot: unsafeKnownFromRoot
+            )
             return names
         }
 
@@ -12718,68 +12737,94 @@ internal partial class StatementBinder {
             node SyntaxNode,
             root SyntaxNode,
             names HashSet[string],
-            index ClosureScopeIndex
+            index ClosureScopeIndex,
+            ancestors List[SyntaxNode]
         ) {
             if node is FunctionLiteralExpressionSyntax ||
                 node is LambdaExpressionSyntax ||
                 node is AnonymousClassExpressionSyntax ||
                 (node is FunctionDeclarationSyntax && !object.ReferenceEquals(node, root)) {
-                CollectEscapingAssignedNames(node, names, index)
+                CollectEscapingAssignedNames(node, names, index, ancestors)
                 CollectRefArgumentNames(node, names)
                 CollectAddressOfNames(node, names)
                 return
             }
-            for child in node.GetChildren() {
-                CollectClosureAssignedNames(child, root, names, index)
+            ancestors.Add(node)
+            let count = node.ChildCount
+            for var i = 0; i < count; i++ {
+                let child = node.GetChild(i)
+                if !(child is SyntaxToken) {
+                    CollectClosureAssignedNames(child, root, names, index, ancestors)
+                }
             }
+            ancestors.RemoveAt(ancestors.Count - 1)
         }
 
         // #5456: the names that a closure assigns and that another closure or the enclosing function can see. A
         // name that resolves to a declaration inside the assigning closure is private to one run of that closure
         // (a nested closure is another closure), so no escaped closure can write it. A name without such a
         // declaration counts, as does every shape this walk does not model.
-        private func CollectEscapingAssignedNames(node SyntaxNode, names HashSet[string], index ClosureScopeIndex) {
+        private func CollectEscapingAssignedNames(
+            node SyntaxNode,
+            names HashSet[string],
+            index ClosureScopeIndex,
+            ancestors List[SyntaxNode]
+        ) {
             switch node {
                 case a is AssignmentExpressionSyntax {
-                    AddIfEscaping(a.IdentifierToken.ValueText, a, names, index)
+                    AddIfEscaping(a.IdentifierToken.ValueText, a, names, index, ancestors)
                 }
                 case EventSubscriptionExpressionSyntax{
                     IsIncrementDecrement: true,
                     LeftHandSide: NameExpressionSyntax incName
                 } inc {
-                    AddIfEscaping(incName.IdentifierToken.ValueText, inc, names, index)
+                    AddIfEscaping(incName.IdentifierToken.ValueText, inc, names, index, ancestors)
                 }
                 case m is MultiAssignmentStatementSyntax {
+                    ancestors.Add(m)
                     for t in m.Targets {
                         if t is NameExpressionSyntax ne {
-                            AddIfEscaping(ne.IdentifierToken.ValueText, ne, names, index)
+                            AddIfEscaping(ne.IdentifierToken.ValueText, ne, names, index, ancestors)
                         }
                     }
+                    ancestors.RemoveAt(ancestors.Count - 1)
                 }
                 // `x ??= v` is a write the shared assigned-name walker does not model.
                 case coalescing is NullCoalescingAssignmentExpressionSyntax {
                     if coalescing.Target is NameExpressionSyntax target {
-                        AddIfEscaping(target.IdentifierToken.ValueText, coalescing, names, index)
+                        AddIfEscaping(target.IdentifierToken.ValueText, coalescing, names, index, ancestors)
                     } else {
                         CollectAllNames(coalescing.Target, names)
                     }
                 }
             }
-            for child in node.GetChildren() {
-                CollectEscapingAssignedNames(child, names, index)
+            ancestors.Add(node)
+            let count = node.ChildCount
+            for var i = 0; i < count; i++ {
+                let child = node.GetChild(i)
+                if !(child is SyntaxToken) {
+                    CollectEscapingAssignedNames(child, names, index, ancestors)
+                }
             }
+            ancestors.RemoveAt(ancestors.Count - 1)
         }
 
-        private func AddIfEscaping(name string, site SyntaxNode, names HashSet[string], index ClosureScopeIndex) {
-            if !IsDeclaredByAssigningClosure(name, site, index) {
+        private func AddIfEscaping(
+            name string,
+            site SyntaxNode,
+            names HashSet[string],
+            index ClosureScopeIndex,
+            ancestors List[SyntaxNode]
+        ) {
+            if !IsDeclaredByAssigningClosure(name, site, index, ancestors) {
                 names.Add(name)
             }
         }
 
-        private func ScopeOwnerOf(node SyntaxNode) SyntaxNode? {
-            for var ancestor SyntaxNode? = node.Parent; ancestor != nil; ancestor = ancestor!!.Parent {
-                if IsScopeOwner(ancestor) {
-                    return ancestor
+        private func ScopeOwnerInAncestors(ancestors List[SyntaxNode], upToExclusive int32) SyntaxNode? {
+            for var i = upToExclusive - 1; i >= 0; i-- {
+                if IsScopeOwner(ancestors[i]) {
+                    return ancestors[i]
                 }
             }
             return nil
@@ -12789,13 +12834,19 @@ internal partial class StatementBinder {
         // a parameter of the closure that holds the site. A local is in scope after its initializer, so a write inside
         // the initializer names an enclosing variable. Only a variable declaration and a parameter count: an
         // unmodelled declaration (a pattern variable, a loop variable) gives false and keeps the name.
-        private func IsDeclaredByAssigningClosure(name string, site SyntaxNode, index ClosureScopeIndex) bool {
-            let assigning = ScopeOwnerOf(site)
+        private func IsDeclaredByAssigningClosure(
+            name string,
+            site SyntaxNode,
+            index ClosureScopeIndex,
+            ancestors List[SyntaxNode]
+        ) bool {
+            let assigning = ScopeOwnerInAncestors(ancestors, ancestors.Count)
             if assigning == nil {
                 return false
             }
             let siteStart = site.Span.Start
-            for var ancestor SyntaxNode? = site.Parent; ancestor != nil; ancestor = ancestor!!.Parent {
+            for var i = ancestors.Count - 1; i >= 0; i-- {
+                let ancestor = ancestors[i]
                 var declaration SyntaxNode? = nil
                 // A declaration is in scope for the later children of a block or of a `for` clause only. A statement
                 // that holds a declaration as its body (`do var x ... while (x = ...)`) does not scope it over its
@@ -12814,7 +12865,7 @@ internal partial class StatementBinder {
                     return object.ReferenceEquals(ancestor, assigning)
                 }
                 if declaration != nil {
-                    return object.ReferenceEquals(ScopeOwnerOf(declaration), assigning)
+                    return object.ReferenceEquals(ScopeOwnerInAncestors(ancestors, i + 1), assigning)
                 }
             }
             return false
@@ -12848,11 +12899,30 @@ internal partial class StatementBinder {
         // by-reference argument that cannot outlive the call, so it is not
         // collected unless the call is a type conversion (`*void(&x)`,
         // `cast[*void](&x)`) or may pass a raw pointer (`*T`) in an unsafe context.
-        private func CollectAddressTakenNames(node SyntaxNode, names HashSet[string], binderCtx BinderContext? = nil) {
+        private func CollectAddressTakenNames(
+            node SyntaxNode,
+            names HashSet[string],
+            binderCtx BinderContext? = nil,
+            parent SyntaxNode? = nil,
+            grandParent SyntaxNode? = nil,
+            inUnsafe bool = false,
+            unsafeKnownFromRoot bool = false
+        ) {
+            let nodeInUnsafe = inUnsafe ||
+                (node is BlockStatementSyntax block && block.IsUnsafe) ||
+                (node is FunctionDeclarationSyntax fn && fn.IsUnsafe) ||
+                (node is StructDeclarationSyntax structDecl && structDecl.IsUnsafe)
             switch node {
                 case UnaryExpressionSyntax{
                     OperatorToken: {Kind: SyntaxKind.AmpersandToken}
-                } addressOf when !IsTransientByRefCallArgument(addressOf, binderCtx) {
+                } addressOf when !IsTransientByRefCallArgument(
+                    addressOf,
+                    binderCtx,
+                    parent,
+                    grandParent,
+                    nodeInUnsafe,
+                    unsafeKnownFromRoot
+                ) {
                     CollectAllNames(addressOf.Operand, names)
                 }
                 case VariableDeclarationSyntax{HasRefKindModifier: true, Initializer: {} initializer} {
@@ -12865,18 +12935,30 @@ internal partial class StatementBinder {
                     }
                 }
             }
-            for child in node.GetChildren() {
-                CollectAddressTakenNames(child, names, binderCtx)
+            let count = node.ChildCount
+            for var i = 0; i < count; i++ {
+                let child = node.GetChild(i)
+                if !(child is SyntaxToken) {
+                    CollectAddressTakenNames(child, names, binderCtx, node, parent, nodeInUnsafe, unsafeKnownFromRoot)
+                }
             }
         }
 
-        private func IsTransientByRefCallArgument(addressOf UnaryExpressionSyntax, binderCtx BinderContext?) bool {
+        private func IsTransientByRefCallArgument(
+            addressOf UnaryExpressionSyntax,
+            binderCtx BinderContext?,
+            parent SyntaxNode? = nil,
+            grandParent SyntaxNode? = nil,
+            inUnsafe bool = false,
+            unsafeKnownFromRoot bool = false
+        ) bool {
             var call CallExpressionSyntax? = nil
             var argName string? = nil
-            if addressOf.Parent is CallExpressionSyntax directCall {
+            let effectiveParent = parent ?? addressOf.Parent
+            if effectiveParent is CallExpressionSyntax directCall {
                 call = directCall
-            } else if addressOf.Parent is NamedArgumentExpressionSyntax namedArg &&
-                namedArg.Parent is CallExpressionSyntax namedCall {
+            } else if effectiveParent is NamedArgumentExpressionSyntax namedArg &&
+                (grandParent ?? namedArg.Parent) is CallExpressionSyntax namedCall {
                 call = namedCall
                 argName = namedArg.NameToken.ValueText
             }
@@ -12912,7 +12994,12 @@ internal partial class StatementBinder {
             ) {
                 return false
             }
-            if !IsInUnsafeSyntaxContext(addressOf, binderCtx) {
+            let isUnsafe = if unsafeKnownFromRoot {
+                inUnsafe
+            } else {
+                inUnsafe || IsInUnsafeSyntaxContext(addressOf, binderCtx)
+            }
+            if !isUnsafe {
                 return true
             }
             if call.Callee == nil && boundScope != nil {
