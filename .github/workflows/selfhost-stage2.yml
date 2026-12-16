@@ -1,0 +1,131 @@
+name: selfhost-stage2
+
+# ADR-0198 isolated stage-2 self-host certification, run on demand directly
+# against the G# tree (issue #4885). Full stage-2 certification is optional
+# owner-run evidence and is not a pull-request or release gate (CONTRIBUTING.md).
+#
+# Reproducible trust anchor: acquires the official Microsoft .NET SDK archive
+# pinned by SHA-512 in build/selfhost/dotnet-sdk-manifest.json into a
+# controller-owned root, so standard GitHub-hosted ubuntu-latest runners qualify
+# without machine-specific host hashes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'runs-on label (ubuntu-latest or self-hosted Linux with bubblewrap)'
+        required: true
+        default: 'ubuntu-latest'
+      config:
+        description: 'build configuration'
+        required: true
+        default: 'Release'
+
+env:
+  NBGV_SetCloudBuildVersionVars: false
+
+jobs:
+  certify:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 330
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install and verify bubblewrap sandbox
+        run: |
+          command -v bwrap >/dev/null || { sudo apt-get update && sudo apt-get install -y bubblewrap; }
+          bwrap --ro-bind / / --unshare-user --unshare-pid --unshare-net true
+
+      - name: Acquire and verify pinned .NET SDK archive
+        run: |
+          archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk.tar.gz"
+          python3 build/selfhost-stage2.py --acquire-dotnet-archive "$archive"
+          python3 build/selfhost-stage2.py --probe-toolchain --dotnet-archive "$archive"
+
+      - name: Setup .NET SDK (for NuGet package cache seeding)
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Seed NuGet package cache and stage-0 bootstrap package
+        run: |
+          scratch="$RUNNER_TEMP/stage2-restore-tree"
+          git worktree add --detach "$scratch" HEAD
+          trap 'git worktree remove --force "$scratch" || true' EXIT
+          dotnet restore "$scratch/GSharp.slnx" --locked-mode
+          dotnet restore "$scratch/build/selfhost/PackageContentHash.gsproj" --locked-mode
+          dotnet restore "$scratch/build/selfhost/TestSupervisorLogger.gsproj" --locked-mode
+          pin=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['msbuild-sdks']['Gsharp.NET.Sdk'])" global.json)
+          pkg_lower="${HOME}/.nuget/packages/gsharp.net.sdk/${pin}/gsharp.net.sdk.${pin}.nupkg"
+          if [[ ! -f "$pkg_lower" ]]; then
+            echo "stage-0 package not found in NuGet cache: $pkg_lower" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/stage2-bootstrap"
+          cp "$pkg_lower" "$RUNNER_TEMP/stage2-bootstrap/Gsharp.NET.Sdk.${pin}.nupkg"
+
+      - name: Certify stage 2 directly against G# tree
+        env:
+          STAGE2_CONFIG: ${{ inputs.config }}
+        run: |
+          work="$RUNNER_TEMP/stage2-certification"
+          archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk.tar.gz"
+          pin=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['msbuild-sdks']['Gsharp.NET.Sdk'])" global.json)
+          bootstrap="$RUNNER_TEMP/stage2-bootstrap/Gsharp.NET.Sdk.${pin}.nupkg"
+
+          core_project="test/Core.Tests/Core.Tests.gsproj"
+          compiler_project="test/Compiler.Tests/Compiler.Tests.gsproj"
+          floors_text=$(python3 build/selfhost/stage2-test-filter.py floors "$core_project" "$compiler_project")
+          floor_args=()
+          controller_floor_args=()
+          while IFS= read -r floor; do
+            floor_args+=(--min-executed "$floor")
+            controller_floor_args+=(--min-tests "$floor")
+          done <<< "$floors_text"
+          if [[ ${#floor_args[@]} -ne 4 ]]; then
+            echo "expected a test floor for each of the two test projects" >&2
+            exit 1
+          fi
+
+          core_test="$core_project::$(python3 build/selfhost/stage2-test-filter.py Core.Tests)"
+          compiler_test="$compiler_project::$(python3 build/selfhost/stage2-test-filter.py Compiler.Tests)"
+
+          python3 build/selfhost-stage2.py \
+            --tree . \
+            --bootstrap "$bootstrap" \
+            --dotnet-archive "$archive" \
+            --work "$work/controller" \
+            --config "$STAGE2_CONFIG" \
+            --command-timeout 7200 \
+            --project src/Core/Core.gsproj \
+            --project src/Compiler/Compiler.gsproj \
+            --assembly Core/GSharp.Core.dll \
+            --assembly Compiler/gsc.dll \
+            --test "$core_test" \
+            --test "$compiler_test" \
+            --test-env GSHARP_SKIP_ILVERIFY=1 \
+            "${controller_floor_args[@]}" \
+            --test-adapter-sha256 c5ac41b36fac0fcef9714fb80fea0175913530fb53dd7bb8e5e1470339667100 \
+            --test-adapter-sha256 194458c816e0ea9ff0c5eac8896c52133fe9205661833b3d0f57e85a4e66936b \
+            --test-adapter-sha256 ec705ad62e33f31fc46ad5800c9b1694c02d0ec4e1ee704712da9f24ebbea22e \
+            --test-adapter-sha256 3166dc70323fb30ccf1cedb0fe86f2ad122c46d254542342d90386efc4c9285c
+
+          python3 build/verify-stage2-report.py "$work/controller/reports/stage2-report.json" \
+            --require-dotnet-archive \
+            --assembly Core/GSharp.Core.dll \
+            --assembly Compiler/gsc.dll \
+            --test "$core_test" \
+            --test "$compiler_test" \
+            "${floor_args[@]}"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: stage2-report
+          path: ${{ runner.temp }}/stage2-certification/controller/reports/stage2-report.json
+          if-no-files-found: warn

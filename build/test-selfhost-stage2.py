@@ -720,7 +720,7 @@ class ReportVerifierTests(unittest.TestCase):
         }
 
     def check(self, report: dict, tests: list[str] | None = None,
-              floors: dict[str, int] | None = None) -> str | None:
+              floors: dict[str, int] | None = None, **kwargs) -> str | None:
         tests = ["a::f", "b::g"] if tests is None else tests
         spec = importlib.util.spec_from_file_location(
             "verify_stage2_report", REPO / "build" / "verify-stage2-report.py")
@@ -728,7 +728,7 @@ class ReportVerifierTests(unittest.TestCase):
         spec.loader.exec_module(module)
         try:
             module.verify(
-                report, ["Core/GSharp.Core.dll", "Compiler/gsc.dll"], tests, floors)
+                report, ["Core/GSharp.Core.dll", "Compiler/gsc.dll"], tests, floors, **kwargs)
         except module.ReportError as error:
             return str(error)
         return None
@@ -822,6 +822,118 @@ class ReportVerifierTests(unittest.TestCase):
             mutate(report)
             with self.subTest(name):
                 self.assertIsNotNone(self.check(report))
+
+    def test_dotnet_archive_trust_anchor_is_rehashed_and_validated(self) -> None:
+        archive = self.root / "toolchains" / "controller-inputs" / "dotnet-archive" / "sdk.tar.gz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        archive_bytes = b"synthetic-pinned-dotnet-sdk-archive"
+        archive.write_bytes(archive_bytes)
+        sha256 = hashlib.sha256(archive_bytes).hexdigest()
+        sha512 = hashlib.sha512(archive_bytes).hexdigest()
+        manifest_path = self.root / "dotnet-sdk-manifest.json"
+        manifest_path.write_text(json.dumps({
+            "schema": 1,
+            "sdkVersion": stage2.TRUSTED_DOTNET_SDK_VERSION,
+            "archives": {
+                "linux-x64": {
+                    "name": "sdk.tar.gz",
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/sdk.tar.gz",
+                    "sha512": sha512,
+                },
+            },
+        }), encoding="utf-8")
+        manifest_sha256 = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+
+        def pinned_report() -> dict:
+            report = self.good()
+            report["dotnetArchive"] = {
+                "source": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/sdk.tar.gz",
+                "path": str(archive),
+                "sha256": sha256,
+                "sha512": sha512,
+                "sdkVersion": stage2.TRUSTED_DOTNET_SDK_VERSION,
+                "manifestSha256": "e" * 64,
+                "trustAnchor": "pinned-manifest",
+                "rid": "linux-x64",
+                "pinnedManifestSha256": manifest_sha256,
+            }
+            return report
+
+        self.assertIsNone(self.check(
+            pinned_report(),
+            require_dotnet_archive=True,
+            expected_archive_sha256=sha256,
+            expected_archive_sha512=sha512,
+            manifest_path=manifest_path,
+        ))
+        self.assertIsNotNone(self.check(self.good(), require_dotnet_archive=True))
+        self.assertIsNotNone(self.check(
+            pinned_report(), expected_archive_sha256="0" * 64, manifest_path=manifest_path))
+        self.assertIsNotNone(self.check(
+            pinned_report(), expected_archive_sha512="0" * 128, manifest_path=manifest_path))
+
+        outside = self.root / "outside.tar.gz"
+        outside.write_bytes(archive_bytes)
+        symlink_snapshot = archive.parent / "link.tar.gz"
+        symlink_snapshot.symlink_to(archive)
+
+        for name, mutate in {
+            "tampered sha256": lambda r: r["dotnetArchive"].update(sha256="0" * 64),
+            "tampered sha512": lambda r: r["dotnetArchive"].update(sha512="0" * 128),
+            "unknown rid": lambda r: r["dotnetArchive"].update(rid="freebsd-x64"),
+            "wrong sdk version": lambda r: r["dotnetArchive"].update(sdkVersion="9.0.100"),
+            "wrong manifest sha256": lambda r: r["dotnetArchive"].update(pinnedManifestSha256="0" * 64),
+            "unknown trust anchor": lambda r: r["dotnetArchive"].update(trustAnchor="unverified"),
+            "outside work root": lambda r: r["dotnetArchive"].update(path=str(outside)),
+            "traversal path": lambda r: r["dotnetArchive"].update(
+                path=f"{self.root}/toolchains/../../{outside.name}"),
+            "symlink snapshot": lambda r: r["dotnetArchive"].update(path=str(symlink_snapshot)),
+            "missing manifestSha256": lambda r: r["dotnetArchive"].pop("manifestSha256"),
+        }.items():
+            report = pinned_report()
+            mutate(report)
+            with self.subTest(name):
+                self.assertIsNotNone(self.check(report, manifest_path=manifest_path))
+
+        # Tampering the archive bytes on disk must fail even with an untouched report.
+        report = pinned_report()
+        archive.write_bytes(b"tampered-on-disk")
+        self.assertIsNotNone(self.check(report, manifest_path=manifest_path))
+        archive.write_bytes(archive_bytes)
+
+        # CLI --require-dotnet-archive end-to-end check.
+        report_file = self.root / "stage2-report.json"
+        report_file.write_text(json.dumps(pinned_report()), encoding="utf-8")
+        cli_ok = subprocess.run(
+            [
+                sys.executable, str(REPO / "build" / "verify-stage2-report.py"),
+                str(report_file),
+                "--assembly", "Core/GSharp.Core.dll",
+                "--assembly", "Compiler/gsc.dll",
+                "--test", "a::f",
+                "--test", "b::g",
+                "--require-dotnet-archive",
+                "--dotnet-archive-sha512", sha512,
+                "--dotnet-sdk-manifest", str(manifest_path),
+            ],
+            cwd=REPO, text=True, capture_output=True,
+        )
+        self.assertEqual(0, cli_ok.returncode, cli_ok.stdout + cli_ok.stderr)
+        report_file.write_text(json.dumps(self.good()), encoding="utf-8")
+        cli_missing = subprocess.run(
+            [
+                sys.executable, str(REPO / "build" / "verify-stage2-report.py"),
+                str(report_file),
+                "--assembly", "Core/GSharp.Core.dll",
+                "--assembly", "Compiler/gsc.dll",
+                "--test", "a::f",
+                "--test", "b::g",
+                "--require-dotnet-archive",
+            ],
+            cwd=REPO, text=True, capture_output=True,
+        )
+        self.assertEqual(1, cli_missing.returncode, cli_missing.stdout + cli_missing.stderr)
+        self.assertIn("dotnetArchive", cli_missing.stderr)
 
 
 class ControllerBoundaryTests(unittest.TestCase):
@@ -2960,6 +3072,390 @@ class PackageCacheTests(unittest.TestCase):
             self.root / "hash-work")
         self.assertEqual(2, result.returncode)
         self.assertIn("differs from the lock", result.stderr)
+
+
+class ReproducibleDotnetAnchorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        suffix = self.id().rsplit(".", 1)[-1]
+        self.root = REPO / "build" / f".stage2-anchor-test-{suffix}"
+        remove_tree(self.root)
+        self.root.mkdir()
+
+    def tearDown(self) -> None:
+        remove_tree(self.root)
+
+    def _build_tar_archive(
+        self, path: Path, *, setuid: bool = False, extra_members: list[tuple[tarfile.TarInfo, bytes | None]] | None = None,
+    ) -> bytes:
+        with tarfile.open(path, "w:gz") as archive:
+            for relative in stage2.TRUSTED_DOTNET_COMPONENTS:
+                if relative == Path("dotnet"):
+                    name = relative
+                elif relative.parts[0] == "sdk":
+                    name = relative / "Sdks" / "marker.txt"
+                else:
+                    name = relative / "marker.txt"
+                data = b"pinned-" + relative.as_posix().encode()
+                member = tarfile.TarInfo(name.as_posix())
+                member.size = len(data)
+                if relative == Path("dotnet"):
+                    member.mode = 0o4755 if setuid else 0o755
+                else:
+                    member.mode = 0o644
+                archive.addfile(member, io.BytesIO(data))
+            for member, payload in extra_members or []:
+                archive.addfile(member, io.BytesIO(payload) if payload is not None else None)
+        return path.read_bytes()
+
+    def _build_zip_archive(self, path: Path, *, windows_exe: bool = True) -> bytes:
+        with zipfile.ZipFile(path, "w") as archive:
+            for relative in stage2.TRUSTED_DOTNET_COMPONENTS:
+                if relative == Path("dotnet") and windows_exe:
+                    arcname = "dotnet.exe"
+                elif relative == Path("dotnet"):
+                    arcname = "dotnet"
+                elif relative.parts[0] == "sdk":
+                    arcname = (relative / "Sdks" / "marker.txt").as_posix()
+                else:
+                    arcname = (relative / "marker.txt").as_posix()
+                info = zipfile.ZipInfo(arcname)
+                if arcname in {"dotnet", "dotnet.exe"}:
+                    info.external_attr = 0o100755 << 16
+                else:
+                    info.external_attr = 0o100644 << 16
+                archive.writestr(info, b"pinned-" + arcname.encode())
+        return path.read_bytes()
+
+    def test_checked_in_dotnet_sdk_manifest_matches_global_json_and_rids(self) -> None:
+        manifest = stage2.load_dotnet_sdk_manifest()
+        global_json = json.loads((REPO / "global.json").read_text(encoding="utf-8"))
+        self.assertEqual(global_json["sdk"]["version"], manifest["sdkVersion"])
+        self.assertEqual(manifest["sdkVersion"], stage2.TRUSTED_DOTNET_SDK_VERSION)
+        required_rids = {"linux-x64", "linux-arm64", "osx-arm64", "osx-x64", "win-x64"}
+        self.assertTrue(required_rids.issubset(set(manifest["archives"])))
+        for rid in required_rids:
+            entry = manifest["archives"][rid]
+            self.assertTrue(entry["url"].startswith("https://builds.dotnet.microsoft.com/"))
+            self.assertRegex(entry["sha512"], r"^[0-9a-f]{128}$")
+            self.assertIn(entry["sha512"], stage2.ALLOWED_DOTNET_ARCHIVE_SHA512S)
+
+    def test_load_dotnet_sdk_manifest_rejects_malformed_inputs(self) -> None:
+        base = {
+            "schema": 1,
+            "sdkVersion": "11.0.100",
+            "archives": {
+                "linux-x64": {
+                    "name": "dotnet-sdk-11.0.100-linux-x64.tar.gz",
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-linux-x64.tar.gz",
+                    "sha512": "a" * 128,
+                },
+            },
+        }
+        mutations = {
+            "wrong schema": lambda d: d.update(schema=2),
+            "bad sdkVersion": lambda d: d.update(sdkVersion="../evil"),
+            "empty archives": lambda d: d.update(archives={}),
+            "http url": lambda d: d["archives"]["linux-x64"].update(
+                url="http://builds.dotnet.microsoft.com/sdk.tar.gz"),
+            "unapproved host": lambda d: d["archives"]["linux-x64"].update(
+                url="https://evil.example/sdk.tar.gz"),
+            "url with query": lambda d: d["archives"]["linux-x64"].update(
+                url="https://builds.dotnet.microsoft.com/sdk.tar.gz?token=secret"),
+            "short sha512": lambda d: d["archives"]["linux-x64"].update(sha512="a" * 64),
+            "uppercase sha512": lambda d: d["archives"]["linux-x64"].update(sha512="A" * 128),
+            "traversal filename": lambda d: d["archives"]["linux-x64"].update(name="../sdk.tar.gz"),
+            "bad sha256": lambda d: d["archives"]["linux-x64"].update(sha256="not-hex"),
+        }
+        for label, mutate in mutations.items():
+            doc = json.loads(json.dumps(base))
+            mutate(doc)
+            path = self.root / f"manifest-{label.replace(' ', '_')}.json"
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            with self.subTest(label):
+                with self.assertRaises(stage2.CertificationError):
+                    stage2.load_dotnet_sdk_manifest(path)
+
+    def test_acquire_pinned_dotnet_archive_downloads_verifies_caches_and_rejects_tampering(self) -> None:
+        source_archive = self.root / "source.tar.gz"
+        payload = self._build_tar_archive(source_archive)
+        sha512 = hashlib.sha512(payload).hexdigest()
+        sha256 = hashlib.sha256(payload).hexdigest()
+        url = "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-linux-x64.tar.gz"
+        manifest = {
+            "schema": 1,
+            "sdkVersion": stage2.TRUSTED_DOTNET_SDK_VERSION,
+            "archives": {
+                "linux-x64": {
+                    "name": "dotnet-sdk-11.0.100-linux-x64.tar.gz",
+                    "url": url,
+                    "sha512": sha512,
+                },
+            },
+        }
+
+        class _FakeResponse(io.BytesIO):
+            def __init__(self, data: bytes, final_url: str) -> None:
+                super().__init__(data)
+                self._final_url = final_url
+
+            def geturl(self) -> str:
+                return self._final_url
+
+        class _FakeOpener:
+            def __init__(self, data: bytes, final_url: str = url) -> None:
+                self.data = data
+                self.final_url = final_url
+                self.calls = 0
+
+            def open(self, req, timeout: int = 300):  # noqa: ANN001
+                self.calls += 1
+                return _FakeResponse(self.data, self.final_url)
+
+        # 1. Valid download writes read-only 0o400 archive and returns exact provenance.
+        dest = self.root / "acquired" / "dotnet-sdk.tar.gz"
+        opener = _FakeOpener(payload)
+        provenance = stage2.acquire_pinned_dotnet_archive(
+            dest, rid="linux-x64", manifest=manifest, opener=opener)
+        self.assertEqual(1, opener.calls)
+        self.assertFalse(provenance["cached"])
+        self.assertEqual(sha512, provenance["sha512"])
+        self.assertEqual(sha256, provenance["sha256"])
+        self.assertEqual(0o400, dest.stat().st_mode & 0o777)
+        self.assertEqual(payload, dest.read_bytes())
+
+        # 2. Offline reuse of verified archive makes ZERO network calls.
+        class _FailIfNetworkCalled:
+            def open(self, req, timeout: int = 300):  # noqa: ANN001
+                raise AssertionError("network must not be called for verified cached archive")
+
+        cached = stage2.acquire_pinned_dotnet_archive(
+            dest, rid="linux-x64", manifest=manifest, opener=_FailIfNetworkCalled())
+        self.assertTrue(cached["cached"])
+        self.assertEqual(sha512, cached["sha512"])
+
+        # 3. Tampered cached archive fails closed without overwriting.
+        dest.chmod(0o600)
+        tampered_bytes = payload[:-1] + bytes([payload[-1] ^ 0x01])
+        dest.write_bytes(tampered_bytes)
+        with self.assertRaisesRegex(stage2.CertificationError, "cached dotnet archive does not match"):
+            stage2.acquire_pinned_dotnet_archive(
+                dest, rid="linux-x64", manifest=manifest, opener=_FakeOpener(payload))
+        self.assertEqual(tampered_bytes, dest.read_bytes())
+
+        # 4. Tampered download stream fails closed and leaves no destination or .part file.
+        bad_dest = self.root / "bad-download" / "dotnet-sdk.tar.gz"
+        with self.assertRaisesRegex(stage2.CertificationError, "downloaded dotnet archive hash does not match"):
+            stage2.acquire_pinned_dotnet_archive(
+                bad_dest, rid="linux-x64", manifest=manifest, opener=_FakeOpener(tampered_bytes))
+        self.assertFalse(bad_dest.exists())
+        self.assertEqual([], list(bad_dest.parent.glob("*")))
+
+        # 5. Redirect / final URL outside approved Microsoft HTTPS hosts is rejected.
+        redir_dest = self.root / "bad-redirect" / "dotnet-sdk.tar.gz"
+        with self.assertRaisesRegex(stage2.CertificationError, "HTTPS on an approved host"):
+            stage2.acquire_pinned_dotnet_archive(
+                redir_dest, rid="linux-x64", manifest=manifest,
+                opener=_FakeOpener(payload, final_url="https://attacker.example/dotnet.tar.gz"))
+        self.assertFalse(redir_dest.exists())
+        handler = stage2._StrictDotnetRedirectHandler()
+        with self.assertRaisesRegex(stage2.CertificationError, "HTTPS on an approved host"):
+            handler.redirect_request(None, None, 302, "Found", {}, "http://builds.dotnet.microsoft.com/sdk.tar.gz")
+
+    def test_extract_verified_dotnet_archive_supports_sha512_zip_strips_setuid_and_rejects_escapes(self) -> None:
+        # Tar with setuid bit -> verified by SHA-512, setuid stripped to 0o755.
+        tar_path = self.root / "setuid-sdk.tar.gz"
+        tar_bytes = self._build_tar_archive(tar_path, setuid=True)
+        tar_sha512 = hashlib.sha512(tar_bytes).hexdigest()
+        tar_dest = self.root / "extracted-tar"
+        tar_exe = stage2.extract_verified_dotnet_archive(
+            tar_path, tar_dest, allowed_sha512={tar_sha512})
+        self.assertEqual(tar_dest / "dotnet", tar_exe)
+        self.assertEqual(0o755, tar_exe.stat().st_mode & 0o7777)
+
+        # CLI --verify-dotnet-archive accepts 128-char SHA-512 directly.
+        cli_dest = self.root / "cli-sha512-extract"
+        cli_ok = run_driver("--verify-dotnet-archive", tar_path, tar_sha512, cli_dest)
+        self.assertEqual(0, cli_ok.returncode, cli_ok.stdout + cli_ok.stderr)
+        self.assertEqual(str(cli_dest.resolve() / "dotnet"), json.loads(cli_ok.stdout)["dotnet"])
+
+        # Windows ZIP archive with dotnet.exe -> verified by SHA-512 and extracted cleanly.
+        zip_path = self.root / "dotnet-sdk-11.0.100-win-x64.zip"
+        zip_bytes = self._build_zip_archive(zip_path, windows_exe=True)
+        zip_sha512 = hashlib.sha512(zip_bytes).hexdigest()
+        zip_dest = self.root / "extracted-zip"
+        zip_exe = stage2.extract_verified_dotnet_archive(
+            zip_path, zip_dest, allowed_sha512={zip_sha512})
+        self.assertEqual(zip_dest / "dotnet.exe", zip_exe)
+        self.assertEqual(b"pinned-dotnet.exe", zip_exe.read_bytes())
+
+        # Unsafe tar members (traversal, absolute path, symlink, hardlink) rejected before extraction.
+        traversal = tarfile.TarInfo("../escape.txt")
+        traversal.size = 4
+        absolute = tarfile.TarInfo("/etc/evil")
+        absolute.size = 4
+        symlink = tarfile.TarInfo("host/link")
+        symlink.type = tarfile.SYMTYPE
+        symlink.linkname = "/etc/passwd"
+        hardlink = tarfile.TarInfo("host/hard")
+        hardlink.type = tarfile.LNKTYPE
+        hardlink.linkname = "dotnet"
+
+        for label, extra in (
+            ("traversal", [(traversal, b"evil")]),
+            ("absolute", [(absolute, b"evil")]),
+            ("symlink", [(symlink, None)]),
+            ("hardlink", [(hardlink, None)]),
+        ):
+            with self.subTest(label):
+                evil_tar = self.root / f"evil-{label}.tar.gz"
+                evil_bytes = self._build_tar_archive(evil_tar, extra_members=extra)
+                evil_sha512 = hashlib.sha512(evil_bytes).hexdigest()
+                evil_dest = self.root / f"evil-extract-{label}"
+                with self.assertRaises(stage2.CertificationError):
+                    stage2.extract_verified_dotnet_archive(
+                        evil_tar, evil_dest, allowed_sha512={evil_sha512})
+                self.assertFalse(evil_dest.exists())
+
+    def test_controller_reproducible_manifest_pin_fetch_and_probe(self) -> None:
+        archive_path = self.root / "dotnet-sdk-11.0.100-linux-x64.tar.gz"
+        archive_bytes = self._build_tar_archive(archive_path)
+        sha512 = hashlib.sha512(archive_bytes).hexdigest()
+        sha256 = hashlib.sha256(archive_bytes).hexdigest()
+
+        # Without --dotnet-archive-sha256, an unpinned archive is rejected by --probe-toolchain.
+        unpinned_probe = run_driver(
+            "--probe-toolchain", "--dotnet-archive", archive_path, "--dotnet-rid", "linux-x64")
+        self.assertEqual(2, unpinned_probe.returncode)
+        self.assertIn("does not match pinned manifest", unpinned_probe.stderr)
+
+        # With explicit --dotnet-archive-sha512, --probe-toolchain succeeds offline.
+        explicit_probe = run_driver(
+            "--probe-toolchain", "--dotnet-archive", archive_path,
+            "--dotnet-archive-sha512", sha512)
+        self.assertEqual(0, explicit_probe.returncode, explicit_probe.stdout + explicit_probe.stderr)
+        probed = json.loads(explicit_probe.stdout)
+        self.assertEqual("explicit-hash", probed["trustAnchor"])
+        self.assertEqual(sha512, probed["sha512"])
+        self.assertEqual(sha256, probed["sha256"])
+
+        bootstrap = self.root / f"{stage2.SDK_ID}.0.6.73.nupkg"
+        with zipfile.ZipFile(bootstrap, "w") as zf:
+            zf.writestr(
+                f"{stage2.SDK_ID}.nuspec",
+                f"<package><metadata><id>{stage2.SDK_ID}</id><version>0.6.73</version></metadata></package>",
+            )
+            zf.writestr("Sdk/Sdk.props", "<Project />")
+            zf.writestr("Sdk/Sdk.targets", "<Project />")
+            zf.writestr("tools/net10.0/any/gsc.dll", "compiler")
+
+        caller = self.root / "caller"
+        caller.mkdir()
+        pkg_cache = self.root / "pkg-cache"
+        pkg_cache.mkdir()
+
+        import argparse
+        from unittest import mock
+
+        fake_manifest = {
+            "schema": 1,
+            "sdkVersion": stage2.TRUSTED_DOTNET_SDK_VERSION,
+            "archives": {
+                "linux-x64": {
+                    "name": archive_path.name,
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-linux-x64.tar.gz",
+                    "sha512": sha512,
+                },
+            },
+        }
+
+        # Mutual exclusion: --dotnet-archive + --fetch-dotnet-archive fails preflight.
+        bad_args = argparse.Namespace(
+            tree=caller, migrated_tree=None, bootstrap=bootstrap, package_cache=pkg_cache,
+            work=self.root / "work-conflict", dotnet_archive=archive_path,
+            fetch_dotnet_archive=True, dotnet_rid="linux-x64", dotnet_archive_cache=None,
+            dotnet_archive_sha256=[], dotnet_archive_sha512=[], dotnet_host_sha256=[],
+            dotnet_root_manifest_sha256=[], allow_system_dotnet_manifest=False,
+            config="Release", project=None, assembly=None,
+            test=["test/Core.Tests/Core.Tests.gsproj"], test_adapter_sha256=[],
+            test_env=[], stage1_version=None, min_tests=[], command_timeout=900,
+        )
+        with self.assertRaisesRegex(stage2.CertificationError, "either --dotnet-archive or --fetch-dotnet-archive"):
+            stage2.Controller(bad_args).preflight()
+
+        # --fetch-dotnet-archive cannot be combined with explicit --dotnet-archive-sha256.
+        mixed_args = argparse.Namespace(**{
+            **vars(bad_args),
+            "work": self.root / "work-mixed",
+            "dotnet_archive": None,
+            "fetch_dotnet_archive": True,
+            "dotnet_archive_sha256": [sha256],
+        })
+        with self.assertRaisesRegex(stage2.CertificationError, "cannot be combined"):
+            stage2.Controller(mixed_args).preflight()
+
+        # Offline --dotnet-archive without explicit hash flags verifies against the pinned manifest
+        # and fails closed when the archive does not match the checked-in manifest.
+        offline_args = argparse.Namespace(**{
+            **vars(bad_args),
+            "work": self.root / "work-offline-unpinned",
+            "dotnet_archive": archive_path,
+            "fetch_dotnet_archive": False,
+        })
+        offline_unpinned = stage2.Controller(offline_args)
+        offline_unpinned.preflight()
+        with self.assertRaisesRegex(stage2.CertificationError, "hash is not in the approved set"):
+            offline_unpinned.resolve_installed_dotnet()
+
+        offline_pinned_args = argparse.Namespace(**{
+            **vars(offline_args),
+            "work": self.root / "work-offline-pinned",
+        })
+        with mock.patch.object(stage2, "load_dotnet_sdk_manifest", return_value=fake_manifest):
+            offline_pinned = stage2.Controller(offline_pinned_args)
+            offline_pinned.preflight()
+            offline_pinned.seed_sdk_resolution("stage-1", offline_pinned.bootstrap)
+            self.assertEqual("pinned-manifest", offline_pinned.report["dotnetArchive"]["trustAnchor"])
+            self.assertEqual(sha512, offline_pinned.report["dotnetArchive"]["sha512"])
+
+        # --fetch-dotnet-archive with verified --dotnet-archive-cache runs completely offline
+        # and records full pinned-manifest provenance in report["dotnetArchive"].
+        archive_cache = self.root / "sdk-archive-cache"
+        archive_cache.mkdir()
+        (archive_cache / archive_path.name).write_bytes(archive_bytes)
+        fetch_args = argparse.Namespace(**{
+            **vars(bad_args),
+            "work": self.root / "work-fetch",
+            "dotnet_archive": None,
+            "fetch_dotnet_archive": True,
+            "dotnet_archive_cache": archive_cache,
+        })
+        with mock.patch.object(stage2, "load_dotnet_sdk_manifest", return_value=fake_manifest):
+            controller = stage2.Controller(fetch_args)
+            controller.preflight()
+            seeded = controller.seed_sdk_resolution("stage-1", controller.bootstrap)
+            self.assertEqual("0.6.73", seeded["version"])
+            archive_report = controller.report["dotnetArchive"]
+            self.assertEqual("pinned-manifest", archive_report["trustAnchor"])
+            self.assertEqual("linux-x64", archive_report["rid"])
+            self.assertEqual(stage2.TRUSTED_DOTNET_SDK_VERSION, archive_report["sdkVersion"])
+            self.assertEqual(sha512, archive_report["sha512"])
+            self.assertEqual(sha256, archive_report["sha256"])
+            self.assertTrue(Path(archive_report["path"]).is_file())
+
+    def test_selfhost_stage2_workflow_is_manual_and_targets_hosted_gsharp_tree(self) -> None:
+        workflow_path = REPO / ".github" / "workflows" / "selfhost-stage2.yml"
+        self.assertTrue(workflow_path.is_file())
+        text = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", text)
+        self.assertNotIn("pull_request:", text)
+        self.assertNotIn("schedule:", text)
+        self.assertIn("default: 'ubuntu-latest'", text)
+        self.assertIn("timeout-minutes: 330", text)
+        self.assertIn("contents: read", text)
+        self.assertIn("--acquire-dotnet-archive", text)
+        self.assertIn("--tree .", text)
+        self.assertIn("--require-dotnet-archive", text)
+        self.assertNotIn("run-selfhost-stage2-certification.sh", text)
 
 
 if __name__ == "__main__":

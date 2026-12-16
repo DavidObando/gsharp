@@ -24,17 +24,133 @@ class ReportError(Exception):
 
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
+HEX128 = re.compile(r"[0-9a-f]{128}")
+DEFAULT_DOTNET_SDK_MANIFEST = (
+    Path(__file__).resolve().parent / "selfhost" / "dotnet-sdk-manifest.json"
+)
 
 
 def digest(value: Any) -> bool:
     return isinstance(value, str) and HEX64.fullmatch(value) is not None
 
 
+def digest512(value: Any) -> bool:
+    return isinstance(value, str) and HEX128.fullmatch(value) is not None
+
+
 def file_sha256(path: Any) -> str:
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        hasher = hashlib.sha256()
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
     except (OSError, TypeError, ValueError) as error:
         raise ReportError(f"evidence file cannot be read: {path!r}") from error
+
+
+def file_sha512(path: Any) -> str:
+    try:
+        hasher = hashlib.sha512()
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    except (OSError, TypeError, ValueError) as error:
+        raise ReportError(f"evidence file cannot be read: {path!r}") from error
+
+
+def verify_dotnet_archive(
+    report: dict[str, Any],
+    work_root: str | None,
+    *,
+    require_dotnet_archive: bool = False,
+    expected_sha256: str | None = None,
+    expected_sha512: str | None = None,
+    manifest_path: Path | None = None,
+) -> None:
+    archive = report.get("dotnetArchive")
+    if archive is None:
+        if require_dotnet_archive or expected_sha256 is not None or expected_sha512 is not None:
+            raise ReportError("report lacks dotnetArchive trust-anchor evidence")
+        return
+    if not isinstance(archive, dict):
+        raise ReportError("report dotnetArchive field is not an object")
+    archive_path_raw = archive.get("path")
+    if not isinstance(archive_path_raw, str) or not archive_path_raw:
+        raise ReportError("dotnetArchive lacks a snapshot path")
+    archive_path = Path(archive_path_raw)
+    if ".." in archive_path.parts:
+        raise ReportError(
+            f"dotnetArchive snapshot path must not contain traversal segments: {archive_path_raw!r}")
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise ReportError(f"dotnetArchive snapshot is not a regular file: {archive_path_raw!r}")
+    if work_root is not None:
+        toolchains_root = (Path(work_root) / "toolchains").resolve()
+        try:
+            archive_path.resolve().relative_to(toolchains_root)
+        except ValueError as error:
+            raise ReportError(
+                f"dotnetArchive snapshot is not inside the controller work root: {archive_path_raw!r}"
+            ) from error
+    if not digest(archive.get("sha256")) or not digest(archive.get("manifestSha256")):
+        raise ReportError("dotnetArchive lacks valid SHA-256 provenance digests")
+    actual_sha256 = file_sha256(archive_path)
+    if actual_sha256 != archive["sha256"]:
+        raise ReportError("dotnetArchive snapshot SHA-256 does not match the report")
+    trust_anchor = archive.get("trustAnchor")
+    if trust_anchor is not None and trust_anchor not in {"pinned-manifest", "explicit-hash"}:
+        raise ReportError(f"unsupported dotnetArchive trustAnchor: {trust_anchor!r}")
+    recorded_sha512 = archive.get("sha512")
+    need_sha512 = (
+        recorded_sha512 is not None
+        or trust_anchor == "pinned-manifest"
+        or expected_sha512 is not None
+    )
+    actual_sha512: str | None = None
+    if need_sha512:
+        if not digest512(recorded_sha512):
+            raise ReportError("dotnetArchive lacks a valid SHA-512 digest")
+        actual_sha512 = file_sha512(archive_path)
+        if actual_sha512 != recorded_sha512:
+            raise ReportError("dotnetArchive snapshot SHA-512 does not match the report")
+    if trust_anchor == "pinned-manifest":
+        resolved_manifest_path = manifest_path or DEFAULT_DOTNET_SDK_MANIFEST
+        try:
+            manifest = json.loads(resolved_manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise ReportError(
+                f"cannot read dotnet SDK manifest {resolved_manifest_path}: {error}") from error
+        if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+            raise ReportError(f"unsupported dotnet SDK manifest: {resolved_manifest_path}")
+        rid = archive.get("rid")
+        archives = manifest.get("archives")
+        if not isinstance(rid, str) or not isinstance(archives, dict) or rid not in archives:
+            raise ReportError(f"dotnetArchive RID is not in the pinned manifest: {rid!r}")
+        entry = archives[rid]
+        if not isinstance(entry, dict) or not digest512(entry.get("sha512")):
+            raise ReportError(f"malformed pinned manifest entry for {rid!r}")
+        if archive.get("sdkVersion") != manifest.get("sdkVersion"):
+            raise ReportError(
+                f"dotnetArchive sdkVersion {archive.get('sdkVersion')!r} differs from "
+                f"pinned manifest {manifest.get('sdkVersion')!r}")
+        if recorded_sha512 != entry["sha512"] or actual_sha512 != entry["sha512"]:
+            raise ReportError(
+                f"dotnetArchive SHA-512 does not match the pinned manifest for {rid!r}")
+        if "sha256" in entry and (archive["sha256"] != entry["sha256"] or actual_sha256 != entry["sha256"]):
+            raise ReportError(
+                f"dotnetArchive SHA-256 does not match the pinned manifest for {rid!r}")
+        if "pinnedManifestSha256" in archive:
+            if (not digest(archive["pinnedManifestSha256"])
+                    or archive["pinnedManifestSha256"] != file_sha256(resolved_manifest_path)):
+                raise ReportError(
+                    "dotnetArchive pinnedManifestSha256 does not match the checked-in manifest")
+    if expected_sha256 is not None:
+        if not digest(expected_sha256) or actual_sha256 != expected_sha256:
+            raise ReportError("dotnetArchive SHA-256 does not match --dotnet-archive-sha256")
+    if expected_sha512 is not None:
+        if not digest512(expected_sha512) or actual_sha512 != expected_sha512:
+            raise ReportError("dotnetArchive SHA-512 does not match --dotnet-archive-sha512")
 
 
 def verify_evidence(report: dict[str, Any], row: dict[str, Any], key: str) -> None:
@@ -108,8 +224,17 @@ def verify_evidence(report: dict[str, Any], row: dict[str, Any], key: str) -> No
         raise ReportError(f"test logger does not match its recorded hash: {key[:120]}")
 
 
-def verify(report: Any, assemblies: list[str], tests: list[str],
-           floors: dict[str, int] | None = None) -> None:
+def verify(
+    report: Any,
+    assemblies: list[str],
+    tests: list[str],
+    floors: dict[str, int] | None = None,
+    *,
+    require_dotnet_archive: bool = False,
+    expected_archive_sha256: str | None = None,
+    expected_archive_sha512: str | None = None,
+    manifest_path: Path | None = None,
+) -> None:
     if not assemblies or not tests:
         raise ReportError("expected assemblies and test selections must not be empty")
     if not isinstance(report, dict):
@@ -134,6 +259,7 @@ def verify(report: Any, assemblies: list[str], tests: list[str],
         raise ReportError(
             f"compared assemblies differ from the expected set: "
             f"{sorted(set(compared) ^ set(assemblies))!r:.200}")
+    work_root: str | None = None
     for assembly in assemblies:
         row = compared.get(assembly)
         if row is None:
@@ -156,6 +282,12 @@ def verify(report: Any, assemblies: list[str], tests: list[str],
                 or paths[0][:-len(suffixes[0])] != paths[1][:-len(suffixes[1])]):
             raise ReportError(
                 f"compared PEs are not the stage outputs of one controller run: {assembly}")
+        candidate_work_root = paths[0][:-len(suffixes[0])]
+        if work_root is None:
+            work_root = candidate_work_root
+        elif candidate_work_root != work_root:
+            raise ReportError(
+                f"compared PEs come from different controller work roots: {assembly}")
         # Never trust the reported hashes: re-read both PEs the report names.
         try:
             left, right, equal = selfhost_pe.compare(
@@ -167,6 +299,13 @@ def verify(report: Any, assemblies: list[str], tests: list[str],
                 or left.raw_sha256 != stage1["raw_sha256"]
                 or right.raw_sha256 != stage2["raw_sha256"]):
             raise ReportError(f"re-read PE fingerprints differ from the report: {assembly}")
+    verify_dotnet_archive(
+        report, work_root,
+        require_dotnet_archive=require_dotnet_archive,
+        expected_sha256=expected_archive_sha256,
+        expected_sha512=expected_archive_sha512,
+        manifest_path=manifest_path,
+    )
     ran = report.get("tests")
     if not isinstance(ran, list):
         raise ReportError("report has no test rows")
@@ -217,6 +356,18 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--min-executed", action="append", default=[], metavar="PROJECT=N",
         help="minimum executed tests for a project (guards against a vacuous selection)")
+    parser.add_argument(
+        "--require-dotnet-archive", action="store_true",
+        help="require verified controller-owned dotnetArchive trust-anchor provenance")
+    parser.add_argument(
+        "--dotnet-archive-sha256", metavar="SHA256",
+        help="require dotnetArchive snapshot to match this exact SHA-256 digest")
+    parser.add_argument(
+        "--dotnet-archive-sha512", metavar="SHA512",
+        help="require dotnetArchive snapshot to match this exact SHA-512 digest")
+    parser.add_argument(
+        "--dotnet-sdk-manifest", type=Path,
+        help="path to dotnet-sdk-manifest.json for pinned-manifest verification")
     args = parser.parse_args(argv)
     floors: dict[str, int] = {}
     for item in args.min_executed:
@@ -225,8 +376,14 @@ def main(argv: list[str]) -> int:
             parser.error(f"--min-executed must be a unique PROJECT=N with N > 0: {item!r}")
         floors[project] = int(count)
     try:
-        verify(json.loads(args.report.read_text(encoding="utf-8")),
-               args.assembly, args.test, floors)
+        verify(
+            json.loads(args.report.read_text(encoding="utf-8")),
+            args.assembly, args.test, floors,
+            require_dotnet_archive=args.require_dotnet_archive,
+            expected_archive_sha256=args.dotnet_archive_sha256,
+            expected_archive_sha512=args.dotnet_archive_sha512,
+            manifest_path=args.dotnet_sdk_manifest,
+        )
     except (OSError, ValueError, ReportError) as error:
         print(f"verify-stage2-report: {error}", file=sys.stderr)
         return 1

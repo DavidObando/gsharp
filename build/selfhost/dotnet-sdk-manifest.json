@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "sdkVersion": "11.0.100",
+  "releaseMetadataUrl": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/11.0/releases.json",
+  "archives": {
+    "linux-arm64": {
+      "name": "dotnet-sdk-11.0.100-linux-arm64.tar.gz",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-linux-arm64.tar.gz",
+      "sha512": "cfa248bb1377606e868602fb5b4d66fa16b7546156593937d1982f7f2142e6ded76d71c4a26efdab99f87c46ab40c3c672ab1b57ef7fa25449efe5b140a55af4"
+    },
+    "linux-x64": {
+      "name": "dotnet-sdk-11.0.100-linux-x64.tar.gz",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-linux-x64.tar.gz",
+      "sha512": "1bec9cca2ec689b1e80245b84f2b53c9441d1aa6daccf2ceb27490768bffa95954fa585bd275def31069d874d543d9ba9e6591fe9ade2dbd9f34ec5c0fd0050c"
+    },
+    "osx-arm64": {
+      "name": "dotnet-sdk-11.0.100-osx-arm64.tar.gz",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-osx-arm64.tar.gz",
+      "sha512": "6c8978e0a8f24a04b69a539fe29edf0c68e3247e46e24afb4920ee479e2ce1256b17fdf0626f8835b9c743784c08b40ecb25abdd8dd49fc99d040daf1ddb4de2"
+    },
+    "osx-x64": {
+      "name": "dotnet-sdk-11.0.100-osx-x64.tar.gz",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-osx-x64.tar.gz",
+      "sha512": "8e9c8835c4d1ed8e3045f1a00e5831b028fb090161d1acbeb6e8b26882cb783ff18ab04f478134bf51b538f2becbbf999737c18f17c568ef37fb94a91a03d6a5"
+    },
+    "win-x64": {
+      "name": "dotnet-sdk-11.0.100-win-x64.zip",
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-win-x64.zip",
+      "sha512": "5cdd9122c84873f090038548ebe8a4786e5c50a6b1b9792ca2c6dab82fd74a0d7f1d6cdf59e7dcd25e4903dd44f37af5d7ed73ecd3bca4d0cce948b5572452c3"
+    }
+  }
+}

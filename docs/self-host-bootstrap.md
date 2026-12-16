@@ -108,15 +108,63 @@ This directory is in the writable test workspace. The immutable source tree stay
 Newest-version and exact-version discovery also search this staging feed.
 Existing source `.nugs` lookup and build-output precedence remain unchanged.
 
-The controller accepts a pinned .NET layout or a verified SDK archive through
-`--dotnet-archive ARCHIVE --dotnet-archive-sha256 SHA256`.
-Migration and certification can use separate jobs through `--migrated-tree`.
-CI workflow wiring remains deferred
-([#4885](https://github.com/DavidObando/gsharp/issues/4885)); no CI workflow runs
-the controller. `python3 build/selfhost-stage2.py --probe-toolchain` reports in seconds
-whether a machine qualifies. `build/verify-stage2-report.py` rejects a report
-unless it is a real `certified: true` with equal `GSharp.Core.dll` and `gsc.dll`
-and positive passing tests. Recorded runs on the 0.4.13xx line certified with
+The controller supports a reproducible, machine-independent toolchain trust
+anchor pinned by official Microsoft release-metadata SHA-512 digests in
+`build/selfhost/dotnet-sdk-manifest.json` (keyed by RID and matching
+`global.json`'s `sdk.version`).
+
+- Acquire and verify the pinned archive into a controller-owned path (reuses
+  an already-verified cached archive offline without network access):
+
+  ```sh
+  python3 build/selfhost-stage2.py --acquire-dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk.tar.gz
+  python3 build/selfhost-stage2.py --probe-toolchain --dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk.tar.gz
+  ```
+
+- Run certification directly against the G# Git tree (`--tree .`, no C#
+  migration leg required) using either an offline pre-acquired archive
+  (`--dotnet-archive ARCHIVE`, automatically verified against
+  `build/selfhost/dotnet-sdk-manifest.json`) or controller-managed acquisition
+  (`--fetch-dotnet-archive`, optionally with `--dotnet-archive-cache DIR` and
+  `--dotnet-rid RID`):
+
+  ```sh
+  python3 build/selfhost-stage2.py \
+    --tree . \
+    --bootstrap ~/.nuget/packages/gsharp.net.sdk/<pin>/gsharp.net.sdk.<pin>.nupkg \
+    --dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk.tar.gz \
+    --work ~/.cache/stage2-run \
+    --project src/Core/Core.gsproj \
+    --project src/Compiler/Compiler.gsproj \
+    --assembly Core/GSharp.Core.dll \
+    --assembly Compiler/gsc.dll \
+    --test 'test/Core.Tests/Core.Tests.gsproj::<filter>' \
+    --test-env GSHARP_SKIP_ILVERIFY=1 \
+    --test-adapter-sha256 c5ac41b36fac0fcef9714fb80fea0175913530fb53dd7bb8e5e1470339667100 \
+    --test-adapter-sha256 194458c816e0ea9ff0c5eac8896c52133fe9205661833b3d0f57e85a4e66936b \
+    --test-adapter-sha256 ec705ad62e33f31fc46ad5800c9b1694c02d0ec4e1ee704712da9f24ebbea22e \
+    --test-adapter-sha256 3166dc70323fb30ccf1cedb0fe86f2ad122c46d254542342d90386efc4c9285c
+  ```
+
+- Explicit hash pins (`--dotnet-archive-sha256` / `--dotnet-archive-sha512`)
+  and `--verify-dotnet-archive ARCHIVE <sha256|sha512|manifest> DESTINATION`
+  remain supported for custom or offline archive inspection.
+- Migration and certification can still use separate jobs through
+  `--migrated-tree`.
+- On-demand hosted CI certification is available via the manual
+  `workflow_dispatch`-only workflow `.github/workflows/selfhost-stage2.yml`
+  (defaulting to `ubuntu-latest`, running directly against `--tree .`); it is
+  not a pull-request or scheduled check.
+- `python3 build/selfhost-stage2.py --probe-toolchain` reports in seconds
+  whether a local host installation qualifies (or pass `--dotnet-archive` to
+  validate a pinned archive).
+- `build/verify-stage2-report.py` rejects a report unless it is a real
+  `certified: true` with equal `GSharp.Core.dll` and `gsc.dll`, positive
+  passing tests, and (whenever `dotnetArchive` is recorded or
+  `--require-dotnet-archive` is passed) rehashed, controller-owned archive
+  provenance matching the pinned manifest or explicit hash flags.
+
+Recorded runs on the 0.4.13xx line certified with
 both assemblies byte-identical (the MVID slot happened to match too), with 11229
 Core.Tests and 6990 Compiler.Tests passing under stage 2. Those counts are the
 selected tests: the environment-bound exclusions above are not included.
