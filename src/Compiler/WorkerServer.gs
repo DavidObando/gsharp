@@ -273,14 +273,18 @@ internal shared class WorkerServer {
             GC.WaitForPendingFinalizers()
             var retained = GC.GetTotalMemory(forceFullCollection: true)
             GC.WaitForPendingFinalizers()
-            var reusable = canReuse?.Invoke() ?? true
+            var reusable = (canReuse?.Invoke() ?? true) && !HasActiveThreadPoolWork()
             if !reusable {
-                // Collectible load contexts can require a second finalizer cycle.
-                // Retry once; persistent analyzer roots still retire the worker.
+                // Collectible load contexts can require a second finalizer cycle, and
+                // transient runtime JIT work on the thread pool can finish shortly after emit.
+                // Retry once; persistent analyzer roots or leaked work still retire the worker.
+                if HasActiveThreadPoolWork() {
+                    let _ = SpinWait.SpinUntil(() -> !HasActiveThreadPoolWork(), 200)
+                }
                 GC.Collect()
                 GC.WaitForPendingFinalizers()
                 retained = GC.GetTotalMemory(forceFullCollection: false)
-                reusable = canReuse?.Invoke() ?? true
+                reusable = (canReuse?.Invoke() ?? true) && !HasActiveThreadPoolWork()
             }
             Console.Out.Flush()
             Console.Error.Flush()
@@ -331,6 +335,14 @@ internal shared class WorkerServer {
                 }
             }
         }
+    }
+
+    private func HasActiveThreadPoolWork() bool {
+        ThreadPool.GetMaxThreads(out var maxWorker, out var maxCompletionPort)
+        ThreadPool.GetAvailableThreads(out var availableWorker, out var availableCompletionPort)
+        return availableWorker < maxWorker ||
+            availableCompletionPort < maxCompletionPort ||
+            ThreadPool.PendingWorkItemCount > 0
     }
 
     private func RestoreConsoleEncoding(input Encoding, output Encoding) {

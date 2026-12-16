@@ -12,6 +12,7 @@ import System.IO
 import System.Linq
 import System.Reflection.Metadata
 import System.Text
+import System.Threading
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Diagnostics
@@ -317,23 +318,49 @@ open class Program {
         private const Success int32 = 0
         private const Error int32 = 1
         private var workerCanReuse bool = true
+        private var analyzerBaselineThreadIds HashSet[int32]? = nil
+        private var analyzerBaselinePoolThreads int32 = 0
 
         /// Entry point to the GSharp compiler.
         /// @param args Command line arguments.
         /// @returns Exit code.
         func Main(args[]string) int32 {
             if args.Length == 2 && args[0] == "--compiler-worker" {
-                return WorkerServer.Run(
-                    typeof(Program).Assembly.Location,
-                    RunWorkerRequest,
-                    () -> workerCanReuse,
-                    args[1]
-                )
+                return WorkerServer.Run(typeof(Program).Assembly.Location, RunWorkerRequest, CanReuseWorker, args[1])
             }
             if args.Length >= 1 && args[0] == "--bench-inprocess-bind" {
                 return InProcessBindBench.Run(args)
             }
             return Compile(args, requireOutput: false)
+        }
+
+        private func CanReuseWorker() bool -> workerCanReuse &&
+            AnalyzerAssemblyLoader.Shared.AllEvictedContextsUnloaded() && !HasLeakedNonPoolThreads()
+
+        private func CaptureThreadBaseline() {
+            using let process = Process.GetCurrentProcess()
+            let ids = HashSet[int32]()
+            for thread ProcessThread in process.Threads {
+                let _ = ids.Add(thread.Id)
+            }
+            analyzerBaselineThreadIds = ids
+            analyzerBaselinePoolThreads = ThreadPool.ThreadCount
+        }
+
+        private func HasLeakedNonPoolThreads() bool {
+            let baseline = analyzerBaselineThreadIds
+            if baseline == nil {
+                return false
+            }
+            using let process = Process.GetCurrentProcess()
+            var newThreads = 0
+            for thread ProcessThread in process.Threads {
+                if !baseline.Contains(thread.Id) {
+                    newThreads++
+                }
+            }
+            let poolGrowth = Math.Max(0, ThreadPool.ThreadCount - analyzerBaselinePoolThreads)
+            return newThreads > poolGrowth
         }
 
         internal func RunWorkerRequest(args[]string) int32 -> Compile(args, requireOutput: true)
@@ -363,9 +390,11 @@ open class Program {
                 return Error
             }
             if requireOutput {
-                // Analyzer code may retain threads or process events. Do not run
-                // another request in that process until unload isolation is proven.
-                workerCanReuse = parsed.GsAnalyzerPaths.Count == 0
+                // Reset reuse state per request; analyzer failures, leaked threads, or pinned
+                // evicted load contexts retire the worker after completion (#5138).
+                workerCanReuse = true
+                analyzerBaselineThreadIds = nil
+                analyzerBaselinePoolThreads = 0
             }
             if parsed.ShowHelp {
                 PrintHelp()
@@ -561,7 +590,7 @@ open class Program {
                         // preserving the historical evaluate-mode driver protocol.
                         return ExecuteInMemory(compilation, parsed, referencePaths)
                     }
-                    return Emit(compilation, parsed, outputPath, referencePaths)
+                    return Emit(compilation, parsed, outputPath, referencePaths, inWorker: requireOutput)
                 } finally {
                     (logger as IDisposable)?.Dispose()
                 }
@@ -876,7 +905,8 @@ open class Program {
             compilation Compilation,
             args CommandLineArgs,
             outputPath string,
-            referencePaths IReadOnlyList[string]
+            referencePaths IReadOnlyList[string],
+            inWorker bool
         ) int32 {
             let outputDir = Path.GetDirectoryName(outputPath)
             if !string.IsNullOrEmpty(outputDir) {
@@ -959,9 +989,27 @@ open class Program {
             // is cached, so this does not re-bind) and merge their diagnostics
             // into the post-hoc severity pass below.
             if args.GsAnalyzerPaths.Count > 0 {
-                mergedDiagnostics = mergedDiagnostics.Concat(
-                    GSharpAnalyzerHost.Run(compilation, args.GsAnalyzerPaths, nil, severityOptions)
-                )
+                if inWorker {
+                    CaptureThreadBaseline()
+                }
+                var analyzerDiagnostics ImmutableArray[Diagnostic]
+                try {
+                    analyzerDiagnostics = GSharpAnalyzerHost.Run(
+                        compilation,
+                        args.GsAnalyzerPaths,
+                        nil,
+                        severityOptions
+                    )
+                } catch {
+                    if inWorker {
+                        workerCanReuse = false
+                    }
+                    rethrow
+                }
+                mergedDiagnostics = mergedDiagnostics.Concat(analyzerDiagnostics)
+                if inWorker && analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") {
+                    workerCanReuse = false
+                }
             }
             // Apply /gsdiag, /nowarn, /warnaserror filtering.
             var effectiveDiagnostics = ApplySuppressPromote(mergedDiagnostics, args)

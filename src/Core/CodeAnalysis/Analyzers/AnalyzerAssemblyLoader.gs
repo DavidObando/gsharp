@@ -14,21 +14,25 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Runtime.Loader
+import System.Security.Cryptography
 import System.Text
 import SystemObject = System.Object
 
 /// Loads G# analyzer assemblies in reusable collectible (cref:AssemblyLoadContext) instances
 /// (issues #5138, #6277).
 /// @remarks Thread-safe for concurrent callers. Each canonical assembly path is cached with its
-/// file length and UTC last-write timestamp so repeated calls reuse the same load context,
-/// (cref:Assembly), and discovered type metadata while creating isolated analyzer and code-fix
-/// provider instances per load. When an assembly file changes on disk, the stale context is
-/// unloaded and the updated bytes are loaded cleanly. Assemblies are loaded from in-memory bytes
-/// so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or (cref:Dispose) to unload
-/// cached contexts.
+/// file length, UTC last-write timestamp, and SHA-256 content hash so repeated calls reuse the
+/// same load context, (cref:Assembly), and discovered type metadata while creating isolated
+/// analyzer and code-fix provider instances per load. When an assembly file changes on disk, the
+/// stale context is unloaded and the updated bytes are loaded cleanly. Assemblies are loaded from
+/// in-memory bytes so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or (cref:Dispose)
+/// to unload cached contexts.
 class AnalyzerAssemblyLoader : IDisposable {
+    internal const MaxCachedAssemblies int32 = 64
     private let gate object = SystemObject()
     private let cache Dictionary[string, CachedEntry] = Dictionary[string, CachedEntry](PathComparer)
+    private let pendingUnloads List[WeakReference] = List[WeakReference]()
+    private var nextAccessSequence int64
     private var disposed bool
 
     /// Initializes a new instance of the (cref:AnalyzerAssemblyLoader) class.
@@ -39,6 +43,46 @@ class AnalyzerAssemblyLoader : IDisposable {
         get {
             lock gate {
                 return cache.Count
+            }
+        }
+    }
+
+    // Gets the number of evicted load contexts that have not unloaded yet.
+    internal prop PendingUnloadCount int32 {
+        get {
+            lock gate {
+                return PrunePendingUnloadsLocked()
+            }
+        }
+    }
+
+    // Reports whether every evicted collectible load context has finished unloading (#5138).
+    internal func AllEvictedContextsUnloaded() bool {
+        lock gate {
+            return PrunePendingUnloadsLocked() == 0
+        }
+    }
+
+    // Evicts and unloads the cached load contexts for the given analyzer paths (#5138).
+    internal func Evict(analyzerPaths IReadOnlyList[string]) {
+        ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
+        var toUnload List[AnalyzerLoadContext]? = nil
+        lock gate {
+            for path in analyzerPaths {
+                let fullPath = Path.GetFullPath(path)
+                if cache.TryGetValue(fullPath, out var existing) {
+                    cache.Remove(fullPath)
+                    TrackPendingUnloadLocked(existing.LoadContext)
+                    if toUnload == nil {
+                        toUnload = List[AnalyzerLoadContext]()
+                    }
+                    toUnload.Add(existing.LoadContext)
+                }
+            }
+        }
+        if toUnload != nil {
+            for context in toUnload {
+                TryUnload(context)
             }
         }
     }
@@ -245,6 +289,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             if cache.Count > 0 {
                 toUnload = List[AnalyzerLoadContext](cache.Count)
                 for entry in cache.Values {
+                    TrackPendingUnloadLocked(entry.LoadContext)
                     toUnload.Add(entry.LoadContext)
                 }
                 cache.Clear()
@@ -268,6 +313,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             if cache.Count > 0 {
                 toUnload = List[AnalyzerLoadContext](cache.Count)
                 for entry in cache.Values {
+                    TrackPendingUnloadLocked(entry.LoadContext)
                     toUnload.Add(entry.LoadContext)
                 }
                 cache.Clear()
@@ -288,9 +334,28 @@ class AnalyzerAssemblyLoader : IDisposable {
         }
     }
 
+    private func PrunePendingUnloadsLocked() int32 {
+        var remaining = 0
+        for var i = 0; i < pendingUnloads.Count; i++ {
+            if pendingUnloads[i].IsAlive {
+                pendingUnloads[remaining] = pendingUnloads[i]
+                remaining++
+            }
+        }
+        if remaining < pendingUnloads.Count {
+            pendingUnloads.RemoveRange(remaining, pendingUnloads.Count - remaining)
+        }
+        return remaining
+    }
+
+    private func TrackPendingUnloadLocked(context AnalyzerLoadContext) {
+        let _ = PrunePendingUnloadsLocked()
+        pendingUnloads.Add(WeakReference(context, trackResurrection: true))
+    }
+
     private func GetOrLoadEntry(path string) CachedEntry {
         let fullPath = Path.GetFullPath(path)
-        var staleContext AnalyzerLoadContext? = nil
+        var staleContexts List[AnalyzerLoadContext]? = nil
         var result CachedEntry? = nil
         try {
             lock gate {
@@ -301,7 +366,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if !info.Exists {
                     if cache.TryGetValue(fullPath, out var existing) {
                         cache.Remove(fullPath)
-                        staleContext = existing.LoadContext
+                        TrackPendingUnloadLocked(existing.LoadContext)
+                        staleContexts = AddStaleContext(staleContexts, existing.LoadContext)
                     }
                 } else {
                     let length = info.Length
@@ -309,20 +375,41 @@ class AnalyzerAssemblyLoader : IDisposable {
                     if cache.TryGetValue(fullPath, out var existing) {
                         if existing.FileLength == length &&
                             existing.LastWriteTimeUtcTicks == mtimeTicks &&
+                            existing.MatchesContentHash(fullPath) &&
                             existing.LoadContext.AllLoadedDependenciesMatchDisk() {
+                            nextAccessSequence++
+                            existing.LastAccessSequence = nextAccessSequence
                             return existing
                         }
                         cache.Remove(fullPath)
-                        staleContext = existing.LoadContext
+                        TrackPendingUnloadLocked(existing.LoadContext)
+                        staleContexts = AddStaleContext(staleContexts, existing.LoadContext)
                     }
                     let loaded = LoadEntryCore(fullPath, length, mtimeTicks)
+                    if cache.Count >= MaxCachedAssemblies {
+                        var oldest CachedEntry? = nil
+                        for candidate in cache.Values {
+                            if oldest == nil || candidate.LastAccessSequence < oldest.LastAccessSequence {
+                                oldest = candidate
+                            }
+                        }
+                        if oldest != nil {
+                            cache.Remove(oldest.FullPath)
+                            TrackPendingUnloadLocked(oldest.LoadContext)
+                            staleContexts = AddStaleContext(staleContexts, oldest.LoadContext)
+                        }
+                    }
+                    nextAccessSequence++
+                    loaded.LastAccessSequence = nextAccessSequence
                     cache[fullPath] = loaded
                     result = loaded
                 }
             }
         } finally {
-            if staleContext != nil {
-                TryUnload(staleContext)
+            if staleContexts != nil {
+                for staleContext in staleContexts {
+                    TryUnload(staleContext)
+                }
             }
         }
         return result ?? throw FileNotFoundException("Analyzer assembly not found.", fullPath)
@@ -331,7 +418,7 @@ class AnalyzerAssemblyLoader : IDisposable {
     private func LoadEntryCore(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) CachedEntry {
         let loadContext = AnalyzerLoadContext(fullPath)
         try {
-            let assembly = loadContext.LoadFromFileBytes(fullPath)
+            let assembly = loadContext.LoadFromFileBytes(fullPath, out var contentHash)
             let versionDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
             CheckCoreVersion(assembly, fullPath, versionDiagnostics)
             let exportedTypes = assembly.GetExportedTypes()
@@ -359,6 +446,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 fullPath,
                 fileLength,
                 lastWriteTimeUtcTicks,
+                contentHash,
                 loadContext,
                 assembly,
                 analyzerTypes,
@@ -367,6 +455,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 zeroDiscovery
             )
         } catch {
+            TrackPendingUnloadLocked(loadContext)
             TryUnload(loadContext)
             rethrow
         }
@@ -377,6 +466,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             fullPath string,
             fileLength int64,
             lastWriteTimeUtcTicks int64,
+            contentHash[]uint8,
             loadContext AnalyzerLoadContext,
             assembly Assembly,
             analyzerTypes ImmutableArray[Type],
@@ -387,6 +477,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             FullPath = fullPath
             FileLength = fileLength
             LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+            ContentHash = contentHash
             LoadContext = loadContext
             Assembly = assembly
             AnalyzerTypes = analyzerTypes
@@ -406,6 +497,12 @@ class AnalyzerAssemblyLoader : IDisposable {
         prop LastWriteTimeUtcTicks int64 {
             get;
         }
+
+        prop ContentHash[]uint8 {
+            get;
+        }
+
+        var LastAccessSequence int64
 
         prop LoadContext AnalyzerLoadContext {
             get;
@@ -430,13 +527,16 @@ class AnalyzerAssemblyLoader : IDisposable {
         prop ZeroDiscoveryMessage string? {
             get;
         }
+
+        func MatchesContentHash(fullPath string) bool -> FileContentHashMatches(fullPath, ContentHash)
     }
 
     private class DependencyFileStamp {
-        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) {
+        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64, contentHash[]uint8) {
             FullPath = fullPath
             FileLength = fileLength
             LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+            ContentHash = contentHash
         }
 
         internal prop FullPath string {
@@ -451,9 +551,16 @@ class AnalyzerAssemblyLoader : IDisposable {
             get;
         }
 
+        internal prop ContentHash[]uint8 {
+            get;
+        }
+
         internal func MatchesDisk() bool {
             let info = FileInfo(FullPath)
-            return info.Exists && info.Length == FileLength && info.LastWriteTimeUtc.Ticks == LastWriteTimeUtcTicks
+            return info.Exists &&
+                info.Length == FileLength &&
+                info.LastWriteTimeUtc.Ticks == LastWriteTimeUtcTicks &&
+                (ContentHash.Length == 0 || FileContentHashMatches(FullPath, ContentHash))
         }
     }
 
@@ -474,8 +581,9 @@ class AnalyzerAssemblyLoader : IDisposable {
             dependencyResolver = TryCreateDependencyResolver(analyzerPath)
         }
 
-        internal func LoadFromFileBytes(fullPath string) Assembly {
+        internal func LoadFromFileBytes(fullPath string, out contentHash[]uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
+            contentHash = SHA256.HashData(bytes)
             using let stream = MemoryStream(bytes, writable: false)
             return LoadFromStream(stream)
         }
@@ -523,9 +631,14 @@ class AnalyzerAssemblyLoader : IDisposable {
                 let fullCandidate = candidateInfo.FullName
                 let length = candidateInfo.Length
                 let mtimeTicks = candidateInfo.LastWriteTimeUtc.Ticks
-                let loaded = LoadFromFileBytes(fullCandidate)
+                let loaded = LoadFromFileBytes(fullCandidate, out var contentHash)
                 lock dependencyGate {
-                    loadedDependencies[fullCandidate] = DependencyFileStamp(fullCandidate, length, mtimeTicks)
+                    loadedDependencies[fullCandidate] = DependencyFileStamp(
+                        fullCandidate,
+                        length,
+                        mtimeTicks,
+                        contentHash
+                    )
                 }
                 return loaded
             }
@@ -545,7 +658,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                             loadedDependencies[info.FullName] = DependencyFileStamp(
                                 info.FullName,
                                 info.Length,
-                                info.LastWriteTimeUtc.Ticks
+                                info.LastWriteTimeUtc.Ticks,
+                                Array.Empty[uint8]()
                             )
                         }
                     }
@@ -664,6 +778,34 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if !hasLib && hasExt {
                     yield prefix + "lib" + fileName
                 }
+            }
+        }
+
+        private func AddStaleContext(list List[AnalyzerLoadContext]?, context AnalyzerLoadContext) List[
+            AnalyzerLoadContext
+        ] {
+            let target = list ?? List[AnalyzerLoadContext]()
+            target.Add(context)
+            return target
+        }
+
+        private func FileContentHashMatches(fullPath string, expectedHash[]uint8) bool {
+            try {
+                using let stream = File.OpenRead(fullPath)
+                let actual = SHA256.HashData(stream)
+                if actual.Length != expectedHash.Length {
+                    return false
+                }
+                for var i = 0; i < actual.Length; i++ {
+                    if actual[i] != expectedHash[i] {
+                        return false
+                    }
+                }
+                return true
+            } catch (IOException) {
+                return false
+            } catch (UnauthorizedAccessException) {
+                return false
             }
         }
 
