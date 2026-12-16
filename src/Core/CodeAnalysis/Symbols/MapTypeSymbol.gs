@@ -22,9 +22,17 @@ import System.Runtime.CompilerServices
 /// key; `len(m)` returns `Count`. Instances are cached per
 /// `(K, V)` pair so identical map types compare by reference.
 class MapTypeSymbol : TypeSymbol {
-    private init(keyType TypeSymbol, valueType TypeSymbol) : base(
+    private init(
+        keyType TypeSymbol,
+        valueType TypeSymbol,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(
         "map[${keyType.Name},${valueType.Name}]",
-        MakeClrType(keyType, valueType)
+        MakeClrType(keyType, valueType),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
     ) {
         KeyType = keyType
         ValueType = valueType
@@ -69,8 +77,22 @@ class MapTypeSymbol : TypeSymbol {
             if valueType == nil {
                 throw ArgumentNullException("valueType")
             }
-            return Cache.GetOrAdd(keyType, valueType, () -> MapTypeSymbol(keyType, valueType))
+            let (ownerSet, isBuiltInOnly) = TypeSymbol.CombineOwnership(keyType, valueType)
+            if ownerSet != nil {
+                return ownerSet.GetMap(keyType, valueType)
+            }
+            return Cache.GetOrAdd(
+                keyType,
+                valueType,
+                () -> MapTypeSymbol(keyType, valueType, ownerImageSet: nil, isBuiltInOnly)
+            )
         }
+
+        internal func CreateForSet(
+            keyType TypeSymbol,
+            valueType TypeSymbol,
+            ownerImageSet ReferenceImageSet
+        ) MapTypeSymbol -> MapTypeSymbol(keyType, valueType, ownerImageSet, isBuiltInOnly: false)
 
         /// Issue #3987: recognizes a map-shaped type by SHAPE rather than by
         /// spelling — G#'s own (cref:MapTypeSymbol), or the

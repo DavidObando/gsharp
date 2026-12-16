@@ -21,8 +21,10 @@ class FunctionTypeSymbol : TypeSymbol {
         parameterTypes ImmutableArray[TypeSymbol],
         isVariadic ImmutableArray[bool],
         returnType TypeSymbol,
-        parameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol])
-    ) : base(name, BuildClrType(parameterTypes, returnType)) {
+        parameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol]),
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(name, BuildClrType(parameterTypes, returnType), ownerImageSet, isBuiltInOnly, ownerImageSet != nil) {
         ParameterTypes = parameterTypes
         IsVariadic = isVariadic
         ReturnType = returnType
@@ -221,38 +223,6 @@ class FunctionTypeSymbol : TypeSymbol {
                 throw ArgumentException("isVariadic length must equal parameterTypes length.", "isVariadic")
             }
             let hasVariadicFlags = !isVariadic.IsDefaultOrEmpty
-            let sb = StringBuilder()
-            sb.Append('(')
-            for var i = 0; i < parameterTypes.Length; i++ {
-                if i > 0 {
-                    sb.Append(", ")
-                }
-                if (hasVariadicFlags && isVariadic[i]) {
-                    sb.Append("...")
-                    if parameterTypes[i] is SliceTypeSymbol slice {
-                        sb.Append(slice.ElementType?.Name ?? parameterTypes[i].Name)
-                    } else {
-                        sb.Append(parameterTypes[i].Name)
-                    }
-                } else {
-                    sb.Append(parameterTypes[i].Name)
-                }
-            }
-            sb.Append(") -> ")
-            if returnType != nil && returnType != TypeSymbol.Void {
-                sb.Append(returnType.Name)
-            } else {
-                sb.Append("void")
-            }
-            let name = sb.ToString()
-            // The display name uses the type-parameter *names* (e.g. "(T) -> U"),
-            // but two distinct generic declarations can reuse the same letters for
-            // different type parameters. Caching purely by name would alias them
-            // and break substitution/inference, which compare TypeParameterSymbol
-            // identity. Build the cache key from each component's *identity* so an
-            // open delegate type is shared only when its type parameters are the
-            // same symbol instances, while concrete delegate types (keyed by their
-            // stable type names) stay shared across the whole program.
             let effectiveReturn = returnType ?? TypeSymbol.Void
             var hasAnyVariadic = false
             if hasVariadicFlags {
@@ -263,6 +233,28 @@ class FunctionTypeSymbol : TypeSymbol {
                     }
                 }
             }
+            let normalizedFlags = if hasAnyVariadic {
+                isVariadic
+            } else if parameterTypes.Length == 0 {
+                ImmutableArray[bool].Empty
+            } else if hasVariadicFlags {
+                isVariadic
+            } else {
+                ImmutableArray.CreateRange([parameterTypes.Length]bool)
+            }
+            let (ownerSet, isBuiltInOnly) = TypeSymbol.CombineOwnership(parameterTypes, effectiveReturn)
+            if ownerSet != nil {
+                return ownerSet.GetFunction(parameterTypes, normalizedFlags, effectiveReturn, hasAnyVariadic)
+            }
+            let name = BuildDisplayName(parameterTypes, normalizedFlags, hasAnyVariadic, effectiveReturn)
+            // The display name uses the type-parameter *names* (e.g. "(T) -> U"),
+            // but two distinct generic declarations can reuse the same letters for
+            // different type parameters. Caching purely by name would alias them
+            // and break substitution/inference, which compare TypeParameterSymbol
+            // identity. Build the cache key from each component's *identity* so an
+            // open delegate type is shared only when its type parameters are the
+            // same symbol instances, while concrete delegate types (keyed by their
+            // stable type names) stay shared across the whole program.
             var needsSuffix = hasAnyVariadic || WeakTypeInternTable[FunctionTypeSymbol].NeedsStructuralSuffix(
                 effectiveReturn
             )
@@ -291,21 +283,66 @@ class FunctionTypeSymbol : TypeSymbol {
                 AppendIdentityKey(keyBuilder, effectiveReturn)
                 suffix = keyBuilder.ToString()
             }
-            let normalizedFlags = if hasAnyVariadic {
-                isVariadic
-            } else if parameterTypes.Length == 0 {
-                ImmutableArray[bool].Empty
-            } else if hasVariadicFlags {
-                isVariadic
-            } else {
-                ImmutableArray.CreateRange([parameterTypes.Length]bool)
-            }
             return Cache.GetOrAddWithSuffix(
                 effectiveReturn,
                 parameterTypes,
                 suffix,
-                () -> FunctionTypeSymbol(name, parameterTypes, normalizedFlags, effectiveReturn)
+                () -> FunctionTypeSymbol(
+                    name,
+                    parameterTypes,
+                    normalizedFlags,
+                    effectiveReturn,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: isBuiltInOnly
+                )
             )
+        }
+
+        internal func CreateForSet(
+            parameterTypes ImmutableArray[TypeSymbol],
+            normalizedFlags ImmutableArray[bool],
+            returnType TypeSymbol,
+            hasAnyVariadic bool,
+            ownerImageSet ReferenceImageSet
+        ) FunctionTypeSymbol -> FunctionTypeSymbol(
+            BuildDisplayName(parameterTypes, normalizedFlags, hasAnyVariadic, returnType),
+            parameterTypes,
+            normalizedFlags,
+            returnType,
+            ownerImageSet: ownerImageSet,
+            isBuiltInOnly: false
+        )
+
+        private func BuildDisplayName(
+            parameterTypes ImmutableArray[TypeSymbol],
+            isVariadic ImmutableArray[bool],
+            hasAnyVariadic bool,
+            returnType TypeSymbol
+        ) string {
+            let sb = StringBuilder()
+            sb.Append('(')
+            for var i = 0; i < parameterTypes.Length; i++ {
+                if i > 0 {
+                    sb.Append(", ")
+                }
+                if hasAnyVariadic && isVariadic[i] {
+                    sb.Append("...")
+                    if parameterTypes[i] is SliceTypeSymbol slice {
+                        sb.Append(slice.ElementType?.Name ?? parameterTypes[i].Name)
+                    } else {
+                        sb.Append(parameterTypes[i].Name)
+                    }
+                } else {
+                    sb.Append(parameterTypes[i].Name)
+                }
+            }
+            sb.Append(") -> ")
+            if returnType != TypeSymbol.Void {
+                sb.Append(returnType.Name)
+            } else {
+                sb.Append("void")
+            }
+            return sb.ToString()
         }
 
         /// Clears the process-wide function-type cache. Cached instances eagerly

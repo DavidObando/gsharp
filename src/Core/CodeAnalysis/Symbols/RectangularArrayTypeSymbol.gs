@@ -11,9 +11,17 @@ import System.Threading
 
 /// Represents a CLR rectangular array type such as `[,]T` or `[,,]T`.
 class RectangularArrayTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol, rank int32) : base(
+    private init(
+        elementType TypeSymbol,
+        rank int32,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(
         "[${String(',', rank - 1)}]${elementType.Name}",
-        elementType.ClrType?.MakeArrayType(rank)
+        elementType.ClrType?.MakeArrayType(rank),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
     ) {
         ElementType = elementType
         Rank = rank
@@ -48,9 +56,32 @@ class RectangularArrayTypeSymbol : TypeSymbol {
             if rank < 2 || rank > 32 {
                 throw ArgumentOutOfRangeException("rank", "Rectangular arrays require rank 2 through 32.")
             }
+            if elementType.IsPermanentForOwnerSet {
+                return elementType.OwnerImageSet!!.GetRectangularArray(elementType, rank)
+            }
             let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
-            return bucket.GetOrAdd(rank, (r int32, elem TypeSymbol) -> RectangularArrayTypeSymbol(elem, r), elementType)
+            return bucket.GetOrAdd(
+                rank,
+                (r int32, elem TypeSymbol) -> RectangularArrayTypeSymbol(
+                    elem,
+                    r,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elem.IsBuiltInOnlyOwnership
+                ),
+                elementType
+            )
         }
+
+        internal func CreateForSet(
+            elementType TypeSymbol,
+            rank int32,
+            ownerImageSet ReferenceImageSet
+        ) RectangularArrayTypeSymbol -> RectangularArrayTypeSymbol(
+            elementType,
+            rank,
+            ownerImageSet,
+            isBuiltInOnly: false
+        )
 
         internal func ClearCache() -> Volatile.Write(
             &cache,

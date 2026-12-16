@@ -65,7 +65,11 @@ internal class MetadataTypeSymbol : TypeSymbol {
     private var memberIndex MetadataMemberIndex?
 
     internal init(module MetadataModule, handle TypeDefinitionHandle) : base(
-        module.Reader.GetString(module.Reader.GetTypeDefinition(handle).Name)
+        module.Reader.GetString(module.Reader.GetTypeDefinition(handle).Name),
+        nil,
+        module.Set,
+        false,
+        true
     ) {
         Module = module
         Handle = handle

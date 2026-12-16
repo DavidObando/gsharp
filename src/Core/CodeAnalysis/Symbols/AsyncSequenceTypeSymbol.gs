@@ -16,7 +16,13 @@ import System.Threading
 /// `async func`, `sequence[T]` still resolves to the synchronous
 /// (cref:SequenceTypeSymbol) (ADR-0040).
 class AsyncSequenceTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol) : base("sequence[${elementType.Name}]", MakeClrType(elementType)) {
+    private init(elementType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        "sequence[${elementType.Name}]",
+        MakeClrType(elementType),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
+    ) {
         ElementType = elementType
     }
 
@@ -31,7 +37,7 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
             AsyncSequenceTypeSymbol
         ]()
         private let CreateCallback ConditionalWeakTable[TypeSymbol, AsyncSequenceTypeSymbol].CreateValueCallback =
-        (et TypeSymbol) -> AsyncSequenceTypeSymbol(et)
+        (et TypeSymbol) -> AsyncSequenceTypeSymbol(et, ownerImageSet: nil, isBuiltInOnly: et.IsBuiltInOnlyOwnership)
 
         /// Gets or creates the async-sequence type symbol for the given element type.
         /// @param elementType The element type.
@@ -40,13 +46,16 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
+            if elementType.IsPermanentForOwnerSet {
+                return elementType.OwnerImageSet!!.GetAsyncSequence(elementType)
+            }
             return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
+        internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) AsyncSequenceTypeSymbol ->
+        AsyncSequenceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
         internal func ClearCache() -> Volatile.Write(
             &cache,
             ConditionalWeakTable[TypeSymbol, AsyncSequenceTypeSymbol]()

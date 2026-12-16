@@ -15,11 +15,54 @@ import GSharp.Core.CodeAnalysis.Emit
 
 /// Represents a type symbol in the language.
 open partial class TypeSymbol : Symbol {
+    private var ownerImageSet ReferenceImageSet?
+    private let isBuiltInSingleton bool
+    private let isBuiltInOnlyOwnership bool
+    private var isPermanentForOwnerSet bool
+
     internal init(name string) : base(name) { }
 
     internal init(name string, clrType Type?) : base(name) {
         ClrType = clrType
     }
+
+    internal init(
+        name string,
+        clrType Type?,
+        ownerImageSet ReferenceImageSet?,
+        isBuiltInOnly bool,
+        isPermanentForOwnerSet bool
+    ) : base(name) {
+        ClrType = clrType
+        this.ownerImageSet = ownerImageSet
+        this.isBuiltInOnlyOwnership = isBuiltInOnly
+        this.isPermanentForOwnerSet = isPermanentForOwnerSet
+    }
+
+    private init(name string, clrType Type?, isBuiltInSingleton bool) : base(name) {
+        ClrType = clrType
+        this.isBuiltInSingleton = isBuiltInSingleton
+        this.isBuiltInOnlyOwnership = isBuiltInSingleton
+    }
+
+    /// Gets or sets the (cref:ReferenceImageSet) that owns and interns this symbol, or `null` when
+    /// not owned by a single set (ADR-0209 sections 5 and 7c, #5228).
+    internal prop OwnerImageSet ReferenceImageSet? {
+        get -> ownerImageSet
+        set {
+            ownerImageSet = value
+            isPermanentForOwnerSet = value != nil
+        }
+    }
+
+    /// Gets whether this symbol is one of the permanent process-wide built-in singletons.
+    internal prop IsBuiltInSingleton bool -> isBuiltInSingleton
+
+    /// Gets whether this symbol is a built-in singleton or a wrapper composed solely of built-ins.
+    internal prop IsBuiltInOnlyOwnership bool -> isBuiltInOnlyOwnership
+
+    /// Gets whether this symbol is permanently owned by (cref:OwnerImageSet) and never cleared by static `ClearCache()`.
+    internal prop IsPermanentForOwnerSet bool -> isPermanentForOwnerSet
 
     /// ```xmldoc
     /// <inheritdoc />
@@ -108,65 +151,65 @@ open partial class TypeSymbol : Symbol {
 
     shared {
         /// The type error symbol.
-        let Error TypeSymbol = TypeSymbol("?")
+        let Error TypeSymbol = TypeSymbol("?", nil, isBuiltInSingleton: true)
 
         /// The `bool` symbol.
-        let Bool TypeSymbol = TypeSymbol("bool", typeof(bool))
+        let Bool TypeSymbol = TypeSymbol("bool", typeof(bool), isBuiltInSingleton: true)
 
         /// The `uint8` symbol (8-bit unsigned integer, `System.Byte`). Renamed from `byte` by ADR-0049.
-        let UInt8 TypeSymbol = TypeSymbol("uint8", typeof(uint8))
+        let UInt8 TypeSymbol = TypeSymbol("uint8", typeof(uint8), isBuiltInSingleton: true)
 
         /// The `int8` symbol (8-bit signed integer, `System.SByte`). Renamed from `sbyte` by ADR-0049.
-        let Int8 TypeSymbol = TypeSymbol("int8", typeof(int8))
+        let Int8 TypeSymbol = TypeSymbol("int8", typeof(int8), isBuiltInSingleton: true)
 
         /// The `int16` symbol (16-bit signed integer, `System.Int16`). Renamed from `short` by ADR-0049.
-        let Int16 TypeSymbol = TypeSymbol("int16", typeof(int16))
+        let Int16 TypeSymbol = TypeSymbol("int16", typeof(int16), isBuiltInSingleton: true)
 
         /// The `uint16` symbol (16-bit unsigned integer, `System.UInt16`). Renamed from `ushort` by ADR-0049.
-        let UInt16 TypeSymbol = TypeSymbol("uint16", typeof(uint16))
+        let UInt16 TypeSymbol = TypeSymbol("uint16", typeof(uint16), isBuiltInSingleton: true)
 
         /// The `int32` symbol (32-bit signed integer, `System.Int32`). Renamed from `int` by ADR-0049.
-        let Int32 TypeSymbol = TypeSymbol("int32", typeof(int32))
+        let Int32 TypeSymbol = TypeSymbol("int32", typeof(int32), isBuiltInSingleton: true)
 
         /// The `uint32` symbol (32-bit unsigned integer, `System.UInt32`). Renamed from `uint` by ADR-0049.
-        let UInt32 TypeSymbol = TypeSymbol("uint32", typeof(uint32))
+        let UInt32 TypeSymbol = TypeSymbol("uint32", typeof(uint32), isBuiltInSingleton: true)
 
         /// The `int64` symbol (64-bit signed integer, `System.Int64`). Renamed from `long` by ADR-0049.
-        let Int64 TypeSymbol = TypeSymbol("int64", typeof(int64))
+        let Int64 TypeSymbol = TypeSymbol("int64", typeof(int64), isBuiltInSingleton: true)
 
         /// The `uint64` symbol (64-bit unsigned integer, `System.UInt64`). Renamed from `ulong` by ADR-0049.
-        let UInt64 TypeSymbol = TypeSymbol("uint64", typeof(uint64))
+        let UInt64 TypeSymbol = TypeSymbol("uint64", typeof(uint64), isBuiltInSingleton: true)
 
         /// The `nint` symbol (native-width signed integer, `System.IntPtr`). Added by ADR-0044.
-        let NInt TypeSymbol = TypeSymbol("nint", typeof(nint))
+        let NInt TypeSymbol = TypeSymbol("nint", typeof(nint), isBuiltInSingleton: true)
 
         /// The `nuint` symbol (native-width unsigned integer, `System.UIntPtr`). Added by ADR-0044.
-        let NUInt TypeSymbol = TypeSymbol("nuint", typeof(nuint))
+        let NUInt TypeSymbol = TypeSymbol("nuint", typeof(nuint), isBuiltInSingleton: true)
 
         /// The `float32` symbol (IEEE 754 binary32, `System.Single`). Added by ADR-0044.
-        let Float32 TypeSymbol = TypeSymbol("float32", typeof(float32))
+        let Float32 TypeSymbol = TypeSymbol("float32", typeof(float32), isBuiltInSingleton: true)
 
         /// The `float64` symbol (IEEE 754 binary64, `System.Double`). Added by ADR-0044.
-        let Float64 TypeSymbol = TypeSymbol("float64", typeof(float64))
+        let Float64 TypeSymbol = TypeSymbol("float64", typeof(float64), isBuiltInSingleton: true)
 
         /// The `decimal` symbol (128-bit base-10, `System.Decimal`). Added by ADR-0044.
-        let Decimal TypeSymbol = TypeSymbol("decimal", typeof(decimal))
+        let Decimal TypeSymbol = TypeSymbol("decimal", typeof(decimal), isBuiltInSingleton: true)
 
         /// The `char` symbol (UTF-16 code unit, `System.Char`). Added by ADR-0044.
-        let Char TypeSymbol = TypeSymbol("char", typeof(char))
+        let Char TypeSymbol = TypeSymbol("char", typeof(char), isBuiltInSingleton: true)
 
         /// The `string` symbol.
-        let String TypeSymbol = TypeSymbol("string", typeof(string))
+        let String TypeSymbol = TypeSymbol("string", typeof(string), isBuiltInSingleton: true)
 
         /// The `object` symbol (universal upper bound, `System.Object`). Added by ADR-0044 / ADR-0045.
-        let Object TypeSymbol = TypeSymbol("object", typeof(object))
+        let Object TypeSymbol = TypeSymbol("object", typeof(object), isBuiltInSingleton: true)
 
         /// The void type symbol.
-        let Void TypeSymbol = TypeSymbol("void", typeof(Void))
+        let Void TypeSymbol = TypeSymbol("void", typeof(Void), isBuiltInSingleton: true)
 
         /// The static type of the `nil` literal (Phase 3.C.2 / ADR-0001). Implicitly convertible to any
         /// (cref:NullableTypeSymbol); not assignable to a non-nullable type.
-        let Null TypeSymbol = TypeSymbol("nil")
+        let Null TypeSymbol = TypeSymbol("nil", nil, isBuiltInSingleton: true)
 
         /// Issue #1018: the bottom ("never") type of a `throw` expression. A
         /// throw-expression never produces a value (it always transfers control via
@@ -174,7 +217,84 @@ open partial class TypeSymbol : Symbol {
         /// target type. `Conversion.Classify` treats it as an implicit
         /// conversion source, and the conditional/null-coalesce common-type logic
         /// resolves to the sibling operand's type.
-        let Never TypeSymbol = TypeSymbol("never")
+        let Never TypeSymbol = TypeSymbol("never", nil, isBuiltInSingleton: true)
+
+        /// Combines immediate ownership of two child types in O(1) without recursion (ADR-0209 §7c, #5228).
+        internal func CombineOwnership(first TypeSymbol, second TypeSymbol)(
+            OwnerSet ReferenceImageSet?,
+            IsBuiltInOnly bool
+        ) {
+            if first.IsBuiltInSingleton && second.IsBuiltInSingleton {
+                return (nil, true)
+            }
+            if first.IsPermanentForOwnerSet {
+                let set = first.OwnerImageSet
+                if second.IsBuiltInSingleton ||
+                    (second.IsPermanentForOwnerSet && object.ReferenceEquals(second.OwnerImageSet, set)) {
+                    return (set, false)
+                }
+                return (nil, false)
+            }
+            if second.IsPermanentForOwnerSet {
+                if first.IsBuiltInSingleton {
+                    return (second.OwnerImageSet, false)
+                }
+                return (nil, false)
+            }
+            return (nil, first.IsBuiltInOnlyOwnership && second.IsBuiltInOnlyOwnership)
+        }
+
+        /// Combines immediate ownership of child types in O(parts.Length) without recursion (ADR-0209 §7c, #5228).
+        /// Returns a non-null owner set only when at least one part is permanently owned by that single set and
+        /// every other part is either permanently owned by the same set or a permanent built-in singleton.
+        internal func CombineOwnership(parts ImmutableArray[TypeSymbol], extraPart TypeSymbol? = nil)(
+            OwnerSet ReferenceImageSet?,
+            IsBuiltInOnly bool
+        ) {
+            var owner ReferenceImageSet? = nil
+            var allBuiltInOnly = true
+            var allPermanentOrSingleton = true
+            if extraPart != nil {
+                if extraPart.IsPermanentForOwnerSet {
+                    owner = extraPart.OwnerImageSet
+                    allBuiltInOnly = false
+                } else if !extraPart.IsBuiltInSingleton {
+                    allPermanentOrSingleton = false
+                    if !extraPart.IsBuiltInOnlyOwnership {
+                        allBuiltInOnly = false
+                    }
+                }
+            }
+            if !parts.IsDefaultOrEmpty {
+                for part in parts {
+                    if part.IsPermanentForOwnerSet {
+                        allBuiltInOnly = false
+                        if allPermanentOrSingleton {
+                            if owner == nil {
+                                owner = part.OwnerImageSet
+                            } else if !object.ReferenceEquals(owner, part.OwnerImageSet) {
+                                allPermanentOrSingleton = false
+                                owner = nil
+                            }
+                        }
+                    } else if !part.IsBuiltInSingleton {
+                        allPermanentOrSingleton = false
+                        owner = nil
+                        if !part.IsBuiltInOnlyOwnership {
+                            allBuiltInOnly = false
+                        }
+                    }
+                    if !allBuiltInOnly && !allPermanentOrSingleton {
+                        return (nil, false)
+                    }
+                }
+            }
+            return if allPermanentOrSingleton && owner != nil {
+                (owner, false)
+            } else {
+                (nil, allBuiltInOnly)
+            }
+        }
 
         /// Maps a CLR (cref:Type) to the corresponding built-in (cref:TypeSymbol),
         /// or wraps it in an (cref:ImportedTypeSymbol) if it is not built-in.

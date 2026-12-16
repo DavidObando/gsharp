@@ -154,14 +154,32 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         // Permanent composite over built-in TypeSymbol.Int32 stays alive with the shared set across Dispose + GC.
         let listOfIntHash = CreatePermanentListOfIntHash(sharedSet, listDef)
 
-        // Repeated Default() -> construct List[string?] / arrays / modified / fnptr -> Dispose() cycles clear
-        // NullableTypeSymbol's cache on each Dispose(); ephemeron tables on the shared ReferenceImageSet must
-        // reclaim every dropped wrapper and composite instead of growing indefinitely.
+        // ADR-0209 §11 / #5228: repeated Default() -> Dispose() cycles preserve canonical identity for
+        // built-in wrappers (single object, zero churn).
+        let canonicalNullable = NullableTypeSymbol.Get(TypeSymbol.String)
+        let canonicalListOfNullable = sharedSet.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](canonicalNullable)
+        )
+        {
+            using let cycleResolver = ReferenceResolver.Default()
+            Assert.Same(sharedSet, cycleResolver.ImageSet)
+        }
+        Assert.Same(canonicalNullable, NullableTypeSymbol.Get(TypeSymbol.String))
+        Assert.Same(
+            canonicalListOfNullable,
+            sharedSet.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](canonicalNullable))
+        )
+
+        // When NullableTypeSymbol.ClearCache() explicitly evicts the built-in fallback wrapper between
+        // cycles, ephemeron tables on the shared ReferenceImageSet reclaim every dropped wrapper and composite.
         const iterations = 48
         let tracked = List[WeakReference]()
         for var i = 0; i < iterations; i++ {
+            NullableTypeSymbol.ClearCache()
             RunSingleDefaultNullableCompositeCycle(sharedSet, listDef, modifierType, tracked)
         }
+        NullableTypeSymbol.ClearCache()
         Assert.NotEmpty(tracked)
 
         CollectAllUntilDead(tracked, maxAttempts: 20)
@@ -169,7 +187,7 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
             tracked,
             (wr WeakReference) -> Assert.False(
                 wr.IsAlive,
-                "Cached host ReferenceImageSet retained a disposed wrapper or composite across Default()->Dispose()."
+                "Cached host ReferenceImageSet retained an evicted fallback wrapper or composite across ClearCache()."
             )
         )
 

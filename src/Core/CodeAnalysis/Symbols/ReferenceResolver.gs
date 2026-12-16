@@ -1251,7 +1251,10 @@ class ReferenceResolver : IDisposable {
         // a lifetime question and is not addressed here; it is handled by the
         // load-context-sensitive key that cache uses (#3826).
         ImportedTypeSymbol.ClearCache()
-        ClearTypeSymbolCaches()
+        // ADR-0209 §11 / #5228: do not clear global TypeSymbol intern tables on Dispose().
+        // Set-owned wrapper symbols live on their ReferenceImageSet (collected with the set),
+        // and fallback wrapper/constructed tables are weak, so disposing one resolver must not
+        // break canonical identity for concurrent live compilations or resolvers.
         // A default resolver holds only permanent host assemblies and owns no load context.
         // Keep the Type-keyed CLR reflection caches when no load context unloads (#5611).
         if metadataContext == nil && runtimeContext == nil {
@@ -1260,6 +1263,7 @@ class ReferenceResolver : IDisposable {
         ClrTypeUtilities.ClearCache()
         ClrSignatureMetadata.ClearCache()
         ClrOperatorResolution.ClearCache()
+        MemberLookup.ClearCache()
         MemberLookup.ClearRelationshipCaches()
     }
 

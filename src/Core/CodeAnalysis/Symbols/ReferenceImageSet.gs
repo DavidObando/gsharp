@@ -9,6 +9,8 @@ import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection.Metadata
+import System.Runtime.InteropServices
+import System.Text
 import System.Threading
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
@@ -81,6 +83,59 @@ internal class ReferenceImageSet {
         MissingTypeKey,
         MissingTypeSymbol
     ]()
+    // Set-owned wrapper symbol intern tables (ADR-0209 sections 5 and 7c, #5228).
+    private let pointers ConcurrentDictionary[TypeSymbol, PointerTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        PointerTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let byRefs ConcurrentDictionary[TypeSymbol, ByRefTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        ByRefTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let nullables ConcurrentDictionary[TypeSymbol, NullableTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        NullableTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let platforms ConcurrentDictionary[TypeSymbol, PlatformTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        PlatformTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let slices ConcurrentDictionary[TypeSymbol, SliceTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        SliceTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let sequences ConcurrentDictionary[TypeSymbol, SequenceTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        SequenceTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let asyncSequences ConcurrentDictionary[TypeSymbol, AsyncSequenceTypeSymbol] = ConcurrentDictionary[
+        TypeSymbol,
+        AsyncSequenceTypeSymbol
+    ](ReferenceEqualityComparer.Instance)
+    private let rectangularArrays ConcurrentDictionary[(TypeSymbol, int32), RectangularArrayTypeSymbol] =
+    ConcurrentDictionary[(TypeSymbol, int32), RectangularArrayTypeSymbol]()
+    private let fixedArrays ConcurrentDictionary[(TypeSymbol, int32), ArrayTypeSymbol] = ConcurrentDictionary[
+        (TypeSymbol, int32),
+        ArrayTypeSymbol
+    ]()
+    private let channels ConcurrentDictionary[(TypeSymbol, ChannelDirection), ChannelTypeSymbol] = ConcurrentDictionary[
+        (TypeSymbol, ChannelDirection),
+        ChannelTypeSymbol
+    ]()
+    private let maps ConcurrentDictionary[(TypeSymbol, TypeSymbol), MapTypeSymbol] = ConcurrentDictionary[
+        (TypeSymbol, TypeSymbol),
+        MapTypeSymbol
+    ]()
+    private let tuples ConcurrentDictionary[(TypeArgsKey, NullableStringArrayKey), TupleTypeSymbol] =
+    ConcurrentDictionary[(TypeArgsKey, NullableStringArrayKey), TupleTypeSymbol]()
+    private let functions ConcurrentDictionary[(TypeArgsKey, string), FunctionTypeSymbol] = ConcurrentDictionary[
+        (TypeArgsKey, string),
+        FunctionTypeSymbol
+    ]()
+    private let sourceFunctionPointers ConcurrentDictionary[
+        (uint8, int32, StringArrayKey, TypeArgsKey),
+        FunctionPointerTypeSymbol
+    ] = ConcurrentDictionary[(uint8, int32, StringArrayKey, TypeArgsKey), FunctionPointerTypeSymbol]()
     private let extensionBlockMembers ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers] =
     ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers](ReferenceEqualityComparer.Instance)
     private var extensionHolders MetadataExtensionHolderIndex?
@@ -288,39 +343,34 @@ internal class ReferenceImageSet {
 
     /// Tells whether [`type`](paramref) can be stored in the shared (cref:ReferenceImageSet) tables
     /// without pinning any compilation-owned symbol (ADR-0209 sections 5 and 7c).
-    /// @remarks Iterative with O(1) fast paths for already-owned metadata composites so rebuilding deep jagged arrays
-    /// runs in O(n) total time and O(1) CLR call-stack depth.
+    /// @remarks O(1) for every built-in and already-set-owned symbol; iterative with memoization for
+    /// uninterned composites or mixed clearable-built-in wrappers so deep chains and shared DAGs stay O(n).
     internal func IsConsumerIndependent(type TypeSymbol) bool {
+        if type.IsBuiltInOnlyOwnership {
+            return true
+        }
+        if type.OwnerImageSet != nil {
+            return object.ReferenceEquals(type.OwnerImageSet, this)
+        }
         var stack Stack[TypeSymbol]? = nil
+        var visited HashSet[TypeSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
             let node = current
             current = nil
-            if MetadataTypeKeys.IsBuiltIn(node) || object.ReferenceEquals(node, TypeSymbol.Error) ||
-                object.ReferenceEquals(node, TypeSymbol.Null) || object.ReferenceEquals(node, TypeSymbol.Never) ||
-                node is MissingTypeSymbol {
-                // Consumer-independent leaf.
+            if node.IsBuiltInOnlyOwnership {
+                // Consumer-independent built-in or built-in-only wrapper.
 
-            } else if node is MetadataTypeSymbol metadataType {
-                if !object.ReferenceEquals(metadataType.Module.Set, this) {
-                    return false
-                }
-            } else if node is TypeParameterSymbol parameter {
-                if !object.ReferenceEquals(parameter.OwnerImageSet, this) {
+            } else if node.OwnerImageSet != nil {
+                if !object.ReferenceEquals(node.OwnerImageSet, this) {
                     return false
                 }
             } else if node is ConstructedMetadataTypeSymbol constructed {
-                if constructed.IsCompilationOwned {
+                if constructed.IsCompilationOwned || !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
                     return false
                 }
-                if constructed.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(constructed.OwnerImageSet, this) {
-                        return false
-                    }
-                } else {
-                    if !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
-                        return false
-                    }
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(constructed) {
                     for arg in constructed.TypeArguments {
                         stack ??= Stack[TypeSymbol]()
                         stack.Push(arg)
@@ -330,23 +380,14 @@ internal class ReferenceImageSet {
                 if array.IsCompilationOwned {
                     return false
                 }
-                if array.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(array.OwnerImageSet, this) {
-                        return false
-                    }
-                } else {
-                    current = array.ElementType
-                    continue
-                }
+                current = array.ElementType
+                continue
             } else if node is MetadataModifiedTypeSymbol modified {
                 if modified.IsCompilationOwned {
                     return false
                 }
-                if modified.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(modified.OwnerImageSet, this) {
-                        return false
-                    }
-                } else {
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(modified) {
                     for modifier in modified.Modifiers {
                         stack ??= Stack[TypeSymbol]()
                         stack.Push(modifier.Type)
@@ -358,11 +399,8 @@ internal class ReferenceImageSet {
                 if fp.IsCompilationOwned {
                     return false
                 }
-                if fp.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(fp.OwnerImageSet, this) {
-                        return false
-                    }
-                } else {
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(fp) {
                     for paramType in fp.ParameterTypes {
                         stack ??= Stack[TypeSymbol]()
                         stack.Push(paramType)
@@ -373,6 +411,21 @@ internal class ReferenceImageSet {
             } else if node is RectangularArrayTypeSymbol rectangular {
                 current = rectangular.ElementType
                 continue
+            } else if node is ArrayTypeSymbol fixedArray {
+                current = fixedArray.ElementType
+                continue
+            } else if node is SliceTypeSymbol slice {
+                current = slice.ElementType
+                continue
+            } else if node is SequenceTypeSymbol seq {
+                current = seq.ElementType
+                continue
+            } else if node is AsyncSequenceTypeSymbol asyncSeq {
+                current = asyncSeq.ElementType
+                continue
+            } else if node is ChannelTypeSymbol channel {
+                current = channel.ElementType
+                continue
             } else if node is PointerTypeSymbol pointer {
                 current = pointer.PointeeType
                 continue
@@ -382,10 +435,47 @@ internal class ReferenceImageSet {
             } else if node is PinnedTypeSymbol pinned {
                 current = pinned.UnderlyingType
                 continue
-            } else if node is TupleTypeSymbol tuple {
-                for element in tuple.ElementTypes {
+            } else if node is MapTypeSymbol map_ {
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(map_) {
                     stack ??= Stack[TypeSymbol]()
-                    stack.Push(element)
+                    stack.Push(map_.ValueType)
+                    current = map_.KeyType
+                    continue
+                }
+            } else if node is TupleTypeSymbol tuple {
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(tuple) {
+                    for element in tuple.ElementTypes {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(element)
+                    }
+                }
+            } else if node is FunctionTypeSymbol fn {
+                if !fn.Parameters.IsDefaultOrEmpty {
+                    return false
+                }
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(fn) {
+                    for paramType in fn.ParameterTypes {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(paramType)
+                    }
+                    current = fn.ReturnType
+                    continue
+                }
+            } else if node is FunctionPointerTypeSymbol srcFp {
+                if !srcFp.UnmanagedConventionClrTypes.IsEmpty {
+                    return false
+                }
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(srcFp) {
+                    for paramType in srcFp.ParameterTypes {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(paramType)
+                    }
+                    current = srcFp.ReturnType
+                    continue
                 }
             } else if node.HasNullabilityAnnotation {
                 return false
@@ -414,100 +504,76 @@ internal class ReferenceImageSet {
         }
     }
 
-    /// Tells whether [`type`](paramref) is built solely from permanent built-in or set-owned symbols,
-    /// without any process-wide wrapper (`NullableTypeSymbol`, `PlatformTypeSymbol`, `PointerTypeSymbol`, etc.)
-    /// whose interner is cleared by (cref:ReferenceResolver.Dispose).
-    /// @remarks O(1) for every already-set-owned composite via its immutable `IsPermanentForSet` flag so
-    /// deep array chains and shared generic DAGs never re-traverse interned subgraphs.
+    /// Tells whether [`type`](paramref) is built solely from permanent built-in singletons or symbols
+    /// permanently owned by this (cref:ReferenceImageSet), without any clearable process-wide fallback wrapper.
+    /// @remarks O(1) for every built-in and interned symbol so deep chains and shared generic DAGs never re-traverse.
     private func IsPermanentForSet(type TypeSymbol) bool {
+        if type.IsBuiltInSingleton {
+            return true
+        }
+        if type.IsPermanentForOwnerSet {
+            return object.ReferenceEquals(type.OwnerImageSet, this)
+        }
+        if type.OwnerImageSet != nil || type.IsBuiltInOnlyOwnership {
+            return false
+        }
         var stack Stack[TypeSymbol]? = nil
         var visited HashSet[TypeSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
             let node = current
             current = nil
-            if MetadataTypeKeys.IsBuiltIn(node) || object.ReferenceEquals(node, TypeSymbol.Error) ||
-                object.ReferenceEquals(node, TypeSymbol.Null) || object.ReferenceEquals(node, TypeSymbol.Never) ||
-                node is MissingTypeSymbol {
+            if node.IsBuiltInSingleton {
                 // Permanent leaf.
 
-            } else if node is MetadataTypeSymbol metadataType {
-                if !object.ReferenceEquals(metadataType.Module.Set, this) {
+            } else if node.IsPermanentForOwnerSet {
+                if !object.ReferenceEquals(node.OwnerImageSet, this) {
                     return false
                 }
-            } else if node is TypeParameterSymbol parameter {
-                if !object.ReferenceEquals(parameter.OwnerImageSet, this) {
-                    return false
-                }
+            } else if node.OwnerImageSet != nil || node.IsBuiltInOnlyOwnership {
+                return false
             } else if node is ConstructedMetadataTypeSymbol constructed {
-                if constructed.IsCompilationOwned {
+                if constructed.IsCompilationOwned || !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
                     return false
                 }
-                if constructed.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(constructed.OwnerImageSet, this) || !constructed.IsPermanentForSet {
-                        return false
-                    }
-                } else {
-                    if !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
-                        return false
-                    }
-                    visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-                    if visited.Add(constructed) {
-                        for arg in constructed.TypeArguments {
-                            stack ??= Stack[TypeSymbol]()
-                            stack.Push(arg)
-                        }
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(constructed) {
+                    for arg in constructed.TypeArguments {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(arg)
                     }
                 }
             } else if node is MetadataArrayTypeSymbol array {
                 if array.IsCompilationOwned {
                     return false
                 }
-                if array.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(array.OwnerImageSet, this) || !array.IsPermanentForSet {
-                        return false
-                    }
-                } else {
-                    current = array.ElementType
-                    continue
-                }
+                current = array.ElementType
+                continue
             } else if node is MetadataModifiedTypeSymbol modified {
                 if modified.IsCompilationOwned {
                     return false
                 }
-                if modified.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(modified.OwnerImageSet, this) || !modified.IsPermanentForSet {
-                        return false
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(modified) {
+                    for modifier in modified.Modifiers {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(modifier.Type)
                     }
-                } else {
-                    visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-                    if visited.Add(modified) {
-                        for modifier in modified.Modifiers {
-                            stack ??= Stack[TypeSymbol]()
-                            stack.Push(modifier.Type)
-                        }
-                        current = modified.Unmodified
-                        continue
-                    }
+                    current = modified.Unmodified
+                    continue
                 }
             } else if node is MetadataFunctionPointerTypeSymbol fp {
                 if fp.IsCompilationOwned {
                     return false
                 }
-                if fp.OwnerImageSet != nil {
-                    if !object.ReferenceEquals(fp.OwnerImageSet, this) || !fp.IsPermanentForSet {
-                        return false
+                visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                if visited.Add(fp) {
+                    for paramType in fp.ParameterTypes {
+                        stack ??= Stack[TypeSymbol]()
+                        stack.Push(paramType)
                     }
-                } else {
-                    visited ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-                    if visited.Add(fp) {
-                        for paramType in fp.ParameterTypes {
-                            stack ??= Stack[TypeSymbol]()
-                            stack.Push(paramType)
-                        }
-                        current = fp.ReturnType
-                        continue
-                    }
+                    current = fp.ReturnType
+                    continue
                 }
             } else {
                 return false
@@ -682,8 +748,151 @@ internal class ReferenceImageSet {
     /// Gets the interned missing type for a pair of assembly identity and full name.
     internal func GetMissing(identity AssemblyIdentity?, fullName string) MissingTypeSymbol -> missingTypes.GetOrAdd(
         MissingTypeKey(identity, fullName),
-        (key MissingTypeKey) -> MissingTypeSymbol(key.Identity, key.FullName)
+        (key MissingTypeKey) -> MissingTypeSymbol(key.Identity, key.FullName, ownerImageSet: this)
     )
+
+    internal func GetPointer(pointeeType TypeSymbol) PointerTypeSymbol -> pointers.GetOrAdd(
+        pointeeType,
+        (key TypeSymbol) -> PointerTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetByRef(pointeeType TypeSymbol) ByRefTypeSymbol -> byRefs.GetOrAdd(
+        pointeeType,
+        (key TypeSymbol) -> ByRefTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetNullable(underlyingType TypeSymbol) NullableTypeSymbol -> nullables.GetOrAdd(
+        underlyingType,
+        (key TypeSymbol) -> NullableTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetPlatform(underlyingType TypeSymbol) PlatformTypeSymbol -> platforms.GetOrAdd(
+        underlyingType,
+        (key TypeSymbol) -> PlatformTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetSlice(elementType TypeSymbol) SliceTypeSymbol -> slices.GetOrAdd(
+        elementType,
+        (key TypeSymbol) -> SliceTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetSequence(elementType TypeSymbol) SequenceTypeSymbol -> sequences.GetOrAdd(
+        elementType,
+        (key TypeSymbol) -> SequenceTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetAsyncSequence(elementType TypeSymbol) AsyncSequenceTypeSymbol -> asyncSequences.GetOrAdd(
+        elementType,
+        (key TypeSymbol) -> AsyncSequenceTypeSymbol.CreateForSet(key, this)
+    )
+
+    internal func GetRectangularArray(elementType TypeSymbol, rank int32) RectangularArrayTypeSymbol ->
+    rectangularArrays.GetOrAdd(
+        (elementType, rank),
+        (key(TypeSymbol, int32)) -> RectangularArrayTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    )
+
+    internal func GetFixedArray(elementType TypeSymbol, length int32) ArrayTypeSymbol -> fixedArrays.GetOrAdd(
+        (elementType, length),
+        (key(TypeSymbol, int32)) -> ArrayTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    )
+
+    internal func GetChannel(elementType TypeSymbol, direction ChannelDirection) ChannelTypeSymbol -> channels.GetOrAdd(
+        (elementType, direction),
+        (key(TypeSymbol, ChannelDirection)) -> ChannelTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    )
+
+    internal func GetMap(keyType TypeSymbol, valueType TypeSymbol) MapTypeSymbol -> maps.GetOrAdd(
+        (keyType, valueType),
+        (key(TypeSymbol, TypeSymbol)) -> MapTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    )
+
+    internal func GetTuple(
+        elementTypes ImmutableArray[TypeSymbol],
+        elementNames ImmutableArray[string?]
+    ) TupleTypeSymbol {
+        let namesKey = if elementNames.IsDefaultOrEmpty {
+            NullableStringArrayKey.Empty
+        } else {
+            NullableStringArrayKey(elementNames)
+        }
+        return tuples.GetOrAdd(
+            (TypeArgsKey(elementTypes), namesKey),
+            (_(TypeArgsKey, NullableStringArrayKey)) -> TupleTypeSymbol.CreateForSet(elementTypes, elementNames, this)
+        )
+    }
+
+    internal func GetFunction(
+        parameterTypes ImmutableArray[TypeSymbol],
+        normalizedFlags ImmutableArray[bool],
+        returnType TypeSymbol,
+        hasAnyVariadic bool
+    ) FunctionTypeSymbol {
+        let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
+        parts.Add(returnType)
+        parts.AddRange(parameterTypes)
+        var variadicTag = string.Empty
+        if hasAnyVariadic {
+            let sb = StringBuilder(normalizedFlags.Length)
+            for flag in normalizedFlags {
+                sb.Append(
+                    if flag {
+                        '1'
+                    } else {
+                        '0'
+                    }
+                )
+            }
+            variadicTag = sb.ToString()
+        }
+        return functions.GetOrAdd(
+            (TypeArgsKey(parts.MoveToImmutable()), variadicTag),
+            (_(TypeArgsKey, string)) -> FunctionTypeSymbol.CreateForSet(
+                parameterTypes,
+                normalizedFlags,
+                returnType,
+                hasAnyVariadic,
+                this
+            )
+        )
+    }
+
+    internal func GetSourceFunctionPointer(
+        isManaged bool,
+        callingConvention CallingConvention,
+        isUnmanagedExtended bool,
+        unmanagedConventions ImmutableArray[string],
+        parameterTypes ImmutableArray[TypeSymbol],
+        returnType TypeSymbol
+    ) FunctionPointerTypeSymbol {
+        let kindByte uint8 = if isManaged {
+            uint8(0)
+        } else if isUnmanagedExtended {
+            uint8(2)
+        } else {
+            uint8(1)
+        }
+        let conventionsKey = if unmanagedConventions.IsDefaultOrEmpty {
+            StringArrayKey.Empty
+        } else {
+            StringArrayKey(unmanagedConventions)
+        }
+        let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
+        parts.Add(returnType)
+        parts.AddRange(parameterTypes)
+        return sourceFunctionPointers.GetOrAdd(
+            (kindByte, int32(callingConvention), conventionsKey, TypeArgsKey(parts.MoveToImmutable())),
+            (_(uint8, int32, StringArrayKey, TypeArgsKey)) -> FunctionPointerTypeSymbol.CreateForSet(
+                isManaged,
+                callingConvention,
+                isUnmanagedExtended,
+                unmanagedConventions,
+                parameterTypes,
+                returnType,
+                this
+            )
+        )
+    }
 
     /// Resolves a type reference row of a module to the definition it names, or to a missing type.
     /// Forwards are followed to the definition. The module that forwarded the type never appears in the answer.
@@ -871,4 +1080,88 @@ internal class MissingTypeKey : IEquatable[MissingTypeKey] {
         StringComparer.Ordinal.GetHashCode(FullName),
         Identity?.GetHashCode() ?? 0
     )
+}
+
+/// Ordinal-equality key for nullable string arrays such as tuple element names.
+internal class NullableStringArrayKey : IEquatable[NullableStringArrayKey] {
+    private let values ImmutableArray[string?]
+
+    internal init(values ImmutableArray[string?]) {
+        this.values = if values.IsDefault {
+            ImmutableArray[string?].Empty
+        } else {
+            values
+        }
+    }
+
+    func Equals(other NullableStringArrayKey?) bool {
+        if other == nil || values.Length != other.values.Length {
+            return false
+        }
+        for var i = 0; i < values.Length; i++ {
+            if !string.Equals(values[i], other.values[i], StringComparison.Ordinal) {
+                return false
+            }
+        }
+        return true
+    }
+
+    override func Equals(obj object?) bool -> obj is NullableStringArrayKey other && Equals(other)
+
+    override func GetHashCode() int32 {
+        var hash = 17
+        for var i = 0; i < values.Length; i++ {
+            let item = values[i]
+            let part = if item == nil {
+                0
+            } else {
+                StringComparer.Ordinal.GetHashCode(item)
+            }
+            hash = unchecked((hash * 31) + part)
+        }
+        return hash
+    }
+
+    shared {
+        internal let Empty NullableStringArrayKey = NullableStringArrayKey(ImmutableArray[string?].Empty)
+    }
+}
+
+/// Ordinal-equality key for string arrays such as extended unmanaged calling convention lists.
+internal class StringArrayKey : IEquatable[StringArrayKey] {
+    private let values ImmutableArray[string]
+
+    internal init(values ImmutableArray[string]) {
+        this.values = if values.IsDefault {
+            ImmutableArray[string].Empty
+        } else {
+            values
+        }
+    }
+
+    func Equals(other StringArrayKey?) bool {
+        if other == nil || values.Length != other.values.Length {
+            return false
+        }
+        for var i = 0; i < values.Length; i++ {
+            if !string.Equals(values[i], other.values[i], StringComparison.Ordinal) {
+                return false
+            }
+        }
+        return true
+    }
+
+    override func Equals(obj object?) bool -> obj is StringArrayKey other && Equals(other)
+
+    override func GetHashCode() int32 {
+        var hash = 17
+        for var i = 0; i < values.Length; i++ {
+            hash = unchecked((hash * 31) + StringComparer.Ordinal.GetHashCode(values[i]))
+        }
+        return hash
+    }
+
+    shared {
+        internal let Empty StringArrayKey = StringArrayKey(ImmutableArray[string].Empty)
+    }
 }

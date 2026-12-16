@@ -20,10 +20,9 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
         isCompilationOwned bool = false,
         ownerCompilationContext CompilationImportContext? = nil,
         isPermanentForSet bool = false
-    ) : base(definition.Name) {
+    ) : base(definition.Name, nil, ownerImageSet, false, ownerImageSet != nil && isPermanentForSet) {
         Definition = definition
         TypeArguments = typeArguments
-        OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
         OwnerCompilationContext = ownerCompilationContext
         IsPermanentForSet = isPermanentForSet
@@ -35,9 +34,6 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
 
     /// Gets the type arguments, in order.
     internal prop TypeArguments ImmutableArray[TypeSymbol]
-
-    /// Gets the (cref:ReferenceImageSet) that validated and interns this construction, or `null` when compilation-owned.
-    internal prop OwnerImageSet ReferenceImageSet?
 
     /// Gets whether this construction was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool

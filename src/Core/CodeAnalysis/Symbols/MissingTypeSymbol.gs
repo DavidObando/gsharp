@@ -8,7 +8,13 @@ package GSharp.Core.CodeAnalysis.Symbols
 /// @remarks A (cref:ReferenceImageSet) interns one symbol for each pair of assembly identity and full name.
 /// A missing type is equal to itself and to no other symbol (ADR-0209 section 6).
 internal class MissingTypeSymbol : TypeSymbol {
-    internal init(assemblyIdentity AssemblyIdentity?, fullName string) : base(fullName) {
+    internal init(assemblyIdentity AssemblyIdentity?, fullName string, ownerImageSet ReferenceImageSet? = nil) : base(
+        fullName,
+        nil,
+        ownerImageSet,
+        false,
+        ownerImageSet != nil
+    ) {
         AssemblyIdentity = assemblyIdentity
         FullName = fullName
     }

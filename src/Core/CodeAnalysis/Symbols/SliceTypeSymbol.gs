@@ -18,9 +18,12 @@ import System.Threading
 /// Instances are cached per element type so identical slice types
 /// compare by reference.
 class SliceTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol) : base(
+    private init(elementType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
         "[]${elementType.Name}",
-        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType()
+        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType(),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
     ) {
         ElementType = elementType
     }
@@ -36,7 +39,7 @@ class SliceTypeSymbol : TypeSymbol {
             SliceTypeSymbol
         ]()
         private let CreateCallback ConditionalWeakTable[TypeSymbol, SliceTypeSymbol].CreateValueCallback =
-        (e TypeSymbol) -> SliceTypeSymbol(e)
+        (e TypeSymbol) -> SliceTypeSymbol(e, ownerImageSet: nil, isBuiltInOnly: e.IsBuiltInOnlyOwnership)
 
         /// Gets or creates the slice type symbol for the given element type.
         /// @param elementType The element type.
@@ -45,13 +48,16 @@ class SliceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
+            if elementType.IsPermanentForOwnerSet {
+                return elementType.OwnerImageSet!!.GetSlice(elementType)
+            }
             return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
+        internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) SliceTypeSymbol ->
+        SliceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
         internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SliceTypeSymbol]())
     }
 }

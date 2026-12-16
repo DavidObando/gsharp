@@ -47,7 +47,13 @@ import System.Threading
 /// reference position; #4372 retired the legacy `--nullability=enabled`
 /// mode.
 class PlatformTypeSymbol : TypeSymbol {
-    private init(underlyingType TypeSymbol) : base(ComputeDisplayName(underlyingType), underlyingType.ClrType) {
+    private init(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        ComputeDisplayName(underlyingType),
+        underlyingType.ClrType,
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
+    ) {
         UnderlyingType = underlyingType
     }
 
@@ -71,7 +77,7 @@ class PlatformTypeSymbol : TypeSymbol {
             PlatformTypeSymbol
         ]()
         private let CreateCallback ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol].CreateValueCallback =
-        (t TypeSymbol) -> PlatformTypeSymbol(t)
+        (t TypeSymbol) -> PlatformTypeSymbol(t, ownerImageSet: nil, isBuiltInOnly: t.IsBuiltInOnlyOwnership)
 
         /// Returns the platform type `T!` over the given underlying type,
         /// normalised exactly as (cref:NullableTypeSymbol.Get) is, in the
@@ -93,8 +99,14 @@ class PlatformTypeSymbol : TypeSymbol {
                 NullabilityImportRule.ClassifyArgument(underlyingType) == TypeArgumentKind.Value {
                 return underlyingType
             }
+            if underlyingType.IsPermanentForOwnerSet {
+                return underlyingType.OwnerImageSet!!.GetPlatform(underlyingType)
+            }
             return Volatile.Read(&cache).GetValue(underlyingType, CreateCallback)
         }
+
+        internal func CreateForSet(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet) PlatformTypeSymbol ->
+        PlatformTypeSymbol(underlyingType, ownerImageSet, isBuiltInOnly: false)
 
         /// Removes all entries from the static type cache. Called by
         /// (cref:ReferenceResolver.Dispose) alongside

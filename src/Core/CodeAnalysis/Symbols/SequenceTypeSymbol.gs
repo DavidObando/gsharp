@@ -13,7 +13,13 @@ import System.Threading
 
 /// Represents a sequence type `sequence[T]` — alias for `IEnumerable<T>` (ADR-0040).
 class SequenceTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol) : base("sequence[${elementType.Name}]", MakeClrType(elementType)) {
+    private init(elementType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        "sequence[${elementType.Name}]",
+        MakeClrType(elementType),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
+    ) {
         ElementType = elementType
     }
 
@@ -28,7 +34,7 @@ class SequenceTypeSymbol : TypeSymbol {
             SequenceTypeSymbol
         ]()
         private let CreateCallback ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol].CreateValueCallback =
-        (et TypeSymbol) -> SequenceTypeSymbol(et)
+        (et TypeSymbol) -> SequenceTypeSymbol(et, ownerImageSet: nil, isBuiltInOnly: et.IsBuiltInOnlyOwnership)
 
         /// Gets or creates the sequence type symbol for the given element type.
         /// @param elementType The element type.
@@ -37,13 +43,16 @@ class SequenceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
+            if elementType.IsPermanentForOwnerSet {
+                return elementType.OwnerImageSet!!.GetSequence(elementType)
+            }
             return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
+        internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) SequenceTypeSymbol ->
+        SequenceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
         internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol]())
 
         /// Issue #3093: projects the G# sequence aliases and their CLR interface

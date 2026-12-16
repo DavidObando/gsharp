@@ -28,9 +28,17 @@ import System.Threading.Channels
 /// Instances are cached per (element type, direction) so identical
 /// channel types compare by reference.
 class ChannelTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol, direction ChannelDirection) : base(
+    private init(
+        elementType TypeSymbol,
+        direction ChannelDirection,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(
         FormatName(elementType.Name, direction),
-        MakeClrType(elementType, direction)
+        MakeClrType(elementType, direction),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
     ) {
         ElementType = elementType
         Direction = direction
@@ -81,13 +89,27 @@ class ChannelTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
+            if elementType.IsPermanentForOwnerSet {
+                return elementType.OwnerImageSet!!.GetChannel(elementType, direction)
+            }
             let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
             return bucket.GetOrAdd(
                 direction,
-                (dir ChannelDirection, elem TypeSymbol) -> ChannelTypeSymbol(elem, dir),
+                (dir ChannelDirection, elem TypeSymbol) -> ChannelTypeSymbol(
+                    elem,
+                    dir,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elem.IsBuiltInOnlyOwnership
+                ),
                 elementType
             )
         }
+
+        internal func CreateForSet(
+            elementType TypeSymbol,
+            direction ChannelDirection,
+            ownerImageSet ReferenceImageSet
+        ) ChannelTypeSymbol -> ChannelTypeSymbol(elementType, direction, ownerImageSet, isBuiltInOnly: false)
 
         /// Recognizes every channel-shaped type the operation matrix (ADR-0174 D2)
         /// covers: the magic `chan[T]` symbols, the runtime's constructed

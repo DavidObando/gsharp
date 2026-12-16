@@ -11,7 +11,13 @@ import System.Threading
 /// Represents a managed by-ref pointer type `*T` (CLR `ELEMENT_TYPE_BYREF`).
 /// Instances are interned per pointee type for identity equality.
 class ByRefTypeSymbol : TypeSymbol {
-    private init(pointeeType TypeSymbol) : base("*${pointeeType.Name}", pointeeType.ClrType?.MakeByRefType()) {
+    private init(pointeeType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        "*${pointeeType.Name}",
+        pointeeType.ClrType?.MakeByRefType(),
+        ownerImageSet,
+        isBuiltInOnly,
+        ownerImageSet != nil
+    ) {
         PointeeType = pointeeType
     }
 
@@ -26,7 +32,7 @@ class ByRefTypeSymbol : TypeSymbol {
             ByRefTypeSymbol
         ]()
         private let CreateCallback ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol].CreateValueCallback =
-        (pt TypeSymbol) -> ByRefTypeSymbol(pt)
+        (pt TypeSymbol) -> ByRefTypeSymbol(pt, ownerImageSet: nil, isBuiltInOnly: pt.IsBuiltInOnlyOwnership)
 
         /// Gets or creates the interned (cref:ByRefTypeSymbol) for the given pointee type.
         /// @param pointeeType The type being pointed to.
@@ -35,13 +41,16 @@ class ByRefTypeSymbol : TypeSymbol {
             if pointeeType == nil {
                 throw ArgumentNullException("pointeeType")
             }
+            if pointeeType.IsPermanentForOwnerSet {
+                return pointeeType.OwnerImageSet!!.GetByRef(pointeeType)
+            }
             return Volatile.Read(&cache).GetValue(pointeeType, CreateCallback)
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
+        internal func CreateForSet(pointeeType TypeSymbol, ownerImageSet ReferenceImageSet) ByRefTypeSymbol ->
+        ByRefTypeSymbol(pointeeType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
         internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol]())
     }
 }
