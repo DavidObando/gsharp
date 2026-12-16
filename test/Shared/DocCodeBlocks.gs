@@ -54,13 +54,15 @@ internal shared class DocCodeBlocks {
     }
 
     /// Finds every fenced G# block in a single Markdown document, tracking all
-    /// CommonMark backtick and tilde fences so nested non-G# content is ignored.
+    /// CommonMark backtick and tilde fences (including inside block quotes) so
+    /// nested non-G# content is ignored and quoted G# examples are discovered.
     func DiscoverInPage(page string, markdown string) IReadOnlyList[DocCodeBlock] {
         let blocks = List[DocCodeBlock]()
         let lines = markdown.ReplaceLineEndings("\n").Split('\n')
         var index = 0
         while index < lines.Length {
-            let fence = AnyOpenFence.Match(lines[index])
+            let (quoteDepth, afterQuote) = StripBlockQuotePrefix(lines[index], maxDepth: -1)
+            let fence = AnyOpenFence.Match(afterQuote)
             if fence.Success {
                 let indent = fence.Groups[1].Value
                 let marker = fence.Groups[2].Value
@@ -73,13 +75,21 @@ internal shared class DocCodeBlocks {
                 let fenceLine = index + 1
                 let body = List[string]()
                 index += 1
-                while index < lines.Length && !IsClosingFence(lines[index], markerChar, marker.Length) {
-                    let line = lines[index]
+                while index < lines.Length {
+                    let (lineQuoteDepth, contentLine) = StripBlockQuotePrefix(lines[index], maxDepth: quoteDepth)
+                    if lineQuoteDepth < quoteDepth {
+                        // Left the enclosing block quote; the fence ended before this line.
+                        index -= 1
+                        break
+                    }
+                    if IsClosingFence(contentLine, markerChar, marker.Length) {
+                        break
+                    }
                     body.Add(
-                        if line.StartsWith(indent, StringComparison.Ordinal) {
-                            line.Substring(indent.Length)
+                        if contentLine.StartsWith(indent, StringComparison.Ordinal) {
+                            contentLine.Substring(indent.Length)
                         } else {
-                            line
+                            contentLine
                         }
                     )
                     index += 1
@@ -120,59 +130,99 @@ internal shared class DocCodeBlocks {
         return HiddenNextLine.Replace(withoutBlocks, "")
     }
 
-    /// Extracts trimmed non-empty code lines from a snippet using the G# lexer
-    /// so comments are ignored while `//` inside multiline raw strings or string
-    /// literals is preserved.
+    /// Extracts non-empty logical code lines from a snippet using the G# lexer.
+    /// Comments and line-leading/trailing whitespace outside literals are
+    /// ignored, while multiline string literals stay intact with their internal
+    /// newlines and indentation preserved verbatim.
     func CodeLines(text string)[]string {
         let normalized = text.ReplaceLineEndings("\n")
         let tokens = SyntaxTree.ParseTokens(normalized)
-        let sb = StringBuilder(normalized.Length)
+        let lines = List[string]()
+        let current = StringBuilder()
+        let pendingTrivia = StringBuilder()
         for token in tokens {
             if token.Kind == SyntaxKind.EndOfFileToken {
-                continue
+                break
             }
-            if token.Kind == SyntaxKind.CommentToken || token.Kind == SyntaxKind.DocumentationCommentToken {
+            if token.Kind == SyntaxKind.WhitespaceToken ||
+                token.Kind == SyntaxKind.CommentToken ||
+                token.Kind == SyntaxKind.DocumentationCommentToken {
                 if token.Text.Contains('\n') {
-                    sb.Append('\n')
-                } else {
-                    sb.Append(' ')
+                    if current.Length > 0 {
+                        lines.Add(current.ToString())
+                        current.Clear()
+                    }
+                    pendingTrivia.Clear()
+                } else if current.Length > 0 {
+                    if token.Kind == SyntaxKind.WhitespaceToken {
+                        pendingTrivia.Append(token.Text)
+                    } else {
+                        pendingTrivia.Append(' ')
+                    }
                 }
             } else {
-                sb.Append(token.Text)
+                if current.Length > 0 && pendingTrivia.Length > 0 {
+                    current.Append(pendingTrivia.ToString())
+                }
+                pendingTrivia.Clear()
+                current.Append(token.Text)
             }
         }
-        return sb
-            .ToString()
-            .Split('\n')
-            .Select((line string) -> line.Trim())
-            .Where((line string) -> line.Length > 0)
-            .ToArray()
+        if current.Length > 0 {
+            lines.Add(current.ToString())
+        }
+        return lines.ToArray()
     }
 
     /// Splits a transcript into REPL cells. A `»` line starts a cell, a
-    /// following line without the prompt continues it, and a `= value`
-    /// line gives the value shown for the cell before it.
+    /// following line without the prompt continues it (preserving blank lines
+    /// inside multiline cells), and a single `= value` line gives the value
+    /// shown for the cell before it.
     func TranscriptCells(body string) IReadOnlyList[DocTranscriptCell] {
         let inputs = List[string]()
         let expected = List[string?]()
+        var hasResult = false
+        var pendingBlanks = 0
         for rawLine in body.ReplaceLineEndings("\n").Split('\n') {
             let trimmed = rawLine.Trim()
             if trimmed.Length == 0 {
+                if inputs.Count > 0 && !hasResult {
+                    pendingBlanks += 1
+                }
                 continue
             }
             if trimmed.StartsWith(TranscriptPrompt, StringComparison.Ordinal) {
                 inputs.Add(trimmed.Substring(TranscriptPrompt.Length).Trim())
                 expected.Add(nil)
+                hasResult = false
+                pendingBlanks = 0
             } else if ResultLine.IsMatch(trimmed) {
                 if inputs.Count == 0 {
                     throw InvalidOperationException("Transcript result line appears before any prompt: '$trimmed'.")
                 }
+                if hasResult {
+                    throw InvalidOperationException("Transcript cell has more than one result line: '$trimmed'.")
+                }
                 expected[inputs.Count - 1] = ResultLine.Match(trimmed).Groups[1].Value
+                hasResult = true
+                pendingBlanks = 0
             } else {
                 if inputs.Count == 0 {
                     throw InvalidOperationException("Transcript line appears before any prompt: '$trimmed'.")
                 }
-                inputs[inputs.Count - 1] = inputs[inputs.Count - 1] + "\n" + rawLine
+                if hasResult {
+                    throw InvalidOperationException(
+                        "Transcript continuation line appears after a result line: '$trimmed'."
+                    )
+                }
+                let continuation = StringBuilder(inputs[inputs.Count - 1])
+                for var b = 0; b < pendingBlanks; b++ {
+                    continuation.Append('\n')
+                }
+                continuation.Append('\n')
+                continuation.Append(rawLine)
+                inputs[inputs.Count - 1] = continuation.ToString()
+                pendingBlanks = 0
             }
         }
         let cells = List[DocTranscriptCell]()
@@ -299,6 +349,29 @@ internal shared class DocCodeBlocks {
             }
         }
         return false
+    }
+
+    private func StripBlockQuotePrefix(line string, maxDepth int32)(Depth int32, Remaining string) {
+        var depth = 0
+        var i = 0
+        while maxDepth < 0 || depth < maxDepth {
+            var scan = i
+            var spaces = 0
+            while scan < line.Length && line[scan] == ' ' && spaces < 3 {
+                scan += 1
+                spaces += 1
+            }
+            if scan >= line.Length || line[scan] != '>' {
+                break
+            }
+            scan += 1
+            if scan < line.Length && line[scan] == ' ' {
+                scan += 1
+            }
+            depth += 1
+            i = scan
+        }
+        return (depth, line.Substring(i))
     }
 
     private func IsClosingFence(line string, markerChar char, minLength int32) bool {

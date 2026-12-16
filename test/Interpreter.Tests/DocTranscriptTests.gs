@@ -52,6 +52,23 @@ open class DocTranscriptTests {
         Assert.Throws[InvalidOperationException](() -> DocCodeBlocks.TranscriptCells("= 2\n» 1 + 1\n"))
     }
 
+    @Fact
+    func TranscriptCells_RejectsMultipleResultsAndPostResultContinuations() {
+        Assert.Throws[InvalidOperationException](() -> DocCodeBlocks.TranscriptCells("» 1 + 1\n= 99\n= 2\n"))
+        Assert.Throws[InvalidOperationException](() -> DocCodeBlocks.TranscriptCells("» 1 + 1\n= 2\n+ 3\n"))
+    }
+
+    @Fact
+    func TranscriptCells_PreservesBlankLinesInsideMultilineCellsOnly() {
+        let body = "» let s = `a\n\nb`\n\n= a\n\n» 1 + 2\n= 3\n"
+        let cells = DocCodeBlocks.TranscriptCells(body)
+        Assert.Equal(2, cells.Count)
+        Assert.Equal("let s = `a\n\nb`", cells[0].Input)
+        Assert.Equal("a", cells[0].Expected)
+        Assert.Equal("1 + 2", cells[1].Input)
+        Assert.Equal("3", cells[1].Expected)
+    }
+
     shared {
         func Transcripts() sequence[[]object] {
             for block in Blocks() {

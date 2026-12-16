@@ -314,8 +314,8 @@ jobs:
           path: csharp-source
           fetch-depth: 0
 
-      - name: Setup .NET 10 SDK (for net10.0 doc examples and pinned csharp-source global.json)
-        if: contains(matrix.project, 'Cs2Gs.Tests') || matrix.name == 'compiler-conformance'
+      - name: Setup .NET 10 SDK (for pinned csharp-source global.json)
+        if: contains(matrix.project, 'Cs2Gs.Tests')
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
@@ -1406,11 +1406,6 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Setup .NET 10 SDK (for net10.0 doc-example targeting pack)
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
       - name: Restore doc-example test projects
         env:
           PROJECTS: test/Compiler.Tests/Compiler.Tests.gsproj test/Interpreter.Tests/Interpreter.Tests.gsproj
@@ -1425,6 +1420,9 @@ jobs:
         run: dotnet test test/Compiler.Tests/Compiler.Tests.gsproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~DocCodeBlockTests"
 
       - name: Run next documentation REPL transcripts
+        env:
+          # Match the interpreter shard, which runs on the .NET 11 runtime.
+          DOTNET_ROLL_FORWARD: LatestMajor
         run: dotnet test test/Interpreter.Tests/Interpreter.Tests.gsproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~DocTranscriptTests"
 
   ci:

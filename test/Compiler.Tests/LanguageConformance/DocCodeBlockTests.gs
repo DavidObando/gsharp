@@ -84,22 +84,22 @@ open class DocCodeBlockTests {
     }
 
     @Fact
-    func CodeLines_PreservesDoubleSlashInsideLiteralsAndMultilineRawStrings() {
-        let source = "let url = \"https://example.com\" // comment\n" +
-            "let raw = `first\nhttps://example.test/old\nthird` // trailing\n" +
+    func CodeLines_PreservesDoubleSlashAndWhitespaceInsideMultilineRawStrings() {
+        let source = "  let url = \"https://example.com\" // comment\n" +
+            "  let raw = `first\n  https://example.test/old\nthird` // trailing\n" +
             "/* block\ncomment */\n" +
-            "let escaped = \"a\\\"//b\"\n"
+            "  let escaped = \"a\\\"//b\"\n"
         let lines = DocCodeBlocks.CodeLines(source)
         Assert.Equal(
             []string{
                 "let url = \"https://example.com\"",
-                "let raw = `first",
-                "https://example.test/old",
-                "third`",
+                "let raw = `first\n  https://example.test/old\nthird`",
                 "let escaped = \"a\\\"//b\""
             },
             lines
         )
+        let altered = "  let raw = `first\nhttps://example.test/old\nthird`\n"
+        Assert.NotEqual(lines[1], DocCodeBlocks.CodeLines(altered)[0])
     }
 
     @Fact
@@ -119,14 +119,16 @@ open class DocCodeBlockTests {
     }
 
     @Fact
-    func DiscoverInPage_TracksMarkdownFencesAndIgnoresNestedNonGSharpBlocks() {
+    func DiscoverInPage_TracksMarkdownFencesBlockQuotesAndNestedNonGSharpBlocks() {
         let markdown = "````md\n```gsharp\nnot real code\n```\n````\n\n" +
             "````gsharp\nlet a = 1\n````\n\n" +
-            "~~~gs\nlet b = 2\n~~~\n"
+            "~~~gs\nlet b = 2\n~~~\n\n" +
+            "> ```gsharp\n> let c = 3\n> ```\n"
         let discovered = DocCodeBlocks.DiscoverInPage("test.md", markdown)
-        Assert.Equal(2, discovered.Count)
+        Assert.Equal(3, discovered.Count)
         Assert.Equal("let a = 1\n", discovered[0].Body)
         Assert.Equal("let b = 2\n", discovered[1].Body)
+        Assert.Equal("let c = 3\n", discovered[2].Body)
     }
 
     @Fact
@@ -139,6 +141,14 @@ open class DocCodeBlockTests {
         Assert.Null(DocCodeBlocks.DeclaredPackage(commentOnly.Body))
         let companions = DocCodeBlocks.Companions(c, []DocCodeBlock{commentOnly, olderA, newerA, b, c})
         Assert.Equal([]int32{20, 30}, companions.Select((item DocCodeBlock) -> item.Line).ToArray())
+    }
+
+    @Fact
+    func BuildResolvedTargetingPackMetadata_IsEmbeddedAndValid() {
+        let (packRoot, refDir) = ResolvedNet10TargetingPack()
+        Assert.NotNull(packRoot)
+        Assert.True(Directory.Exists(refDir), "Expected net10.0 ref pack directory at '$refDir'.")
+        Assert.NotEmpty(Net10RefPackAssemblies(refDir))
     }
 
     shared {
@@ -158,13 +168,24 @@ open class DocCodeBlockTests {
             Path.GetDirectoryName(typeof(DocCodeBlockTests).Assembly.Location)
         )
 
-        private func Net10RefPackAssemblies()[]string {
-            let refDir = ReferenceResolver.FindReferencePackDirectory("net10.0", nil)
-            return Directory
-                .EnumerateFiles(refDir, "*.dll")
-                .OrderBy((path string) -> path, StringComparer.Ordinal)
-                .ToArray()
+        private func ResolvedNet10TargetingPack()(PackRoot string?, RefDirectory string) {
+            let metadata = typeof(DocCodeBlockTests)
+                .Assembly
+                .GetCustomAttributes[AssemblyMetadataAttribute]()
+                .FirstOrDefault((attr AssemblyMetadataAttribute) -> attr.Key == "GSharpNetCoreAppTargetingPackPath")
+            if metadata?.Value is {} packRoot && !string.IsNullOrWhiteSpace(packRoot) {
+                let refDir = Path.Combine(packRoot, "ref", "net10.0")
+                if Directory.Exists(refDir) {
+                    return (packRoot, refDir)
+                }
+            }
+            return (nil, ReferenceResolver.FindReferencePackDirectory("net10.0", nil))
         }
+
+        private func Net10RefPackAssemblies(refDir string)[]string -> Directory
+            .EnumerateFiles(refDir, "*.dll")
+            .OrderBy((path string) -> path, StringComparer.Ordinal)
+            .ToArray()
 
         private func CheckoutExtensionsDirectory() string {
             let dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Gsharp.Extensions"))
@@ -184,6 +205,7 @@ open class DocCodeBlockTests {
                     File.WriteAllText(companionPath, DocCodeBlocks.Wrap(companion.Body))
                     companionPaths.Add(companionPath)
                 }
+                let (packRoot, refDir) = ResolvedNet10TargetingPack()
                 let extensionsDir = CheckoutExtensionsDirectory()
                 let arguments = List[string]{
                     "/out:" + Path.Combine(directory, "Block.dll"),
@@ -192,9 +214,12 @@ open class DocCodeBlockTests {
                     "/sdktoolsdir:" + extensionsDir,
                     "/nowarn:GS9100"
                 }
-                // Match documented net10.0 SDK builds: supply the net10.0 targeting pack
-                // explicitly and reference the checkout-built Gsharp.Extensions.dll.
-                arguments.AddRange(Net10RefPackAssemblies().Select((path string) -> "/r:" + path))
+                if packRoot != nil {
+                    arguments.Add("/targetingpack:" + packRoot)
+                }
+                // Match documented net10.0 SDK builds: supply the MSBuild-resolved net10.0
+                // targeting pack and reference the checkout-built Gsharp.Extensions.dll.
+                arguments.AddRange(Net10RefPackAssemblies(refDir).Select((path string) -> "/r:" + path))
                 arguments.Add("/r:" + Path.Combine(extensionsDir, "Gsharp.Extensions.dll"))
                 // Analyzer examples reference GSharp.Core, as an analyzer project does.
                 if block.Body.Contains("import GSharp.Core", StringComparison.Ordinal) {
