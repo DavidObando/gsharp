@@ -76,6 +76,26 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
                             clrPropAssign.Member.Name,
                             isWrite: true
                         )
+                    } else if node is BoundFieldAccessExpression fieldAccess {
+                        AnalyzeBackingFieldAccess(
+                            context,
+                            fieldAccess,
+                            fieldAccess.StructType,
+                            fieldAccess.InterfaceType,
+                            fieldAccess.Receiver?.Type,
+                            fieldAccess.Field,
+                            isWrite: false
+                        )
+                    } else if node is BoundFieldAssignmentExpression fieldAssign {
+                        AnalyzeBackingFieldAccess(
+                            context,
+                            fieldAssign,
+                            fieldAssign.StructType,
+                            fieldAssign.InterfaceType,
+                            fieldAssign.ReceiverExpression?.Type ?? fieldAssign.Receiver?.Type,
+                            fieldAssign.Field,
+                            isWrite: true
+                        )
                     } else if node is BoundPropertyPattern propPattern {
                         for patternField in propPattern.Fields {
                             AnalyzePropertyPatternField(context, propPattern.Type, patternField)
@@ -121,6 +141,83 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
                     isWrite: false
                 )
             }
+        }
+
+        private func AnalyzeBackingFieldAccess(
+            context BoundBodyAnalysisContext,
+            node BoundNode,
+            structType StructSymbol?,
+            interfaceType InterfaceSymbol?,
+            receiverType TypeSymbol?,
+            field FieldSymbol,
+            isWrite bool
+        ) {
+            if ResolveBackingFieldProperty(structType, field, out var propSym) is not{} propName {
+                return
+            }
+            let effectiveOwner = field.ContainingType ??
+                (structType as TypeSymbol) ??
+                (interfaceType as TypeSymbol) ??
+                receiverType
+            if context.OwningSymbol is FunctionSymbol accessor &&
+                accessor.AssociatedSymbol is PropertySymbol associatedProp &&
+                associatedProp.Name == propName &&
+                object.ReferenceEquals(Unwrap(associatedProp.ContainingType), Unwrap(effectiveOwner)) {
+                return
+            }
+            if isWrite &&
+                propSym != nil &&
+                !propSym.HasSetter &&
+                context.OwningSymbol is FunctionSymbol ctorFn &&
+                ctorFn.Name == ".ctor" &&
+                object.ReferenceEquals(Unwrap(ctorFn.ContainingType), Unwrap(effectiveOwner)) {
+                return
+            }
+            AnalyzeUserPropertyAccess(
+                context,
+                node,
+                field.ContainingType,
+                structType,
+                interfaceType,
+                receiverType,
+                propName,
+                isWrite
+            )
+        }
+
+        private func ResolveBackingFieldProperty(
+            structType StructSymbol?,
+            field FieldSymbol,
+            out propertySymbol PropertySymbol?
+        ) string? {
+            propertySymbol = nil
+            if structType != nil {
+                if !structType.Properties.IsDefaultOrEmpty {
+                    for propSym in structType.Properties {
+                        if propSym.BackingField != nil && object.ReferenceEquals(propSym.BackingField, field) {
+                            propertySymbol = propSym
+                            return propSym.Name
+                        }
+                    }
+                }
+                if field.IsStatic && !structType.StaticProperties.IsDefaultOrEmpty {
+                    for propSym in structType.StaticProperties {
+                        if propSym.BackingField != nil && object.ReferenceEquals(propSym.BackingField, field) {
+                            propertySymbol = propSym
+                            return propSym.Name
+                        }
+                    }
+                }
+            }
+            let name = field.Name
+            const BackingSuffix = ">k__BackingField"
+            if name.Length > BackingSuffix.Length + 1 && name[0] == '<' && name.EndsWith(
+                BackingSuffix,
+                StringComparison.Ordinal
+            ) {
+                return name.Substring(1, name.Length - BackingSuffix.Length - 1)
+            }
+            return nil
         }
 
         private func AnalyzePropertyPatternField(

@@ -481,4 +481,49 @@ internal class HistoricalRegressions {
             "GSA0010"
         )
     }
+
+    @Fact
+    func ReportsSameOwnerAutoPropertyReadsAndWritesOnProjectionTableOwner() Task {
+        let source = `package Microsoft.CodeAnalysis
+
+internal interface ISymbol { }
+
+// ---8<--- cs2gs:next-compilation-unit ---
+package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import System
+import System.Collections.Generic
+
+@AttributeUsage(AttributeTargets.Property | AttributeTargets.Method | AttributeTargets.Constructor, Inherited: false)
+internal class EffectiveTypeFunnelAttribute : Attribute {
+    init(reason string) {
+        Reason = reason
+    }
+    prop Reason string { get; }
+}
+
+internal class ObliviousContainerFlow {
+    prop Destinations Dictionary[ISymbol, HashSet[string]] { get; }
+    prop Inferred Dictionary[ISymbol, object] { get; set; }
+
+    init() {
+        this.Destinations = Dictionary[ISymbol, HashSet[string]]()
+    }
+
+    @EffectiveTypeFunnel("Explicitly exempt funnel read")
+    internal func ExemptCount() int32 -> this.Destinations.Count
+
+    internal func UnmarkedRead() int32 {
+        let dests = [|this.Destinations|]
+        return dests.Count
+    }
+
+    internal func UnmarkedWrite(replacement Dictionary[ISymbol, object]) {
+        [|this.Inferred = replacement|]
+    }
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(EffectiveTypeFunnelAnalyzer(), source, "GSA0010", "GSA0010")
+    }
 }

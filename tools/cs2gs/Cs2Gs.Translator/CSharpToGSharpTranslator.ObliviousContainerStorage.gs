@@ -241,6 +241,7 @@ internal class ObliviousContainerFlow {
     // Whether the translation states a nullable position, so a read can need `!!`.
     // A construction or an explicit type argument can state one without storage
     // (#5541).
+    @EffectiveTypeFunnel("Encapsulated ObliviousContainerFlow sealing check after whole-compilation pre-pass")
     func Seal(spellsNullablePosition bool) {
         this.isSealed = true
         this.hasNullable = spellsNullablePosition ||

@@ -4,6 +4,7 @@
 
 package Cs2Gs.Tests
 
+import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
@@ -199,6 +200,7 @@ class Adr0233EffectiveTypeFunnelMembersTests {
             "ObliviousContainerFlow.DestinationCount",
             "ObliviousContainerFlow.GetDestinationEntries()",
             "ObliviousContainerFlow.IsFrozenParam(ISymbol)",
+            "ObliviousContainerFlow.Seal(Boolean)",
             "ObliviousContainerFlow.SetAnonymousShapePositions(String, List`1)",
             "ObliviousContainerFlow.SetDestinations(ISymbol, HashSet`1)",
             "ObliviousContainerFlow.TryGetAnonymousShapePositions(String, List`1&)",
@@ -244,12 +246,12 @@ class Adr0233EffectiveTypeFunnelMembersTests {
         private func FindRepositoryRoot() string {
             var current DirectoryInfo? = DirectoryInfo(AppContext.BaseDirectory)
             while current != nil {
-                if File.Exists(Path.Combine(current.FullName, "GSharp.slnx")) {
+                if RepositoryRootMarker.IsRoot(current.FullName) {
                     return current.FullName
                 }
                 current = current.Parent
             }
-            throw InvalidOperationException("GSharp.slnx not found above the test assembly.")
+            throw InvalidOperationException("Repository root marker not found above the test assembly.")
         }
 
         private func Describe(member MemberInfo) string {
