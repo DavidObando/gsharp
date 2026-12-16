@@ -1287,8 +1287,7 @@ internal class MemberDefEmitter {
             return this.GetEventTypeSpecHandle(type)
         }
         if type is FunctionTypeSymbol fnType {
-            let clrType Type? = fnType.ClrType
-            if clrType != nil {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(fnType, out var clrType) {
                 return this.getTypeHandleForMember(clrType)
             }
             // Issue #1473: a function-type delegate whose closed type arguments include a
@@ -1330,8 +1329,8 @@ internal class MemberDefEmitter {
             }
             return this.GetEventTypeSpecHandle(type)
         }
-        if type.ClrType != nil {
-            return this.getTypeHandleForMember(type.ClrType)
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClrType) {
+            return this.getTypeHandleForMember(legacyClrType)
         }
         if type is StructSymbol structSym && this.cache.StructTypeDefs.TryGetValue(structSym, out var td) {
             return td
@@ -2091,10 +2090,11 @@ internal class MemberDefEmitter {
             if !structSym.ImplementedClrInterfaces.IsDefaultOrEmpty {
                 let evClr Type? = NullableLifting.GetEffectiveClrType(ev.Type)
                 for ifaceSym in structSym.ImplementedClrInterfaces {
-                    let clrIface Type? = ifaceSym?.ClrType
-                    if clrIface == nil {
-                        if ifaceSym != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) &&
-                            MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
+                    if ifaceSym == nil {
+                        continue
+                    }
+                    if MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) {
+                        if MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
                             ifaceSym,
                             ev,
                             ev.Name,
@@ -2104,6 +2104,9 @@ internal class MemberDefEmitter {
                         ) {
                             return true
                         }
+                        continue
+                    }
+                    if !MetadataTypeSymbolQueries.TryGetLegacyClrType(ifaceSym, out var clrIface) {
                         continue
                     }
                     for clrEvent in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(
@@ -2177,10 +2180,11 @@ internal class MemberDefEmitter {
                 // binder-side `MemberLookup.FindMatchingProperty` already gets
                 // this right; this call brings the emitter in line with it.
                 for ifaceSym in structSym.ImplementedClrInterfaces {
-                    let clrIface Type? = ifaceSym?.ClrType
-                    if clrIface == nil {
-                        if ifaceSym != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) &&
-                            MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
+                    if ifaceSym == nil {
+                        continue
+                    }
+                    if MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) {
+                        if MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
                             ifaceSym,
                             prop,
                             prop.Name,
@@ -2190,6 +2194,9 @@ internal class MemberDefEmitter {
                         ) {
                             return true
                         }
+                        continue
+                    }
+                    if !MetadataTypeSymbolQueries.TryGetLegacyClrType(ifaceSym, out var clrIface) {
                         continue
                     }
                     for clrProp in MemberLookup.EnumerateSelfAndInterfaces(clrIface).SelectMany(

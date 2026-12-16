@@ -87,7 +87,6 @@ internal class InterfaceImplEmitter {
                 method.OverriddenMethod == nil &&
                 method.ExternalOverriddenMethod == nil &&
                 structSymbol.ImportedBaseType is {} mdBase &&
-                mdBase.ClrType == nil &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdBase) &&
                 this.cache.MethodHandles.TryGetValue(method, out var mdImplHandle) &&
                 this.TryFindMetadataBaseVirtualMethod(mdBase, method, out var mdBaseMethod, out var mdBaseOwner) {
@@ -244,7 +243,6 @@ internal class InterfaceImplEmitter {
             } else if method.ExplicitInterfaceMember == nil &&
                 (method.HasExplicitInterfaceClause || method.ExplicitInterfaceClauseTarget != nil) &&
                 (method.ExplicitInterfaceSlotContainingType ?? method.ExplicitInterfaceClauseTarget) is {} mdTarget &&
-                mdTarget.ClrType == nil &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdTarget) &&
                 MethodInfoHelpers.TryFindMetadataInterfaceMethodSlot(
                 mdTarget,
@@ -342,7 +340,6 @@ internal class InterfaceImplEmitter {
                 ifaceMember == nil &&
                 prop.HasExplicitInterfaceClause &&
                 (prop.ExplicitInterfaceSlotContainingType ?? prop.ExplicitInterfaceClauseTarget) is {} mdPropTarget &&
-                mdPropTarget.ClrType == nil &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdPropTarget) &&
                 MethodInfoHelpers.TryFindMetadataInterfacePropertySlot(
                 mdPropTarget,
@@ -483,7 +480,6 @@ internal class InterfaceImplEmitter {
                 ifaceMember == nil &&
                 ev.HasExplicitInterfaceClause &&
                 (ev.ExplicitInterfaceSlotContainingType ?? ev.ExplicitInterfaceClauseTarget) is {} mdEvTarget &&
-                mdEvTarget.ClrType == nil &&
                 MetadataSymbolEmitter.IsHandleBackedImportedType(mdEvTarget) &&
                 MethodInfoHelpers.TryFindMetadataInterfaceEventSlot(
                 mdEvTarget,
@@ -694,7 +690,7 @@ internal class InterfaceImplEmitter {
         }
         let emittedMetadataSlots = HashSet[(TypeSymbol, MetadataMethodSymbol)]()
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
-            let declaredInterface = ifaceSymbol?.ClrType
+            let declaredInterface = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(ifaceSymbol)
             if declaredInterface == nil && ifaceSymbol != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
                 ifaceSymbol
             ) {
@@ -1069,7 +1065,7 @@ internal class InterfaceImplEmitter {
             }
         }
         for ifaceSymbol in structSymbol.ImplementedClrInterfaces {
-            let declaredInterface = ifaceSymbol?.ClrType
+            let declaredInterface = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(ifaceSymbol)
             if declaredInterface == nil && ifaceSymbol != nil && MetadataSymbolEmitter.IsHandleBackedImportedType(
                 ifaceSymbol
             ) {
@@ -1440,7 +1436,7 @@ internal class InterfaceImplEmitter {
                     continue
                 }
                 let slotOwner Type? = if symbolicIface != nil {
-                    symbolicIface.ClrType
+                    MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(symbolicIface)
                 } else {
                     concreteIface
                 }
@@ -1532,9 +1528,7 @@ internal class InterfaceImplEmitter {
             }
             let seenMetadataOwners = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
             for declaredIface in structSymbol.ImplementedClrInterfaces {
-                if declaredIface == nil ||
-                    declaredIface.ClrType != nil ||
-                    !MetadataSymbolEmitter.IsHandleBackedImportedType(declaredIface) {
+                if declaredIface == nil || !MetadataSymbolEmitter.IsHandleBackedImportedType(declaredIface) {
                     continue
                 }
                 for symbolicIface in MethodInfoHelpers.EnumerateHandleBackedInterfaceClosure(declaredIface) {
@@ -2058,9 +2052,11 @@ internal class InterfaceImplEmitter {
         }
         let closure = ClrInterfaceClosure.Build(structSymbol, this.outer.signatures)
         for (symbolicIface, concreteIface, _) in closure.Entries {
-            if symbolicIface != nil &&
-                symbolicIface.ClrType == nil &&
-                MetadataSymbolEmitter.TryGetHandleBackedDefinition(symbolicIface, out var mdIfaceDef, out _) &&
+            if symbolicIface != nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+                symbolicIface,
+                out var mdIfaceDef,
+                out _
+            ) &&
                 mdIfaceDef.Kinds.IsInterface {
                 this.EmitMetadataStaticVirtualMethodImpls(structSymbol, implTypeDef, symbolicIface, mdIfaceDef)
                 continue
@@ -2075,7 +2071,7 @@ internal class InterfaceImplEmitter {
                 continue
             }
             let slotOwner Type? = if symbolicIface != nil {
-                symbolicIface.ClrType
+                MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(symbolicIface)
             } else {
                 concreteIface
             }
@@ -3083,7 +3079,7 @@ internal class InterfaceImplEmitter {
                     continue
                 }
                 let slotOwner Type? = if symbolicIface != nil {
-                    symbolicIface.ClrType
+                    MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(symbolicIface)
                 } else {
                     concreteIface
                 }
@@ -3986,13 +3982,7 @@ internal class InterfaceImplEmitter {
             var primaryHandle EntityHandle? = nil
             var extraBuilder ImmutableArray[(ConstraintType TypeSymbol, Handle EntityHandle)].Builder? = nil
             for constraintType in projectedConstraints {
-                if hasUnmanaged &&
-                    (
-                    constraintType.ClrType?.FullName == "System.ValueType" ||
-                        MetadataSymbolEmitter.GetHandleBackedFullName(
-                        constraintType.UnwrapAnyNullability()
-                    ) == "System.ValueType"
-                ) {
+                if hasUnmanaged && EmitMetadataHelpers.IsAuthenticatedBclType(constraintType, "System.ValueType") {
                     continue
                 }
                 let constraintHandle = this.outer.memberRefs.GetElementTypeToken(constraintType)

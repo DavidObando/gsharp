@@ -151,7 +151,8 @@ internal class SignatureEncoder {
             // P2-7 / Issue #421: nullable over a value type encodes as
             // System.Nullable<T> (generic instantiation). We support inner
             // types backed by a CLR value type (primitives, BCL value types).
-            if inner?.ClrType is {} innerClrVt && innerClrVt.IsValueTypeSafe() {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(inner, out var innerClrVt) &&
+                innerClrVt.IsValueTypeSafe() {
                 // Issue #571: build Nullable<T> from the open `System.Nullable`1`
                 // discovered through the ReferenceResolver so it shares the load
                 // context of the inner value type. See GetElementTypeToken.
@@ -417,7 +418,7 @@ internal class SignatureEncoder {
         } else if type is ImportedTypeSymbol arrayImported &&
             !arrayImported.TypeArguments.IsDefaultOrEmpty &&
             arrayImported.TypeArguments.Length == 1 &&
-            arrayImported.ClrType is {IsArray: true} arrayClr {
+            arrayImported.Type is {IsArray: true} arrayClr {
             if arrayClr.IsSZArray {
                 this.EncodeTypeSymbol(encoder.SZArray(), arrayImported.TypeArguments[0])
             } else {
@@ -468,8 +469,8 @@ internal class SignatureEncoder {
             )
             this.EncodeTypeSymbol(giAseq.AddArgument(), openAseq.ElementType)
         } else if type is StructSymbol structSym {
-            if structSym.ClrType != nil {
-                this.EncodeClrType(encoder, structSym.ClrType)
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(structSym, out var structClr) {
+                this.EncodeClrType(encoder, structClr)
                 return
             }
             // ADR-0087 §3 R2: a user-declared generic struct encodes as
@@ -572,7 +573,9 @@ internal class SignatureEncoder {
                 let elementClr = MethodBodyEmitter.ResolveChannelElementClrType(chType.ElementType)
                 this.EncodeClrType(encoder, channelOpen.MakeGenericType(elementClr))
             }
-        } else if type is TupleTypeSymbol tupleWithNullClr && tupleWithNullClr.ClrType == nil {
+        } else if type is TupleTypeSymbol tupleWithNullClr && !MetadataTypeSymbolQueries.HasLegacyClrType(
+            tupleWithNullClr
+        ) {
             // Issues #649/#2750: encode symbolic tuples recursively so arity
             // 8+ uses ValueTuple<T1,...,T7,TRest> without erasing elements.
             this.EncodeTupleType(encoder, tupleWithNullClr.ElementTypes, 0, tupleWithNullClr.Arity)
@@ -602,8 +605,8 @@ internal class SignatureEncoder {
             // cached projection corrupts generic async state-machine fields.
             // The reified signature retains the original nested Var/MVar slots.
             this.EncodeFunctionTypeSymbol(encoder, fn)
-        } else if type?.ClrType != nil {
-            this.EncodeClrType(encoder, type.ClrType)
+        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClrType) {
+            this.EncodeClrType(encoder, legacyClrType)
         } else if type is MapTypeSymbol openMap {
             // Issue #1481: a `map[K, V]` whose erased CLR form is unavailable
             // because a key or value is (or structurally contains) an in-scope
@@ -1066,7 +1069,8 @@ internal class SignatureEncoder {
                 rectangular.ElementType
             )
                 ?.MakeArrayType(rectangular.Rank)
-            case fn is FunctionTypeSymbol when fn.ClrType != nil: this.ResolveDelegateClrType(fn)
+            case fn is FunctionTypeSymbol when MetadataTypeSymbolQueries.HasLegacyClrType(fn):
+            this.ResolveDelegateClrType(fn)
             default: NullableLifting.GetEffectiveClrType(type)
         }
     }
@@ -1095,7 +1099,7 @@ internal class SignatureEncoder {
             }
         } else if imported.OpenDefinition == nil &&
             imported.TypeArguments.Length == 1 &&
-            imported.ClrType is {IsArray: true} arrayClr {
+            imported.Type is {IsArray: true} arrayClr {
             let elementClr = this.ResolveEffectiveDelegateArgClrType(imported.TypeArguments[0])
             if elementClr != nil {
                 return if arrayClr.IsSZArray {

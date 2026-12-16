@@ -775,10 +775,10 @@ internal class SlotPlanner {
                     } else {
                         this.VisitLambdaWithTarget(literal, targetType)
                     }
-                } else if targetType is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr) {
-                    if clr.FullName == "System.Delegate" ||
-                        clr.FullName == "System.MulticastDelegate" ||
-                        IsSystemFuncOrAction(clr) {
+                } else if targetType is ImportedTypeSymbol imported && ClrTypeUtilities.IsDelegateType(imported.Type) {
+                    if imported.Type.FullName == "System.Delegate" ||
+                        imported.Type.FullName == "System.MulticastDelegate" ||
+                        IsSystemFuncOrAction(imported.Type) {
                         this.VisitLambdaWithTarget(literal, literal.FunctionType)
                     } else {
                         this.VisitLambdaWithTarget(literal, targetType)
@@ -814,7 +814,7 @@ internal class SlotPlanner {
                 ) ??
                     UnwrapDelegateTarget(eventType)
                 if targetType is DelegateTypeSymbol || MethodBodyHandleQueries.IsHandleBackedDelegateType(targetType) ||
-                    (targetType is ImportedTypeSymbol{ClrType: {} clr} && ClrTypeUtilities.IsDelegateType(clr)) {
+                    (targetType is ImportedTypeSymbol imported && ClrTypeUtilities.IsDelegateType(imported.Type)) {
                     this.VisitExpression(node.Receiver)
                     this.VisitLambdaWithTarget(literal, targetType)
                     return
@@ -1353,8 +1353,7 @@ internal class SlotPlanner {
             if node.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
                 var needsSlot = false
                 if node.Operand.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
-                    needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
-                        MetadataSymbolEmitter.IsHandleBackedValueType(nUnderlying) ||
+                    needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
                 } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
@@ -1411,8 +1410,7 @@ internal class SlotPlanner {
             if node.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
                 var needsSlot = false
                 if node.Left.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
-                    needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
-                        MetadataSymbolEmitter.IsHandleBackedValueType(nUnderlying) ||
+                    needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Left.Type)
                 } else if SlotPlanner.IsReferenceTypeParameterCoalesceProbe(node, out _) {
@@ -1570,17 +1568,8 @@ internal class SlotPlanner {
                 target TypeSymbol
             ) bool -> source.TryGetStatedNullableUnderlying(out var fromUnderlying) &&
                 target.TryGetStatedNullableUnderlying(out var toUnderlying) &&
-                (
-                fromUnderlying.ClrType is {IsValueType: true} || MetadataSymbolEmitter.IsHandleBackedValueType(
-                    fromUnderlying
-                )
-            ) &&
-                (
-                toUnderlying.ClrType is {IsValueType: true} || MetadataSymbolEmitter.IsHandleBackedValueType(
-                    toUnderlying
-                )
-            ) &&
-                fromUnderlying != toUnderlying
+                EmitMetadataHelpers.IsImportedOrBuiltInValueType(fromUnderlying) &&
+                EmitMetadataHelpers.IsImportedOrBuiltInValueType(toUnderlying) && fromUnderlying != toUnderlying
         }
     }
 

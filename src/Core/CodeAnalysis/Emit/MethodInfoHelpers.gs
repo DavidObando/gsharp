@@ -97,7 +97,7 @@ internal shared class MethodInfoHelpers {
                 }
             }
             for iface in implementer.ImplementedClrInterfaces {
-                if iface.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(iface) {
+                if MetadataSymbolEmitter.IsHandleBackedImportedType(iface) {
                     for entry in EnumerateHandleBackedInterfaceClosure(iface) {
                         if !MetadataSymbolEmitter.TryGetHandleBackedDefinition(entry, out var mdIfaceDef, out _) ||
                             !mdIfaceDef.Kinds.IsInterface {
@@ -434,8 +434,7 @@ internal shared class MethodInfoHelpers {
         var getter MethodInfo? = nil
         var setter MethodInfo? = nil
         for ifaceSym in structSym.ImplementedClrInterfaces {
-            let clrIface Type? = ifaceSym?.ClrType
-            if clrIface == nil {
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(ifaceSym, out var clrIface) {
                 continue
             }
             for inherited in MemberLookup.EnumerateSelfAndInterfaces(clrIface) {
@@ -498,8 +497,7 @@ internal shared class MethodInfoHelpers {
                 }
                 continue
             }
-            let clrIface Type? = ifaceSym?.ClrType
-            if clrIface == nil {
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(ifaceSym, out var clrIface) {
                 continue
             }
             // GetMethods on an interface omits inherited slots (#4214).
@@ -617,8 +615,8 @@ internal shared class MethodInfoHelpers {
                 return true
             }
         }
-        let ca Type? = a.ClrType
-        let cb Type? = b.ClrType
+        let ca Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(a)
+        let cb Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(b)
         return ca != nil && cb != nil && ClrTypeUtilities.AreSame(ca, cb)
     }
 
@@ -634,9 +632,7 @@ internal shared class MethodInfoHelpers {
             return false
         }
         for ifaceSym in structSym.ImplementedClrInterfaces {
-            if ifaceSym == nil || ifaceSym.ClrType != nil || !MetadataSymbolEmitter.IsHandleBackedImportedType(
-                ifaceSym
-            ) {
+            if ifaceSym == nil || !MetadataSymbolEmitter.IsHandleBackedImportedType(ifaceSym) {
                 continue
             }
             if TryFindMetadataInterfaceMethodSlot(
@@ -1096,10 +1092,16 @@ internal shared class MethodInfoHelpers {
             }
             return true
         }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && b.ClrType is {} clrB {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(a) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            b,
+            out var clrB
+        ) {
             return ReflectionMetadataEmitter.MetadataMatchesReflectionType(a, clrB)
         }
-        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && a.ClrType is {} clrA {
+        if MetadataSymbolEmitter.IsHandleBackedImportedType(b) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+            a,
+            out var clrA
+        ) {
             return ReflectionMetadataEmitter.MetadataMatchesReflectionType(b, clrA)
         }
         if MetadataAssignability.AreStructurallyEqual(set, a, b, context) {

@@ -193,7 +193,8 @@ internal class ImportedMemberRefFactory {
                 return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
             }
             if !NullableLifting.RequiresSymbolicNullableGetValue(element) &&
-                nullableUnderlying.ClrType is {IsValueType: true} nullableInnerClr {
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(nullableUnderlying, out var nullableInnerClr) &&
+                nullableInnerClr.IsValueType {
                 if !NullableLifting.TryConstructNullable(
                     this.emitCtx.References,
                     nullableInnerClr,
@@ -300,7 +301,8 @@ internal class ImportedMemberRefFactory {
         // class's own type parameters. Without this branch, boxing a
         // `(int32, T)` to `object` from inside a state-machine method
         // body throws GS9998 from the EnumSymbol/throw tail below.
-        if element is TupleTypeSymbol symbolicTuple && symbolicTuple.ClrType == nil && symbolicTuple.Arity >= 2 {
+        if element is TupleTypeSymbol symbolicTuple && !MetadataTypeSymbolQueries.HasLegacyClrType(symbolicTuple) &&
+            symbolicTuple.Arity >= 2 {
             return this.GetTupleTypeSpec(symbolicTuple)
         }
         // ADR-0087 §3 R3: an ImportedTypeSymbol whose generic args mention a
@@ -314,7 +316,9 @@ internal class ImportedMemberRefFactory {
             return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
         }
         if element is FunctionTypeSymbol fnElement &&
-            (fnElement.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(fnElement)) {
+            (
+            !MetadataTypeSymbolQueries.HasLegacyClrType(fnElement) || TypeSymbol.RequiresSymbolicProjection(fnElement)
+        ) {
             // ADR-0087 §3 R6: an open-bearing function type
             // (e.g. `(T) -> U`) tokenises as a TypeSpec for the
             // reified `Func<...>` / `Action<...>` shape, with VAR/MVAR
@@ -323,7 +327,7 @@ internal class ImportedMemberRefFactory {
             // constructed return type must also avoid its erased CLR backing.
             return this.GetFunctionDelegateTypeSpec(fnElement)
         }
-        if element.ClrType is {} elementClrType {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(element, out var elementClrType) {
             // Issue #3501 (ilverify): element-bearing CLR shapes (arrays from
             // e.g. an imported `ParameterInfo[]` pattern binding) also route
             // through the TypeSpec path — see GetTypeHandleForMember.
@@ -429,16 +433,25 @@ internal class ImportedMemberRefFactory {
         // value type must surface as `System.Nullable<T>` to match C# semantics
         // (binder/evaluator collapse the wrapper to its underlying type for
         // every other purpose — ADR-0001).
-        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
-            !NullableLifting.RequiresSymbolicNullableGetValue(type) &&
-            nullableUnderlying.ClrType is {IsValueType: true} valueClr {
-            // Issue #571: see GetElementTypeToken for rationale.
-            if !NullableLifting.TryConstructNullable(this.emitCtx.References, valueClr, out var nullableType) {
-                throw InvalidOperationException(
-                    "Cannot construct Nullable<${valueClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
-                )
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if MetadataSymbolEmitter.IsHandleBackedValueType(nullableUnderlying) {
+                let sigBlob = BlobBuilder()
+                this.signatures.EncodeTypeSymbol(BlobEncoder(sigBlob).TypeSpecificationSignature(), type)
+                return this.emitCtx.MetadataRows.AddTypeSpecification(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
             }
-            return this.GetTypeHandleForMember(nullableType)
+            if !NullableLifting.RequiresSymbolicNullableGetValue(type) && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                nullableUnderlying,
+                out var valueClr
+            ) &&
+                valueClr.IsValueType {
+                // Issue #571: see GetElementTypeToken for rationale.
+                if !NullableLifting.TryConstructNullable(this.emitCtx.References, valueClr, out var nullableType) {
+                    throw InvalidOperationException(
+                        "Cannot construct Nullable<${valueClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
+                    )
+                }
+                return this.GetTypeHandleForMember(nullableType)
+            }
         }
         // Issue #3678: `typeof(Slot)` / `typeof(Slot[_])` names the OPEN
         // generic DEFINITION of a type declared in this compilation, and
@@ -2457,10 +2470,10 @@ internal class ImportedMemberRefFactory {
                     typeArguments = ImmutableArray.Create[TypeSymbol](aseq.ElementType)
                     return true
                 }
-                case channel is ChannelTypeSymbol when channel.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(
-                    channel.ElementType
-                ) {
-                    openDefinition = if channel.ClrType is {IsGenericType: true} channelClr {
+                case channel is ChannelTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(channel) ||
+                    TypeSymbol.RequiresSymbolicProjection(channel.ElementType) {
+                    openDefinition = if MetadataTypeSymbolQueries.TryGetLegacyClrType(channel, out var channelClr) &&
+                        channelClr.IsGenericType {
                         channelClr.GetGenericTypeDefinition()
                     } else {
                         ChannelTypeSymbol.OpenClrDefinition(channel.Direction)
@@ -2468,11 +2481,12 @@ internal class ImportedMemberRefFactory {
                     typeArguments = ImmutableArray.Create[TypeSymbol](channel.ElementType)
                     return true
                 }
-                case map_ is MapTypeSymbol when map_.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(
-                    map_.KeyType
-                ) ||
-                    TypeSymbol.RequiresSymbolicProjection(map_.ValueType) {
-                    openDefinition = if map_.ClrType is {IsGenericType: true} mapClr {
+                case map_ is MapTypeSymbol when !MetadataTypeSymbolQueries.HasLegacyClrType(map_) ||
+                    TypeSymbol.RequiresSymbolicProjection(map_.KeyType) || TypeSymbol.RequiresSymbolicProjection(
+                    map_.ValueType
+                ) {
+                    openDefinition = if MetadataTypeSymbolQueries.TryGetLegacyClrType(map_, out var mapClr) &&
+                        mapClr.IsGenericType {
                         mapClr.GetGenericTypeDefinition()
                     } else {
                         typeof(System.Collections.Generic.Dictionary[_, _])

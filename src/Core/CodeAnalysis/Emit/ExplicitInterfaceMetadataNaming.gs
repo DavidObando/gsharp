@@ -61,8 +61,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
             FormatTypeArgument(imported, hasSymbolicSourceProvenance: hasSymbolicSourceProvenance)
         } else if unwrappedTarget is ImportedTypeSymbol importedOpen && importedOpen.OpenDefinition != nil {
             importedOpen.OpenDefinition.FullName
+        } else if MetadataTypeSymbolQueries.TryGetFullName(unwrappedTarget, out var targetFullName) {
+            targetFullName
         } else {
-            unwrappedTarget.ClrType?.FullName
+            MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(unwrappedTarget)?.FullName
         }
         return "${interfaceName ?? target.Name}.$memberName"
     }
@@ -333,10 +335,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 for var i = 0; i < imp.TypeArguments.Length; i++ {
                     argParts[i] = FormatTypeArgument(imp.TypeArguments[i], ownerSet, hasSymbolicSourceProvenance)
                 }
-                let baseName = imp.OpenDefinition?.FullName ?? imp.ClrType?.FullName ?? imp.Name
+                let baseName = imp.OpenDefinition?.FullName ?? imp.Type.FullName ?? imp.Name
                 return "$baseName[${string.Join(", ", argParts)}]"
             }
-            case impPlain is ImportedTypeSymbol when impPlain.ClrType?.FullName is {} fullName {
+            case impPlain is ImportedTypeSymbol when impPlain.Type.FullName is {} fullName {
                 return fullName
             }
             case modified is MetadataModifiedTypeSymbol {
@@ -664,7 +666,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             }
             return constructed.Definition.FullName + "[" + string.Join(",", argParts) + "]"
         }
-        if type is ImportedTypeSymbol imported && imported.ClrType?.FullName is {} clrFull {
+        if type is ImportedTypeSymbol imported && imported.Type.FullName is {} clrFull {
             return clrFull
         }
         if type is StructSymbol || type is InterfaceSymbol || type is EnumSymbol || type is DelegateTypeSymbol {
@@ -743,7 +745,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             let (innerName, innerAsm) = FormatClrElementParts(ptr.PointeeType, ownerSet)
             return (innerName + "*", innerAsm)
         }
-        if type.ClrType is {} clrType {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
             return (
                 clrType.FullName ?? clrType.Name,
                 clrType.Assembly.FullName ?? clrType.Assembly.GetName().Name ?? string.Empty

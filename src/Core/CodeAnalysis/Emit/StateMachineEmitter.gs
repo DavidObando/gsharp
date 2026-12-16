@@ -701,15 +701,12 @@ internal class StateMachineEmitter {
             // erase to `IEnumerator<object>`. Route it through the same
             // symbolic encoder so the GetEnumerator signature stays
             // strongly typed as `IEnumerator<Shape>`.
+            let legacyElementClr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(plan.ElementType)
             let elementNeedsSymbolicEnumerator = TypeSymbol.RequiresSymbolicProjection(plan.ElementType) ||
-                plan.ElementType.ClrType == nil ||
+                legacyElementClr == nil ||
                 (
                 plan.ElementType.TryGetStatedNullableUnderlying(out var planElemUnderlying) &&
-                    (
-                    planElemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
-                        planElemUnderlying
-                    )
-                )
+                    EmitMetadataHelpers.IsImportedOrBuiltInValueType(planElemUnderlying)
             )
             let getEnumeratorType = if elementNeedsSymbolicEnumerator {
                 cast[TypeSymbol](
@@ -721,9 +718,7 @@ internal class StateMachineEmitter {
                 )
             } else {
                 TypeSymbol.FromClrTypeWithoutNullability(
-                    typeof(System.Collections.Generic.IEnumerator[_]).MakeGenericType(
-                        plan.ElementType.ClrType ?? typeof(object)
-                    ),
+                    typeof(System.Collections.Generic.IEnumerator[_]).MakeGenericType(legacyElementClr!!),
                     NullabilityFreeReason.TypeLiteral
                 )
             }
@@ -1307,15 +1302,12 @@ internal class StateMachineEmitter {
                 // `ImportedTypeSymbol.GetConstructed` so the encoder emits a
                 // strongly-typed `IAsyncEnumerator<Shape>` GENERICINST blob
                 // referencing the user TypeDef.
+                let legacyElementClr Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(elementType)
                 let enumeratorType = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
-                    elementType.ClrType == nil ||
+                    legacyElementClr == nil ||
                     (
                     elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                        (
-                        elemUnderlying.ClrType?.IsValueType == true || MetadataSymbolEmitter.IsHandleBackedValueType(
-                            elemUnderlying
-                        )
-                    )
+                        EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
                 ) {
                     cast[TypeSymbol](
                         ImportedTypeSymbol.GetConstructed(
@@ -1326,9 +1318,7 @@ internal class StateMachineEmitter {
                     )
                 } else {
                     TypeSymbol.FromClrTypeWithoutNullability(
-                        typeof(System.Collections.Generic.IAsyncEnumerator[_]).MakeGenericType(
-                            elementType.ClrType ?? typeof(object)
-                        ),
+                        typeof(System.Collections.Generic.IAsyncEnumerator[_]).MakeGenericType(legacyElementClr),
                         NullabilityFreeReason.TypeLiteral
                     )
                 }
@@ -1567,7 +1557,8 @@ internal class StateMachineEmitter {
             // IAsyncEnumerable<object> placeholder so the builder members
             // (Create / MoveNext / AwaitOnCompleted / AwaitUnsafeOnCompleted)
             // are always bound regardless of element shape.
-            let returnClrType = plan.Function.Type?.ClrType ?? typeof(IAsyncEnumerable[object])
+            let returnClrType = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(plan.Function.Type) ??
+                typeof(IAsyncEnumerable[object])
             let aiBuilderInfo = AsyncMethodBuilderInfo.Resolve(returnClrType, this.emitCtx.References)
             this.IteratorEmitContexts[smClass] = IteratorEmitContext(smClass, builderField, aiBuilderInfo, fieldMap)
         }
@@ -1854,9 +1845,10 @@ internal class StateMachineEmitter {
                 if ecAttr == nil {
                     continue
                 }
-                let isCancellationToken = userParam.Type?.ClrType.IsSameAs(typeof(CancellationToken)) == true ||
-                    MetadataSymbolEmitter.GetHandleBackedFullName(userParam.Type?.UnwrapAnyNullability()) ==
-                "System.Threading.CancellationToken"
+                let isCancellationToken = EmitMetadataHelpers.IsAuthenticatedBclType(
+                    userParam.Type,
+                    "System.Threading.CancellationToken"
+                )
                 if !isCancellationToken {
                     // Binder already reported GS0207; skip emit-time threading.
                     continue

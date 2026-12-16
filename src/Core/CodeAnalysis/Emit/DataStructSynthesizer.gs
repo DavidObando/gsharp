@@ -887,14 +887,16 @@ internal class DataStructSynthesizer {
         cloneToken = default(EntityHandle)
         let baseClass StructSymbol? = structSym.GetDataCloneAncestor()
         if baseClass == nil {
-            if structSym.ImportedBaseType is {} importedBase &&
-                importedBase.ClrType == nil &&
-                MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBase, out var mdBaseDef, out _) {
+            if structSym.ImportedBaseType is {} importedBase && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+                importedBase,
+                out var mdBaseDef,
+                out _
+            ) {
                 return this.TryResolveMetadataBaseCloneToken(importedBase, mdBaseDef, out cloneToken)
             }
             return false
         }
-        if baseClass.ClrType is {} importedBase {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(baseClass, out var importedBase) {
             var cloneMethod MethodInfo? = nil
             for method in ClrTypeUtilities.SafeGetMethods(
                 importedBase,
@@ -1026,7 +1028,7 @@ internal class DataStructSynthesizer {
         let baseClass StructSymbol? = structSym.BaseClass
         if baseClass == nil {
             if structSym.ImportedBaseType is {} importedBase {
-                if importedBase.ClrType == nil && MetadataSymbolEmitter.TryGetHandleBackedDefinition(
+                if MetadataSymbolEmitter.TryGetHandleBackedDefinition(
                     importedBase,
                     out var mdBaseDef,
                     out var mdBaseArgs
@@ -1073,7 +1075,7 @@ internal class DataStructSynthesizer {
                         )
                     )
                 }
-                let clrBase = importedBase.ClrType ??
+                let clrBase = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBase) ??
                     throw InvalidOperationException(
                     "Class '${structSym.Name}' imported direct base has no CLR representation."
                 )

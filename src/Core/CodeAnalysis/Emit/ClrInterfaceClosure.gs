@@ -569,7 +569,7 @@ internal class ClrInterfaceClosure {
         if MemberLookup.TryGetSymbolicClrGenericInterface(iface, out _, out _) {
             return this.TryAddSymbolic(iface)
         }
-        if iface.ClrType is Type clrIface {
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(iface, out var clrIface) {
             return this.TryAddConcrete(clrIface, iface)
         }
         return false
@@ -591,7 +591,7 @@ internal class ClrInterfaceClosure {
                 if declared == nil {
                     continue
                 }
-                if declared.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(declared) {
+                if MetadataSymbolEmitter.IsHandleBackedImportedType(declared) {
                     if MetadataSymbolEmitter.TryGetOwnerImageSet(declared) is {} ownerSet {
                         let symbolClosure = BuildFromSymbols(
                             ownerSet,
@@ -612,7 +612,7 @@ internal class ClrInterfaceClosure {
             while pending.Count > 0 {
                 let current = pending.Dequeue()
                 for rel in MemberLookup.GetClrRelationshipTypeSymbols(current) {
-                    if rel.ClrType is {IsInterface: true} && closure.AddSingle(rel) {
+                    if MetadataTypeSymbolQueries.IsImportedInterface(rel) && closure.AddSingle(rel) {
                         pending.Enqueue(rel)
                     }
                 }

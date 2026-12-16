@@ -2688,7 +2688,7 @@ internal class ReflectionMetadataEmitter {
             if !iface.BaseClrInterfaces.IsDefaultOrEmpty {
                 for clrBase in iface.BaseClrInterfaces {
                     if MemberLookup.TryGetSymbolicClrGenericInterface(clrBase, out _, out _) ||
-                        (clrBase?.ClrType == nil && MetadataSymbolEmitter.IsHandleBackedImportedType(clrBase)) {
+                        MetadataSymbolEmitter.IsHandleBackedImportedType(clrBase) {
                         let implHandle = this
                             .emitCtx
                             .Metadata
@@ -2696,7 +2696,7 @@ internal class ReflectionMetadataEmitter {
                         this.customAttrEncoder.EmitNullableAttributeOnInterfaceImpl(implHandle, clrBase)
                         continue
                     }
-                    if clrBase?.ClrType is Type clrType {
+                    if MetadataTypeSymbolQueries.TryGetLegacyClrType(clrBase, out var clrType) {
                         let implHandle = this
                             .emitCtx
                             .Metadata
@@ -6370,7 +6370,7 @@ internal class ReflectionMetadataEmitter {
         protected override func VisitStructLiteralExpression(node BoundStructLiteralExpression) {
             let structType = node.StructType
             let def = structType.Definition ?? structType
-            if !def.IsClass && def.ClrType == nil && node.CopySource == nil {
+            if !def.IsClass && !MetadataTypeSymbolQueries.IsImportedAggregate(def) && node.CopySource == nil {
                 let callsPrimary = node.CallsPrimaryConstructor
                 let usesOwning = if node.IsZeroInitialization {
                     def.UsesOwningZeroInitializerConstructor
@@ -6406,7 +6406,7 @@ internal class ReflectionMetadataEmitter {
                 let owner = (node.StructType as StructSymbol) ?? (node.Receiver?.Type as StructSymbol)
                 if owner != nil {
                     let def = owner.Definition ?? owner
-                    if !def.IsClass && def.ClrType == nil {
+                    if !def.IsClass && !MetadataTypeSymbolQueries.IsImportedAggregate(def) {
                         this.structFields.Add(
                             def.Fields.FirstOrDefault((f FieldSymbol) -> f.Name == node.Field.Name) ?? node.Field
                         )
@@ -6587,7 +6587,7 @@ internal class ReflectionMetadataEmitter {
                         continue
                     }
                 }
-                let clr = bare.ClrType
+                let clr = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(bare)
                 if clr == nil {
                     continue
                 }
@@ -7048,10 +7048,7 @@ internal class ReflectionMetadataEmitter {
         case variable is BoundVariableExpression: (
             variable.NarrowedType == nil ||
                 variable.NarrowedType == variable.Variable.Type ||
-                (
-                variable.Type is not TypeParameterSymbol &&
-                    (IsValueTypeSymbol(variable.Type) || variable.Type?.ClrType?.IsValueType == true)
-            )
+                (variable.Type is not TypeParameterSymbol && IsValueTypeSymbol(variable.Type))
         ) &&
             canLoadVariableAddress(variable.Variable)
         case field is BoundFieldAccessExpression: field.NarrowedType == nil && if field.Receiver is {} owner {
@@ -7338,7 +7335,7 @@ internal class ReflectionMetadataEmitter {
             // Lazy data signatures must use source vectors, not emission-scoped
             // enclosing+own vectors installed by nested generic reification.
             for symbol in program.Structs {
-                if (symbol.IsData || symbol.IsInline) && symbol.ClrType == nil {
+                if (symbol.IsData || symbol.IsInline) && !MetadataTypeSymbolQueries.IsImportedAggregate(symbol) {
                     let _ = symbol.DataEqualsSelf
                     let _ = symbol.DataEqualsBase
                     let _ = symbol.DataEqualsObject
@@ -7405,13 +7402,15 @@ internal class ReflectionMetadataEmitter {
             function.Type == TypeSymbol.Void &&
             (function.Accessibility is Accessibility.Public or Accessibility.Internal) &&
             function.Attributes.Any(
-            (attribute BoundAttribute) -> string.Equals(
-                attribute.AttributeType?.ClrType?.FullName ?? MetadataSymbolEmitter.GetHandleBackedFullName(
-                    attribute.AttributeType?.UnwrapAnyNullability()
-                ),
-                ModuleInitializerAttributeName,
-                StringComparison.Ordinal
-            )
+            (attribute BoundAttribute) -> {
+                let attrType = attribute.AttributeType?.UnwrapAnyNullability()
+                let fullName = if MetadataTypeSymbolQueries.TryGetFullName(attrType, out var resolvedName) {
+                    resolvedName
+                } else {
+                    MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(attrType)?.FullName
+                }
+                return string.Equals(fullName, ModuleInitializerAttributeName, StringComparison.Ordinal)
+            }
         )
 
         /// Computes the SHA-256 hash of [`content`](paramref).
@@ -7620,7 +7619,7 @@ internal class ReflectionMetadataEmitter {
                 var matches = true
                 for var i = 0; i < parameters.Length; i++ {
                     var candidateType Type? = parameters[i].ParameterType
-                    let methodType Type? = method.Parameters[i].Type.ClrType
+                    let methodType Type? = MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(method.Parameters[i].Type)
                     let isByRef = candidateType!!.IsByRef
                     if isByRef != (method.Parameters[i].RefKind != RefKind.None) {
                         matches = false
@@ -7686,7 +7685,7 @@ internal class ReflectionMetadataEmitter {
                     clrType.IsGenericMethodParameter == tp.IsMethodTypeParameter &&
                     clrType.GenericParameterPosition == tp.Ordinal
             }
-            if core.ClrType is {} directClr {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(core, out var directClr) {
                 return ClrTypeUtilities.AreSame(clrType, directClr)
             }
             if ownerSet != nil {
@@ -7916,7 +7915,7 @@ internal class ReflectionMetadataEmitter {
             // that reached the compilation from outside its MetadataLoadContext's
             // core assembly answers `false` — and this predicate then selected
             // `callvirt` plus a by-value receiver for its instance calls.
-            if (type?.ClrType).IsValueTypeSafe() {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyType) && legacyType.IsValueTypeSafe() {
                 return true
             }
             return false
@@ -7927,7 +7926,7 @@ internal class ReflectionMetadataEmitter {
         internal func IsNonNullableValueType(type TypeSymbol?) bool -> type != nil &&
             !type.IsStatedNullable &&
             type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
-            !NullableLifting.IsValueTypeNullableClr(type.ClrType) &&
+            !MetadataTypeSymbolQueries.IsConstructedValueTypeNullable(type) &&
             !MetadataSymbolEmitter.IsHandleBackedValueTypeNullable(type) && IsValueTypeSymbol(type)
 
         internal func ImportedInstanceReceiverRequiresBoxing(receiverType TypeSymbol, method MethodInfo) bool {
@@ -7962,62 +7961,9 @@ internal class ReflectionMetadataEmitter {
         // reflection-resolved (and, for a same-compilation argument, object-
         // erased) CLR type — instead of re-deriving an equivalent but separately
         // maintained predicate.
-        internal func ArgIsSymbolicUserDefined(arg TypeSymbol?) bool {
-            if arg == nil {
-                return false
-            }
-            // Issue #2876: an IMPORTED data type's semantic aggregate is also a
-            // StructSymbol (see ImportedTypeSymbol.BuildSemanticAggregate, which
-            // passes `clrType: type`), yet it is fully reflection-resolvable and
-            // therefore NOT symbolic. Symbolic encoding exists precisely because a
-            // same-compilation user type has no CLR backing yet, which is exactly
-            // the `ClrType == null` case — the identical guard already used by
-            // TypeSymbol.IsSameCompilationUserTypeTopLevel for these same four
-            // symbol kinds. Without it, a lambda over an imported data class made
-            // its whole function type look symbolic, so
-            // EmitFunctionToDelegateConversion discarded the real target delegate
-            // and materialised the natural `Func`/`Action` shape instead — pushing
-            // a `Func<T,bool>` where a `Predicate<T>` was expected (unverifiable
-            // IL, ilverify StackUnexpected).
-            if (arg is StructSymbol or InterfaceSymbol or EnumSymbol or DelegateTypeSymbol) {
-                return arg.ClrType == nil
-            }
-            // Issue #833: an in-scope generic type parameter (MVar/Var) carried
-            // through as a call-site type argument must drive the symbolic
-            // encoding path so the resulting MethodSpec references `MVar(idx)`
-            // / `Var(idx)` instead of the type-erased `System.Object`
-            // placeholder.
-            if arg is TypeParameterSymbol {
-                return true
-            }
-            if arg is FunctionPointerTypeSymbol {
-                return true
-            }
-            // Issue #4358: `tuple.ClrType` is ALSO null whenever any element
-            // merely carries a reference-nullable annotation (`(string?, int32)`)
-            // — `TupleTypeSymbol.BuildClrType` deliberately nulls the whole tuple
-            // out in that case (ADR-0186 / #2119 / #2702) so signature encoding
-            // keeps the nullable shape symbolic.
-            if arg is TupleTypeSymbol tuple && tuple.ClrType == nil {
-                return true
-            }
-            var hasWrapped = false
-            for wrapped in TypeSymbol.GetWrappedTypes(arg) {
-                hasWrapped = true
-                if ArgIsSymbolicUserDefined(wrapped) {
-                    return true
-                }
-            }
-            if !hasWrapped {
-                let mdParts = MetadataTypeKeys.Parts(arg)
-                for part in mdParts {
-                    if ArgIsSymbolicUserDefined(part) {
-                        return true
-                    }
-                }
-            }
-            return false
-        }
+        internal func ArgIsSymbolicUserDefined(arg TypeSymbol?) bool -> EmitMetadataHelpers.IsSymbolicUserDefinedArg(
+            arg
+        )
 
         // Issue #504: a NullableTypeSymbol whose underlying CLR type is a value
         // type maps to the CLR struct `System.Nullable<T>` — a distinct CLR
