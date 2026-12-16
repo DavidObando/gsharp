@@ -2561,10 +2561,7 @@ partial class CSharpToGSharpTranslator {
                 this.state.UnsupportedNestedClosureRefCaptureLocalFunctions,
                 SymbolEqualityComparer.Default
             )
-            let savedSharedCaptureCells = Dictionary[ISymbol, SharedCaptureCellInfo](
-                this.state.SharedCaptureCells,
-                SymbolEqualityComparer.Default
-            )
+            let savedSharedCaptureCells = this.state.SharedCaptureCells.Snapshot(SymbolEqualityComparer.Default)
             this.isPreallocatingLiftedHelpers = true
             this.state.CurrentEmittedAggregate = aggregate.OriginalDefinition
             this.state.PendingInstanceSynthHelpers = List[MethodDeclaration]()
@@ -4515,47 +4512,9 @@ partial class CSharpToGSharpTranslator {
             return nil
         }
 
-        private func ComputeSharedCaptureCellElementType(symbol ISymbol, location Location?) GTypeReference? {
-            if symbol is IParameterSymbol parameter {
-                if this.state.EmittedParameterTypes.TryGetValue(parameter, out var emittedParamType) {
-                    return emittedParamType
-                }
-                var mapped = this.typeMapper.MapExplicitType(parameter.Type, this.context, location)
-                if !parameter.IsParams {
-                    mapped = this.PromoteIfUsedAsNullable(mapped, parameter)
-                    mapped = this.PromoteDelegateParameterInvokedWithNull(mapped, parameter)
-                }
-                return mapped
-            }
-            if symbol is ILocalSymbol local {
-                var localType ITypeSymbol = this.GetEnumerateOnlyNullableElementArrayTargetType(local) ??
-                    this.PatternBindingStorageType(local)
-                var mapped = this.typeMapper.MapExplicitType(localType, this.context, location)
-                if mapped == nil {
-                    return nil
-                }
-                if localType.IsReferenceType {
-                    if this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var acceptsNil) {
-                        mapped = CSharpTypeMapper.WithNullable(mapped, acceptsNil)
-                    } else if this.ShouldPromoteToNullableReference(local) || this.LocalInitializerMakesStorageNullable(
-                        local
-                    ) ||
-                        this.ObliviousFlowLocalHasNullableTopLevel(local) || this.InferredLocalDeclarationIsNullable(
-                        local
-                    ) {
-                        mapped = MakeNullable(mapped)
-                    } else if !CaptureHasExplicitNullableType(local) {
-                        mapped = CSharpTypeMapper.WithNullable(mapped, false)
-                    }
-                }
-                if !this.IsEnumerateOnlyNullableElementArrayLocal(local) {
-                    mapped = this.PromoteObliviousContainerStorage(mapped, local)
-                }
-                mapped = this.PromoteStoredValueContract(mapped, local)
-                return mapped
-            }
-            return nil
-        }
+        private func ComputeSharedCaptureCellElementType(symbol ISymbol, location Location?) GTypeReference? -> this
+            .effectiveTypes
+            .MaterializeDeclarationStorageType(symbol, location)
 
         // Readonly exposure needs the same slot too, but must not turn an
         // otherwise immutable capture or parameter into a writable reference.
@@ -5533,9 +5492,10 @@ partial class CSharpToGSharpTranslator {
             ) is {} mappedArrayElement {
                 return mappedArrayElement
             }
-            let projectedCollection ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(
-                forEach.Expression
-            ) ??
+            let projectedCollection ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(forEach.Expression)
+                .StructuralProjectedRoslynType ??
                 this.GetProjectedReceiverType(forEach.Expression)
             if !CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
                 projectedCollection,

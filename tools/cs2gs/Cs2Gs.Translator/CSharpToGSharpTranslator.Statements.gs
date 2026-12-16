@@ -275,9 +275,11 @@ partial class CSharpToGSharpTranslator {
                     if localAcceptsNil {
                         targetType = NullabilityImportAdapter.WithDeclaredNullable(targetType!!)
                     }
-                    if IsImplicitlyTypedLocal(localTarget) && this.GetManagedReferenceArrayProjectedExpressionType(
-                        initializerSyntax
-                    ) is {} projectedType &&
+                    if IsImplicitlyTypedLocal(localTarget) &&
+                        this
+                        .effectiveTypes
+                        .GetExpressionType(initializerSyntax)
+                        .StructuralProjectedRoslynType is {} projectedType &&
                         !SymbolEqualityComparer.IncludeNullability.Equals(localTarget.Type, projectedType) {
                         let unparenthesizedInitializer ExpressionSyntax? = Unparenthesize(initializerSyntax)
                         let compositeInitializer = unparenthesizedInitializer is ConditionalExpressionSyntax ||
@@ -288,10 +290,7 @@ partial class CSharpToGSharpTranslator {
                             projectedType
                         ) {
                             targetType = projectedType
-                            this
-                                .state
-                                .ManagedReferenceArrayNullable
-                                .ManagedReferenceArrayProjectedLocalType[localTarget] = projectedType
+                            this.effectiveTypes.SetProjectedLocalType(localTarget, projectedType)
                         } else if this.IsRejectableManagedReferenceProjection(
                             initializerSyntax,
                             projectedType,
@@ -898,11 +897,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func MapInferredLocalDeclarationType(local ILocalSymbol, location Location) GTypeReference? {
-            if this
-                .state
-                .ManagedReferenceArrayNullable
-                .ManagedReferenceArrayProjectedLocalType
-                .TryGetValue(local, out var projectedLocalType) &&
+            if this.effectiveTypes.TryGetProjectedLocalType(local, out var projectedLocalType) &&
                 projectedLocalType is INamedTypeSymbol {
                 return this.typeMapper.MapProjectedSignatureType(projectedLocalType, this.context, location)
             }
@@ -9380,7 +9375,7 @@ partial class CSharpToGSharpTranslator {
             }
             let isReference = resultType.IsReferenceType
             let projected = if isReference {
-                this.GetManagedReferenceArrayProjectedExpressionType(value)
+                this.effectiveTypes.GetExpressionType(value).StructuralProjectedRoslynType
             } else {
                 default(ITypeSymbol?)
             }
@@ -10278,7 +10273,10 @@ partial class CSharpToGSharpTranslator {
                 this.context.GetSymbolInfo(assignment.Left).Symbol
             )
             var assignmentTargetType ITypeSymbol? = this.GetAssignmentTargetType(assignment.Left, assignmentTarget)
-            let projectedValue ITypeSymbol? = this.TryGetManagedReferenceArrayProjectedArgumentType(assignment.Right)
+            let projectedValue ITypeSymbol? = this
+                .effectiveTypes
+                .GetArgumentType(assignment.Right)
+                .StructuralProjectedRoslynType
             // The rejectability check passes no destination: the generic
             // member's fixed receiver type can never adopt the projection.
             if (

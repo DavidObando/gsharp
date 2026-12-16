@@ -863,7 +863,7 @@ partial class CSharpToGSharpTranslator {
     /// emits a parseable placeholder block today (step 7 replaces it). Every
     /// construct with no canonical G# form is recorded as a structured
     /// (cref:TranslationDiagnostic) rather than dropped.
-    private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
+    private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember], IEffectiveTypeHost {
         private let context TranslationContext
         private let typeMapper CSharpTypeMapper
         private let subclassedBases HashSet[INamedTypeSymbol]?
@@ -947,6 +947,10 @@ partial class CSharpToGSharpTranslator {
         // lifetime exactly.
         private let state DocumentTranslationState = DocumentTranslationState()
 
+        // ADR-0233: canonical per-document effective-type query funnel unifying
+        // all seven translator projection families behind one memoized surface.
+        private let effectiveTypes EffectiveTypeResolver
+
         init(
             context TranslationContext,
             typeMapper CSharpTypeMapper,
@@ -994,6 +998,7 @@ partial class CSharpToGSharpTranslator {
             // re-walks the compilation and was otherwise called twice per
             // document (once by the caller, once here).
             this.entryType = entryPoint?.ContainingType
+            this.effectiveTypes = EffectiveTypeResolver(this)
         }
 
         func MapFileAttributes(attributeLists IEnumerable[AttributeListSyntax]) IReadOnlyList[

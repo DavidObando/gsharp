@@ -13,24 +13,30 @@ import System.Collections.Generic
 import System.Collections.Immutable
 
 internal class ManagedReferenceArrayNullableState {
-    init() {
-        ManagedReferenceArrayProjectedCompositeType = Dictionary[ExpressionSyntax, ITypeSymbol?](
+    init(overlayEpoch OverlayEpochCounter? = nil) {
+        let epoch = overlayEpoch ?? OverlayEpochCounter()
+        ManagedReferenceArrayProjectedCompositeType = EpochTrackedDictionary[ExpressionSyntax, ITypeSymbol?](
+            epoch,
             ReferenceEqualityComparer.Instance
         )
         MappedArrayElementByElementType = Dictionary[ITypeSymbol, GTypeReference?](
             SymbolEqualityComparer.IncludeNullability
         )
-        ManagedReferenceArrayProjectedMethodByCall = Dictionary[ExpressionSyntax, IMethodSymbol?](
+        ManagedReferenceArrayProjectedMethodByCall = EpochTrackedDictionary[ExpressionSyntax, IMethodSymbol?](
+            epoch,
             ReferenceEqualityComparer.Instance
         )
         MethodProjectionEligibility = Dictionary[IMethodSymbol, bool](SymbolEqualityComparer.Default)
-        ManagedReferenceArrayProjectedLocalType = Dictionary[ILocalSymbol, ITypeSymbol?](SymbolEqualityComparer.Default)
+        ManagedReferenceArrayProjectedLocalType = EpochTrackedDictionary[ILocalSymbol, ITypeSymbol?](
+            epoch,
+            SymbolEqualityComparer.Default
+        )
         ProjectedBaseTypesInProgress = HashSet[INamedTypeSymbol](SymbolEqualityComparer.Default)
     }
 
     // Effective type of conditional/switch expressions whose arms carry
     // managed-reference projection. Null values cache no common safe type.
-    prop ManagedReferenceArrayProjectedCompositeType Dictionary[ExpressionSyntax, ITypeSymbol?] {
+    prop ManagedReferenceArrayProjectedCompositeType EpochTrackedDictionary[ExpressionSyntax, ITypeSymbol?] {
         get;
     }
 
@@ -42,7 +48,7 @@ internal class ManagedReferenceArrayNullableState {
 
     // Per-call effective method after managed-array projection. A null value
     // caches that the invocation or construction needs no substitution.
-    prop ManagedReferenceArrayProjectedMethodByCall Dictionary[ExpressionSyntax, IMethodSymbol?] {
+    prop ManagedReferenceArrayProjectedMethodByCall EpochTrackedDictionary[ExpressionSyntax, IMethodSymbol?] {
         get;
     }
 
@@ -53,7 +59,7 @@ internal class ManagedReferenceArrayNullableState {
 
     // Effective emitted type of a local whose initializer, assignments, or
     // active foreach binding agree on managed-reference projection.
-    prop ManagedReferenceArrayProjectedLocalType Dictionary[ILocalSymbol, ITypeSymbol?] {
+    prop ManagedReferenceArrayProjectedLocalType EpochTrackedDictionary[ILocalSymbol, ITypeSymbol?] {
         get;
     }
 

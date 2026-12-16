@@ -28,18 +28,28 @@ import System.Runtime.CompilerServices
 /// and restored it now does the same against the corresponding property here.
 /// Collection fields keep their original element types and equality comparers.
 internal class DocumentTranslationState {
+    private var currentBodyScope SyntaxNode?
+
     init() {
+        let overlayEpoch = OverlayEpochCounter()
+        OverlayEpoch = overlayEpoch
         PatternBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
         MaterializedConversionResults = Dictionary[GExpression, IMethodSymbol](ReferenceEqualityComparer.Instance)
         SynthesizedUnsafeAsBridges = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         NativePatternConditionCache = Dictionary[SyntaxNode, bool]()
         NativePatternVariables = HashSet[ISymbol](SymbolEqualityComparer.Default)
         NativePatternVariableAliases = Dictionary[ISymbol, string](SymbolEqualityComparer.Default)
-        HoistedNullableGuardLocals = HashSet[ISymbol](SymbolEqualityComparer.Default)
-        NullableForEachBindings = HashSet[ISymbol](SymbolEqualityComparer.Default)
-        ProjectedQueryBindingType = Dictionary[ISymbol, ITypeSymbol](SymbolEqualityComparer.Default)
-        ManagedReferenceArrayNullable = ManagedReferenceArrayNullableState()
-        ManagedReferenceArrayProjectedCallsInProgress = HashSet[ExpressionSyntax](ReferenceEqualityComparer.Instance)
+        HoistedNullableGuardLocals = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
+        NullableForEachBindings = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
+        ProjectedQueryBindingType = EpochTrackedDictionary[ISymbol, ITypeSymbol](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        ManagedReferenceArrayNullable = ManagedReferenceArrayNullableState(overlayEpoch)
+        ManagedReferenceArrayProjectedCallsInProgress = EpochTrackedHashSet[ExpressionSyntax](
+            overlayEpoch,
+            ReferenceEqualityComparer.Instance
+        )
         ManagedReferenceArrayProjectionParentByCall = Dictionary[ExpressionSyntax, ExpressionSyntax](
             ReferenceEqualityComparer.Instance
         )
@@ -49,8 +59,14 @@ internal class DocumentTranslationState {
         ProjectionConsumersByBody = Dictionary[SyntaxNode, Dictionary[ISymbol, List[SyntaxNode]]](
             ReferenceEqualityComparer.Instance
         )
-        ManagedReferenceArrayProjectedLocalTypeInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
-        ProjectedCallableParameterType = Dictionary[IParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+        ManagedReferenceArrayProjectedLocalTypeInProgress = EpochTrackedHashSet[ILocalSymbol](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        ProjectedCallableParameterType = EpochTrackedDictionary[IParameterSymbol, ITypeSymbol](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
         SuppressedPostfix = HashSet[SyntaxNode]()
         SuppressedAssignments = HashSet[SyntaxNode]()
         AssignmentValues = Dictionary[AssignmentExpressionSyntax, GExpression]()
@@ -78,11 +94,17 @@ internal class DocumentTranslationState {
         StoredPatternCaptures = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         NonNullStoredPatternCaptures = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         SwitchSectionActiveLabels = Stack[(Section SwitchSectionSyntax, Label SwitchLabelSyntax)]()
-        EmittedLocalGSharpNullability = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
-        EmittedLocalStorageAcceptsNil = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        EmittedLocalGSharpNullability = EpochTrackedDictionary[ILocalSymbol, bool](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        EmittedLocalStorageAcceptsNil = EpochTrackedDictionary[ILocalSymbol, bool](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
         LocalHoldsPromotedValueAnswers = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         LocalHoldsPromotedValueInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
-        EmittedLocalTypeClauses = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
+        EmittedLocalTypeClauses = EpochTrackedHashSet[ILocalSymbol](overlayEpoch, SymbolEqualityComparer.Default)
         InferredLocalDefaultTypedDeclarations = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         IndependentlyNullableInferredLocals = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         BareTypeParameterContractExpressions = Dictionary[
@@ -103,11 +125,23 @@ internal class DocumentTranslationState {
         GenericLocalStorageNullable = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
         FixedGenericLocalStorage = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         GenericLocalStorageBodies = HashSet[SyntaxNode]()
-        FreshLocalArrayPromotedToNullableElement = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
-        EnumerateOnlyNullableElementArrayLocal = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        FreshLocalArrayPromotedToNullableElement = EpochTrackedDictionary[ILocalSymbol, bool](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        EnumerateOnlyNullableElementArrayLocal = EpochTrackedDictionary[ILocalSymbol, bool](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
         VarCaptureInputNonNull = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
-        NilableOnlyInEmittedGSharpLocals = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
-        NilableOnlyInEmittedGSharpNodes = Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool]()
+        NilableOnlyInEmittedGSharpLocals = EpochTrackedDictionary[ILocalSymbol, bool](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        NilableOnlyInEmittedGSharpNodes = EpochTrackedDictionary[Microsoft.CodeAnalysis.SyntaxNode, bool](
+            overlayEpoch,
+            nil
+        )
         NilableOnlySlotChainNodes = Dictionary[
             Microsoft.CodeAnalysis.SyntaxNode,
             List[(Chain IReadOnlyList[ITypeParameterSymbol], PathKey string, Result bool)]
@@ -129,12 +163,23 @@ internal class DocumentTranslationState {
         )
         UnsupportedSuspendingRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
         UnsupportedNestedClosureRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
-        SharedCaptureCells = Dictionary[ISymbol, SharedCaptureCellInfo](SymbolEqualityComparer.Default)
-        EmittedParameterTypes = Dictionary[IParameterSymbol, GTypeReference](SymbolEqualityComparer.Default)
+        SharedCaptureCells = EpochTrackedDictionary[ISymbol, SharedCaptureCellInfo](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
+        EmittedParameterTypes = EpochTrackedDictionary[IParameterSymbol, GTypeReference](
+            overlayEpoch,
+            SymbolEqualityComparer.Default
+        )
         RecursiveLocalFunctionGroups = Dictionary[IMethodSymbol, RecursiveLocalFunctionGroup](
             SymbolEqualityComparer.Default
         )
         EmittedRecursiveGroupMembers = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
+    }
+
+    /// Monotonic overlay epoch shared by all projection overlay tables in this document (ADR-0233 D3).
+    prop OverlayEpoch OverlayEpochCounter {
+        get;
     }
 
     // While translating a switch-expression arm whose C# pattern bound a
@@ -189,20 +234,20 @@ internal class DocumentTranslationState {
     // need an explicit `t!!`. Tracked because the C# semantic model reports the
     // pattern variable as the non-null `T`, which the read-side null-forgiveness
     // predicate would otherwise treat as not needing an assertion.
-    prop HoistedNullableGuardLocals HashSet[ISymbol] {
+    prop HoistedNullableGuardLocals EpochTrackedHashSet[ISymbol] {
         get;
     }
 
     // Active foreach/query bindings treated as nullable in G# assertion
     // decisions, whether from translated array widening or Roslyn's element
     // annotation.
-    prop NullableForEachBindings HashSet[ISymbol] {
+    prop NullableForEachBindings EpochTrackedHashSet[ISymbol] {
         get;
     }
 
     // Effective source-level type of query bindings after managed-reference
     // projection. Query range symbols do not expose a Type through Roslyn.
-    prop ProjectedQueryBindingType Dictionary[ISymbol, ITypeSymbol] {
+    prop ProjectedQueryBindingType EpochTrackedDictionary[ISymbol, ITypeSymbol] {
         get;
     }
 
@@ -210,7 +255,7 @@ internal class DocumentTranslationState {
         get;
     }
 
-    prop ManagedReferenceArrayProjectedCallsInProgress HashSet[ExpressionSyntax] {
+    prop ManagedReferenceArrayProjectedCallsInProgress EpochTrackedHashSet[ExpressionSyntax] {
         get;
     }
 
@@ -231,13 +276,13 @@ internal class DocumentTranslationState {
         get;
     }
 
-    prop ManagedReferenceArrayProjectedLocalTypeInProgress HashSet[ILocalSymbol] {
+    prop ManagedReferenceArrayProjectedLocalTypeInProgress EpochTrackedHashSet[ILocalSymbol] {
         get;
     }
 
     // Active lambda parameters whose emitted type comes from a projected
     // delegate Invoke signature rather than Roslyn's original target.
-    prop ProjectedCallableParameterType Dictionary[IParameterSymbol, ITypeSymbol] {
+    prop ProjectedCallableParameterType EpochTrackedDictionary[IParameterSymbol, ITypeSymbol] {
         get;
     }
 
@@ -372,11 +417,11 @@ internal class DocumentTranslationState {
     }
 
     // Memoized strictly-local array repairs (#6351, #6352).
-    prop FreshLocalArrayPromotedToNullableElement Dictionary[ILocalSymbol, bool] {
+    prop FreshLocalArrayPromotedToNullableElement EpochTrackedDictionary[ILocalSymbol, bool] {
         get;
     }
 
-    prop EnumerateOnlyNullableElementArrayLocal Dictionary[ILocalSymbol, bool] {
+    prop EnumerateOnlyNullableElementArrayLocal EpochTrackedDictionary[ILocalSymbol, bool] {
         get;
     }
 
@@ -393,7 +438,15 @@ internal class DocumentTranslationState {
     // The syntax node whose body is currently being translated. It bounds the
     // data-flow scan that decides whether a local is mutable (var) or
     // immutable (let) per ADR-0115 §B.3.
-    prop CurrentBodyScope SyntaxNode?
+    prop CurrentBodyScope SyntaxNode? {
+        get -> this.currentBodyScope
+        set {
+            if !object.ReferenceEquals(this.currentBodyScope, value) {
+                this.currentBodyScope = value
+                this.OverlayEpoch.Bump()
+            }
+        }
+    }
 
     // Source-derived local names already allocated while recursively lowering
     // tuple deconstruction, scoped by the active body so an unrelated earlier
@@ -511,7 +564,7 @@ internal class DocumentTranslationState {
     // here — is treated as nullable when its Roslyn type could be `T?` on the G#
     // side (RoslynAnalyzerApiMap.IsGSharpNullableCapableType), so a miss costs a
     // redundant `!!`, never a bare dereference of a `T?`.
-    prop EmittedLocalGSharpNullability Dictionary[ILocalSymbol, bool] {
+    prop EmittedLocalGSharpNullability EpochTrackedDictionary[ILocalSymbol, bool] {
         get;
     }
 
@@ -520,7 +573,7 @@ internal class DocumentTranslationState {
     // emitted is not certainly non-null (`GSharpExpressionIsStaticallyNonNull`).
     // A deconstruction into the local stores its element as is when it does,
     // and bridges it when it does not. Pattern materializations record their emitted type at the same seam (#5605).
-    prop EmittedLocalStorageAcceptsNil Dictionary[ILocalSymbol, bool] {
+    prop EmittedLocalStorageAcceptsNil EpochTrackedDictionary[ILocalSymbol, bool] {
         get;
     }
 
@@ -537,7 +590,7 @@ internal class DocumentTranslationState {
 
     // Issue #5602: the locals whose declaration emitted a type clause. Their record in
     // `EmittedLocalStorageAcceptsNil` is the clause's nullability, so it is exact both ways.
-    prop EmittedLocalTypeClauses HashSet[ILocalSymbol] {
+    prop EmittedLocalTypeClauses EpochTrackedHashSet[ILocalSymbol] {
         get;
     }
 
@@ -597,12 +650,12 @@ internal class DocumentTranslationState {
 
     // Issue #5582: whether a `var` local is `T?` only in the emitted G#, because its initializer is. The
     // answer is invariant per local, and the cache keeps a chain of locals linear.
-    prop NilableOnlyInEmittedGSharpLocals Dictionary[ILocalSymbol, bool] {
+    prop NilableOnlyInEmittedGSharpLocals EpochTrackedDictionary[ILocalSymbol, bool] {
         get;
     }
 
     // Issue #5582: the same answer for an expression node, so that nested generic calls stay linear.
-    prop NilableOnlyInEmittedGSharpNodes Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool] {
+    prop NilableOnlyInEmittedGSharpNodes EpochTrackedDictionary[Microsoft.CodeAnalysis.SyntaxNode, bool] {
         get;
     }
 
@@ -715,11 +768,11 @@ internal class DocumentTranslationState {
     // Issue #6053: outer locals and by-value parameters boxed into one
     // shared `StrongBox[T]` cell so lifted suspending helpers and nested
     // closures keep one storage slot and preserve alias identity.
-    prop SharedCaptureCells Dictionary[ISymbol, SharedCaptureCellInfo] {
+    prop SharedCaptureCells EpochTrackedDictionary[ISymbol, SharedCaptureCellInfo] {
         get;
     }
 
-    prop EmittedParameterTypes Dictionary[IParameterSymbol, GTypeReference] {
+    prop EmittedParameterTypes EpochTrackedDictionary[IParameterSymbol, GTypeReference] {
         get;
     }
 

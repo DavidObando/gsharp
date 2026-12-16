@@ -10,6 +10,7 @@ import Cs2Gs.Translator.Coverage
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -515,6 +516,46 @@ class TranslationContext {
     /// @param node The expression node.
     /// @returns The resolved type info.
     func GetTypeInfo(node SyntaxNode?) TypeInfo -> this.SemanticModel.GetTypeInfo(node!!)
+
+    /// Returns Roslyn's unprojected natural C# type for [`node`](paramref) when a
+    /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
+    @EffectiveTypeFunnel("Audited raw C# expression type escape hatch")
+    internal func GetRawCSharpExpressionType(node SyntaxNode?, reason RawRoslynTypeReason) ITypeSymbol? ->
+    if node == nil {
+        default(ITypeSymbol?)
+    } else {
+        this.SemanticModel.GetTypeInfo(node).Type
+    }
+
+    /// Returns Roslyn's unprojected converted C# type for [`node`](paramref) when a
+    /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
+    @EffectiveTypeFunnel("Audited raw C# converted type escape hatch")
+    internal func GetRawCSharpConvertedType(node SyntaxNode?, reason RawRoslynTypeReason) ITypeSymbol? ->
+    if node == nil {
+        default(ITypeSymbol?)
+    } else {
+        this.SemanticModel.GetTypeInfo(node).ConvertedType
+    }
+
+    /// Returns Roslyn's unprojected declared C# type for [`symbol`](paramref) when a
+    /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
+    @EffectiveTypeFunnel("Audited raw C# declaration type escape hatch")
+    internal func GetRawCSharpDeclarationType(symbol ISymbol?, reason RawRoslynTypeReason) ITypeSymbol? ->
+    switch symbol {
+        case local is ILocalSymbol: local.Type
+        case parameter is IParameterSymbol: parameter.Type
+        case field is IFieldSymbol: field.Type
+        case property is IPropertySymbol: property.Type
+        case evt is IEventSymbol: evt.Type
+        case method is IMethodSymbol: method.ReturnType
+        default: default(ITypeSymbol?)
+    }
+
+    /// Returns Roslyn's unprojected C# operation type for [`operation`](paramref)
+    /// when a pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
+    @EffectiveTypeFunnel("Audited raw C# operation type escape hatch")
+    internal func GetRawCSharpOperationType(operation IOperation?, reason RawRoslynTypeReason) ITypeSymbol? ->
+    operation?.Type
 
     /// Returns whether [`symbol`](paramref) is defined at [`position`](paramref) in [`tree`](paramref).
     internal func IsPreprocessorSymbolDefined(tree SyntaxTree?, position int32, symbol string) bool {

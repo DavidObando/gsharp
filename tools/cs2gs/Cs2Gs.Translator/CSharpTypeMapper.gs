@@ -169,6 +169,12 @@ class CSharpTypeMapper {
     /// alias, because nothing it returns is printed.
     private var importTrackingSuppression int32
 
+    /// ADR-0233 D3: how many pure inspection-only mapping scopes are active.
+    /// While non-zero, anonymous type mapping returns the deterministic
+    /// synthetic type reference without registering the shape or appending to
+    /// (cref:pendingAnonymousDataClasses).
+    private var anonymousRegistrationSuppression int32
+
     /// Initializes a new instance of the (cref:CSharpTypeMapper) class
     /// with a private, unshared anonymous-type registry (every prior call
     /// site's behavior — used by standalone/single-file callers such as
@@ -383,6 +389,35 @@ class CSharpTypeMapper {
         } finally {
             this.importTrackingSuppression--
         }
+    }
+
+    /// Executes [`action`](paramref) in pure inspection mode, suppressing import
+    /// tracking, anonymous data-class registration, and translation diagnostics
+    /// so effective-type queries remain side-effect-free (ADR-0233 D3 / #4556).
+    internal func RunForInspection[T](context TranslationContext, action() -> T) T {
+        this.importTrackingSuppression++
+        this.anonymousRegistrationSuppression++
+        using let suppressed = context.SuspendDiagnostics()
+        try {
+            return action()
+        } finally {
+            this.anonymousRegistrationSuppression--
+            this.importTrackingSuppression--
+        }
+    }
+
+    /// Maps [`type`](paramref) purely for inspection without mutating import
+    /// tracking, anonymous-type registration, pending anonymous declarations,
+    /// or translation diagnostics (ADR-0233 D3 / #4556).
+    internal func MapForInspection(
+        type ITypeSymbol?,
+        context TranslationContext,
+        location Location? = nil
+    ) GTypeReference? {
+        if type == nil {
+            return nil
+        }
+        return this.RunForInspection(context, () -> this.Map(type, context, location))
     }
 
     /// Maps a type used in G#'s legacy generic-constraint slot. The slot uses
@@ -1480,6 +1515,9 @@ class CSharpTypeMapper {
             return (existing, properties, mappedPropertyTypes)
         }
         let syntheticName = AnonymousTypeRegistry.SyntheticName(shapeKey, properties.Count)
+        if this.anonymousRegistrationSuppression != 0 {
+            return (NamedTypeReference(syntheticName), properties, mappedPropertyTypes)
+        }
         let parameters = properties.Select(
             (property IPropertySymbol, index int32) -> Cs2Gs
                 .CodeModel

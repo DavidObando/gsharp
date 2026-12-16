@@ -1370,7 +1370,7 @@ partial class CSharpToGSharpTranslator {
                     element == nil {
                     default(ITypeSymbol?)
                 } else {
-                    this.GetManagedReferenceArrayProjectedExpressionType(element)
+                    this.effectiveTypes.GetExpressionType(element).StructuralProjectedRoslynType
                 }
                 if element != nil &&
                     (

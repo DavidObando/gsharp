@@ -1346,9 +1346,10 @@ partial class CSharpToGSharpTranslator {
             var mappedPropertyTypes = anonymousProperties.Select(
                 (property IPropertySymbol, index int32) -> this.typeMapper.Map(
                     if index < anonymous.Initializers.Count {
-                        this.GetManagedReferenceArrayProjectedExpressionType(
-                            anonymous.Initializers[index].Expression
-                        ) ??
+                        this
+                            .effectiveTypes
+                            .GetExpressionType(anonymous.Initializers[index].Expression)
+                            .StructuralProjectedRoslynType ??
                             property.Type
                     } else {
                         property.Type
@@ -1641,8 +1642,8 @@ partial class CSharpToGSharpTranslator {
             } {
                 if member.Parent is InvocationExpressionSyntax invocation &&
                     invocation.Expression == member &&
-                    this.TryGetManagedReferenceArrayProjectedMethod(invocation, out var projectedMethod) {
-                    receiverNamedType = projectedMethod!!.ContainingType
+                    this.effectiveTypes.GetProjectedCallable(invocation).ProjectedMethod is {} projectedMethod {
+                    receiverNamedType = projectedMethod.ContainingType
                 }
                 // A qualified generic type is a MemberAccessExpressionSyntax;
                 // translate its bound type so its type arguments are retained.
@@ -1810,7 +1811,10 @@ partial class CSharpToGSharpTranslator {
             if this.IsGSharpFlowNarrowedLocal(expression) {
                 return false
             }
-            let effectiveType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(expression)
+            let effectiveType ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(expression)
+                .StructuralProjectedRoslynType
             return effectiveType != nil && NullabilityImportAdapter.IsDeclaredNullable(effectiveType) &&
                 this.IsReferenceLikeOrManagedReference(effectiveType)
         }
@@ -2001,7 +2005,7 @@ partial class CSharpToGSharpTranslator {
             if source == nil {
                 return nil
             }
-            let projected = this.GetManagedReferenceArrayProjectedExpressionType(source)
+            let projected = this.effectiveTypes.GetExpressionType(source).StructuralProjectedRoslynType
             if projected == nil {
                 return nil
             }
@@ -2028,58 +2032,19 @@ partial class CSharpToGSharpTranslator {
 
         // Issue #4570: compares Roslyn types with exact declared nullability,
         // treating oblivious and non-null reference slots as equivalent in G#.
-        private func HasSameProjectedNullability(left ITypeSymbol?, right ITypeSymbol?) bool {
-            if left == nil || right == nil {
-                return left == nil && right == nil
-            }
-            if !SymbolEqualityComparer.IncludeNullability.Equals(left, right) ||
-                NullabilityImportAdapter.IsDeclaredNullable(left) !=
-            NullabilityImportAdapter.IsDeclaredNullable(right) {
-                return false
-            }
-            if left is IArrayTypeSymbol leftArray && right is IArrayTypeSymbol rightArray {
-                return leftArray.Rank == rightArray.Rank && NullabilityImportAdapter.IsElementDeclaredNullable(
-                    leftArray
-                ) ==
-                NullabilityImportAdapter.IsElementDeclaredNullable(rightArray) && this.HasSameProjectedNullability(
-                    leftArray.ElementType,
-                    rightArray.ElementType
-                )
-            }
-            if left is INamedTypeSymbol leftNamed && right is INamedTypeSymbol rightNamed {
-                if !this.HasSameProjectedNullability(leftNamed.ContainingType, rightNamed.ContainingType) {
-                    return false
-                }
-                if leftNamed.IsTupleType && rightNamed.IsTupleType {
-                    if leftNamed.TupleElements.Length != rightNamed.TupleElements.Length {
-                        return false
-                    }
-                    for var i = 0; i < leftNamed.TupleElements.Length; i++ {
-                        if !this.HasSameProjectedNullability(
-                            NullabilityImportAdapter.GetEffectiveTupleElementType(leftNamed, i),
-                            NullabilityImportAdapter.GetEffectiveTupleElementType(rightNamed, i)
-                        ) {
-                            return false
-                        }
-                    }
-                    return true
-                }
-                if leftNamed.TypeArguments.Length != rightNamed.TypeArguments.Length {
-                    return false
-                }
-                for var i = 0; i < leftNamed.TypeArguments.Length; i++ {
-                    if !this.HasSameProjectedNullability(
-                        NullabilityImportAdapter.GetEffectiveTypeArgument(leftNamed, i),
-                        NullabilityImportAdapter.GetEffectiveTypeArgument(rightNamed, i)
-                    ) {
-                        return false
-                    }
-                }
-            }
-            return true
-        }
+        private func HasSameProjectedNullability(
+            left ITypeSymbol?,
+            right ITypeSymbol?
+        ) bool -> EffectiveType.HasSameProjectedNullability(left, right)
 
         private func GetManagedReferenceArrayProjectedExpressionType(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
+        ) ITypeSymbol? -> this
+            .effectiveTypes
+            .GetExpressionType(expression)
+            .StructuralProjectedRoslynType
+
+        private func ComputeManagedReferenceArrayProjectedExpressionTypeCore(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) ITypeSymbol? {
             var expression = expression
@@ -2087,9 +2052,10 @@ partial class CSharpToGSharpTranslator {
             if expression is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
                 Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
             ) {
-                return if this.GetManagedReferenceArrayProjectedExpressionType(
-                    suppression.Operand
-                ) is {} __nonNullType {
+                return if this
+                    .effectiveTypes
+                    .GetExpressionType(suppression.Operand)
+                    .StructuralProjectedRoslynType is {} __nonNullType {
                     NullabilityImportAdapter.WithDeclaredNonNull(__nonNullType)
                 } else {
                     default(ITypeSymbol?)
@@ -2165,21 +2131,18 @@ partial class CSharpToGSharpTranslator {
                         .FirstOrDefault()
                         ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} {
                         if local.Type is IArrayTypeSymbol {
-                            projectedLocalType = this.GetManagedReferenceArrayProjectedInitializerType(initializer)
+                            projectedLocalType = this.effectiveTypes.GetProjectedInitializerType(initializer)
                             if projectedLocalType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
                                 local.Type,
                                 projectedLocalType
                             ) {
-                                this
-                                    .state
-                                    .ManagedReferenceArrayNullable
-                                    .ManagedReferenceArrayProjectedLocalType[local] = projectedLocalType
+                                this.effectiveTypes.SetProjectedLocalType(local, projectedLocalType)
                                 return projectedLocalType
                             }
                             return nil
                         }
                         if IsImplicitlyTypedLocal(local) || Unparenthesize(initializer) is CollectionExpressionSyntax {
-                            projectedLocalType = this.GetManagedReferenceArrayProjectedInitializerType(initializer)
+                            projectedLocalType = this.effectiveTypes.GetProjectedInitializerType(initializer)
                             if projectedLocalType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
                                 local.Type,
                                 projectedLocalType
@@ -2300,11 +2263,14 @@ partial class CSharpToGSharpTranslator {
                     this.context.GetTypeInfo(collection).Type ??
                     (this.context.SemanticModel.GetOperation(collection) as ICollectionExpressionOperation)?.Type
             ) is INamedTypeSymbol collectionType {
-                return this.TryGetManagedReferenceArrayProjectedCollectionType(collection, collectionType)
+                return this.effectiveTypes.TryGetProjectedCollectionType(collection, collectionType)
             }
             if expression is ElementAccessExpressionSyntax arrayElement &&
                 (
-                this.GetManagedReferenceArrayProjectedExpressionType(arrayElement.Expression) as IArrayTypeSymbol
+                this
+                    .effectiveTypes
+                    .GetExpressionType(arrayElement.Expression)
+                    .StructuralProjectedRoslynType as IArrayTypeSymbol
             )?.ElementType is {} projectedElement &&
                 this.context.GetTypeInfo(arrayElement).Type is {} elementType &&
                 !SymbolEqualityComparer.IncludeNullability.Equals(elementType, projectedElement) {
@@ -2341,7 +2307,10 @@ partial class CSharpToGSharpTranslator {
                 ) &&
                     invokedMethod?.ReturnType is {} invocationReturn &&
                     sourceExpression != nil &&
-                    this.GetManagedReferenceArrayProjectedExpressionType(sourceExpression) is {} projectedReceiver {
+                    this
+                    .effectiveTypes
+                    .GetExpressionType(sourceExpression)
+                    .StructuralProjectedRoslynType is {} projectedReceiver {
                     if this.context.GetTypeInfo(sourceExpression).Type is IArrayTypeSymbol receiverArray &&
                         SymbolEqualityComparer.Default.Equals(invocationReturn, receiverArray.ElementType) &&
                         projectedReceiver is IArrayTypeSymbol projectedArrayReceiver {
@@ -2432,15 +2401,18 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
-                if this.TryGetManagedReferenceArrayProjectedMethod(invocation, out var projectedMethod) {
-                    return projectedMethod!!.ReturnType
+                if this.effectiveTypes.GetProjectedCallable(invocation).ProjectedMethod is {} projectedMethod {
+                    return projectedMethod.ReturnType
                 }
                 return this.GetProjectedDelegateInvocationReturnType(invocation.Expression) ?? GetDelegateInvokeMethod(
-                    this.GetManagedReferenceArrayProjectedExpressionType(invocation.Expression)
+                    this.effectiveTypes.GetExpressionType(invocation.Expression).StructuralProjectedRoslynType
                 )?.ReturnType
             }
             if expression is Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax awaited &&
-                this.GetManagedReferenceArrayProjectedExpressionType(awaited.Expression) is INamedTypeSymbol{
+                this
+                .effectiveTypes
+                .GetExpressionType(awaited.Expression)
+                .StructuralProjectedRoslynType is INamedTypeSymbol{
                 IsGenericType: true,
                 TypeArguments: {Length: 1}
             } projectedAwaitable &&
@@ -2449,13 +2421,14 @@ partial class CSharpToGSharpTranslator {
                 return GetEffectiveTypeArgument(projectedAwaitable, 0)
             }
             if expression is BaseObjectCreationExpressionSyntax creation &&
-                this.TryGetManagedReferenceArrayProjectedMethod(creation, out var projectedConstructor) {
-                return projectedConstructor!!.ContainingType
+                this.effectiveTypes.GetProjectedCallable(creation).ProjectedMethod is {} projectedConstructor {
+                return projectedConstructor.ContainingType
             }
             if expression is ConditionalAccessExpressionSyntax conditionalAccess &&
-                this.GetManagedReferenceArrayProjectedExpressionType(
-                conditionalAccess.WhenNotNull
-            ) is {} projectedWhenNotNull {
+                this
+                .effectiveTypes
+                .GetExpressionType(conditionalAccess.WhenNotNull)
+                .StructuralProjectedRoslynType is {} projectedWhenNotNull {
                 return this.LiftConditionalAccessProjectedType(projectedWhenNotNull)
             }
             var receiver Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
@@ -2630,10 +2603,9 @@ partial class CSharpToGSharpTranslator {
             let effectiveTypes = List[(Arm Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax, Type ITypeSymbol?)]()
             let projectedTypes = List[ITypeSymbol]()
             for arm in arms {
-                let projected ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(arm)
-                let effective ITypeSymbol? = projected ??
-                    this.context.GetTypeInfo(arm).Type ??
-                    this.context.GetTypeInfo(arm).ConvertedType
+                let armEffective = this.effectiveTypes.GetExpressionType(arm)
+                let projected ITypeSymbol? = armEffective.StructuralProjectedRoslynType
+                let effective ITypeSymbol? = armEffective.StructuralEffectiveRoslynType
                 if effective != nil {
                     effectiveTypes.Add((arm, effective))
                 }
@@ -2834,7 +2806,7 @@ partial class CSharpToGSharpTranslator {
             var projectedResult ITypeSymbol? = nil
             let results = GetLambdaResultExpressions(lambda).ToArray()
             for result in results {
-                let candidate ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(result)
+                let candidate ITypeSymbol? = this.effectiveTypes.GetExpressionType(result).StructuralProjectedRoslynType
                 if candidate == nil {
                     continue
                 }
@@ -2882,7 +2854,10 @@ partial class CSharpToGSharpTranslator {
                 return NullabilityImportAdapter.IsDeclaredNullable(projectedDestination!!) &&
                     this.IsReferenceLikeOrManagedReference(projectedDestination)
             }
-            let effectiveResult ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(result) ??
+            let effectiveResult ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(result)
+                .StructuralProjectedRoslynType ??
                 this.GetProjectedLambdaParameterResultType(result, lambda, invoke) ??
                 this.context.GetTypeInfo(result).Type ??
                 this.context.GetTypeInfo(result).ConvertedType
@@ -2968,7 +2943,10 @@ partial class CSharpToGSharpTranslator {
         private func GetProjectedReceiverType(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) INamedTypeSymbol? {
-            if this.GetManagedReferenceArrayProjectedExpressionType(expression) is INamedTypeSymbol projected {
+            if this
+                .effectiveTypes
+                .GetExpressionType(expression)
+                .StructuralProjectedRoslynType is INamedTypeSymbol projected {
                 return projected
             }
             if Unparenthesize(expression) is BaseExpressionSyntax baseExpression &&
@@ -4862,7 +4840,7 @@ partial class CSharpToGSharpTranslator {
                     createdType,
                     slotType
                 ) &&
-                    !this.TryGetManagedReferenceArrayProjectedMethod(creation, out _) &&
+                    !this.effectiveTypes.GetProjectedCallable(creation).WasProjected &&
                     !this.CreationSlotHasNullablePositions(creation, createdType, slotType)
             }
             if unwrapped is InvocationExpressionSyntax invocation {
@@ -13185,10 +13163,8 @@ partial class CSharpToGSharpTranslator {
             // (e.g. Func<string>).
             if !this.TryResolveGenericSelectorParameter(argument, lambda, out var selectorParam) ||
                 (
-                ValueFeedsExplicitTypeArguments(lambda) && !this.TryGetManagedReferenceArrayProjectedMethod(
-                    invocation,
-                    out _
-                )
+                ValueFeedsExplicitTypeArguments(lambda) &&
+                    !this.effectiveTypes.GetProjectedCallable(invocation).WasProjected
             ) {
                 return false
             }
@@ -22067,7 +22043,7 @@ partial class CSharpToGSharpTranslator {
             if current is IsPatternExpressionSyntax isPattern {
                 return this.GetPatternInputType(
                     pattern,
-                    this.GetManagedReferenceArrayProjectedExpressionType(isPattern.Expression) ??
+                    this.effectiveTypes.GetExpressionType(isPattern.Expression).StructuralProjectedRoslynType ??
                         this.GetProjectedReceiverType(isPattern.Expression) ??
                         this.context.GetTypeInfo(isPattern.Expression).Type
                 )
