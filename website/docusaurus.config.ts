@@ -140,7 +140,8 @@ const config: Config = {
         },
         {
           to: '/reference',
-          activeBaseRegex: '/(reference|docs/(next/|[0-9.]+/)?(ref|faq))(/|$)',
+          activeBaseRegex:
+            '/(reference|docs/(next/|[0-9.]+/)?(ref|faq|design-decisions|release-notes))(/|$)',
           position: 'left',
           label: 'Reference',
         },
