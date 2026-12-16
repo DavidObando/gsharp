@@ -38,9 +38,10 @@ partial class CSharpToGSharpTranslator {
                 pattern = StripTopLevelNegation(pattern, out _)
             }
             let native = this.BuildNativePattern(pattern, binders)
-            let effectiveReceiverType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(
-                isPattern.Expression
-            ) ??
+            let effectiveReceiverType ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(isPattern.Expression)
+                .StructuralProjectedRoslynType ??
                 this.GetProjectedReceiverType(isPattern.Expression) ??
                 this.context.GetTypeInfo(isPattern.Expression).Type
             this.RegisterProjectedNativePatternBindings(
@@ -331,7 +332,7 @@ partial class CSharpToGSharpTranslator {
                         if unwrappedRight == nil {
                             default(ITypeSymbol?)
                         } else {
-                            this.GetManagedReferenceArrayProjectedExpressionType(unwrappedRight)
+                            this.effectiveTypes.GetExpressionType(unwrappedRight).StructuralProjectedRoslynType
                         }
                     )
                 }
@@ -405,7 +406,10 @@ partial class CSharpToGSharpTranslator {
             if left == nil || right == nil {
                 return
             }
-            let projectedRightType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(right)
+            let projectedRightType ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(right)
+                .StructuralProjectedRoslynType
             for single in left.DescendantNodesAndSelf().OfType[SingleVariableDesignationSyntax]() {
                 if this.context.GetDeclaredSymbol(single) is not ILocalSymbol local || !IsImplicitlyTypedLocal(local) {
                     continue
@@ -420,10 +424,7 @@ partial class CSharpToGSharpTranslator {
                     projectedElementType,
                     this.context.Compilation
                 ) {
-                    this
-                        .state
-                        .ManagedReferenceArrayNullable
-                        .ManagedReferenceArrayProjectedLocalType[local] = projectedElementType
+                    this.effectiveTypes.SetProjectedLocalType(local, projectedElementType)
                 }
             }
         }
@@ -444,9 +445,10 @@ partial class CSharpToGSharpTranslator {
                     default: default(ExpressionSyntax?)
                 }
                 if patternInput != nil {
-                    let receiverType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(
-                        patternInput
-                    ) ??
+                    let receiverType ITypeSymbol? = this
+                        .effectiveTypes
+                        .GetExpressionType(patternInput)
+                        .StructuralProjectedRoslynType ??
                         this.GetProjectedReceiverType(patternInput) ?? this.context.GetTypeInfo(patternInput).Type
                     return this.FindProjectedPatternBindingType(
                         rootPattern,
@@ -475,7 +477,7 @@ partial class CSharpToGSharpTranslator {
                     left,
                     designation,
                     right,
-                    this.GetManagedReferenceArrayProjectedExpressionType(right)
+                    this.effectiveTypes.GetExpressionType(right).StructuralProjectedRoslynType
                 )
             }
             if designation
@@ -495,7 +497,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func RegisterProjectedSwitchPatternBindings(pattern PatternSyntax, receiver ExpressionSyntax) {
-            let receiverType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(receiver) ??
+            let receiverType ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(receiver)
+                .StructuralProjectedRoslynType ??
                 this.GetProjectedReceiverType(receiver) ?? this.context.GetTypeInfo(receiver).Type
             this.RegisterProjectedNativePatternBindings(pattern, receiverType, this.GetMappedArrayElementType(receiver))
         }
@@ -507,7 +512,7 @@ partial class CSharpToGSharpTranslator {
                 effectiveType,
                 this.context.Compilation
             ) {
-                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType[local] = effectiveType
+                this.effectiveTypes.SetProjectedLocalType(local, effectiveType)
             }
         }
 

@@ -840,8 +840,8 @@ partial class CSharpToGSharpTranslator {
             // model; emit the explicit constructed type (`List[T]()`) so the G#
             // construction names the type (ADR-0115 §B.7/§B.16).
             var typeSymbol ITypeSymbol? = this.context.GetTypeInfo(creation).Type
-            if this.TryGetManagedReferenceArrayProjectedMethod(creation, out var projectedConstructor) {
-                typeSymbol = projectedConstructor!!.ContainingType
+            if this.effectiveTypes.GetProjectedCallable(creation).ProjectedMethod is {} projectedConstructor {
+                typeSymbol = projectedConstructor.ContainingType
             }
             typeSymbol = this.TryProjectErasedGenericType(this.ResolveValueSink(creation), typeSymbol) ?? typeSymbol
             var type GTypeReference? = if typeSymbol != nil {
@@ -3873,9 +3873,10 @@ partial class CSharpToGSharpTranslator {
                     fromClause.Expression,
                     fromClause
                 )
-                case letClause is LetClauseSyntax: this.GetManagedReferenceArrayProjectedExpressionType(
-                    letClause.Expression
-                )
+                case letClause is LetClauseSyntax: this
+                    .effectiveTypes
+                    .GetExpressionType(letClause.Expression)
+                    .StructuralProjectedRoslynType
                 case joinClause is JoinClauseSyntax: this.ResolveRangeVariableTypeSymbol(
                     joinClause.Type,
                     joinClause.InExpression,
@@ -3896,9 +3897,10 @@ partial class CSharpToGSharpTranslator {
                 }
                 case continuation is QueryContinuationSyntax when continuation.Parent is QueryBodySyntax body: switch body
                     .SelectOrGroup {
-                    case selectClause is SelectClauseSyntax: this.GetManagedReferenceArrayProjectedExpressionType(
-                        selectClause.Expression
-                    )
+                    case selectClause is SelectClauseSyntax: this
+                        .effectiveTypes
+                        .GetExpressionType(selectClause.Expression)
+                        .StructuralProjectedRoslynType
                     default: default(ITypeSymbol?)
                 }
                 default: default(ITypeSymbol?)
@@ -3910,7 +3912,10 @@ partial class CSharpToGSharpTranslator {
             anchor Microsoft.CodeAnalysis.SyntaxNode
         ) ITypeSymbol? {
             let mappedArrayElement ITypeSymbol? = this.GetMappedArrayElementType(source)
-            let projectedSource ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(source) ??
+            let projectedSource ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(source)
+                .StructuralProjectedRoslynType ??
                 this.GetProjectedReceiverType(source)
             var projectedElement ITypeSymbol? = this.GetProjectedEnumerableElementType(projectedSource)
             if projectedElement != nil && this.ArrayExpressionHasNullableReferenceLikeElement(source) {
@@ -4190,8 +4195,8 @@ partial class CSharpToGSharpTranslator {
                         select_.Expression is IdentifierNameSyntax id &&
                         id.Identifier.ValueText == $scope[0].Name &&
                         body.Clauses.Count > 0 {
-                        if $scope[0].Symbol != nil {
-                            this.state.ProjectedQueryBindingType.TryGetValue($scope[0].Symbol, out resultTypeSymbol)
+                        if $scope[0].Symbol is {} scopeSymbol {
+                            this.state.ProjectedQueryBindingType.TryGetValue(scopeSymbol, out resultTypeSymbol)
                         }
                         break
                     }
@@ -4404,8 +4409,8 @@ partial class CSharpToGSharpTranslator {
             var elementTypeSymbol ITypeSymbol?
             if isIdentity {
                 elementType = $scope[0].Type
-                elementTypeSymbol = if $scope[0].Symbol != nil &&
-                    this.state.ProjectedQueryBindingType.TryGetValue($scope[0].Symbol, out var projectedElement) {
+                elementTypeSymbol = if $scope[0].Symbol is {} scopeSymbol &&
+                    this.state.ProjectedQueryBindingType.TryGetValue(scopeSymbol, out var projectedElement) {
                     projectedElement
                 } else {
                     this.context.GetTypeInfo(group.GroupExpression).Type
@@ -4559,7 +4564,8 @@ partial class CSharpToGSharpTranslator {
             this.state.FunctionArgumentOutDeclarations = prologue
             try {
                 let result GExpression? = this.TranslateConditionWithHoist(lambdaBody, prologue)
-                effectiveType = this.GetEffectiveArgumentType(lambdaBody)
+                let bodyArgument = this.effectiveTypes.GetArgumentType(lambdaBody)
+                effectiveType = bodyArgument.StructuralProjectedRoslynType ?? bodyArgument.BaselineRoslynType
                 return result
             } finally {
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations

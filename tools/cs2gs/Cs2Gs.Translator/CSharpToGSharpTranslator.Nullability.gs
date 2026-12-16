@@ -1164,7 +1164,7 @@ partial class CSharpToGSharpTranslator {
                 ?.DeclaringSyntaxReferences
                 .FirstOrDefault()
                 ?.GetSyntax()
-            if methodSyntax == nil {
+            if methodSyntax == nil || !csharp.ContainsSyntaxTree(methodSyntax.SyntaxTree) {
                 return nullablePositions
             }
             using let _ = this.context.UseSemanticModelFor(methodSyntax.SyntaxTree, csharp)
@@ -1370,7 +1370,7 @@ partial class CSharpToGSharpTranslator {
                     element == nil {
                     default(ITypeSymbol?)
                 } else {
-                    this.GetManagedReferenceArrayProjectedExpressionType(element)
+                    this.effectiveTypes.GetExpressionType(element).StructuralProjectedRoslynType
                 }
                 if element != nil &&
                     (

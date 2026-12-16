@@ -1022,9 +1022,10 @@ partial class CSharpToGSharpTranslator {
                 return nativeVariables
             }
             var receiver GExpression? = this.TranslateExpression(isPattern.Expression)
-            let receiverType ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(
-                isPattern.Expression
-            ) ??
+            let receiverType ITypeSymbol? = this
+                .effectiveTypes
+                .GetExpressionType(isPattern.Expression)
+                .StructuralProjectedRoslynType ??
                 this.GetProjectedReceiverType(isPattern.Expression) ??
                 this.context.GetTypeInfo(isPattern.Expression).Type
             if this.UsesNativeBooleanPatternTest(isPattern) {
@@ -2277,7 +2278,7 @@ partial class CSharpToGSharpTranslator {
                     let projectedListReceiver ITypeSymbol? = if receiverSyntax == nil {
                         default(ITypeSymbol?)
                     } else {
-                        this.GetManagedReferenceArrayProjectedExpressionType(receiverSyntax)
+                        this.effectiveTypes.GetExpressionType(receiverSyntax).StructuralProjectedRoslynType
                     }
                     return this.TranslateListPatternTest(
                         receiver,
@@ -3224,7 +3225,7 @@ partial class CSharpToGSharpTranslator {
                 let projectedReceiverType ITypeSymbol? = if receiverSyntax == nil {
                     default(ITypeSymbol?)
                 } else {
-                    this.GetManagedReferenceArrayProjectedExpressionType(receiverSyntax)
+                    this.effectiveTypes.GetExpressionType(receiverSyntax).StructuralProjectedRoslynType
                 }
                 var positionalLookupType ITypeSymbol? = if recursive.Type != nil {
                     this.context.GetTypeInfo(recursive.Type).Type
@@ -4295,7 +4296,10 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             let projectedElement ITypeSymbol? = (
-                this.GetManagedReferenceArrayProjectedExpressionType(elementAccess.Expression) as IArrayTypeSymbol
+                this
+                    .effectiveTypes
+                    .GetExpressionType(elementAccess.Expression)
+                    .StructuralProjectedRoslynType as IArrayTypeSymbol
             )?.ElementType
             return projectedElement != nil && NullabilityImportAdapter.IsDeclaredNullable(projectedElement) &&
                 this.IsReferenceLikeOrManagedReference(projectedElement)
@@ -4363,10 +4367,9 @@ partial class CSharpToGSharpTranslator {
             if expression is MemberAccessExpressionSyntax member &&
                 this.context.GetSymbolInfo(member).Symbol is IPropertySymbol property &&
                 property.ContainingType.IsAnonymousType &&
-                this.typeMapper.GetAnonymousPropertyType(
-                property,
+                this.typeMapper.RunForInspection(
                 this.context,
-                member.GetLocation()
+                () -> this.typeMapper.GetAnonymousPropertyType(property, this.context, member.GetLocation())
             ) is ArrayTypeReference mergedArray {
                 return mergedArray.ElementType
             }
@@ -4375,10 +4378,11 @@ partial class CSharpToGSharpTranslator {
                 .ManagedReferenceArrayNullable
                 .MappedArrayElementByElementType
                 .TryGetValue(array.ElementType, out var mappedElement) {
-                // Issue #4556: only the element's shape is read here; the
-                // mapping is never printed, so it must not synthesize imports.
+                // Issue #4556 / ADR-0233 D3: only the element's shape is read here;
+                // the mapping is never printed, so it must neither synthesize imports
+                // nor register anonymous data classes or diagnostics.
                 mappedElement = (
-                    this.typeMapper.MapWithoutImportTracking(
+                    this.typeMapper.MapForInspection(
                         array,
                         this.context,
                         expression!!.GetLocation()
@@ -5553,7 +5557,7 @@ partial class CSharpToGSharpTranslator {
                 GetCollectionTargetElementType(target)
             }
             if target is INamedTypeSymbol namedCollectionTarget {
-                target = this.TryGetManagedReferenceArrayProjectedCollectionType(collection, namedCollectionTarget) ??
+                target = this.effectiveTypes.TryGetProjectedCollectionType(collection, namedCollectionTarget) ??
                     namedCollectionTarget
             }
             let isConstructibleClassTarget = target is INamedTypeSymbol namedTarget &&
@@ -6060,7 +6064,10 @@ partial class CSharpToGSharpTranslator {
                 if this.context.SemanticModel.ClassifyConversion(element, parameterType).IsImplicit {
                     return true
                 }
-                if this.TryGetManagedReferenceArrayProjectedArgumentType(element) is {} projectedArgumentType &&
+                if this
+                    .effectiveTypes
+                    .GetArgumentType(element)
+                    .StructuralProjectedRoslynType is {} projectedArgumentType &&
                     (
                     SymbolEqualityComparer.Default.Equals(parameterType, projectedArgumentType) ||
                         this.context.Compilation.ClassifyConversion(projectedArgumentType, parameterType).IsImplicit
@@ -6084,6 +6091,13 @@ partial class CSharpToGSharpTranslator {
         private func TryGetManagedReferenceArrayProjectedCollectionType(
             collection CollectionExpressionSyntax,
             target INamedTypeSymbol
+        ) INamedTypeSymbol? -> this
+            .effectiveTypes
+            .TryGetProjectedCollectionType(collection, target)
+
+        private func TryGetManagedReferenceArrayProjectedCollectionTypeCore(
+            collection CollectionExpressionSyntax,
+            target INamedTypeSymbol
         ) INamedTypeSymbol? {
             let originalElementType ITypeSymbol? = this.GetCollectionProjectionElementType(collection, target)
             if originalElementType == nil {
@@ -6095,7 +6109,10 @@ partial class CSharpToGSharpTranslator {
                 // A spread contributes its projected enumerable element type
                 // exactly as a plain element contributes its own projected type.
                 let projectedElement ITypeSymbol? = switch collectionElement {
-                    case item is ExpressionElementSyntax: this.GetEffectiveArgumentType(item.Expression)
+                    case item is ExpressionElementSyntax: this
+                        .effectiveTypes
+                        .GetArgumentType(item.Expression)
+                        .StructuralEffectiveRoslynType
                     case spread is SpreadElementSyntax: this.GetProjectedSpreadElementType(spread)
                     default: default(ITypeSymbol?)
                 }
@@ -6308,9 +6325,10 @@ partial class CSharpToGSharpTranslator {
             var spreadElement ITypeSymbol? = this.GetMappedArrayElementType(spread.Expression)
             if spreadElement == nil {
                 let spreadTypeInfo = this.context.GetTypeInfo(spread.Expression)
-                let projectedSpread ITypeSymbol? = this.TryGetManagedReferenceArrayProjectedArgumentType(
-                    spread.Expression
-                ) ??
+                let projectedSpread ITypeSymbol? = this
+                    .effectiveTypes
+                    .GetArgumentType(spread.Expression)
+                    .StructuralProjectedRoslynType ??
                     this.GetProjectedReceiverType(spread.Expression) ??
                     spreadTypeInfo.Type ??
                     spreadTypeInfo.ConvertedType

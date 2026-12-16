@@ -538,14 +538,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if sameElement &&
-                (
-                NullabilityImportAdapter.IsElementDeclaredNullable(sourceArray) ||
-                    this.ArrayExpressionHasNullableElement(argument.Expression) ||
-                    this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") == true ||
-                    NullabilityImportAdapter.IsElementDeclaredNullable(
-                    (this.GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol)
-                )
-            ) {
+                this.effectiveTypes.GetExpressionType(argument.Expression).ElementAcceptsNilInEmittedGSharp {
                 return false
             }
             let apiLabel = if isStringFormatParams {
@@ -1659,14 +1652,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if isObjectElement &&
-                (
-                NullabilityImportAdapter.IsElementDeclaredNullable(sourceArray) ||
-                    this.ArrayExpressionHasNullableElement(argument.Expression) ||
-                    this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") == true ||
-                    NullabilityImportAdapter.IsElementDeclaredNullable(
-                    (this.GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol)
-                )
-            ) {
+                this.effectiveTypes.GetExpressionType(argument.Expression).ElementAcceptsNilInEmittedGSharp {
                 return false
             }
             if this.IsWithinExpressionTreeLambda(argument) {
