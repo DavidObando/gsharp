@@ -450,11 +450,14 @@ func Counter() managed[int32] {
     x += 3
     return p
 }
-let p = Counter()
-*p += 1
-let readonlyView = p.AsReadOnly()
-let sameReadonlyView = readonly managed(*p)
-let ref readonly observed = readonlyView.Borrow()
+
+func Main() {
+    let p = Counter()
+    *p += 1
+    let readonlyView = p.AsReadOnly()
+    let sameReadonlyView = readonly managed(*p)
+    let ref readonly observed = readonlyView.Borrow()
+}
 ```
 
 `readonly managed(location)` is the readonly address intrinsic, not an
@@ -771,8 +774,8 @@ package GSharp.Example.DataStruct
 import System
 
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 var p = Point{X: 3, Y: 4}
@@ -1835,8 +1838,8 @@ let squares = nums.Select((x) -> x * x)          // parenthesized single paramet
 func Apply(f Func[int32, int32], v int32) int32 { return f(v) }
 let r = Apply((x) -> x + 1, 41)                  // 42 — param type inferred from Func[int32,int32]
 
-let add = (a, b) -> a + b                         // inferred when a target type is present
-let triple = (x) -> {
+let add (int32, int32) -> int32 = (a, b) -> a + b    // parameter types come from the declared type
+let triple (int32) -> int32 = (x) -> {
     let doubled = x * 2
     return doubled + x
 }

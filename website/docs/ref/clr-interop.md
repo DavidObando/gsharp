@@ -278,8 +278,8 @@ value-result nullability remains part of the conversion contract.
 
 ```gsharp
 class Vec {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 func (v Vec) operator +(other Vec) Vec {
@@ -498,7 +498,7 @@ A user `ref struct` may embed a **closed** constructed generic value-type field,
 import System
 
 ref struct Window {
-    data ReadOnlySpan[int32]
+    var data ReadOnlySpan[int32]
 }
 
 func firstLen(w Window) int32 {
