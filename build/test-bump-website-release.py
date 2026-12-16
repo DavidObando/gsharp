@@ -64,6 +64,13 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
                 "G# SDK 0.5.767\nTrail for SDK 0.5.767\n/downloads/trail-0.5.767.zip\n"
             )
             (tmp / root / "tooling/sdk-projects.md").write_text('"Gsharp.NET.Sdk": "0.5.767"\n')
+            (tmp / root / "design-decisions.md").write_text(
+                "# Design decisions (ADRs)\n\n"
+                "Records live in [`docs/adr/`](https://github.com/DavidObando/gsharp/tree/main/docs/adr).\n\n"
+                "| ADR | Status | Title | Summary |\n"
+                "| --- | --- | --- | --- |\n"
+                "| [0001](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0001-null-model.md) | Accepted | Null model | Explicit nullable types. |\n"
+            )
             (tmp / root / "release-notes.md").write_text(
                 "# Release notes\n\n"
                 "The published **0.5** documentation snapshot and all current installation/download examples target **0.5.767**.\n\n"
@@ -118,6 +125,13 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertIn("## 0.5.767 (November 21, 2026)", snap_notes)
             self.assertNotIn("## Unreleased", snap_notes)
 
+            snap_adrs = (root / "website/versioned_docs/version-0.5/design-decisions.md").read_text()
+            self.assertIn("https://github.com/DavidObando/gsharp/tree/v0.5.812/docs/adr", snap_adrs)
+            self.assertIn("https://github.com/DavidObando/gsharp/blob/v0.5.812/docs/adr/0001-null-model.md", snap_adrs)
+            self.assertNotIn("/main/docs/adr", snap_adrs)
+            docs_adrs = (root / "website/docs/design-decisions.md").read_text()
+            self.assertIn("https://github.com/DavidObando/gsharp/blob/main/docs/adr/0001-null-model.md", docs_adrs)
+
     def test_minor_bump_cuts_new_snapshot_from_git_tag_and_prepends_versions_json(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = self._make_mini_repo(Path(folder))
@@ -157,6 +171,10 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertFalse((root / "website/versioned_docs/version-0.6/unreleased-only.md").exists())
             self.assertTrue((root / "website/versioned_sidebars/version-0.6-sidebars.json").is_file())
             self.assertIn("published **0.6.85**", (root / "website/versioned_docs/version-0.6/getting-started/install.md").read_text())
+            snap_adrs = (root / "website/versioned_docs/version-0.6/design-decisions.md").read_text()
+            self.assertIn("https://github.com/DavidObando/gsharp/tree/v0.6.85/docs/adr", snap_adrs)
+            self.assertIn("https://github.com/DavidObando/gsharp/blob/v0.6.85/docs/adr/0001-null-model.md", snap_adrs)
+            self.assertNotIn("/main/docs/adr", snap_adrs)
             # Prior 0.5 snapshot remains untouched at 0.5.767.
             self.assertIn("published **0.5.767**", (root / "website/versioned_docs/version-0.5/getting-started/install.md").read_text())
 
@@ -328,6 +346,21 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
         src = "Gsharp.NET.Sdk/0.5.767 and Gsharp.NET.Sdk/0.5.7671"
         out = bumper.replace_package_pins(src, "0.5.767", "0.6.85")
         self.assertEqual(out, "Gsharp.NET.Sdk/0.6.85 and Gsharp.NET.Sdk/0.5.7671")
+
+    def test_pin_adr_links_rewrites_only_docs_adr_urls(self) -> None:
+        src = (
+            "[dir](https://github.com/DavidObando/gsharp/tree/main/docs/adr)\n"
+            "[adr](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0001-null-model.md)\n"
+            "[old](https://github.com/DavidObando/gsharp/blob/v0.5.767/docs/adr/0208-narrowing-probe-corpus.md)\n"
+            "[other](https://github.com/DavidObando/gsharp/blob/main/CONTRIBUTING.md)\n"
+            "[rel](https://github.com/DavidObando/gsharp/releases/tag/v0.6.85)\n"
+        )
+        out = bumper.pin_adr_links(src, "v0.6.85")
+        self.assertIn("https://github.com/DavidObando/gsharp/tree/v0.6.85/docs/adr)", out)
+        self.assertIn("https://github.com/DavidObando/gsharp/blob/v0.6.85/docs/adr/0001-null-model.md)", out)
+        self.assertIn("https://github.com/DavidObando/gsharp/blob/v0.6.85/docs/adr/0208-narrowing-probe-corpus.md)", out)
+        self.assertIn("https://github.com/DavidObando/gsharp/blob/main/CONTRIBUTING.md)", out)
+        self.assertIn("https://github.com/DavidObando/gsharp/releases/tag/v0.6.85)", out)
 
 
 if __name__ == "__main__":

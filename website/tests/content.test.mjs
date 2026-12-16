@@ -439,6 +439,7 @@ test('design-decisions index covers all ADRs without duplicates, broken links, o
     .sort();
   assert.ok(adrFiles.length > 200, 'non-vacuous ADR inventory');
   const adrFileSet = new Set(adrFiles);
+  const companionFiles = new Set(['0208-narrowing-probe-corpus.md']);
   const allowedStatuses = new Set([
     'Accepted',
     'Amended',
@@ -455,20 +456,25 @@ test('design-decisions index covers all ADRs without duplicates, broken links, o
     const source = readFileSync(path.join(site, directory, 'design-decisions.md'), 'utf8');
     const prefix = `https://github.com/DavidObando/gsharp/blob/${ref}/docs/adr/`;
     const rowFiles = [];
-    const linkedFiles = new Set();
+    const companionLinks = new Set();
     let currentSection = '';
     let previousNum = -1;
     let tableHeaders = 0;
 
     for (const match of source.matchAll(
-      new RegExp(`${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^)\\s]+\\.md)`, 'g'),
+      /https:\/\/github\.com\/DavidObando\/gsharp\/(blob|tree)\/([^/\s)]+)\/docs\/adr(?:\/([^)\s#]+))?/g,
     )) {
-      const file = match[1];
-      assert.ok(adrFileSet.has(file), `${directory}: broken ADR link ${file}`);
-      linkedFiles.add(file);
+      const [, kind, urlRef, file] = match;
+      assert.equal(urlRef, ref, `${directory}: ADR link must use ref ${ref}, found ${match[0]}`);
+      if (kind === 'blob') {
+        assert.ok(file && adrFileSet.has(file), `${directory}: broken ADR link ${match[0]}`);
+        if (companionFiles.has(file)) companionLinks.add(file);
+      }
     }
 
-    for (const line of source.split('\n')) {
+    for (const [index, rawLine] of source.split('\n').entries()) {
+      const lineNumber = index + 1;
+      const line = rawLine.trim();
       if (line.startsWith('## ')) {
         currentSection = line.slice(3).trim();
         previousNum = -1;
@@ -476,23 +482,39 @@ test('design-decisions index covers all ADRs without duplicates, broken links, o
       }
       if (line.startsWith('| ADR |')) {
         assert.equal(
-          line.trim(),
+          line,
           '| ADR | Status | Title | Summary |',
-          `${directory} [${currentSection}]: unified 4-column table header`,
+          `${directory}:${lineNumber} [${currentSection}]: unified 4-column table header`,
         );
         tableHeaders++;
         continue;
       }
+      if (line === '| --- | --- | --- | --- |') {
+        continue;
+      }
+      const isTableOrSectionAdrLine =
+        line.startsWith('|') || (currentSection !== '' && line.includes('/docs/adr/'));
+      if (!isTableOrSectionAdrLine) {
+        continue;
+      }
       const row = line.match(/^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|$/);
-      if (!row) continue;
+      assert.ok(
+        row,
+        `${directory}:${lineNumber} [${currentSection}]: malformed ADR table row: ${line}`,
+      );
       const [, numText, url, status, title, summary] = row.map((part) => part.trim());
-      assert.ok(url.startsWith(prefix), `${directory}: ${numText} must link to ${ref} (${url})`);
+      assert.ok(url.startsWith(prefix), `${directory}:${lineNumber}: ${numText} must link to ${ref} (${url})`);
       const file = url.slice(prefix.length);
-      assert.ok(adrFileSet.has(file), `${directory}: ${numText} points to existing file ${file}`);
-      assert.ok(allowedStatuses.has(status), `${directory}: unexpected status "${status}" on ${file}`);
-      assert.ok(title.length > 0 && summary.length > 0, `${directory}: non-empty title/summary on ${file}`);
+      assert.ok(adrFileSet.has(file), `${directory}:${lineNumber}: ${numText} points to existing file ${file}`);
+      assert.equal(
+        file.slice(0, 4),
+        numText,
+        `${directory}:${lineNumber}: displayed number ${numText} must match filename ${file}`,
+      );
+      assert.ok(allowedStatuses.has(status), `${directory}:${lineNumber}: unexpected status "${status}" on ${file}`);
+      assert.ok(title.length > 0 && summary.length > 0, `${directory}:${lineNumber}: non-empty title/summary on ${file}`);
       const num = Number(numText);
-      assert.ok(num >= previousNum, `${directory} [${currentSection}]: out-of-order ADR ${numText} after ${previousNum}`);
+      assert.ok(num >= previousNum, `${directory}:${lineNumber} [${currentSection}]: out-of-order ADR ${numText} after ${previousNum}`);
       previousNum = num;
       rowFiles.push(file);
     }
@@ -501,7 +523,8 @@ test('design-decisions index covers all ADRs without duplicates, broken links, o
     assert.ok(rowFiles.length > 200, `${directory}: non-vacuous ADR row count`);
     assert.equal(new Set(rowFiles).size, rowFiles.length, `${directory}: duplicate ADR rows`);
     if (requireFullCoverage) {
-      const missing = adrFiles.filter((file) => !linkedFiles.has(file));
+      const covered = new Set([...rowFiles, ...companionLinks]);
+      const missing = adrFiles.filter((file) => !covered.has(file));
       assert.deepEqual(missing, [], `${directory}: unindexed files in docs/adr/`);
     }
     for (const anchor of ['03-adrs-0105-0146', '04-adrs-0157-0165', '04-adrs-0157-0166']) {
