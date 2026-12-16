@@ -963,6 +963,46 @@ public static class P {
         Assert.True(afterParamUpdate.ElementAcceptsNilInEmittedGSharp)
     }
 
+    @Fact
+    func InspectionPurity_NestedAnonymousContractVariantMatchesEmittedTypeName() {
+        let source = `
+#nullable enable
+public static class P {
+    public static void Run() {
+        var outer = new { Inner = new { Text = (string?)null } };
+        Sink(outer);
+    }
+    private static void Sink(object? value) {}
+}`
+        let (resolver, _, context, typeMapper, document) = CreateProbe(source)
+        let root = document.SyntaxTree.GetRoot()
+        let outerExpr = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Single((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Sink")
+            .ArgumentList
+            .Arguments[0]
+            .Expression
+
+        // Pure inspection on a fresh mapper must not publish declarations, imports, or diagnostics.
+        let inspectedType = resolver.GetExpressionType(outerExpr)
+        let inspectedRef = Assert.IsType[NamedTypeReference](inspectedType.EmittedGSharpType)
+        Assert.Empty(typeMapper.PendingAnonymousDataClasses)
+        Assert.Empty(typeMapper.ShortenedNamespaces)
+        Assert.Empty(context.Diagnostics)
+
+        // Emission on the same mapper (and on a fresh mapper) must produce the exact same outer type name.
+        let emittedRef = Assert.IsType[NamedTypeReference](
+            typeMapper.Map(inspectedType.EffectiveRoslynType!!, context, outerExpr.GetLocation())
+        )
+        Assert.Equal(emittedRef.Name, inspectedRef.Name)
+        Assert.Equal(2, typeMapper.PendingAnonymousDataClasses.Count)
+        Assert.Contains(
+            typeMapper.PendingAnonymousDataClasses,
+            (decl TypeDeclaration) -> decl.Name == inspectedRef.Name
+        )
+    }
+
     shared {
         private func CreateProbe(source string, analyzerApiMode bool = false)(
             EffectiveTypeResolver,

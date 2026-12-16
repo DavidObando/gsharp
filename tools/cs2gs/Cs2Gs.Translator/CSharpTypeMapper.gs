@@ -175,6 +175,12 @@ class CSharpTypeMapper {
     /// (cref:pendingAnonymousDataClasses).
     private var anonymousRegistrationSuppression int32
 
+    /// ADR-0233 D3: transient anonymous contract-variant names observed while
+    /// pure inspection mode is active. Cleared when the outermost inspection
+    /// scope exits so nested anonymous shapes compute identical synthetic names
+    /// to emission without mutating (cref:anonymousTypeRegistry).
+    private var inspectionAnonymousContractVariants HashSet[string]?
+
     /// Initializes a new instance of the (cref:CSharpTypeMapper) class
     /// with a private, unshared anonymous-type registry (every prior call
     /// site's behavior — used by standalone/single-file callers such as
@@ -397,10 +403,17 @@ class CSharpTypeMapper {
     internal func RunForInspection[T](context TranslationContext, action() -> T) T {
         this.importTrackingSuppression++
         this.anonymousRegistrationSuppression++
+        let ownsInspectionVariants = this.anonymousRegistrationSuppression == 1
+        if ownsInspectionVariants {
+            this.inspectionAnonymousContractVariants = HashSet[string](StringComparer.Ordinal)
+        }
         using let suppressed = context.SuspendDiagnostics()
         try {
             return action()
         } finally {
+            if ownsInspectionVariants {
+                this.inspectionAnonymousContractVariants = nil
+            }
             this.anonymousRegistrationSuppression--
             this.importTrackingSuppression--
         }
@@ -1485,7 +1498,8 @@ class CSharpTypeMapper {
                     type,
                     this.anonymousTypeRegistry,
                     properties[index].Type,
-                    context.Compilation
+                    context.Compilation,
+                    this.inspectionAnonymousContractVariants
                 )
             )
         )
@@ -1516,6 +1530,9 @@ class CSharpTypeMapper {
         }
         let syntheticName = AnonymousTypeRegistry.SyntheticName(shapeKey, properties.Count)
         if this.anonymousRegistrationSuppression != 0 {
+            if hasContractVariant {
+                this.inspectionAnonymousContractVariants?.Add(syntheticName)
+            }
             return (NamedTypeReference(syntheticName), properties, mappedPropertyTypes)
         }
         let parameters = properties.Select(
@@ -2988,7 +3005,11 @@ class CSharpTypeMapper {
             string.Join(
                 "|",
                 mappedPropertyTypes!!.Select(
-                    (type GTypeReference) -> AnonymousIncomingContractKey(type, this.anonymousTypeRegistry)
+                    (type GTypeReference) -> AnonymousIncomingContractKey(
+                        type,
+                        this.anonymousTypeRegistry,
+                        this.inspectionAnonymousContractVariants
+                    )
                 )
             ),
             flowSealed
@@ -6110,16 +6131,22 @@ class CSharpTypeMapper {
             )
         )
 
-        private func AnonymousIncomingContractKey(type GTypeReference, registry AnonymousTypeRegistry) string {
+        private func AnonymousIncomingContractKey(
+            type GTypeReference,
+            registry AnonymousTypeRegistry,
+            inspectionContractVariants HashSet[string]? = nil
+        ) string {
             let spelling = GSharpPrinter.RenderTypeReference(type)
-            return "${spelling.Length}:$spelling" + AnonymousOutputContractKey(type, registry, nil, nil)
+            return "${spelling.Length}:$spelling" +
+                AnonymousOutputContractKey(type, registry, nil, nil, inspectionContractVariants)
         }
 
         private func AnonymousOutputContractKey(
             mapped GTypeReference,
             registry AnonymousTypeRegistry,
             sourceType ITypeSymbol?,
-            owner Compilation?
+            owner Compilation?,
+            inspectionContractVariants HashSet[string]? = nil
         ) string {
             var sourceType = sourceType
             if sourceType is INamedTypeSymbol{
@@ -6192,7 +6219,10 @@ class CSharpTypeMapper {
                 }
             ) +
                 (
-                if type is NamedTypeReference named && registry.IsContractVariant(named.Name) {
+                if type is NamedTypeReference named &&
+                    (
+                    registry.IsContractVariant(named.Name) || inspectionContractVariants?.Contains(named.Name) == true
+                ) {
                     "@" + named.Name
                 } else {
                     ""
@@ -6211,7 +6241,8 @@ class CSharpTypeMapper {
                         } else {
                             nil
                         },
-                        owner
+                        owner,
+                        inspectionContractVariants
                     )
                 )
             ) +
