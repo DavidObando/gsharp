@@ -320,6 +320,8 @@ open class Program {
         private var workerCanReuse bool = true
         private var analyzerBaselineThreadIds HashSet[int32]? = nil
         private var analyzerBaselinePoolThreads int32 = 0
+        private var analyzerBaselineActiveTimers int64 = 0
+        private var timerInfrastructureWarmed bool = false
 
         /// Entry point to the GSharp compiler.
         /// @param args Command line arguments.
@@ -335,9 +337,19 @@ open class Program {
         }
 
         private func CanReuseWorker() bool -> workerCanReuse &&
-            AnalyzerAssemblyLoader.Shared.AllEvictedContextsUnloaded() && !HasLeakedNonPoolThreads()
+            AnalyzerAssemblyLoader.Shared.AllEvictedContextsUnloaded() &&
+            !HasLeakedNonPoolThreads() &&
+            !HasLeakedActiveTimers()
 
-        private func CaptureThreadBaseline() {
+        private func CaptureAnalyzerBaseline() {
+            if !timerInfrastructureWarmed {
+                // Initialize CLR timer and thread-pool gate threads once before snapshotting thread IDs
+                // so a clean analyzer using a completed delay or task does not trigger false retirement (#5138).
+                using let fired = ManualResetEventSlim(false)
+                using let warmup = Timer((_ object?) -> fired.Set(), nil, 1, Timeout.Infinite)
+                let _ = fired.Wait(5000)
+                timerInfrastructureWarmed = true
+            }
             using let process = Process.GetCurrentProcess()
             let ids = HashSet[int32]()
             for thread ProcessThread in process.Threads {
@@ -345,7 +357,11 @@ open class Program {
             }
             analyzerBaselineThreadIds = ids
             analyzerBaselinePoolThreads = ThreadPool.ThreadCount
+            analyzerBaselineActiveTimers = Timer.ActiveCount
         }
+
+        private func HasLeakedActiveTimers() bool -> analyzerBaselineThreadIds != nil &&
+            Timer.ActiveCount > analyzerBaselineActiveTimers
 
         private func HasLeakedNonPoolThreads() bool {
             let baseline = analyzerBaselineThreadIds
@@ -390,11 +406,12 @@ open class Program {
                 return Error
             }
             if requireOutput {
-                // Reset reuse state per request; analyzer failures, leaked threads, or pinned
-                // evicted load contexts retire the worker after completion (#5138).
+                // Reset reuse state per request; analyzer failures, leaked threads or timers,
+                // native dependencies, or pinned evicted load contexts retire the worker (#5138).
                 workerCanReuse = true
                 analyzerBaselineThreadIds = nil
                 analyzerBaselinePoolThreads = 0
+                analyzerBaselineActiveTimers = 0
             }
             if parsed.ShowHelp {
                 PrintHelp()
@@ -989,8 +1006,11 @@ open class Program {
             // is cached, so this does not re-bind) and merge their diagnostics
             // into the post-hoc severity pass below.
             if args.GsAnalyzerPaths.Count > 0 {
-                if inWorker {
-                    CaptureThreadBaseline()
+                let nativeLoadsBefore = if inWorker {
+                    CaptureAnalyzerBaseline()
+                    AnalyzerAssemblyLoader.Shared.NativeLibraryLoadCount
+                } else {
+                    int64(0)
                 }
                 var analyzerDiagnostics ImmutableArray[Diagnostic]
                 try {
@@ -1007,7 +1027,12 @@ open class Program {
                     rethrow
                 }
                 mergedDiagnostics = mergedDiagnostics.Concat(analyzerDiagnostics)
-                if inWorker && analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") {
+                if inWorker &&
+                    (
+                    analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") ||
+                        AnalyzerAssemblyLoader.Shared.NativeLibraryLoadCount != nativeLoadsBefore ||
+                        AnalyzerAssemblyLoader.Shared.HasLoadedNativeDependencies(args.GsAnalyzerPaths)
+                ) {
                     workerCanReuse = false
                 }
             }

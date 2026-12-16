@@ -17,6 +17,7 @@ import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
 import System.Runtime.Loader
 import System.Threading
 import System.Threading.Tasks
@@ -1058,6 +1059,137 @@ class EmptyAnalyzer : GSharpDiagnosticAnalyzer {
         } finally {
             TryDeleteDirectory(tempDir)
         }
+    }
+
+    @Fact
+    func AnalyzerAssemblyLoader_ExceedingCacheCapacityInSingleLoad_DefersUnloadForLazyDependency() {
+        let tempDir = CreateTempDirectory("defer-unload-65")
+        try {
+            let helperDll = Path.Combine(tempDir, "LazyDep5138.dll")
+            let lazyAnalyzerDll = Path.Combine(tempDir, "LazyUser5138.dll")
+            let padSeedDll = Path.Combine(tempDir, "PadSeed5138.dll")
+            EmitTestPluginAssembly(helperDll, `package LazyDep5138
+shared class Tag {
+    func Value() string -> "lazy-ok"
+}
+`)
+            EmitTestPluginAssembly(lazyAnalyzerDll, `package LazyUser5138
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import LazyDep5138
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class LazyDepAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+    override func Initialize(context AnalysisContext) {
+        context.RegisterCompilationAction(
+            (ctx CompilationAnalysisContext) -> ctx.ReportDiagnostic(
+                Diagnostic.Create(Rule, default(GSharp.Core.CodeAnalysis.Text.TextLocation), Tag.Value())
+            )
+        )
+    }
+    shared {
+        let Rule DiagnosticDescriptor = DiagnosticDescriptor("LAZY5138", "t", "{0}", "c", DiagnosticSeverity.Warning, true)
+    }
+}
+`, extraReferences: []string{helperDll})
+            EmitTestPluginAssembly(padSeedDll, `package PadSeed5138
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class EmptyPadAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray[DiagnosticDescriptor].Empty
+    override func Initialize(context AnalysisContext) { }
+}
+`)
+            let total = AnalyzerAssemblyLoader.MaxCachedAssemblies + 1
+            let paths = [total]string
+            paths[0] = lazyAnalyzerDll
+            for var i = 1; i < total; i++ {
+                let copy = Path.Combine(tempDir, "Pad_${i}.dll")
+                File.Copy(padSeedDll, copy)
+                paths[i] = copy
+            }
+            let tree = SyntaxTree.Parse(SourceText.From(SimpleSource, "lazy65.gs"))
+            using let compilation = Compilation(tree)
+            using let loader = AnalyzerAssemblyLoader()
+            let produced = RunBatchAnalyzerDiagnostics(loader, compilation, paths)
+            Assert.DoesNotContain(produced, (d Diagnostic) -> d.Id == "GS9300")
+            let reported = Assert.Single(produced, (d Diagnostic) -> d.Id == "LAZY5138")
+            Assert.Equal("lazy-ok", reported.Message)
+            Assert.Equal(AnalyzerAssemblyLoader.MaxCachedAssemblies, loader.CachedAssemblyCount)
+            for var i = 0; i < 6 && !loader.AllEvictedContextsUnloaded(); i++ {
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+                GC.Collect()
+            }
+            Assert.True(loader.AllEvictedContextsUnloaded())
+            Assert.Equal(0, loader.PendingUnloadCount)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @Fact
+    func AnalyzerAssemblyLoader_NativeDependencySameLengthSameTimestampOverwrite_ReloadsContext() {
+        let tempDir = CreateTempDirectory("native-hash-reload")
+        try {
+            let copiedAnalyzer = Path.Combine(tempDir, "CopiedInternalAnalyzers.dll")
+            File.Copy(LocateInternalAnalyzersAssembly(), copiedAnalyzer)
+            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            let (sourceName, probeFileName) = if OperatingSystem.IsWindows() {
+                ("System.IO.Compression.Native.dll", "probe_native_hash_5138.dll")
+            } else if OperatingSystem.IsMacOS() {
+                ("libSystem.IO.Compression.Native.dylib", "libprobe_native_hash_5138.dylib")
+            } else {
+                ("libSystem.IO.Compression.Native.so", "libprobe_native_hash_5138.so")
+            }
+            let sourceNative = Path.Combine(runtimeDir, sourceName)
+            Assert.True(File.Exists(sourceNative), sourceNative)
+            let adjacentNative = Path.Combine(tempDir, probeFileName)
+            let originalBytes = File.ReadAllBytes(sourceNative)
+            let fixedTime = DateTime.UtcNow.AddSeconds(-10.0)
+            File.WriteAllBytes(adjacentNative, originalBytes)
+            File.SetLastWriteTimeUtc(adjacentNative, fixedTime)
+            using let loader = AnalyzerAssemblyLoader()
+            let firstAssembly = loader.LoadAssembly(copiedAnalyzer)
+            Assert.False(loader.HasLoadedNativeDependencies([]string{copiedAnalyzer}))
+            let handle = NativeLibrary.Load("probe_native_hash_5138", firstAssembly, nil)
+            Assert.NotEqual(IntPtr.Zero, handle)
+            NativeLibrary.Free(handle)
+            Assert.True(loader.HasLoadedNativeDependencies([]string{copiedAnalyzer}))
+            // Unchanged native library keeps the cached load context.
+            Assert.Same(firstAssembly, loader.LoadAssembly(copiedAnalyzer))
+            // Equal-length overwrite restoring the exact mtime must invalidate the cached context via SHA-256.
+            let mutatedBytes = [originalBytes.Length]uint8
+            Array.Copy(originalBytes, mutatedBytes, originalBytes.Length)
+            mutatedBytes[mutatedBytes.Length - 1] = uint8(mutatedBytes[mutatedBytes.Length - 1] ^ uint8(0xFF))
+            File.WriteAllBytes(adjacentNative, mutatedBytes)
+            File.SetLastWriteTimeUtc(adjacentNative, fixedTime)
+            let reloadedAssembly = loader.LoadAssembly(copiedAnalyzer)
+            Assert.NotSame(firstAssembly, reloadedAssembly)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func RunBatchAnalyzerDiagnostics(
+        loader AnalyzerAssemblyLoader,
+        compilation Compilation,
+        paths[]string
+    ) ImmutableArray[Diagnostic] {
+        let withAnalyzers = CompilationWithAnalyzers.FromAnalyzerPaths(
+            compilation,
+            paths,
+            out var hostDiags,
+            loader: loader
+        )
+        Assert.Empty(hostDiags)
+        return withAnalyzers.GetAnalyzerDiagnostics()
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)

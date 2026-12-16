@@ -974,6 +974,94 @@ open class CompilerWorkerTests : IDisposable {
     }
 
     @Fact
+    func AnalyzerLeakingPendingTimerAfterWarmupRetiresWorker() {
+        let warmAnalyzer = CreateDiagnosticProbeAnalyzer("warm-timer.dll", "w1", leakMode: "warmtimer")
+        let leakyAnalyzer = CreateDiagnosticProbeAnalyzer("leaky-timer.dll", "l1", leakMode: "timer")
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        // Request 1 warms timer infrastructure inside the worker without leaking a timer.
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result1.dll", "/target:library", "/gsanalyzer:" + warmAnalyzer, "input.gs"},
+                List[string](),
+                List[string](),
+                out var warmExit
+            )
+        )
+        Assert.Equal(0, warmExit)
+        Assert.Contains("retire=False", messages.Last())
+        let workerPid = messages.Last().Split(',')[0]
+        // Request 2 leaves a delayed timer continuation pending on the already-warm timer queue.
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result2.dll", "/target:library", "/gsanalyzer:" + leakyAnalyzer, "input.gs"},
+                List[string](),
+                List[string](),
+                out var leakExit
+            )
+        )
+        Assert.Equal(0, leakExit)
+        Assert.Equal(workerPid, messages.Last().Split(',')[0])
+        Assert.Contains("retire=True", messages.Last())
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result3.dll", "/target:library", "input.gs"},
+                List[string](),
+                List[string](),
+                out var thirdExit
+            )
+        )
+        Assert.Equal(0, thirdExit)
+        Assert.NotEqual(workerPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
+    func AnalyzerLoadingNativeDependencyRetiresWorker() {
+        let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location) ??
+            throw InvalidOperationException("Host runtime directory is required.")
+        let (sourceName, probeFileName) = if OperatingSystem.IsWindows() {
+            ("System.IO.Compression.Native.dll", "probe_worker_native_5138.dll")
+        } else if OperatingSystem.IsMacOS() {
+            ("libSystem.IO.Compression.Native.dylib", "libprobe_worker_native_5138.dylib")
+        } else {
+            ("libSystem.IO.Compression.Native.so", "libprobe_worker_native_5138.so")
+        }
+        let sourceNative = Path.Combine(runtimeDir, sourceName)
+        Assert.True(File.Exists(sourceNative), sourceNative)
+        File.Copy(sourceNative, Path.Combine(directory, probeFileName), overwrite: true)
+        let analyzer = CreateDiagnosticProbeAnalyzer("native-analyzer.dll", "n1", leakMode: "native")
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let output = List[string]()
+        let errors = List[string]()
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"},
+                output,
+                errors,
+                out var firstExit
+            )
+        )
+        Assert.Equal(0, firstExit)
+        Assert.Contains(output, (line string) -> line.Contains("WRK5138") && line.Contains("probe:n1"))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result2.dll", "/target:library", "input.gs"},
+                List[string](),
+                List[string](),
+                out var secondExit
+            )
+        )
+        Assert.Equal(0, secondExit)
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
     func ThrowingAnalyzerRetiresWorkerWithoutDroppingDiagnostics() {
         let analyzer = CreateDiagnosticProbeAnalyzer("throwing-analyzer.dll", "e1", leakMode: "throw")
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
@@ -1933,6 +2021,14 @@ open class CompilerWorkerTests : IDisposable {
             "using let started = ManualResetEventSlim(false)\n" +
                 "let _ = Task.Run(() -> { started.Set()\nThread.Sleep(Timeout.Infinite) })\n" +
                 "if !started.Wait(5000) { throw Exception(\"leaked task did not start\") }\n"
+        } else if leakMode == "warmtimer" {
+            "Task.Delay(1).GetAwaiter().GetResult()\n"
+        } else if leakMode == "timer" {
+            "let _ = Task.Delay(60000).ContinueWith((_ Task) -> { Console.WriteLine(\"late timer\") })\n"
+        } else if leakMode == "native" {
+            "let nativeHandle = NativeLibrary.Load(\"probe_worker_native_5138\", typeof(ProbeAnalyzer).Assembly, nil)\n" +
+                "if nativeHandle == IntPtr.Zero { throw Exception(\"native library did not load\") }\n" +
+                "NativeLibrary.Free(nativeHandle)\n"
         } else if leakMode == "processexit" {
             "AppDomain.CurrentDomain.ProcessExit += (_ object?, _ EventArgs) -> { let _ = typeof(ProbeAnalyzer).FullName }\n"
         } else if leakMode == "throw" {
@@ -1944,7 +2040,7 @@ open class CompilerWorkerTests : IDisposable {
         File.WriteAllText(
             Path.Combine(directory, sourceName),
             "import System\nimport System.Collections.Immutable\nimport System.IO\n" +
-                "import System.Runtime.CompilerServices\nimport System.Runtime.Loader\n" +
+                "import System.Runtime.CompilerServices\nimport System.Runtime.InteropServices\nimport System.Runtime.Loader\n" +
                 "import System.Threading\nimport System.Threading.Tasks\n" +
                 "import GSharp.Core.CodeAnalysis\nimport GSharp.Core.CodeAnalysis.Analyzers\n" +
                 "import GSharp.Core.CodeAnalysis.Text\n" +
