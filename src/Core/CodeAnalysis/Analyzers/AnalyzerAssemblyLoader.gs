@@ -39,7 +39,7 @@ class AnalyzerAssemblyLoader : IDisposable {
     private let deferredUnloads List[CachedEntry] = List[CachedEntry]()
     private let pendingUnloads List[WeakReference] = List[WeakReference]()
     private var nextAccessSequence int64
-    private var nativeLibraryLoadCount int64
+    private var retirementCapabilityLoadCount int64
     private var disposed bool
 
     /// Initializes a new instance of the (cref:AnalyzerAssemblyLoader) class.
@@ -64,16 +64,16 @@ class AnalyzerAssemblyLoader : IDisposable {
         }
     }
 
-    // Gets the total count of unmanaged native libraries loaded by contexts from this loader (#5138).
-    internal prop NativeLibraryLoadCount int64 -> Interlocked.Read(&nativeLibraryLoadCount)
+    // Gets the total count of contexts that loaded native libraries or process-state capabilities (#5138).
+    internal prop RetirementCapabilityLoadCount int64 -> Interlocked.Read(&retirementCapabilityLoadCount)
 
-    // Reports whether any cached analyzer for the given paths loaded a native library (#5138).
-    internal func HasLoadedNativeDependencies(analyzerPaths IReadOnlyList[string]) bool {
+    // Reports whether any cached analyzer for the given paths requires worker retirement (#5138).
+    internal func RequiresWorkerRetirement(analyzerPaths IReadOnlyList[string]) bool {
         ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
         lock gate {
             for path in analyzerPaths {
                 let fullPath = Path.GetFullPath(path)
-                if cache.TryGetValue(fullPath, out var existing) && existing.LoadContext.HasLoadedNativeDependencies {
+                if cache.TryGetValue(fullPath, out var existing) && existing.LoadContext.RequiresWorkerRetirement {
                     return true
                 }
             }
@@ -481,8 +481,8 @@ class AnalyzerAssemblyLoader : IDisposable {
         pendingUnloads.Add(WeakReference(context, trackResurrection: true))
     }
 
-    private func RecordNativeLibraryLoaded() {
-        let _ = Interlocked.Increment(&nativeLibraryLoadCount)
+    private func RecordRetirementCapabilityLoaded() {
+        let _ = Interlocked.Increment(&retirementCapabilityLoadCount)
     }
 
     private func GetOrLoadEntry(path string, reserveActivation bool = false, retainAssembly bool = false) CachedEntry {
@@ -590,7 +590,7 @@ class AnalyzerAssemblyLoader : IDisposable {
     }
 
     private func LoadEntryCore(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) CachedEntry {
-        let loadContext = AnalyzerLoadContext(fullPath, RecordNativeLibraryLoaded)
+        let loadContext = AnalyzerLoadContext(fullPath, RecordRetirementCapabilityLoaded)
         try {
             let assembly = loadContext.LoadFromFileBytes(fullPath, out var contentHash)
             let versionDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
@@ -796,27 +796,27 @@ class AnalyzerAssemblyLoader : IDisposable {
     private class AnalyzerLoadContext : AssemblyLoadContext {
         private let analyzerDirectory string
         private let dependencyResolver AssemblyDependencyResolver?
-        private let onNativeLibraryLoaded() -> void
+        private let onRetirementCapabilityLoaded() -> void
         private let dependencyGate object = SystemObject()
         private let loadedDependencies Dictionary[string, DependencyFileStamp] = Dictionary[
             string,
             DependencyFileStamp
         ](PathComparer)
-        private var hasLoadedNativeDependencies bool
+        private var requiresWorkerRetirement bool
 
-        init(analyzerPath string, onNativeLibraryLoaded() -> void) : base(
+        init(analyzerPath string, onRetirementCapabilityLoaded() -> void) : base(
             "gsanalyzer:${Path.GetFileName(analyzerPath)}",
             true
         ) {
             analyzerDirectory = Path.GetDirectoryName(analyzerPath) ?? string.Empty
             dependencyResolver = TryCreateDependencyResolver(analyzerPath)
-            this.onNativeLibraryLoaded = onNativeLibraryLoaded
+            this.onRetirementCapabilityLoaded = onRetirementCapabilityLoaded
         }
 
-        internal prop HasLoadedNativeDependencies bool {
+        internal prop RequiresWorkerRetirement bool {
             get {
                 lock dependencyGate {
-                    return hasLoadedNativeDependencies
+                    return requiresWorkerRetirement
                 }
             }
         }
@@ -824,14 +824,14 @@ class AnalyzerAssemblyLoader : IDisposable {
         internal func LoadFromFileBytes(fullPath string, out contentHash[]uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
             contentHash = SHA256.HashData(bytes)
-            let usesNativeInterop = AssemblyUsesNativeInterop(bytes)
+            let mayRetainState = AssemblyRequiresWorkerRetirement(bytes)
             using let stream = MemoryStream(bytes, writable: false)
             let loaded = LoadFromStream(stream)
-            if usesNativeInterop {
+            if mayRetainState {
                 lock dependencyGate {
-                    hasLoadedNativeDependencies = true
+                    requiresWorkerRetirement = true
                 }
-                onNativeLibraryLoaded()
+                onRetirementCapabilityLoaded()
             }
             return loaded
         }
@@ -907,7 +907,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                     let handle = LoadUnmanagedDllFromPath(fullNativePath)
                     if handle != IntPtr.Zero {
                         lock dependencyGate {
-                            hasLoadedNativeDependencies = true
+                            requiresWorkerRetirement = true
                             loadedDependencies[fullNativePath] = DependencyFileStamp(
                                 fullNativePath,
                                 length,
@@ -915,7 +915,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                                 contentHash
                             )
                         }
-                        onNativeLibraryLoaded()
+                        onRetirementCapabilityLoaded()
                     }
                     return handle
                 }
@@ -1043,7 +1043,10 @@ class AnalyzerAssemblyLoader : IDisposable {
             return target
         }
 
-        private func AssemblyUsesNativeInterop(bytes[]uint8) bool {
+        // Conservatively requires worker retirement when an analyzer or private dependency
+        // references native interop, IPC/network/OS-callback handles, process spawning,
+        // dynamic load contexts, or process-global hooks (#5138).
+        private func AssemblyRequiresWorkerRetirement(bytes[]uint8) bool {
             try {
                 using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
                 if !pe.HasMetadata {
@@ -1055,17 +1058,61 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
                 for handle in reader.TypeReferences {
                     let typeRef = reader.GetTypeReference(handle)
-                    if reader.GetString(typeRef.Namespace) == "System.Runtime.InteropServices" {
-                        let name = reader.GetString(typeRef.Name)
-                        if name == "NativeLibrary" || name == "DllImportAttribute" || name == "LibraryImportAttribute" {
-                            return true
-                        }
+                    let ns = reader.GetString(typeRef.Namespace)
+                    let name = reader.GetString(typeRef.Name)
+                    if IsWorkerRetirementCapability(ns, name) {
+                        return true
                     }
                 }
             } catch (BadImageFormatException) {
                 return false
             } catch (IOException) {
                 return false
+            }
+            return false
+        }
+
+        private func IsWorkerRetirementCapability(ns string, name string) bool {
+            if ns == "System.IO.Pipes" ||
+                ns == "System.IO.MemoryMappedFiles" ||
+                ns == "System.IO.Ports" ||
+                ns == "System.Net" ||
+                ns.StartsWith("System.Net.", StringComparison.Ordinal) ||
+                ns == "System.Runtime.Loader" ||
+                ns == "Microsoft.Win32.SafeHandles" {
+                return true
+            }
+            if ns == "System.Runtime.InteropServices" &&
+                (
+                name == "NativeLibrary" ||
+                    name == "DllImportAttribute" ||
+                    name == "LibraryImportAttribute" ||
+                    name == "UnmanagedFunctionPointerAttribute" ||
+                    name == "ComImportAttribute"
+            ) {
+                return true
+            }
+            if ns == "System.IO" && (name == "FileSystemWatcher" || name == "RandomAccess") {
+                return true
+            }
+            if ns == "System.Diagnostics" && name == "Process" {
+                return true
+            }
+            if ns == "System" && (name == "AppDomain" || name == "AppContext") {
+                return true
+            }
+            if ns == "System.Threading" &&
+                (
+                name == "ThreadPoolBoundHandle" ||
+                    name == "RegisteredWaitHandle" ||
+                    name == "EventWaitHandle" ||
+                    name == "Mutex" ||
+                    name == "Semaphore"
+            ) {
+                return true
+            }
+            if ns == "System.Threading.Tasks" && name == "TaskScheduler" {
+                return true
             }
             return false
         }

@@ -1027,9 +1027,9 @@ open class Program {
             // is cached, so this does not re-bind) and merge their diagnostics
             // into the post-hoc severity pass below.
             if args.GsAnalyzerPaths.Count > 0 {
-                let nativeLoadsBefore = if inWorker {
+                let retirementCapabilitiesBefore = if inWorker {
                     CaptureAnalyzerBaseline()
-                    AnalyzerAssemblyLoader.Shared.NativeLibraryLoadCount
+                    AnalyzerAssemblyLoader.Shared.RetirementCapabilityLoadCount
                 } else {
                     int64(0)
                 }
@@ -1051,8 +1051,8 @@ open class Program {
                 if inWorker &&
                     (
                     analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") ||
-                        AnalyzerAssemblyLoader.Shared.NativeLibraryLoadCount != nativeLoadsBefore ||
-                        AnalyzerAssemblyLoader.Shared.HasLoadedNativeDependencies(args.GsAnalyzerPaths)
+                        AnalyzerAssemblyLoader.Shared.RetirementCapabilityLoadCount != retirementCapabilitiesBefore ||
+                        AnalyzerAssemblyLoader.Shared.RequiresWorkerRetirement(args.GsAnalyzerPaths)
                 ) {
                     workerCanReuse = false
                 }

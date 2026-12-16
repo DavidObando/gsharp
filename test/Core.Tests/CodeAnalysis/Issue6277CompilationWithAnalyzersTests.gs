@@ -1244,11 +1244,11 @@ class EmptyPadRetainedAnalyzer : GSharpDiagnosticAnalyzer {
             File.SetLastWriteTimeUtc(adjacentNative, fixedTime)
             using let loader = AnalyzerAssemblyLoader()
             let firstAssembly = loader.LoadAssembly(copiedAnalyzer)
-            Assert.False(loader.HasLoadedNativeDependencies([]string{copiedAnalyzer}))
+            Assert.False(loader.RequiresWorkerRetirement([]string{copiedAnalyzer}))
             let handle = NativeLibrary.Load("probe_native_hash_5138", firstAssembly, nil)
             Assert.NotEqual(IntPtr.Zero, handle)
             NativeLibrary.Free(handle)
-            Assert.True(loader.HasLoadedNativeDependencies([]string{copiedAnalyzer}))
+            Assert.True(loader.RequiresWorkerRetirement([]string{copiedAnalyzer}))
             // Unchanged native library keeps the cached load context.
             Assert.Same(firstAssembly, loader.LoadAssembly(copiedAnalyzer))
             // Equal-length overwrite restoring the exact mtime must invalidate the cached context via SHA-256.

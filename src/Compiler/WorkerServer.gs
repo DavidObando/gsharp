@@ -5,6 +5,7 @@ import System.Collections
 import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Diagnostics
+import System.Globalization
 import System.IO
 import System.IO.Pipes
 import System.Runtime.InteropServices
@@ -253,6 +254,10 @@ internal shared class WorkerServer {
     ) bool {
         let oldDirectory = Environment.CurrentDirectory
         let oldEnvironment = Environment.GetEnvironmentVariables()
+        let oldCulture = CultureInfo.CurrentCulture
+        let oldUiCulture = CultureInfo.CurrentUICulture
+        let oldDefaultCulture = CultureInfo.DefaultThreadCurrentCulture
+        let oldDefaultUiCulture = CultureInfo.DefaultThreadCurrentUICulture
         let oldInput = Console.In
         let oldOutput = Console.Out
         let oldError = Console.Error
@@ -296,6 +301,10 @@ internal shared class WorkerServer {
                 retained >= WorkerProtocol.MaxRetainedBytes ||
                 workingSet >= WorkerProtocol.MaxWorkingSetBytes ||
                 !reusable ||
+                !object.Equals(CultureInfo.DefaultThreadCurrentCulture, oldDefaultCulture) || !object.Equals(
+                CultureInfo.DefaultThreadCurrentUICulture,
+                oldDefaultUiCulture
+            ) ||
                 !object.ReferenceEquals(Console.In, oldInput) || !object.ReferenceEquals(Console.Out, oldOutput) ||
                 !object.ReferenceEquals(Console.Error, oldError) || !object.ReferenceEquals(
                 Console.InputEncoding,
@@ -326,6 +335,10 @@ internal shared class WorkerServer {
                     RestoreConsoleEncoding(oldInputEncoding, oldOutputEncoding)
                 }
             } finally {
+                CultureInfo.CurrentCulture = oldCulture
+                CultureInfo.CurrentUICulture = oldUiCulture
+                CultureInfo.DefaultThreadCurrentCulture = oldDefaultCulture
+                CultureInfo.DefaultThreadCurrentUICulture = oldDefaultUiCulture
                 Environment.CurrentDirectory = oldDirectory
                 for entry DictionaryEntry in Environment.GetEnvironmentVariables() {
                     Environment.SetEnvironmentVariable(cast[string](entry.Key), nil)

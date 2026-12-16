@@ -6,6 +6,7 @@ import Gsharp.NET.Sdk.Tools
 import System
 import System.Collections.Generic
 import System.Diagnostics
+import System.Globalization
 import System.IO
 import System.IO.Pipes
 import System.Linq
@@ -945,7 +946,7 @@ open class CompilerWorkerTests : IDisposable {
     @Fact
     func AnalyzerLeakingProcessEventRootRetiresWorkerWhenEvicted() {
         let analyzer = Path.Combine(directory, "leaky-root.dll")
-        let v1Dll = CreateDiagnosticProbeAnalyzer("leaky-root-v1.dll", "r1", leakMode: "processexit")
+        let v1Dll = CreateDiagnosticProbeAnalyzer("leaky-root-v1.dll", "r1", leakMode: "gchandle")
         let v2Dll = CreateDiagnosticProbeAnalyzer("leaky-root-v2.dll", "r2")
         File.Copy(v1Dll, analyzer, overwrite: true)
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
@@ -953,7 +954,7 @@ open class CompilerWorkerTests : IDisposable {
         Assert.True(Run(directory, arguments, List[string](), List[string](), out var firstExit))
         Assert.Equal(0, firstExit)
         let firstPid = messages.Last().Split(',')[0]
-        // Replacing the DLL evicts v1's ALC, which stays pinned by AppDomain.ProcessExit and must retire the worker.
+        // Replacing the DLL evicts v1's ALC, which stays pinned by the leaked GCHandle root and must retire the worker.
         File.Copy(v2Dll, analyzer, overwrite: true)
         File.SetLastWriteTimeUtc(analyzer, File.GetLastWriteTimeUtc(analyzer).AddSeconds(5.0))
         Assert.True(Run(directory, arguments, List[string](), List[string](), out var secondExit))
@@ -1143,6 +1144,80 @@ open class CompilerWorkerTests : IDisposable {
         let completed = messages.Where((m string) -> m.Contains("worker completed:")).ToArray()
         Assert.Equal(2, completed.Length)
         Assert.Equal(completed[0].Split(',')[0], completed[1].Split(',')[0])
+    }
+
+    @Fact
+    func CultureMutatingAnalyzerDoesNotCorruptSubsequentRequestDiagnostics() {
+        let targetCulture = if CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == "." {
+            "de-DE"
+        } else {
+            "en-US"
+        }
+        let mutatingAnalyzer = CreateDiagnosticProbeAnalyzer(
+            "culture-mutator.dll",
+            "c1",
+            leakMode: "culture",
+            extraPath: targetCulture
+        )
+        let numericAnalyzer = CreateDiagnosticProbeAnalyzer("numeric-probe.dll", "n1", leakMode: "numeric")
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let numericArgs = []string{"/out:result2.dll", "/target:library", "/gsanalyzer:" + numericAnalyzer, "input.gs"}
+        let (expectedExit, expectedDiagnostics) = Standalone(directory, numericArgs)
+        Assert.Equal(0, expectedExit)
+
+        let out1 = List[string]()
+        let err1 = List[string]()
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result1.dll", "/target:library", "/gsanalyzer:" + mutatingAnalyzer, "input.gs"},
+                out1,
+                err1,
+                out var firstExit
+            )
+        )
+        Assert.Equal(0, firstExit)
+        Assert.Contains("retire=False", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+
+        let out2 = List[string]()
+        let err2 = List[string]()
+        Assert.True(Run(directory, numericArgs, out2, err2, out var secondExit))
+        Assert.Equal(expectedExit, secondExit)
+        Assert.Equal(expectedDiagnostics, string.Join("\n", out2.Concat(err2)))
+        Assert.Equal(firstPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
+    func AnalyzerWithPendingNamedPipeAcceptRetiresWorker() {
+        let analyzer = CreateDiagnosticProbeAnalyzer("pending-pipe.dll", "p2", leakMode: "pendingpipe")
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let output = List[string]()
+        let errors = List[string]()
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"},
+                output,
+                errors,
+                out var firstExit
+            )
+        )
+        Assert.Equal(0, firstExit)
+        Assert.Contains(output, (line string) -> line.Contains("WRK5138") && line.Contains("probe:p2"))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result2.dll", "/target:library", "input.gs"},
+                List[string](),
+                List[string](),
+                out var secondExit
+            )
+        )
+        Assert.Equal(0, secondExit)
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
     }
 
     @Fact
@@ -2092,8 +2167,7 @@ open class CompilerWorkerTests : IDisposable {
     ) string {
         let markerCode = if markerPath != nil {
             let escapedMarker = EscapeSource(markerPath)
-            "let alc = AssemblyLoadContext.GetLoadContext(typeof(ProbeAnalyzer).Assembly)\n" +
-                "File.AppendAllText(\"$escapedMarker\", RuntimeHelpers.GetHashCode(alc).ToString() + \"|\" + RuntimeHelpers.GetHashCode(this).ToString() + \"\\n\")\n"
+            "File.AppendAllText(\"$escapedMarker\", RuntimeHelpers.GetHashCode(typeof(ProbeAnalyzer).Assembly).ToString() + \"|\" + RuntimeHelpers.GetHashCode(this).ToString() + \"\\n\")\n"
         } else {
             ""
         }
@@ -2124,10 +2198,31 @@ open class CompilerWorkerTests : IDisposable {
             "using let stream = FileStream(\"$escapedFile\", FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.Asynchronous)\n" +
                 "let buf = [1]uint8\n" +
                 "if stream.ReadAsync(buf, 0, 1).GetAwaiter().GetResult() != 1 { throw Exception(\"async read failed\") }\n"
-        } else if leakMode == "processexit" {
-            "AppDomain.CurrentDomain.ProcessExit += (_ object?, _ EventArgs) -> { let _ = typeof(ProbeAnalyzer).FullName }\n"
+        } else if leakMode == "pendingpipe" {
+            "let pipe = NamedPipeServerStream(\"gs\" + Guid.NewGuid().ToString(\"N\").Substring(0, 8), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous)\n" +
+                "let _ = pipe.WaitForConnectionAsync().ContinueWith((_ Task) -> { Console.WriteLine(\"late pipe\") })\n"
+        } else if leakMode == "culture" {
+            let targetCulture = EscapeSource(extraPath ?? "de-DE")
+            "CultureInfo.CurrentCulture = CultureInfo(\"$targetCulture\")\n" +
+                "CultureInfo.CurrentUICulture = CultureInfo(\"$targetCulture\")\n"
+        } else if leakMode == "gchandle" {
+            "let _ = GCHandle.Alloc(this)\n"
         } else if leakMode == "throw" {
             "throw InvalidOperationException(\"analyzer boom\")\n"
+        } else {
+            ""
+        }
+        let reportExpr = if leakMode == "numeric" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), string.Format(\"{0}|{1}\", 1234.5, CultureInfo.CurrentUICulture.Name))"
+        } else {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"$tag\")"
+        }
+        let extraImports = if leakMode == "pendingpipe" {
+            "import System.IO.Pipes\n"
+        } else if leakMode == "culture" || leakMode == "numeric" {
+            "import System.Globalization\n"
+        } else if leakMode == "native" || leakMode == "directnative" || leakMode == "gchandle" {
+            "import System.Runtime.InteropServices\n"
         } else {
             ""
         }
@@ -2135,7 +2230,8 @@ open class CompilerWorkerTests : IDisposable {
         File.WriteAllText(
             Path.Combine(directory, sourceName),
             "import System\nimport System.Collections.Immutable\nimport System.IO\n" +
-                "import System.Runtime.CompilerServices\nimport System.Runtime.InteropServices\nimport System.Runtime.Loader\n" +
+                "$extraImports" +
+                "import System.Runtime.CompilerServices\n" +
                 "import System.Threading\nimport System.Threading.Tasks\n" +
                 "import GSharp.Core.CodeAnalysis\nimport GSharp.Core.CodeAnalysis.Analyzers\n" +
                 "import GSharp.Core.CodeAnalysis.Text\n" +
@@ -2144,7 +2240,7 @@ open class CompilerWorkerTests : IDisposable {
                 "override func Initialize(context AnalysisContext) {\n" +
                 "$markerCode$leakCode" +
                 "context.RegisterSyntaxTreeAction((ctx SyntaxTreeAnalysisContext) -> {\n" +
-                "ctx.ReportDiagnostic(Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"$tag\"))\n" +
+                "ctx.ReportDiagnostic($reportExpr)\n" +
                 "})\n}\n" +
                 "shared { let Rule DiagnosticDescriptor = DiagnosticDescriptor(\"WRK5138\", \"Probe\", \"probe:{0}\", \"Test\", DiagnosticSeverity.Warning, true) }\n}"
         )
