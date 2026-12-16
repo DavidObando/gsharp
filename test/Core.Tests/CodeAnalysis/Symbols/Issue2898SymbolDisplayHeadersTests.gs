@@ -11,9 +11,11 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Symbols.Display
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Runtime.CompilerServices
 import Xunit
 
 /// Issue #2898: source declaration headers and constructed nested enums.
@@ -168,14 +170,38 @@ func Use(
     }
 
     @Fact
-    func ReferenceResolverDisposal_ClearsConstructedNestedEnumCache() {
+    func ReferenceResolverDisposal_PreservesLiveConstructedNestedEnumIdentity_WhileDroppedEnumsCollect() {
+        // ADR-0209 §11 / #5228: disposing an unrelated resolver must preserve canonical identity
+        // for live source symbols; ClearProcessCaches() evicts fallback caches immediately, and
+        // unreachable constructed nested enums collect on GC without explicit cache clears.
         let compilation = Compile("package P\nstruct Outer[T] { enum Color { Red } }")
         let definition = compilation.GlobalScope.Enums.Single((e EnumSymbol) -> e.Name == "Color")
         let arguments = ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
         let before = EnumSymbol.ConstructNested(definition, arguments)
         ReferenceResolver.WithReferences([]string{typeof(object).Assembly.Location}).Dispose()
         let after = EnumSymbol.ConstructNested(definition, arguments)
-        Assert.NotSame(before, after)
+        Assert.Same(before, after)
+
+        Compilation.ClearProcessCaches()
+        let afterClear = EnumSymbol.ConstructNested(definition, arguments)
+        Assert.NotSame(before, afterClear)
+
+        let (weakDef, weakConstructed) = CreateAndDropConstructedNestedEnum()
+        for var attempt = 0; attempt < 20 && (weakDef.IsAlive || weakConstructed.IsAlive); attempt++ {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
+            GC.WaitForPendingFinalizers()
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
+        }
+        Assert.False(weakDef.IsAlive, "Unreachable nested EnumSymbol definition was retained")
+        Assert.False(weakConstructed.IsAlive, "Unreachable constructed nested EnumSymbol was retained")
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func CreateAndDropConstructedNestedEnum()(Definition WeakReference, Constructed WeakReference) {
+        let compilation = Compile("package PDrop\nstruct Outer[T] { enum Color { Red } }")
+        let definition = compilation.GlobalScope.Enums.Single((e EnumSymbol) -> e.Name == "Color")
+        let constructed = EnumSymbol.ConstructNested(definition, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        return (WeakReference(definition), WeakReference(constructed))
     }
 
     @Fact

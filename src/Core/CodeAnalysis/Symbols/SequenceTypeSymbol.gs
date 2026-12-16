@@ -13,7 +13,13 @@ import System.Threading
 
 /// Represents a sequence type `sequence[T]` — alias for `IEnumerable<T>` (ADR-0040).
 class SequenceTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol) : base("sequence[${elementType.Name}]", MakeClrType(elementType)) {
+    private init(elementType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        "sequence[${elementType.Name}]",
+        MakeClrType(elementType),
+        ownerImageSet,
+        isBuiltInOnly,
+        false
+    ) {
         ElementType = elementType
     }
 
@@ -23,12 +29,7 @@ class SequenceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            SequenceTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol].CreateValueCallback =
-        (et TypeSymbol) -> SequenceTypeSymbol(et)
+        private let Cache WeakTypeInternTable[SequenceTypeSymbol] = WeakTypeInternTable[SequenceTypeSymbol]()
 
         /// Gets or creates the sequence type symbol for the given element type.
         /// @param elementType The element type.
@@ -37,14 +38,24 @@ class SequenceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetSequence(elementType)
+            }
+            return Cache.GetOrAdd(
+                elementType,
+                () -> SequenceTypeSymbol(
+                    elementType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol]())
+        internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) SequenceTypeSymbol ->
+        SequenceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
 
         /// Issue #3093: projects the G# sequence aliases and their CLR interface
         /// spellings onto one common generic-interface shape.

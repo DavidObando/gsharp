@@ -14,7 +14,13 @@ import System.Threading
 /// the evaluator treat (cref:UnderlyingType) as the runtime type. The
 /// nil literal, null-safe operators, and smart casts follow in Phase 3.C.2–4.
 class NullableTypeSymbol : TypeSymbol {
-    private init(underlyingType TypeSymbol) : base(ComputeDisplayName(underlyingType), underlyingType.ClrType) {
+    private init(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        ComputeDisplayName(underlyingType),
+        underlyingType.ClrType,
+        ownerImageSet,
+        isBuiltInOnly,
+        false
+    ) {
         UnderlyingType = underlyingType
     }
 
@@ -24,12 +30,7 @@ class NullableTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, NullableTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            NullableTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, NullableTypeSymbol].CreateValueCallback =
-        (t TypeSymbol) -> NullableTypeSymbol(t)
+        private let Cache WeakTypeInternTable[NullableTypeSymbol] = WeakTypeInternTable[NullableTypeSymbol]()
 
         /// Returns the cached (cref:NullableTypeSymbol) wrapping the given underlying type.
         /// @param underlyingType The non-nullable underlying type.
@@ -56,8 +57,18 @@ class NullableTypeSymbol : TypeSymbol {
             if underlyingType is PlatformTypeSymbol platform {
                 underlyingType = platform.UnderlyingType
             }
-            return Volatile.Read(&cache).GetValue(underlyingType, CreateCallback)
+            if underlyingType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetNullable(underlyingType)
+            }
+            let key = underlyingType
+            return Cache.GetOrAdd(
+                key,
+                () -> NullableTypeSymbol(key, ownerImageSet: nil, isBuiltInOnly: key.IsBuiltInOnlyOwnership)
+            )
         }
+
+        internal func CreateForSet(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet) NullableTypeSymbol ->
+        NullableTypeSymbol(underlyingType, ownerImageSet, isBuiltInOnly: false)
 
         /// Issue #530: returns the effective CLR (cref:Type) to use when
         /// matching [`typeSymbol`](paramref) as a method argument in overload
@@ -71,11 +82,8 @@ class NullableTypeSymbol : TypeSymbol {
         /// is `null`.
         func GetEffectiveClrType(typeSymbol TypeSymbol?) Type? -> NullableLifting.GetEffectiveClrType(typeSymbol)
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, NullableTypeSymbol]())
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
 
         /// Issue #1212: a nullable array/slice must render with the `?` bound to
         /// the array itself (`[]?T` / `[N]?T`) so its display name is distinct

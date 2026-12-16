@@ -26,7 +26,9 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         isManaged bool,
         callingConvention CallingConvention,
         parameterTypes ImmutableArray[TypeSymbol],
-        returnType TypeSymbol
+        returnType TypeSymbol,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
     ) {
         init(
             name,
@@ -36,7 +38,9 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             returnType,
             false,
             ImmutableArray[string].Empty,
-            ImmutableArray[Type].Empty
+            ImmutableArray[Type].Empty,
+            ownerImageSet,
+            isBuiltInOnly
         )
     }
 
@@ -48,8 +52,10 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         returnType TypeSymbol,
         isUnmanagedExtended bool,
         unmanagedConventions ImmutableArray[string],
-        unmanagedConventionClrTypes ImmutableArray[Type]
-    ) : base(name, typeof(nint)) {
+        unmanagedConventionClrTypes ImmutableArray[Type],
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(name, typeof(nint), ownerImageSet, isBuiltInOnly, false) {
         IsManaged = isManaged
         CallingConvention = callingConvention
         ParameterTypes = parameterTypes
@@ -256,6 +262,17 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             returnType TypeSymbol?
         ) FunctionPointerTypeSymbol {
             let effectiveReturn = returnType ?? TypeSymbol.Void
+            let (ownerSet, isBuiltInOnly) = TypeSymbol.CombineOwnership(parameterTypes, effectiveReturn)
+            if ownerSet != nil {
+                return ownerSet.GetSourceFunctionPointer(
+                    isManaged: false,
+                    callingConvention,
+                    isUnmanagedExtended: false,
+                    ImmutableArray[string].Empty,
+                    parameterTypes,
+                    effectiveReturn
+                )
+            }
             let displayName = BuildDisplayName(callingConvention, parameterTypes, effectiveReturn)
             let suffix = BuildCacheSuffix("u", callingConvention.ToString(), parameterTypes, effectiveReturn)
             return Cache.GetOrAddWithSuffix(
@@ -267,7 +284,9 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                     isManaged: false,
                     callingConvention,
                     parameterTypes,
-                    effectiveReturn
+                    effectiveReturn,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: isBuiltInOnly
                 )
             )
         }
@@ -301,6 +320,21 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             } else {
                 conventionClrTypes
             }
+            var isBuiltInOnly = false
+            if normalizedClrTypes.IsEmpty {
+                let (ownerSet, partsBuiltInOnly) = TypeSymbol.CombineOwnership(parameterTypes, effectiveReturn)
+                if ownerSet != nil {
+                    return ownerSet.GetSourceFunctionPointer(
+                        isManaged: false,
+                        CallingConvention.Winapi,
+                        isUnmanagedExtended: true,
+                        normalizedConventions,
+                        parameterTypes,
+                        effectiveReturn
+                    )
+                }
+                isBuiltInOnly = partsBuiltInOnly
+            }
             let displayName = BuildExtendedDisplayName(normalizedConventions, parameterTypes, effectiveReturn)
             let suffix = BuildCacheSuffix(
                 "ux",
@@ -308,6 +342,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                 parameterTypes,
                 effectiveReturn
             )
+            let builtInOnly = isBuiltInOnly
             return Cache.GetOrAddWithSuffix(
                 effectiveReturn,
                 parameterTypes,
@@ -321,7 +356,9 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                     effectiveReturn,
                     isUnmanagedExtended: true,
                     normalizedConventions,
-                    normalizedClrTypes
+                    normalizedClrTypes,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: builtInOnly
                 )
             )
         }
@@ -335,6 +372,17 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         /// @returns A cached managed (cref:FunctionPointerTypeSymbol).
         func GetManaged(parameterTypes ImmutableArray[TypeSymbol], returnType TypeSymbol?) FunctionPointerTypeSymbol {
             let effectiveReturn = returnType ?? TypeSymbol.Void
+            let (ownerSet, isBuiltInOnly) = TypeSymbol.CombineOwnership(parameterTypes, effectiveReturn)
+            if ownerSet != nil {
+                return ownerSet.GetSourceFunctionPointer(
+                    isManaged: true,
+                    CallingConvention.Winapi,
+                    isUnmanagedExtended: false,
+                    ImmutableArray[string].Empty,
+                    parameterTypes,
+                    effectiveReturn
+                )
+            }
             let displayName = BuildManagedDisplayName(parameterTypes, effectiveReturn)
             let suffix = BuildCacheSuffix("m", nil, parameterTypes, effectiveReturn)
             return Cache.GetOrAddWithSuffix(
@@ -346,8 +394,55 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                     isManaged: true,
                     CallingConvention.Winapi,
                     parameterTypes,
-                    effectiveReturn
+                    effectiveReturn,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: isBuiltInOnly
                 )
+            )
+        }
+
+        internal func CreateForSet(
+            isManaged bool,
+            callingConvention CallingConvention,
+            isUnmanagedExtended bool,
+            unmanagedConventions ImmutableArray[string],
+            parameterTypes ImmutableArray[TypeSymbol],
+            returnType TypeSymbol,
+            ownerImageSet ReferenceImageSet
+        ) FunctionPointerTypeSymbol {
+            if isManaged {
+                return FunctionPointerTypeSymbol(
+                    BuildManagedDisplayName(parameterTypes, returnType),
+                    isManaged: true,
+                    CallingConvention.Winapi,
+                    parameterTypes,
+                    returnType,
+                    ownerImageSet: ownerImageSet,
+                    isBuiltInOnly: false
+                )
+            }
+            if isUnmanagedExtended {
+                return FunctionPointerTypeSymbol(
+                    BuildExtendedDisplayName(unmanagedConventions, parameterTypes, returnType),
+                    isManaged: false,
+                    CallingConvention.Winapi,
+                    parameterTypes,
+                    returnType,
+                    isUnmanagedExtended: true,
+                    unmanagedConventions,
+                    ImmutableArray[Type].Empty,
+                    ownerImageSet: ownerImageSet,
+                    isBuiltInOnly: false
+                )
+            }
+            return FunctionPointerTypeSymbol(
+                BuildDisplayName(callingConvention, parameterTypes, returnType),
+                isManaged: false,
+                callingConvention,
+                parameterTypes,
+                returnType,
+                ownerImageSet: ownerImageSet,
+                isBuiltInOnly: false
             )
         }
 
@@ -356,6 +451,11 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
         internal func ClearCache() -> Cache.Clear()
+
+        internal func GetFallbackBranchNodeWeakRefsForTest(value FunctionPointerTypeSymbol) System
+            .Collections
+            .Generic
+            .List[WeakReference] -> Cache.GetBranchNodeWeakRefsForTest(value)
 
         private func BuildCacheSuffix(
             kindTag string,

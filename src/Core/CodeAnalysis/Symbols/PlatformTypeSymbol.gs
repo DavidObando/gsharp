@@ -47,7 +47,13 @@ import System.Threading
 /// reference position; #4372 retired the legacy `--nullability=enabled`
 /// mode.
 class PlatformTypeSymbol : TypeSymbol {
-    private init(underlyingType TypeSymbol) : base(ComputeDisplayName(underlyingType), underlyingType.ClrType) {
+    private init(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        ComputeDisplayName(underlyingType),
+        underlyingType.ClrType,
+        ownerImageSet,
+        isBuiltInOnly,
+        false
+    ) {
         UnderlyingType = underlyingType
     }
 
@@ -66,12 +72,7 @@ class PlatformTypeSymbol : TypeSymbol {
         /// set, dictionary and identity comparison in the binder. De-duplicating
         /// here is what makes `T!` a type rather than a family of
         /// indistinguishable look-alikes.
-        private var cache ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            PlatformTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol].CreateValueCallback =
-        (t TypeSymbol) -> PlatformTypeSymbol(t)
+        private let Cache WeakTypeInternTable[PlatformTypeSymbol] = WeakTypeInternTable[PlatformTypeSymbol]()
 
         /// Returns the platform type `T!` over the given underlying type,
         /// normalised exactly as (cref:NullableTypeSymbol.Get) is, in the
@@ -93,15 +94,24 @@ class PlatformTypeSymbol : TypeSymbol {
                 NullabilityImportRule.ClassifyArgument(underlyingType) == TypeArgumentKind.Value {
                 return underlyingType
             }
-            return Volatile.Read(&cache).GetValue(underlyingType, CreateCallback)
+            if underlyingType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetPlatform(underlyingType)
+            }
+            return Cache.GetOrAdd(
+                underlyingType,
+                () -> PlatformTypeSymbol(
+                    underlyingType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: underlyingType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) alongside
-        /// (cref:NullableTypeSymbol.ClearCache) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, PlatformTypeSymbol]())
+        internal func CreateForSet(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet) PlatformTypeSymbol ->
+        PlatformTypeSymbol(underlyingType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
 
         /// Reads through a top-level platform wrapper: [`type`](paramref)'s
         /// underlying type when it is `T!`, and [`type`](paramref)

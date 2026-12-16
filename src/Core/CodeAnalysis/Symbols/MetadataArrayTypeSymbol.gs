@@ -18,11 +18,14 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
             "[]"
         } else {
             "[*]"
-        }
+        },
+        nil,
+        ownerImageSet,
+        false,
+        ownerImageSet != nil && isPermanentForSet
     ) {
         ElementType = elementType
         IsVector = isVector
-        OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
         IsPermanentForSet = isPermanentForSet
     }
@@ -32,9 +35,6 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
 
     /// Gets the element type.
     internal prop ElementType TypeSymbol
-
-    /// Gets the (cref:ReferenceImageSet) that validated and interns this array, or `null` when compilation-owned.
-    internal prop OwnerImageSet ReferenceImageSet?
 
     /// Gets whether this array was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool

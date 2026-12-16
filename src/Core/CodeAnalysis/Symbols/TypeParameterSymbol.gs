@@ -208,10 +208,6 @@ class TypeParameterSymbol : TypeSymbol {
 
     internal prop HasNotNullConstraint bool
 
-    /// Gets or sets the (cref:ReferenceImageSet) that owns this type parameter when decoded from
-    /// imported metadata, or `null` for a source-declared type parameter (ADR-0209 section 7c).
-    internal prop OwnerImageSet ReferenceImageSet?
-
     /// Gets or sets whether this type parameter declares `allows ref struct` (`GenericParameterAttributes.AllowByRefLike`).
     internal prop AllowsByRefLike bool
 

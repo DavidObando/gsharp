@@ -18,9 +18,12 @@ import System.Threading
 /// Instances are cached per element type so identical slice types
 /// compare by reference.
 class SliceTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol) : base(
+    private init(elementType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
         "[]${elementType.Name}",
-        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType()
+        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType(),
+        ownerImageSet,
+        isBuiltInOnly,
+        false
     ) {
         ElementType = elementType
     }
@@ -31,12 +34,7 @@ class SliceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, SliceTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            SliceTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, SliceTypeSymbol].CreateValueCallback =
-        (e TypeSymbol) -> SliceTypeSymbol(e)
+        private let Cache WeakTypeInternTable[SliceTypeSymbol] = WeakTypeInternTable[SliceTypeSymbol]()
 
         /// Gets or creates the slice type symbol for the given element type.
         /// @param elementType The element type.
@@ -45,13 +43,23 @@ class SliceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetSlice(elementType)
+            }
+            return Cache.GetOrAdd(
+                elementType,
+                () -> SliceTypeSymbol(
+                    elementType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SliceTypeSymbol]())
+        internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) SliceTypeSymbol ->
+        SliceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
     }
 }

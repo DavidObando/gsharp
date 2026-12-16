@@ -15,9 +15,17 @@ import System.Threading
 /// Instances are cached by (element, length) so that array types declared
 /// with the same shape compare equal by reference.
 class ArrayTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol, length int32) : base(
+    private init(
+        elementType TypeSymbol,
+        length int32,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(
         "[$length]${elementType.Name}",
-        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType()
+        NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType(),
+        ownerImageSet,
+        isBuiltInOnly,
+        false
     ) {
         ElementType = elementType
         Length = length
@@ -34,14 +42,7 @@ class ArrayTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[int32, ArrayTypeSymbol]
-        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, ArrayTypeSymbol]]()
-        private let CreateBucketCallback ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[int32, ArrayTypeSymbol]
-        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[int32, ArrayTypeSymbol]()
+        private let Cache WeakTypeInternTable[ArrayTypeSymbol] = WeakTypeInternTable[ArrayTypeSymbol]()
 
         /// Gets or creates the array type symbol for the given element type and length.
         /// @param elementType The element type.
@@ -51,17 +52,36 @@ class ArrayTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
-            return bucket.GetOrAdd(length, (len int32, elem TypeSymbol) -> ArrayTypeSymbol(elem, len), elementType)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetFixedArray(elementType, length)
+            }
+            return Cache.GetOrAddInt(
+                elementType,
+                length,
+                () -> ArrayTypeSymbol(
+                    elementType,
+                    length,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(
-            &cache,
-            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, ArrayTypeSymbol]]()
+        internal func CreateForSet(
+            elementType TypeSymbol,
+            length int32,
+            ownerImageSet ReferenceImageSet
+        ) ArrayTypeSymbol -> ArrayTypeSymbol(elementType, length, ownerImageSet, isBuiltInOnly: false)
+
+        internal func GetFallbackBucketCountForTest(elementType TypeSymbol) int32 -> Cache.GetIntBucketCountForTest(
+            elementType
         )
+
+        internal func GetFallbackPruneVisitsForTest(elementType TypeSymbol) int64 -> Cache.GetIntPruneVisitsForTest(
+            elementType
+        )
+
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
     }
 }

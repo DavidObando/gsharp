@@ -22,12 +22,11 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
         ownerImageSet ReferenceImageSet? = nil,
         isCompilationOwned bool = false,
         isPermanentForSet bool = false
-    ) : base("fnptr") {
+    ) : base("fnptr", nil, ownerImageSet, false, ownerImageSet != nil && isPermanentForSet) {
         Header = header
         RequiredParameterCount = requiredParameterCount
         ReturnType = returnType
         ParameterTypes = parameterTypes
-        OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
         IsPermanentForSet = isPermanentForSet
     }
@@ -44,9 +43,6 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
     internal prop UnmanagedConventions ImmutableArray[TypeSymbol] -> MetadataModifiers.CallingConventions(ReturnType)
 
     internal prop ParameterTypes ImmutableArray[TypeSymbol]
-
-    /// Gets the (cref:ReferenceImageSet) that validated and interns this symbol, or `null` when compilation-owned.
-    internal prop OwnerImageSet ReferenceImageSet?
 
     /// Gets whether this symbol was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool

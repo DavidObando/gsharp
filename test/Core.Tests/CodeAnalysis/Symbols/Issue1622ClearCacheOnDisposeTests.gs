@@ -162,15 +162,21 @@ open class Issue1622ClearCacheOnDisposeTests {
     }
 
     @Fact
-    func Dispose_ClearsEveryTypeSymbolCache() {
-        // Populate a representative sample of the caches Dispose is
-        // responsible for evicting.
+    func Dispose_PreservesLiveCanonicalIdentity_WhileClearProcessCachesEvictsFallbackCaches() {
+        // ADR-0209 §11 / #5228: ReferenceResolver.Dispose() must NOT clear global TypeSymbol
+        // caches, because doing so destroys canonical identity for concurrent live compilations.
+        // Process-wide fallback caches are weak/ephemeron and still evict on ClearProcessCaches().
         let arrayBefore = ArrayTypeSymbol.Get(TypeSymbol.Bool, 2)
         let nullableBefore = NullableTypeSymbol.Get(TypeSymbol.Bool)
         let sliceBefore = SliceTypeSymbol.Get(TypeSymbol.Bool)
         let corePath = typeof(ReferenceResolver).Assembly.Location
         let resolver = ReferenceResolver.WithReferences([]string{corePath})
         resolver.Dispose()
+        Assert.Same(arrayBefore, ArrayTypeSymbol.Get(TypeSymbol.Bool, 2))
+        Assert.Same(nullableBefore, NullableTypeSymbol.Get(TypeSymbol.Bool))
+        Assert.Same(sliceBefore, SliceTypeSymbol.Get(TypeSymbol.Bool))
+
+        Compilation.ClearProcessCaches()
         Assert.NotSame(arrayBefore, ArrayTypeSymbol.Get(TypeSymbol.Bool, 2))
         Assert.NotSame(nullableBefore, NullableTypeSymbol.Get(TypeSymbol.Bool))
         Assert.NotSame(sliceBefore, SliceTypeSymbol.Get(TypeSymbol.Bool))

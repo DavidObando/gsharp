@@ -22,10 +22,12 @@ import System.Threading
 class TupleTypeSymbol : TypeSymbol {
     private var withoutNames TupleTypeSymbol?
 
-    private init(elementTypes ImmutableArray[TypeSymbol], elementNames ImmutableArray[string?]) : base(
-        BuildName(elementTypes, elementNames),
-        BuildClrType(elementTypes)
-    ) {
+    private init(
+        elementTypes ImmutableArray[TypeSymbol],
+        elementNames ImmutableArray[string?],
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(BuildName(elementTypes, elementNames), BuildClrType(elementTypes), ownerImageSet, isBuiltInOnly, false) {
         ElementTypes = elementTypes
         ElementNames = elementNames
         var hasNil = false
@@ -177,6 +179,11 @@ class TupleTypeSymbol : TypeSymbol {
             if elementNames.IsDefault {
                 elementNames = ImmutableArray[string?].Empty
             }
+            let normalizedNames = elementNames
+            let (ownerSet, isBuiltInOnly) = TypeSymbol.CombineOwnership(elementTypes)
+            if ownerSet != nil {
+                return ownerSet.GetTuple(elementTypes, normalizedNames)
+            }
             var needsStructuralKey = false
             for var i = 0; i < elementTypes.Length; i++ {
                 if WeakTypeInternTable[TupleTypeSymbol].NeedsStructuralSuffix(elementTypes[i]) {
@@ -185,7 +192,7 @@ class TupleTypeSymbol : TypeSymbol {
                 }
             }
             var suffix string? = nil
-            if needsStructuralKey || elementNames.Length > 0 {
+            if needsStructuralKey || normalizedNames.Length > 0 {
                 let keyBuilder = StringBuilder()
                 if needsStructuralKey {
                     for var i = 0; i < elementTypes.Length; i++ {
@@ -195,20 +202,32 @@ class TupleTypeSymbol : TypeSymbol {
                         FunctionTypeSymbol.AppendIdentityKey(keyBuilder, elementTypes[i])
                     }
                 }
-                if elementNames.Length > 0 {
+                if normalizedNames.Length > 0 {
                     keyBuilder.Append('|')
-                    for var i = 0; i < elementNames.Length; i++ {
+                    for var i = 0; i < normalizedNames.Length; i++ {
                         if i > 0 {
                             keyBuilder.Append(',')
                         }
-                        keyBuilder.Append(elementNames[i])
+                        keyBuilder.Append(normalizedNames[i])
                     }
                 }
                 suffix = keyBuilder.ToString()
             }
-            let normalizedNames = elementNames
-            return Cache.GetOrAddWithSuffix(elementTypes, suffix, () -> TupleTypeSymbol(elementTypes, normalizedNames))
+            return Cache.GetOrAddWithSuffix(
+                elementTypes,
+                suffix,
+                () -> TupleTypeSymbol(elementTypes, normalizedNames, ownerImageSet: nil, isBuiltInOnly)
+            )
         }
+
+        internal func CreateForSet(
+            elementTypes ImmutableArray[TypeSymbol],
+            elementNames ImmutableArray[string?],
+            ownerImageSet ReferenceImageSet
+        ) TupleTypeSymbol -> TupleTypeSymbol(elementTypes, elementNames, ownerImageSet, isBuiltInOnly: false)
+
+        internal func GetFallbackBranchNodeWeakRefsForTest(value TupleTypeSymbol) List[WeakReference] ->
+        Cache.GetBranchNodeWeakRefsForTest(value)
 
         /// Issue #4316: replaces any unresolved `nil` element (`TypeSymbol.Null`) in [`type`](paramref)
         /// with the corresponding element of [`targetType`](paramref) when `nil` implicitly converts to it,

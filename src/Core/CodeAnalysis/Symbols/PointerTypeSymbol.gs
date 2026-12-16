@@ -18,7 +18,13 @@ import System.Threading
 /// @remarks Instances are interned per pointee type for identity equality, mirroring
 /// (cref:ByRefTypeSymbol).
 class PointerTypeSymbol : TypeSymbol {
-    private init(pointeeType TypeSymbol) : base("*${pointeeType.Name}", pointeeType.ClrType?.MakePointerType()) {
+    private init(pointeeType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
+        "*${pointeeType.Name}",
+        pointeeType.ClrType?.MakePointerType(),
+        ownerImageSet,
+        isBuiltInOnly,
+        false
+    ) {
         PointeeType = pointeeType
     }
 
@@ -28,12 +34,7 @@ class PointerTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, PointerTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            PointerTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, PointerTypeSymbol].CreateValueCallback =
-        (pt TypeSymbol) -> PointerTypeSymbol(pt)
+        private let Cache WeakTypeInternTable[PointerTypeSymbol] = WeakTypeInternTable[PointerTypeSymbol]()
 
         /// Gets or creates the interned (cref:PointerTypeSymbol) for the given pointee type.
         /// @param pointeeType The type being pointed to.
@@ -42,13 +43,23 @@ class PointerTypeSymbol : TypeSymbol {
             if pointeeType == nil {
                 throw ArgumentNullException("pointeeType")
             }
-            return Volatile.Read(&cache).GetValue(pointeeType, CreateCallback)
+            if pointeeType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetPointer(pointeeType)
+            }
+            return Cache.GetOrAdd(
+                pointeeType,
+                () -> PointerTypeSymbol(
+                    pointeeType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: pointeeType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, PointerTypeSymbol]())
+        internal func CreateForSet(pointeeType TypeSymbol, ownerImageSet ReferenceImageSet) PointerTypeSymbol ->
+        PointerTypeSymbol(pointeeType, ownerImageSet, isBuiltInOnly: false)
+
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
     }
 }

@@ -28,9 +28,17 @@ import System.Threading.Channels
 /// Instances are cached per (element type, direction) so identical
 /// channel types compare by reference.
 class ChannelTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol, direction ChannelDirection) : base(
+    private init(
+        elementType TypeSymbol,
+        direction ChannelDirection,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false
+    ) : base(
         FormatName(elementType.Name, direction),
-        MakeClrType(elementType, direction)
+        MakeClrType(elementType, direction),
+        ownerImageSet,
+        isBuiltInOnly,
+        false
     ) {
         ElementType = elementType
         Direction = direction
@@ -59,14 +67,7 @@ class ChannelTypeSymbol : TypeSymbol {
         private const ChannelFullName string = "System.Threading.Channels.Channel`1"
         private const ChannelReaderFullName string = "System.Threading.Channels.ChannelReader`1"
         private const ChannelWriterFullName string = "System.Threading.Channels.ChannelWriter`1"
-        private var cache ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]
-        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]]()
-        private let CreateBucketCallback ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]
-        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]()
+        private let Cache WeakTypeInternTable[ChannelTypeSymbol] = WeakTypeInternTable[ChannelTypeSymbol]()
 
         /// Gets or creates the bidirectional channel type symbol for the given element type.
         /// @param elementType The element type.
@@ -81,13 +82,26 @@ class ChannelTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
-            return bucket.GetOrAdd(
-                direction,
-                (dir ChannelDirection, elem TypeSymbol) -> ChannelTypeSymbol(elem, dir),
-                elementType
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetChannel(elementType, direction)
+            }
+            return Cache.GetOrAddInt(
+                elementType,
+                int32(direction),
+                () -> ChannelTypeSymbol(
+                    elementType,
+                    direction,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
             )
         }
+
+        internal func CreateForSet(
+            elementType TypeSymbol,
+            direction ChannelDirection,
+            ownerImageSet ReferenceImageSet
+        ) ChannelTypeSymbol -> ChannelTypeSymbol(elementType, direction, ownerImageSet, isBuiltInOnly: false)
 
         /// Recognizes every channel-shaped type the operation matrix (ADR-0174 D2)
         /// covers: the magic `chan[T]` symbols, the runtime's constructed
@@ -254,14 +268,8 @@ class ChannelTypeSymbol : TypeSymbol {
             default: "chan[$elementText]"
         }
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(
-            &cache,
-            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[ChannelDirection, ChannelTypeSymbol]]()
-        )
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
 
         internal func ProbeMethodName(direction ChannelDirection) string -> switch direction {
             case ChannelDirection.In: "TryRead"
