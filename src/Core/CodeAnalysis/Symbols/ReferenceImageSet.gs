@@ -15,10 +15,11 @@ import System.Threading
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
 internal class ReferenceImage {
-    internal init(bytes[]uint8, path string?, isSearched bool) {
+    internal init(bytes[]uint8, path string?, isSearched bool, isRawMetadata bool = false) {
         Bytes = bytes
         Path = path
         IsSearched = isSearched
+        IsRawMetadata = isRawMetadata
     }
 
     /// Gets the image bytes.
@@ -29,6 +30,9 @@ internal class ReferenceImage {
 
     /// Gets whether the name index of the set covers the image.
     internal prop IsSearched bool
+
+    /// Gets whether (cref:Bytes) holds a raw CLR metadata blob rather than a full PE image.
+    internal prop IsRawMetadata bool
 }
 
 /// The immutable set of reference images that handle-backed symbols read (ADR-0209 section 5).
@@ -145,7 +149,7 @@ internal class ReferenceImageSet {
             } else {
                 sawDependency = true
             }
-            modules.Add(MetadataModule(this, i, image.Bytes, image.Path, image.IsSearched))
+            modules.Add(MetadataModule(this, i, image.Bytes, image.Path, image.IsSearched, image.IsRawMetadata))
         }
         Modules = modules.MoveToImmutable()
         SearchedCount = searched

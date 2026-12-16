@@ -19,7 +19,8 @@ import System.Threading
 /// The reader is a view over those bytes and copies nothing.
 /// ADR-0209 section 5.
 internal class MetadataModule {
-    private let peReader PEReader
+    private let peReader PEReader?
+    private let metadataProvider MetadataReaderProvider?
     private let names Lazy[MetadataModuleNames]
     private let isCoreLibrary Lazy[bool]
     private let decoder Lazy[MetadataSignatureDecoder]
@@ -41,18 +42,35 @@ internal class MetadataModule {
     /// @param image The assembly image. The module does not change it.
     /// @param path The path that the image was read from, or `null`.
     /// @param isSearched Whether the name index of the set covers the module.
+    /// @param isRawMetadata Whether [`image`](paramref) holds a raw CLR metadata blob instead of a PE image.
     /// @exception BadImageFormatException The image is not an assembly with metadata.
-    internal init(set ReferenceImageSet, index int32, image[]uint8, path string?, isSearched bool) {
+    internal init(
+        set ReferenceImageSet,
+        index int32,
+        image[]uint8,
+        path string?,
+        isSearched bool,
+        isRawMetadata bool = false
+    ) {
         Set = set
         Index = index
         Image = image
         Path = path
         IsSearched = isSearched
-        peReader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
-        if !peReader.HasMetadata {
-            throw BadImageFormatException("The image has no metadata.")
+        if isRawMetadata {
+            peReader = nil
+            let provider = MetadataReaderProvider.FromMetadataImage(ImmutableCollectionsMarshal.AsImmutableArray(image))
+            metadataProvider = provider
+            Reader = provider.GetMetadataReader()
+        } else {
+            metadataProvider = nil
+            let reader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
+            peReader = reader
+            if !reader.HasMetadata {
+                throw BadImageFormatException("The image has no metadata.")
+            }
+            Reader = reader.GetMetadataReader()
         }
-        Reader = peReader.GetMetadataReader()
         if !Reader.IsAssembly {
             throw BadImageFormatException("The image has no assembly manifest.")
         }

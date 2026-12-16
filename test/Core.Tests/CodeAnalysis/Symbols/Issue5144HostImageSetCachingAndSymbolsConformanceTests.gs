@@ -757,6 +757,221 @@ open class Issue5144HostImageSetCachingAndSymbolsConformanceTests {
         )
     }
 
+    @Fact
+    func WithRuntimeReferences_HostReusedBesideTarget_CorruptedOrReplacedOnDisk_DoesNotPoisonProbeCacheAndResolvesLiveMetadata() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "host-probe-6543", Guid.NewGuid().ToString("N"))
+        let besideDir = Directory.CreateDirectory(Path.Combine(directory, "beside")).FullName
+        try {
+            // Part 1 fixtures: Target6543 <- Middle6543 <- Outer6543 (2-hop) and Target6543 <- SingleFacade6543 (1-hop).
+            using let targetFixture = CSharpFixture(
+                "namespace N6543 { public static class CorruptTargetApi { public static int Tag() => 7; } }",
+                assemblyName: "Target6543"
+            )
+            using let middleStubFixture = CSharpFixture(
+                "namespace N6543 { public static class CorruptTargetApi { public static int Tag() => 7; } }",
+                assemblyName: "Middle6543"
+            )
+            using let middleForwarderFixture = CSharpFixture(
+                "using System.Runtime.CompilerServices; [assembly: TypeForwardedTo(typeof(N6543.CorruptTargetApi))]",
+                []Microsoft
+                    .CodeAnalysis
+                    .MetadataReference{
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(targetFixture.AssemblyPath)
+                },
+                assemblyName: "Middle6543"
+            )
+            using let singleFacadeFixture = CSharpFixture(
+                "using System.Runtime.CompilerServices; [assembly: TypeForwardedTo(typeof(N6543.CorruptTargetApi))]",
+                []Microsoft
+                    .CodeAnalysis
+                    .MetadataReference{
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(targetFixture.AssemblyPath)
+                },
+                assemblyName: "SingleFacade6543"
+            )
+            using let outerFacadeFixture = CSharpFixture(
+                "using System.Runtime.CompilerServices; [assembly: TypeForwardedTo(typeof(N6543.CorruptTargetApi))]",
+                []Microsoft
+                    .CodeAnalysis
+                    .MetadataReference{
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(middleStubFixture.AssemblyPath)
+                },
+                assemblyName: "Outer6543"
+            )
+
+            // Part 2 fixtures: ReplaceTarget6543 V1 loaded in Default, then replaced on disk with valid PE V2.
+            using let replaceV1Fixture = CSharpFixture(
+                "namespace N6543 { public static class LiveV1Api { public static int Tag() => 1; } }",
+                assemblyName: "ReplaceTarget6543"
+            )
+            using let replaceV2Fixture = CSharpFixture(
+                "namespace N6543 { public static class ReplacedV2Api { public static int Tag() => 2; } }",
+                assemblyName: "ReplaceTarget6543"
+            )
+            using let replaceFacadeFixture = CSharpFixture(
+                "using System.Runtime.CompilerServices; [assembly: TypeForwardedTo(typeof(N6543.LiveV1Api))]",
+                []Microsoft
+                    .CodeAnalysis
+                    .MetadataReference{
+                    Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(replaceV1Fixture.AssemblyPath)
+                },
+                assemblyName: "ReplaceFacade6543"
+            )
+
+            let targetPath = Path.Combine(besideDir, "Target6543.dll")
+            let middlePath = Path.Combine(besideDir, "Middle6543.dll")
+            let singleFacadePath = Path.Combine(besideDir, "SingleFacade6543.dll")
+            let outerPath = Path.Combine(besideDir, "Outer6543.dll")
+            let replaceTargetPath = Path.Combine(besideDir, "ReplaceTarget6543.dll")
+            let replaceV2SourcePath = Path.Combine(directory, "ReplaceTarget6543.v2.dll")
+            let replaceFacadePath = Path.Combine(besideDir, "ReplaceFacade6543.dll")
+
+            File.Copy(targetFixture.AssemblyPath, targetPath)
+            File.Copy(middleForwarderFixture.AssemblyPath, middlePath)
+            File.Copy(singleFacadeFixture.AssemblyPath, singleFacadePath)
+            File.Copy(outerFacadeFixture.AssemblyPath, outerPath)
+            File.Copy(replaceV1Fixture.AssemblyPath, replaceTargetPath)
+            File.Copy(replaceV2Fixture.AssemblyPath, replaceV2SourcePath)
+            File.Copy(replaceFacadeFixture.AssemblyPath, replaceFacadePath)
+
+            let program = `
+using System;
+using System.IO;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+static void ReplaceFile(string path, byte[] replacementBytes) {
+    var staged = path + ".staged";
+    File.WriteAllBytes(staged, replacementBytes);
+    if (OperatingSystem.IsWindows()) {
+        File.Move(path, path + ".live");
+    }
+    File.Move(staged, path, overwrite: true);
+}
+
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+var loadedTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+var loadedMiddle = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[1]);
+var loadedReplace = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[4]);
+if (loadedTarget == null || loadedMiddle == null || loadedReplace == null) return 2;
+
+ReplaceFile(args[0], new byte[] { 0x00, 0x01, 0x02, 0x03 });
+ReplaceFile(args[1], new byte[] { 0x00, 0x01, 0x02, 0x03 });
+ReplaceFile(args[4], File.ReadAllBytes(args[5]));
+
+using (var singleResolver = ReferenceResolver.WithRuntimeReferences(new[] { args[2] }, snapshot)) {
+    if (!singleResolver.TryResolveType("N6543.CorruptTargetApi", out var clr) || clr == null) {
+        Console.WriteLine("SINGLE_CLR_MISS");
+        return 3;
+    }
+    if (!singleResolver.TryResolveTypeSymbol("N6543.CorruptTargetApi", out var sym) || sym == null) {
+        Console.WriteLine("SINGLE_SYM_MISS");
+        return 4;
+    }
+    Console.WriteLine("SINGLE_OK:" + clr.FullName + ":" + sym.GetType().Name);
+}
+
+using (var twoHopResolver = ReferenceResolver.WithRuntimeReferences(new[] { args[3] }, snapshot)) {
+    if (!twoHopResolver.TryResolveType("N6543.CorruptTargetApi", out var clr) || clr == null) {
+        Console.WriteLine("TWOHOP_CLR_MISS");
+        return 5;
+    }
+    if (!twoHopResolver.TryResolveTypeSymbol("N6543.CorruptTargetApi", out var sym) || sym == null) {
+        Console.WriteLine("TWOHOP_SYM_MISS");
+        return 6;
+    }
+    Console.WriteLine("TWOHOP_OK:" + clr.FullName + ":" + sym.GetType().Name);
+}
+
+using (var replaceResolver = ReferenceResolver.WithRuntimeReferences(new[] { args[6] }, snapshot)) {
+    if (!replaceResolver.TryResolveType("N6543.LiveV1Api", out var clr) || clr == null) {
+        Console.WriteLine("REPLACE_CLR_MISS");
+        return 7;
+    }
+    if (!replaceResolver.TryResolveTypeSymbol("N6543.LiveV1Api", out var v1Sym) || v1Sym == null) {
+        Console.WriteLine("REPLACE_V1_SYM_MISS");
+        return 8;
+    }
+    if (replaceResolver.TryResolveTypeSymbol("N6543.ReplacedV2Api", out _)) {
+        Console.WriteLine("REPLACE_V2_LEAK");
+        return 9;
+    }
+    Console.WriteLine("REPLACE_OK:" + clr.FullName + ":" + v1Sym.GetType().Name);
+}
+return 0;
+`
+            let runnerDll = Path.Combine(directory, "Issue6543ProbeRunner.dll")
+            let references = CSharpFixture.HostReferences.Add(
+                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(ReferenceResolver).Assembly.Location)
+            )
+            let compilation = Microsoft
+                .CodeAnalysis
+                .CSharp
+                .CSharpCompilation
+                .Create(
+                "Issue6543ProbeRunner",
+                []Microsoft.CodeAnalysis.SyntaxTree{Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(program)},
+                references,
+                Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.ConsoleApplication)
+            )
+            {
+                using let stream = File.Create(runnerDll)
+                let emitted = compilation.Emit(stream)
+                Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            }
+
+            let testAssembly = typeof(Issue5144HostImageSetCachingAndSymbolsConformanceTests).Assembly.Location
+            let depsFile = Path.ChangeExtension(testAssembly, ".deps.json")
+            let runtimeConfig = Path.ChangeExtension(testAssembly, ".runtimeconfig.json")
+            let dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet"
+            let psi = ProcessStartInfo(dotnet){
+                WorkingDirectory = directory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+            psi.Environment["GSHARP_METADATA_MODEL"] = "handles"
+            psi.ArgumentList.Add("exec")
+            psi.ArgumentList.Add("--depsfile")
+            psi.ArgumentList.Add(depsFile)
+            psi.ArgumentList.Add("--runtimeconfig")
+            psi.ArgumentList.Add(runtimeConfig)
+            psi.ArgumentList.Add(runnerDll)
+            psi.ArgumentList.Add(targetPath)
+            psi.ArgumentList.Add(middlePath)
+            psi.ArgumentList.Add(singleFacadePath)
+            psi.ArgumentList.Add(outerPath)
+            psi.ArgumentList.Add(replaceTargetPath)
+            psi.ArgumentList.Add(replaceV2SourcePath)
+            psi.ArgumentList.Add(replaceFacadePath)
+
+            using let process = Process.Start(psi)!!
+            let stdoutTask = process.StandardOutput.ReadToEndAsync()
+            let stderrTask = process.StandardError.ReadToEndAsync()
+            if !process.WaitForExit(30_000) {
+                try {
+                    process.Kill(entireProcessTree: true)
+                } catch { }
+                Assert.Fail("Issue #6543 probe child timed out")
+            }
+            let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+            Assert.True(process.ExitCode == 0, output)
+            Assert.Contains("SINGLE_OK:N6543.CorruptTargetApi:MetadataTypeSymbol", output, StringComparison.Ordinal)
+            Assert.Contains("TWOHOP_OK:N6543.CorruptTargetApi:MetadataTypeSymbol", output, StringComparison.Ordinal)
+            Assert.Contains("REPLACE_OK:N6543.LiveV1Api:MetadataTypeSymbol", output, StringComparison.Ordinal)
+        } finally {
+            try {
+                if Directory.Exists(directory) {
+                    Directory.Delete(directory, recursive: true)
+                }
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     shared {
         @MethodImpl(MethodImplOptions.NoInlining)
         private func CreateAndDisposeRuntimeFixtureSet(path string) WeakReference {

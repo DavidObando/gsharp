@@ -4598,13 +4598,18 @@ class ReferenceResolver : IDisposable {
                 } else {
                     "D"
                 }
-                if image.Path is {} fullPath && hostTpaSet.Contains(fullPath) &&
+                if !image.IsRawMetadata && image.Path is {} fullPath && hostTpaSet.Contains(fullPath) &&
                     FallbackMetadataAssemblyResolver.IsExactSharedHostBytes(fullPath, image.Bytes) {
                     parts[i] = "$kind:T:$fullPath"
                 } else {
+                    let format = if image.IsRawMetadata {
+                        "R"
+                    } else {
+                        "C"
+                    }
                     parts[
                         i
-                    ] = "$kind:C:${image.Path ?? string.Empty}:${image.Bytes.Length}:${GetOrComputeImageSha256(image.Bytes)}"
+                    ] = "$kind:$format:${image.Path ?? string.Empty}:${image.Bytes.Length}:${GetOrComputeImageSha256(image.Bytes)}"
                 }
             }
             return string.Join("\0", parts)
@@ -4782,18 +4787,20 @@ class ReferenceResolver : IDisposable {
             let images = ImmutableArray.CreateBuilder[ReferenceImage]()
             let seen = HashSet[object](ReferenceEqualityComparer.Instance)
             let seenSimpleNames = HashSet[string](StringComparer.OrdinalIgnoreCase)
-            let pending = Queue[[]uint8]()
+            let pending = Queue[ReferenceImage]()
             for asm in loaded {
-                if !TryReadHostAssemblyImage(asm, hostTpaSet, out var image, out var path) || image == nil {
+                if !TryReadHostAssemblyImage(asm, hostTpaSet, out var image, out var path, out var isRawMetadata) ||
+                    image == nil {
                     continue
                 }
                 seen.Add(image)
                 if asm.GetName().Name is {} asmName && !string.IsNullOrEmpty(asmName) {
                     seenSimpleNames.Add(asmName)
                 }
-                images.Add(ReferenceImage(image, path, true))
+                let entry = ReferenceImage(image, path, true, isRawMetadata)
+                images.Add(entry)
                 if runtimeContext != nil && runtimeContext.HasProbeDirectories {
-                    pending.Enqueue(image)
+                    pending.Enqueue(entry)
                 }
             }
             if images.Count == 0 {
@@ -4805,14 +4812,12 @@ class ReferenceResolver : IDisposable {
                 while pending.Count > 0 {
                     let current = pending.Dequeue()
                     try {
-                        using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(current))
-                        if !pe.HasMetadata {
+                        let refNames = ReadAssemblyReferenceNames(current.Bytes, current.IsRawMetadata)
+                        if refNames == nil {
                             continue
                         }
-                        let reader = pe.GetMetadataReader()
-                        for refHandle in reader.AssemblyReferences {
+                        for refName in refNames {
                             try {
-                                let refName = reader.GetString(reader.GetAssemblyReference(refHandle).Name)
                                 if string.IsNullOrEmpty(refName) || !seenSimpleNames.Add(refName) {
                                     continue
                                 }
@@ -4826,16 +4831,24 @@ class ReferenceResolver : IDisposable {
                                 }
                                 var depBytes([]uint8)? = nil
                                 var depPath string? = nil
-                                if hostReused != nil &&
-                                    TryReadHostAssemblyImage(
-                                    hostReused,
-                                    hostTpaSet,
-                                    out var reusedBytes,
-                                    out var reusedPath
-                                ) &&
-                                    reusedBytes != nil {
-                                    depBytes = reusedBytes
-                                    depPath = reusedPath
+                                var depIsRawMetadata = false
+                                if hostReused != nil {
+                                    if TryReadHostAssemblyImage(
+                                        hostReused,
+                                        hostTpaSet,
+                                        out var reusedBytes,
+                                        out var reusedPath,
+                                        out var reusedIsRaw
+                                    ) &&
+                                        reusedBytes != nil {
+                                        depBytes = reusedBytes
+                                        depPath = reusedPath
+                                        depIsRawMetadata = reusedIsRaw
+                                    }
+                                    // Issue #6543: never probe disk bytes through GetOrCaptureProbeBytes when the host
+                                    // already loaded this assembly. Capturing corrupted or replaced disk bytes poisons
+                                    // DriverReferenceLoadContext.Load for the live host assembly.
+
                                 } else {
                                     let fullPath = Path.GetFullPath(probedPath)
                                     depPath = fullPath
@@ -4845,9 +4858,11 @@ class ReferenceResolver : IDisposable {
                                         runtimeContext.GetOrCaptureProbeBytes(fullPath)
                                     }
                                 }
-                                if depBytes != nil && seen.Add(depBytes) && HasAssemblyMetadata(depBytes) {
-                                    images.Add(ReferenceImage(depBytes, depPath, false))
-                                    pending.Enqueue(depBytes)
+                                if depBytes != nil && seen.Add(depBytes) &&
+                                    HasAssemblyMetadata(depBytes, depIsRawMetadata) {
+                                    let depEntry = ReferenceImage(depBytes, depPath, false, depIsRawMetadata)
+                                    images.Add(depEntry)
+                                    pending.Enqueue(depEntry)
                                 }
                             } catch (ex Exception) when ex is IOException ||
                                 ex is UnauthorizedAccessException ||
@@ -4874,14 +4889,38 @@ class ReferenceResolver : IDisposable {
             return images.ToImmutable()
         }
 
+        private func ReadAssemblyReferenceNames(image[]uint8, isRawMetadata bool) List[string]? {
+            if isRawMetadata {
+                using let provider = MetadataReaderProvider.FromMetadataImage(
+                    ImmutableCollectionsMarshal.AsImmutableArray(image)
+                )
+                return CollectAssemblyReferenceNames(provider.GetMetadataReader())
+            }
+            using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
+            if !pe.HasMetadata {
+                return nil
+            }
+            return CollectAssemblyReferenceNames(pe.GetMetadataReader())
+        }
+
+        private func CollectAssemblyReferenceNames(reader MetadataReader) List[string] {
+            let names = List[string]()
+            for refHandle in reader.AssemblyReferences {
+                names.Add(reader.GetString(reader.GetAssemblyReference(refHandle).Name))
+            }
+            return names
+        }
+
         private func TryReadHostAssemblyImage(
             asm Assembly,
             hostTpaSet ImmutableHashSet[string],
             out image([]uint8)?,
-            out path string?
+            out path string?,
+            out isRawMetadata bool
         ) bool {
             image = nil
             path = nil
+            isRawMetadata = false
             if asm.IsDynamic {
                 return false
             }
@@ -4895,16 +4934,41 @@ class ReferenceResolver : IDisposable {
                 }
                 return true
             }
-            if !hasPath || !File.Exists(resolvedPath!!) {
+            let fullPath = if hasPath {
+                Path.GetFullPath(resolvedPath!!)
+            } else {
+                default(string?)
+            }
+            if fullPath != nil && hostTpaSet.Contains(fullPath) && File.Exists(fullPath) {
+                try {
+                    let bytes = FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
+                    if HasAssemblyMetadata(bytes) {
+                        image = bytes
+                        path = fullPath
+                        return true
+                    }
+                } catch (ex Exception) when ex is IOException ||
+                    ex is UnauthorizedAccessException ||
+                    ex is BadImageFormatException ||
+                    ex is NotSupportedException {
+                    // Fall through to live in-memory metadata when the TPA file cannot be read.
+
+                }
+            }
+            // Issue #6543: read live in-memory metadata for non-TPA loaded assemblies so corrupted,
+            // deleted, or overwritten files on disk cannot desynchronize or break host image sets.
+            if TryCaptureLoadedAssemblyMetadata(asm, out var captured) &&
+                HasAssemblyMetadata(captured.Bytes, captured.IsRawMetadata) {
+                image = captured.Bytes
+                path = fullPath
+                isRawMetadata = captured.IsRawMetadata
+                return true
+            }
+            if fullPath == nil || !File.Exists(fullPath) {
                 return false
             }
             try {
-                let fullPath = Path.GetFullPath(resolvedPath!!)
-                let bytes = if hostTpaSet.Contains(fullPath) {
-                    FallbackMetadataAssemblyResolver.GetOrReadSharedHostBytes(fullPath)
-                } else {
-                    FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
-                }
+                let bytes = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
                 if !HasAssemblyMetadata(bytes) {
                     return false
                 }
@@ -4938,8 +5002,14 @@ class ReferenceResolver : IDisposable {
             }
         }
 
-        private func HasAssemblyMetadata(image[]uint8) bool {
+        private func HasAssemblyMetadata(image[]uint8, isRawMetadata bool = false) bool {
             try {
+                if isRawMetadata {
+                    using let provider = MetadataReaderProvider.FromMetadataImage(
+                        ImmutableCollectionsMarshal.AsImmutableArray(image)
+                    )
+                    return provider.GetMetadataReader().IsAssembly
+                }
                 using let peReader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
                 return peReader.HasMetadata && peReader.GetMetadataReader().IsAssembly
             } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
