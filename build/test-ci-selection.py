@@ -67,17 +67,20 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(mixed["jobs"], go["jobs"])
         self.assertEqual(mixed["docs_jobs"], ["build", "visual"])
 
-    def test_documentation_examples_select_the_suites_that_check_them(self):
+    def test_documentation_examples_select_the_focused_doc_examples_job(self):
         for path in ("website/docs/intro.md", "website/docs/guide/concurrency.md"):
             with self.subTest(path=path):
                 plan = selection(path)
-                projects = plan["projects"].split()
-                for consumer in ci.DOC_EXAMPLE_CONSUMERS:
-                    self.assertIn(ci.SUITES[consumer], projects)
                 self.assertFalse(plan["full"])
-                self.assertIn("tests", plan["jobs"])
+                self.assertEqual(plan["jobs"], [ci.DOC_EXAMPLE_JOB, "release-version-refs"])
+                self.assertEqual(plan["projects"], "")
+                self.assertNotIn("tests", plan["jobs"])
                 self.assertNotIn("ilverify", plan["jobs"])
                 self.assertEqual(plan["docs_jobs"], ["build", "visual"])
+        # When both compiler and interpreter suites already run, tests covers the doc blocks.
+        combined = selection("src/Core/Lexer.gs", "website/docs/intro.md")
+        self.assertIn("tests", combined["jobs"])
+        self.assertNotIn(ci.DOC_EXAMPLE_JOB, combined["jobs"])
         # Do not let an empty consumer list make this test vacuous.
         self.assertEqual(set(ci.DOC_EXAMPLE_CONSUMERS), {"compiler", "interpreter"})
 
@@ -611,7 +614,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_aggregates_cover_all_selected_job_ids_even_after_failure(self):
         for filename, aggregate, selected in (
-            ("build.yml", "ci", ci.BUILD_JOBS | ci.GO_JOBS | {"format"}),
+            ("build.yml", "ci", ci.BUILD_JOBS | ci.GO_JOBS | {"format", ci.DOC_EXAMPLE_JOB}),
             ("pages.yml", "docs-ci", {"build", "visual"}),
         ):
             text = (ROOT / ".github/workflows" / filename).read_text()

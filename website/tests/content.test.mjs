@@ -383,7 +383,7 @@ test('active control-flow documentation describes supported explicit fallthrough
 // Lines between `// hide-start` and `// hide-end`, and the line after
 // `// hide-next-line`, compile with a block but are not shown (#6524).
 function visibleCode(code) {
-  return `${code}\n`
+  return `${code.replace(/\r\n/g, '\n')}\n`
     .replace(/^[ \t]*\/\/ hide-start\n[\s\S]*?^[ \t]*\/\/ hide-end\n/gm, '')
     .replace(/^[ \t]*\/\/ hide-next-line\n.*\n/gm, '')
     .replace(/\n$/, '');
@@ -404,7 +404,7 @@ test('Trail uses the release and editor captures match the current SDK and sourc
   assert.match(component, /\{capture\.extension\}/);
   assert.match(component, /G# SDK \{capture\.applicationSdk\}/);
   for (const directory of ['docs', `versioned_docs/version-${versions[0]}`]) {
-    const tutorial = readFileSync(path.join(site, directory, 'tutorials/trail.md'), 'utf8');
+    const tutorial = readFileSync(path.join(site, directory, 'tutorials/trail.md'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(tutorial.includes(`trail-${release.version}.zip`));
     for (const [, excerpt] of tutorial.matchAll(/```gsharp\n([\s\S]*?)\n```/g)) {
       const unindentedSource = source

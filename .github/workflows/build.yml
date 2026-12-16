@@ -1389,6 +1389,39 @@ jobs:
           name: test-results-runtime-async-conformance
           path: TestResults/**/*
 
+  doc-examples:
+    name: doc-examples
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.plan).jobs, 'doc-examples')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Restore doc-example test projects
+        env:
+          PROJECTS: test/Compiler.Tests/Compiler.Tests.gsproj test/Interpreter.Tests/Interpreter.Tests.gsproj
+        run: python3 build/ci-projects.py restore --projects "$PROJECTS"
+
+      - name: Build doc-example test projects
+        env:
+          PROJECTS: test/Compiler.Tests/Compiler.Tests.gsproj test/Interpreter.Tests/Interpreter.Tests.gsproj
+        run: python3 build/ci-projects.py build --projects "$PROJECTS"
+
+      - name: Compile next documentation code blocks
+        run: dotnet test test/Compiler.Tests/Compiler.Tests.gsproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~DocCodeBlockTests"
+
+      - name: Run next documentation REPL transcripts
+        run: dotnet test test/Interpreter.Tests/Interpreter.Tests.gsproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~DocTranscriptTests"
+
   ci:
     if: always()
     permissions:
@@ -1397,7 +1430,7 @@ jobs:
       actions: read
     outputs:
       unverified_rids: ${{ steps.check.outputs.unverified_rids }}
-    needs: [select, build, fixpoint, discover-tests, tests, test-partition, harness, format, e2e, ilverify, release-version-refs, cs2gs-corpus, vscode-extension, vsix, visual-studio-extension, desktop-msbuild-sdk-smoke, r2r-compiler-smoke, dotnet10-smoke, runtime-async-conformance, go2gs, go2gs-windows, go2gs-macos]
+    needs: [select, build, fixpoint, discover-tests, tests, test-partition, doc-examples, harness, format, e2e, ilverify, release-version-refs, cs2gs-corpus, vscode-extension, vsix, visual-studio-extension, desktop-msbuild-sdk-smoke, r2r-compiler-smoke, dotnet10-smoke, runtime-async-conformance, go2gs, go2gs-windows, go2gs-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

@@ -2691,6 +2691,8 @@ The modern source-generator-shaped `@LibraryImport(...)` form is also accepted o
  /  lifts the v1 deferral on struct- and class-marshalling. A `struct` or `class` declaration may carry an `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation, and the fields of an `Explicit`-layout type each carry an `@FieldOffset(N)` annotation. `LayoutKind.Auto` is rejected (GS0346) — the CLR may reorder fields under `Auto`, which breaks the bit-for-bit ABI contract that P/Invoke relies on. The optional `Pack` and `Size` named arguments are forwarded to the emitted `ClassLayout` row.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @StructLayout(LayoutKind.Sequential)
 struct Point {
     var X int32
@@ -2720,6 +2722,8 @@ Classes follow a stricter rule: a `class` must carry an explicit `@StructLayout(
 **Shape B — raw function pointers.** A type clause of the form `unmanaged[CC] (T1, T2, ...) -> R` denotes a CLR function-pointer type (encoded as `ELEMENT_TYPE_FNPTR` in the metadata blob). The bracketed calling-convention slot is optional: bare `unmanaged (T) -> R` is the platform-default unmanaged convention, and the slot may hold a convention list (`[Cdecl, SuppressGCTransition]`). The four legacy conventions are `Cdecl`, `Stdcall`, `Thiscall`, `Fastcall`; an unknown convention name is rejected with GS0354. An address converts to a function pointer with `cast[unmanaged[CC] (T) -> R](address)` and back with `nint(fp)`; `x as (unmanaged[CC] (T) -> R)?` and `x is unmanaged[CC] (T) -> R` test the function pointer's runtime projection, `System.IntPtr`. Returning a managed delegate from a P/Invoke is rejected with GS0355 because the runtime cannot infer the lifetime contract; use Shape B or `nint` + `Marshal.GetDelegateForFunctionPointer` instead.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @UnmanagedFunctionPointer(CallingConvention.Cdecl)
 delegate Int64Comparer(a nint, b nint) int32;
 
@@ -2737,6 +2741,8 @@ GC contract (Shape A): the CLR keeps the delegate rooted only for the duration o
  /  lets a P/Invoke parameter opt into a custom unmanaged marshalling form via `@MarshalAs(UnmanagedType.…)`. Without `@MarshalAs`, each parameter is marshalled using the implicit  rule for its G# type; `@MarshalAs` is the override.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @DllImport("user32", EntryPoint: "MessageBoxW")
 func MessageBoxW(
     hWnd nint,

@@ -179,6 +179,12 @@ Two helpers come with the language, by bare name — the namespace they live in 
 imported for you:
 
 ```gs
+// hide-start
+let work = chan[string](1)
+func handle(job string) {}
+let left = chan[int32](1)
+let right = chan[int32](1)
+// hide-end
 using let deadline = after(TimeSpan.FromSeconds(2))
 select {
 case let job = <-work {
@@ -221,6 +227,13 @@ Declaring your own `after`, `tick` or `merge` shadows these.
 Three arm shapes cover what Go reaches for other tools to express.
 
 ```gs
+// hide-start
+import System.Threading.Tasks
+let work = chan[string](1)
+func handle(job string) {}
+let fetch = Task.FromResult("ok")
+func render(page string) {}
+// hide-end
 scope {
     var draining = false
     select {
@@ -262,10 +275,18 @@ out.
 `async let`.
 
 ```gs
+// hide-start
+func fetchUser(id int32) string -> "Ada"
+func fetchOrders(id int32) []string -> []string{"A-1"}
+func render(user string, orders []string) string -> "$user: ${orders.Length}"
+func Page(id int32) string {
+// hide-end
 scope {
     async let user   = fetchUser(id)
     async let orders = fetchOrders(id)
     return render(await user, await orders)
+}
+// hide-next-line
 }
 ```
 
@@ -296,6 +317,10 @@ when it has to wait, one park. A data pipeline moving millions of elements
 should not pay that per element.
 
 ```gs
+// hide-start
+let input = chan[int32](16)
+func process(batch ReadOnlyMemory[int32]) {}
+// hide-end
 for batch in chunks(input, 1024) {
     process(batch)
 }

@@ -72,7 +72,7 @@ open class DocCodeBlockTests {
             Assert.True(File.Exists(samplePath), "${block.Key} names a sample that does not exist: $samplePath")
             let sample = CodeLines(File.ReadAllText(samplePath))
             var next = 0
-            for line in CodeLines(block.Body) {
+            for line in CodeLines(DocCodeBlocks.VisibleBody(block.Body)) {
                 while next < sample.Length && sample[next] != line {
                     next += 1
                 }
@@ -82,9 +82,35 @@ open class DocCodeBlockTests {
         }
     }
 
+    @Fact
+    func StripLineComment_PreservesDoubleSlashInsideLiterals() {
+        Assert.Equal(
+            "let url = \"https://example.com\" ",
+            DocCodeBlocks.StripLineComment("let url = \"https://example.com\" // comment")
+        )
+        Assert.Equal("let raw = `a//b` ", DocCodeBlocks.StripLineComment("let raw = `a//b` // trailing"))
+        Assert.Equal("let escaped = \"a\\\"//b\"", DocCodeBlocks.StripLineComment("let escaped = \"a\\\"//b\""))
+    }
+
+    @Fact
+    func VisibleBody_StripsHiddenBlocksAndNextLineDirectives() {
+        let source = "// hide-start\nlet a = 1\n// hide-end\nlet b = 2\n// hide-next-line\nlet c = 3\nlet d = 4\n"
+        Assert.Equal("let b = 2\nlet d = 4\n", DocCodeBlocks.VisibleBody(source))
+    }
+
+    @Fact
+    func Companions_ResolvesAliasedAndTransitiveImportsWithoutDuplicates() {
+        let olderA = DocCodeBlock("page.md", 1, "", "package PkgA\nclass Old {}\n")
+        let newerA = DocCodeBlock("page.md", 10, "", "package PkgA\nclass A {}\n")
+        let b = DocCodeBlock("page.md", 20, "", "package PkgB\nimport AliasA = PkgA // alias\nclass B {}\n")
+        let c = DocCodeBlock("page.md", 30, "", "import PkgB\nlet b = B()\n")
+        let companions = DocCodeBlocks.Companions(c, []DocCodeBlock{olderA, newerA, b, c})
+        Assert.Equal([]int32{10, 20}, companions.Select((item DocCodeBlock) -> item.Line).ToArray())
+    }
+
     shared {
-        private const MinimumBlockCount int32 = 270
-        private let ExemptPages[]string = []string{"tooling/sdk-projects.md"}
+        private const MinimumBlockCount int32 = 285
+        private let ExemptPages[]string = []string{"ref/diagnostics.md", "tooling/sdk-projects.md"}
         private let ErrorDiagnostic Regex = Regex(": error (GS\\d{4}):")
 
         func SourceBlocks() sequence[[]object] {
@@ -102,18 +128,9 @@ open class DocCodeBlockTests {
         private func CodeLines(text string)[]string -> text
             .ReplaceLineEndings("\n")
             .Split('\n')
-            .Select((line string) -> StripLineComment(line).Trim())
+            .Select((line string) -> DocCodeBlocks.StripLineComment(line).Trim())
             .Where((line string) -> line.Length > 0)
             .ToArray()
-
-        private func StripLineComment(line string) string {
-            let comment = line.IndexOf("//", StringComparison.Ordinal)
-            return if comment >= 0 {
-                line.Substring(0, comment)
-            } else {
-                line
-            }
-        }
 
         private func Compile(block DocCodeBlock, target string) DocCompileResult {
             let directory = Directory.CreateTempSubdirectory("gs_doc_block_").FullName
@@ -132,12 +149,11 @@ open class DocCodeBlockTests {
                     "/targetframework:net10.0",
                     "/nowarn:GS9100"
                 }
-                // An SDK build passes the whole targeting pack; without it gsc sees only
-                // the host's core assemblies and misses types such as HttpRequestException.
+                // An SDK build passes the whole targeting pack and Gsharp.Extensions;
+                // without them gsc misses BCL types and implicit concurrency helpers
+                // such as `after`, `tick`, `merge`, and `chunks`.
                 arguments.AddRange(ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path))
-                if NeedsExtensions(block.Body) {
-                    arguments.Add("/r:" + Assembly.Load("Gsharp.Extensions").Location)
-                }
+                arguments.Add("/r:" + Assembly.Load("Gsharp.Extensions").Location)
                 // Analyzer examples reference GSharp.Core, as an analyzer project does.
                 if block.Body.Contains("import GSharp.Core", StringComparison.Ordinal) {
                     arguments.Add("/r:" + Assembly.Load("GSharp.Core").Location)
@@ -164,14 +180,6 @@ open class DocCodeBlockTests {
                 Directory.Delete(directory, recursive: true)
             }
         }
-
-        // The same rule as DriverConformanceHarness: `after`, `tick` and
-        // `merge` live in the Extensions assembly (ADR-0174 D9).
-        private func NeedsExtensions(source string) bool -> source.Contains(
-            "Gsharp.Extensions",
-            StringComparison.Ordinal
-        ) ||
-            source.Contains("Gsharp.Concurrency", StringComparison.Ordinal)
     }
 }
 

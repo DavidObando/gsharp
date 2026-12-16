@@ -236,6 +236,15 @@ entered, and a false guard keeps the arm out of the select entirely — G#'s
 spelling of Go's "set the channel to `nil` to disable this case".
 
 ```gs
+// hide-start
+import System.Threading.Tasks
+let work = chan[string](1)
+let accepting = true
+func handle(job string) {}
+let fetch = Task.FromResult("ok")
+func render(page string) {}
+scope {
+// hide-end
 using let deadline = after(TimeSpan.FromSeconds(2))
 select {
 case let job = <-work when accepting {
@@ -250,6 +259,8 @@ case <-deadline {
 case cancelled {
     Console.WriteLine("giving up")
 }
+}
+// hide-next-line
 }
 ```
 

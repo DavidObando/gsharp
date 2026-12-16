@@ -19,23 +19,22 @@ internal data class DocCodeBlock(Page string, Line int32, Info string, Body stri
     /// A block marked `nocheck` in its info string is not compiled.
     prop IsExempt bool -> DocCodeBlocks.HasInfoWord(Info, DocCodeBlocks.ExemptMarker)
 
-    /// A block whose lines start with the commented prompt is a REPL transcript.
-    prop IsTranscript bool -> Body.Split('\n').Any(
-        (line string) -> line.TrimStart().StartsWith(DocCodeBlocks.TranscriptPrompt, StringComparison.Ordinal)
-    )
+    /// A block marked `transcript` in its info string is a REPL transcript.
+    prop IsTranscript bool -> DocCodeBlocks.HasInfoWord(Info, DocCodeBlocks.TranscriptMarker)
 }
 
 /// One REPL cell of a documentation transcript and the value the page shows for it.
 internal data class DocTranscriptCell(Input string, Expected string?) : IEquatable[DocTranscriptCell] { }
 
-/// Reads the `gsharp` code blocks of the `next` documentation (issue #6524).
+/// Reads the G# code blocks of the `next` documentation (issue #6524).
 /// Every block is an example for the in-tree compiler: a source block must
 /// compile, and a transcript must evaluate in the REPL as the page shows.
 internal shared class DocCodeBlocks {
     internal const ExemptMarker string = "nocheck"
-    internal const TranscriptPrompt string = "/* » */"
+    internal const TranscriptMarker string = "transcript"
+    internal const TranscriptPrompt string = "»"
 
-    /// Finds every fenced `gsharp` block under `website/docs`, in page and line order.
+    /// Finds every fenced G# block (`gsharp`, `gs`, or `g#`) under `website/docs`, in page and line order.
     func Discover(repositoryRoot string) IReadOnlyList[DocCodeBlock] {
         let docs = Path.Combine(repositoryRoot, "website", "docs")
         let blocks = List[DocCodeBlock]()
@@ -92,22 +91,85 @@ internal shared class DocCodeBlocks {
         "package DocBlock\n\nimport System\n\n" + body
     }
 
-    /// Splits a transcript into REPL cells. A `/* » */` line starts a cell, a
-    /// following line without the prompt continues it, and a `/* = value */`
+    /// Returns only the lines rendered visibly on the page, stripping
+    /// `// hide-start` ... `// hide-end` regions and `// hide-next-line`
+    /// plus the following line.
+    func VisibleBody(body string) string {
+        let normalized = body.ReplaceLineEndings("\n")
+        let withoutBlocks = HiddenBlock.Replace(normalized, "")
+        return HiddenNextLine.Replace(withoutBlocks, "")
+    }
+
+    /// Removes a trailing `//` line comment without truncating `//` inside
+    /// double-quoted, single-quoted, or backtick-delimited literals.
+    func StripLineComment(line string) string {
+        var inDouble = false
+        var inSingle = false
+        var inBacktick = false
+        var i = 0
+        while i < line.Length {
+            let ch = line[i]
+            if inBacktick {
+                if ch == '`' {
+                    inBacktick = false
+                }
+            } else if inDouble {
+                if ch == '\\' && i + 1 < line.Length {
+                    i += 2
+                    continue
+                }
+                if ch == '"' {
+                    inDouble = false
+                }
+            } else if inSingle {
+                if ch == '\\' && i + 1 < line.Length {
+                    i += 2
+                    continue
+                }
+                if ch == '\'' {
+                    inSingle = false
+                }
+            } else {
+                if ch == '/' && i + 1 < line.Length && line[i + 1] == '/' {
+                    return line.Substring(0, i)
+                }
+                if ch == '"' {
+                    inDouble = true
+                } else if ch == '\'' {
+                    inSingle = true
+                } else if ch == '`' {
+                    inBacktick = true
+                }
+            }
+            i += 1
+        }
+        return line
+    }
+
+    /// Splits a transcript into REPL cells. A `»` line starts a cell, a
+    /// following line without the prompt continues it, and a `= value`
     /// line gives the value shown for the cell before it.
     func TranscriptCells(body string) IReadOnlyList[DocTranscriptCell] {
         let inputs = List[string]()
         let expected = List[string?]()
-        for line in body.Split('\n') {
-            let trimmed = line.Trim()
-            let result = ResultLine.Match(trimmed)
+        for rawLine in body.ReplaceLineEndings("\n").Split('\n') {
+            let trimmed = rawLine.Trim()
+            if trimmed.Length == 0 {
+                continue
+            }
             if trimmed.StartsWith(TranscriptPrompt, StringComparison.Ordinal) {
                 inputs.Add(trimmed.Substring(TranscriptPrompt.Length).Trim())
                 expected.Add(nil)
-            } else if result.Success && inputs.Count > 0 {
-                expected[inputs.Count - 1] = result.Groups[1].Value
-            } else if trimmed.Length > 0 && inputs.Count > 0 {
-                inputs[inputs.Count - 1] = inputs[inputs.Count - 1] + "\n" + line
+            } else if ResultLine.IsMatch(trimmed) {
+                if inputs.Count == 0 {
+                    throw InvalidOperationException("Transcript result line appears before any prompt: '$trimmed'.")
+                }
+                expected[inputs.Count - 1] = ResultLine.Match(trimmed).Groups[1].Value
+            } else {
+                if inputs.Count == 0 {
+                    throw InvalidOperationException("Transcript line appears before any prompt: '$trimmed'.")
+                }
+                inputs[inputs.Count - 1] = inputs[inputs.Count - 1] + "\n" + rawLine
             }
         }
         let cells = List[DocTranscriptCell]()
@@ -118,24 +180,41 @@ internal shared class DocCodeBlocks {
     }
 
     /// Earlier blocks on the same page that declare a package `block`
-    /// imports. A page that shows a project one file at a time, such as
-    /// `Core.gs` and then `Cli.gs`, builds those files together.
+    /// imports (including aliased imports and transitive companions).
+    /// When multiple earlier blocks declare the same package name, only the
+    /// nearest preceding declaration for that package is included.
     func Companions(block DocCodeBlock, blocks IReadOnlyList[DocCodeBlock]) IReadOnlyList[DocCodeBlock] {
-        let imports = HashSet[string](StringComparer.Ordinal)
-        for match in ImportLine.Matches(block.Body) {
-            imports.Add(match.Groups[1].Value)
-        }
-        let companions = List[DocCodeBlock]()
+        let latestByPackage = Dictionary[string, DocCodeBlock](StringComparer.Ordinal)
         for candidate in blocks {
             if candidate.Page != block.Page || candidate.Line >= block.Line {
                 continue
             }
             let declared = PackageName.Match(candidate.Body)
-            if declared.Success && imports.Contains(declared.Groups[1].Value) {
-                companions.Add(candidate)
+            if declared.Success {
+                latestByPackage[declared.Groups[1].Value] = candidate
             }
         }
-        return companions
+        let needed = Queue[string]()
+        let visited = HashSet[string](StringComparer.Ordinal)
+        EnqueueImports(block.Body, needed, visited)
+        let selected = List[DocCodeBlock]()
+        while needed.Count > 0 {
+            let pkg = needed.Dequeue()
+            if latestByPackage.TryGetValue(pkg, out var companion) {
+                selected.Add(companion)
+                EnqueueImports(companion.Body, needed, visited)
+            }
+        }
+        return selected.OrderBy((candidate DocCodeBlock) -> candidate.Line).ToArray()
+    }
+
+    private func EnqueueImports(body string, queue Queue[string], visited HashSet[string]) {
+        for match in ImportLine.Matches(body) {
+            let pkg = match.Groups[1].Value
+            if visited.Add(pkg) {
+                queue.Enqueue(pkg)
+            }
+        }
     }
 
     private func IsPage(path string) bool {
@@ -158,11 +237,13 @@ internal shared class DocCodeBlocks {
         StringComparer.Ordinal
     )
 
-    private let OpenFence Regex = Regex("^(\\s*)```gsharp(?![\\w-])(.*)$")
+    private let OpenFence Regex = Regex("^(\\s*)```(?:gsharp|gs|g#)(?![\\w-])(.*)$", RegexOptions.IgnoreCase)
     private let CloseFence Regex = Regex("^\\s*```\\s*$")
     private let PackageLine Regex = Regex("(?m)^\\s*package\\s")
     private let PackageName Regex = Regex("(?m)^\\s*package\\s+([\\w.]+)")
-    private let ImportLine Regex = Regex("(?m)^\\s*import\\s+([\\w.]+)\\s*$")
-    private let ResultLine Regex = Regex("^/\\* = (.*) \\*/$")
+    private let ImportLine Regex = Regex("(?m)^\\s*import\\s+(?:[\\w]+\\s*=\\s*)?([\\w.]+)\\s*(?://.*)?$")
+    private let ResultLine Regex = Regex("^=\\s+(.*)$")
     private let TitleAttribute Regex = Regex("title=\"(samples/[^\" ]+)[^\"]*\"")
+    private let HiddenBlock Regex = Regex("(?m)^[ \\t]*// hide-start\\n[\\s\\S]*?^[ \\t]*// hide-end(?:\\n|$)")
+    private let HiddenNextLine Regex = Regex("(?m)^[ \\t]*// hide-next-line\\n[^\\n]*(?:\\n|$)")
 }

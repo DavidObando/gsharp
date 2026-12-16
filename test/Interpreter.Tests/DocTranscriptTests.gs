@@ -11,10 +11,10 @@ import System.Collections.Generic
 import System.Linq
 import Xunit
 
-/// Issue #6524: a REPL transcript in the `next` documentation is written with
-/// its prompts and results in comments (`/* » */`, `/* = 12 */`) and is an
-/// example for the in-tree REPL. Each cell is evaluated in order in one
-/// session, as `gsi` would, and must give the value the page shows.
+/// Issue #6524: a REPL transcript in the `next` documentation is marked with
+/// `transcript` in its fence info string (`»` prompts and `= value` results)
+/// and is an example for the in-tree REPL. Each cell is evaluated in order in
+/// one session, as `gsi` would, and must give the value the page shows.
 open class DocTranscriptTests {
     @Theory
     @MemberData("Transcripts")
@@ -41,6 +41,12 @@ open class DocTranscriptTests {
     @Fact
     func Transcripts_AreDiscovered() {
         Assert.Contains(Blocks(), (block DocCodeBlock) -> block.IsTranscript)
+    }
+
+    @Fact
+    func TranscriptCells_RejectsLeadingLinesBeforeFirstPrompt() {
+        Assert.Throws[InvalidOperationException](() -> DocCodeBlocks.TranscriptCells("let stray = 1\n» 1 + 1\n= 2\n"))
+        Assert.Throws[InvalidOperationException](() -> DocCodeBlocks.TranscriptCells("= 2\n» 1 + 1\n"))
     }
 
     shared {
