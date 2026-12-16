@@ -69,6 +69,17 @@ open class DocTranscriptTests {
         Assert.Equal("3", cells[1].Expected)
     }
 
+    @Fact
+    func TranscriptCells_IgnoresMarkersInsideMultilineLiteralsAndComments() {
+        let body = "» let s = `first\n= 2\n» not a prompt\nlast`\n= ok\n» /*\n= 99\n» also comment\n*/ 1 + 1\n= 2\n"
+        let cells = DocCodeBlocks.TranscriptCells(body)
+        Assert.Equal(2, cells.Count)
+        Assert.Equal("let s = `first\n= 2\n» not a prompt\nlast`", cells[0].Input)
+        Assert.Equal("ok", cells[0].Expected)
+        Assert.Equal("/*\n= 99\n» also comment\n*/ 1 + 1", cells[1].Input)
+        Assert.Equal("2", cells[1].Expected)
+    }
+
     shared {
         func Transcripts() sequence[[]object] {
             for block in Blocks() {

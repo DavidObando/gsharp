@@ -1039,6 +1039,11 @@ class ControllerBoundaryTests(unittest.TestCase):
         result = run_driver("--validate-project", REPO, project)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_repository_compiler_tests_project_definition_is_accepted(self) -> None:
+        project = REPO / "test/Compiler.Tests/Compiler.Tests.gsproj"
+        result = run_driver("--validate-project", REPO, project)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_repository_sdk_pack_target_with_wrong_payload_is_rejected(self) -> None:
         tree = self.tree()
         relative = "src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj"

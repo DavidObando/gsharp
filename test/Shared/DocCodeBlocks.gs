@@ -4,6 +4,7 @@
 
 package GSharp.Tests
 
+import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
@@ -191,12 +192,13 @@ internal shared class DocCodeBlocks {
                 }
                 continue
             }
-            if trimmed.StartsWith(TranscriptPrompt, StringComparison.Ordinal) {
+            let insideOpenToken = inputs.Count > 0 && !hasResult && IsInsideOpenMultilineToken(inputs[inputs.Count - 1])
+            if !insideOpenToken && trimmed.StartsWith(TranscriptPrompt, StringComparison.Ordinal) {
                 inputs.Add(trimmed.Substring(TranscriptPrompt.Length).Trim())
                 expected.Add(nil)
                 hasResult = false
                 pendingBlanks = 0
-            } else if ResultLine.IsMatch(trimmed) {
+            } else if !insideOpenToken && ResultLine.IsMatch(trimmed) {
                 if inputs.Count == 0 {
                     throw InvalidOperationException("Transcript result line appears before any prompt: '$trimmed'.")
                 }
@@ -344,6 +346,24 @@ internal shared class DocCodeBlocks {
             if !hasQuotes {
                 let token = info.Substring(start, i - start)
                 if string.Equals(token, word, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsInsideOpenMultilineToken(input string) bool {
+        let _ = SyntaxTree.ParseTokens(input, out var diagnostics)
+        for diagnostic in diagnostics {
+            let id = diagnostic.Descriptor?.Id
+            if id == DiagnosticDescriptors.UnterminatedComment.Id ||
+                id == DiagnosticDescriptors.UnterminatedInterpolationHole.Id {
+                return true
+            }
+            if id == DiagnosticDescriptors.UnterminatedString.Id {
+                let start = diagnostic.Location.Span.Start
+                if start >= 0 && start < input.Length && input[start] == '`' {
                     return true
                 }
             }
