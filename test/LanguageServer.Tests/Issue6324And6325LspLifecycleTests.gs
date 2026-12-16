@@ -646,6 +646,88 @@ func Use() int32 {
         }
     }
 
+    @Fact
+    func BootstrappedResolver_SnapshotCompilationAfterCacheDeletion_NeverReturnsDisposedResolver() {
+        let root = Path.Combine(
+            AppContext.BaseDirectory,
+            "TestArtifacts",
+            "issue5134-bootstrap-snapshot-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(root)
+        try {
+            let projPath = Path.Combine(root, "App.gsproj")
+            let filePath = Path.Combine(root, "Program.gs")
+            let corePath = typeof(ReferenceResolver).Assembly.Location
+            const source = "import System\nfunc Greet() string -> \"hi\"\n"
+            File.WriteAllText(
+                projPath,
+                "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>"
+            )
+            File.WriteAllText(filePath, source)
+
+            // Seed the cold-start cache with a normal reference-backed project.
+            let seeder = ProjectState(projPath){AssemblyName = "App", References = []string{corePath}}
+            seeder.AddFileFromDisk(filePath)
+            {
+                using let seedLease = seeder.AcquireCompilation()
+                let _ = seedLease.Compilation.GetDiagnostics()
+            }
+            seeder.Retire()
+            let cachePath = ColdStartCache.DescriptorPath(projPath, "App")
+            Assert.True(File.Exists(cachePath))
+
+            // Bootstrap a fresh project without a response file or explicit references.
+            let project = ProjectState(projPath){AssemblyName = "App"}
+            project.AddFileFromDisk(filePath)
+            var holder RetirableReferenceResolver
+            {
+                using let initialLease = project.AcquireCompilation()
+                Assert.NotNull(initialLease.Compilation.References)
+                let maybeHolder = project.CurrentResolverHolder
+                Assert.NotNull(maybeHolder)
+                holder = maybeHolder!!
+                Assert.False(holder.IsRetired)
+                Assert.False(holder.IsDisposed)
+            }
+
+            // Delete the cache file on disk, then acquire a snapshot compilation.
+            File.Delete(cachePath)
+            let snapshotTree = GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxTree
+                .Parse(
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Text
+                    .SourceText
+                    .From("import System\nfunc Greet() string -> \"updated\"\n", filePath)
+            )
+            let snapshotLease = project.AcquireCompilationForSnapshot(filePath, snapshotTree)
+            Assert.False(holder.IsRetired)
+            Assert.False(holder.IsDisposed)
+            Assert.Equal(1L, holder.ActiveLeases)
+            Assert.NotNull(snapshotLease.Compilation.References)
+            Assert.True(snapshotLease.Compilation.References!!.TryResolveType("System.String", out var strType))
+            Assert.NotNull(strType)
+
+            // Replacing references while the snapshot lease is active must defer disposal until release.
+            project.References = []string{typeof(object).Assembly.Location}
+            Assert.True(holder.IsRetired)
+            Assert.False(holder.IsDisposed)
+            snapshotLease.Dispose()
+            Assert.True(holder.IsDisposed)
+            Assert.Equal(0L, holder.ActiveLeases)
+            project.Retire()
+        } finally {
+            try {
+                Directory.Delete(root, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
     private class TrackedProjectLifetime {
         init(
             holder RetirableReferenceResolver,
