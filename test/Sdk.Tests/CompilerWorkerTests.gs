@@ -1220,6 +1220,54 @@ open class CompilerWorkerTests : IDisposable {
         Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
     }
 
+    @Theory
+    @InlineData("loadfrom")
+    @InlineData("loadfile")
+    func AnalyzerUsingDynamicAssemblyLoadRetiresWorkerSoRebuiltHelperUpdatesDiagnostics(mode string) {
+        let helperDir = Path.Combine(directory, "dynamic-helper-" + mode)
+        Directory.CreateDirectory(helperDir)
+        let helperDll = Path.Combine(helperDir, "DynamicHelper5138.dll")
+        let helperSource = Path.Combine(helperDir, "helper.gs")
+        let emitHelper = (tag string) -> {
+            File.WriteAllText(
+                helperSource,
+                "package DynamicHelper5138\nshared class Helper { func Tag() string -> \"$tag\" }\n"
+            )
+            let (exit, diags) = Standalone(
+                helperDir,
+                []string{"/out:" + helperDll, "/assemblyname:DynamicHelper5138", "/target:library", helperSource}
+            )
+            Assert.True(exit == 0, diags)
+        }
+        emitHelper("v1")
+        let analyzer = CreateDiagnosticProbeAnalyzer(
+            "dynamic-load-${mode}.dll",
+            "d",
+            leakMode: mode,
+            extraPath: helperDll
+        )
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let arguments = []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"}
+
+        let out1 = List[string]()
+        let err1 = List[string]()
+        Assert.True(Run(directory, arguments, out1, err1, out var exit1))
+        Assert.Equal(0, exit1)
+        Assert.Contains(out1, (line string) -> line.Contains("WRK5138") && line.Contains("probe:v1"))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+
+        emitHelper("v2")
+        let (expectedExit, expectedDiagnostics) = Standalone(directory, arguments)
+        let out2 = List[string]()
+        let err2 = List[string]()
+        Assert.True(Run(directory, arguments, out2, err2, out var exit2))
+        Assert.Equal(expectedExit, exit2)
+        Assert.Equal(expectedDiagnostics, string.Join("\n", out2.Concat(err2)))
+        Assert.Contains(out2, (line string) -> line.Contains("WRK5138") && line.Contains("probe:v2"))
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
     @Fact
     func ThrowingAnalyzerRetiresWorkerWithoutDroppingDiagnostics() {
         let analyzer = CreateDiagnosticProbeAnalyzer("throwing-analyzer.dll", "e1", leakMode: "throw")
@@ -2214,6 +2262,14 @@ open class CompilerWorkerTests : IDisposable {
         }
         let reportExpr = if leakMode == "numeric" {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), string.Format(\"{0}|{1}\", 1234.5, CultureInfo.CurrentUICulture.Name))"
+        } else if leakMode == "loadfrom" || leakMode == "loadfile" {
+            let escapedHelper = EscapeSource(extraPath ?? "")
+            let loadMethod = if leakMode == "loadfrom" {
+                "LoadFrom"
+            } else {
+                "LoadFile"
+            }
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), cast[string](Assembly.${loadMethod}(\"$escapedHelper\").GetType(\"DynamicHelper5138.Helper\")!!.GetMethod(\"Tag\")!!.Invoke(nil, nil)!!))"
         } else {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"$tag\")"
         }
@@ -2221,6 +2277,8 @@ open class CompilerWorkerTests : IDisposable {
             "import System.IO.Pipes\n"
         } else if leakMode == "culture" || leakMode == "numeric" {
             "import System.Globalization\n"
+        } else if leakMode == "loadfrom" || leakMode == "loadfile" {
+            "import System.Reflection\n"
         } else if leakMode == "native" || leakMode == "directnative" || leakMode == "gchandle" {
             "import System.Runtime.InteropServices\n"
         } else {

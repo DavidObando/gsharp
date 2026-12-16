@@ -1064,10 +1064,41 @@ class AnalyzerAssemblyLoader : IDisposable {
                         return true
                     }
                 }
+                for handle in reader.MemberReferences {
+                    let memberRef = reader.GetMemberReference(handle)
+                    if memberRef.Parent.Kind != HandleKind.TypeReference {
+                        continue
+                    }
+                    let parent = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
+                    if IsWorkerRetirementMemberCapability(
+                        reader.GetString(parent.Namespace),
+                        reader.GetString(parent.Name),
+                        reader.GetString(memberRef.Name)
+                    ) {
+                        return true
+                    }
+                }
             } catch (BadImageFormatException) {
                 return false
             } catch (IOException) {
                 return false
+            }
+            return false
+        }
+
+        private func IsWorkerRetirementMemberCapability(ns string, typeName string, memberName string) bool {
+            if ns == "System.Reflection" && typeName == "Assembly" {
+                return memberName == "Load" ||
+                    memberName == "LoadFrom" ||
+                    memberName == "LoadFile" ||
+                    memberName == "UnsafeLoadFrom" ||
+                    memberName == "LoadWithPartialName" ||
+                    memberName == "ReflectionOnlyLoad" ||
+                    memberName == "ReflectionOnlyLoadFrom" ||
+                    memberName == "LoadModule"
+            }
+            if ns == "System" && typeName == "Activator" {
+                return memberName == "CreateInstanceFrom" || memberName == "CreateComInstanceFrom"
             }
             return false
         }
@@ -1112,6 +1143,9 @@ class AnalyzerAssemblyLoader : IDisposable {
                 return true
             }
             if ns == "System.Threading.Tasks" && name == "TaskScheduler" {
+                return true
+            }
+            if ns == "System.Reflection.Emit" && name == "AssemblyBuilder" {
                 return true
             }
             return false
