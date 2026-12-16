@@ -37,7 +37,14 @@ internal shared class ReplOptions {
         if argument.Length < 2 || (argument[0] != '/' && argument[0] != '-') {
             return nil
         }
-        let body = argument.TrimStart('-').TrimStart('/')
+        let body = if argument.StartsWith("--", StringComparison.Ordinal) {
+            argument.Substring(2)
+        } else {
+            argument.Substring(1)
+        }
+        if body.Length == 0 {
+            return nil
+        }
         let separator = body.IndexOfAny([]char{':', '='})
         let name = if separator < 0 {
             body

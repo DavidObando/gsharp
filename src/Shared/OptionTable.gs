@@ -198,7 +198,7 @@ internal shared class DashSyntax {
 }
 
 /// An option that takes no value, such as `/help`.
-func FlagOption(name string, help string) OptionEntry -> OptionEntry{
+internal func FlagOption(name string, help string) OptionEntry -> OptionEntry{
     Name: name,
     ValueKind: OptionValueKind.None,
     Help: help,
@@ -206,7 +206,7 @@ func FlagOption(name string, help string) OptionEntry -> OptionEntry{
 }
 
 /// An option that takes free text, such as a path; `valueSyntax` shows its form, such as `<file>`.
-func TextOption(name string, valueSyntax string, help string) OptionEntry -> OptionEntry{
+internal func TextOption(name string, valueSyntax string, help string) OptionEntry -> OptionEntry{
     Name: name,
     ValueKind: OptionValueKind.Text,
     Help: help,
@@ -214,7 +214,7 @@ func TextOption(name string, valueSyntax string, help string) OptionEntry -> Opt
 }
 
 /// An option that takes one of `choices`.
-func ChoiceOption(name string, help string, choices ...string) OptionEntry -> OptionEntry{
+internal func ChoiceOption(name string, help string, choices ...string) OptionEntry -> OptionEntry{
     Name: name,
     ValueKind: OptionValueKind.Choice,
     Help: help,
@@ -223,7 +223,7 @@ func ChoiceOption(name string, help string, choices ...string) OptionEntry -> Op
 }
 
 /// An option that is on or off, such as `/optimize`, `/optimize-` or `/optimize:false`.
-func BooleanOption(name string, help string) OptionEntry -> OptionEntry{
+internal func BooleanOption(name string, help string) OptionEntry -> OptionEntry{
     Name: name,
     ValueKind: OptionValueKind.Boolean,
     Help: help,
@@ -232,4 +232,4 @@ func BooleanOption(name string, help string) OptionEntry -> OptionEntry{
 }
 
 /// A tool's option table.
-func TableOf(entries ...OptionEntry) OptionTable -> OptionTable(entries)
+internal func TableOf(entries ...OptionEntry) OptionTable -> OptionTable(entries)

@@ -159,9 +159,10 @@ Console.WriteLine(Values.Answer())`)
             let help = await RunAsync(directory, gsiPath, "--help")
             AssertSucceeded(help, "gsi help")
             Assert.Contains("/r:<file>", help.StandardOutput)
-            let misplacedHelp = await RunAsync(directory, gsiPath, sourcePath, "--help")
-            Assert.NotEqual(0, misplacedHelp.ExitCode)
-            Assert.Contains("Unrecognized argument: --help", misplacedHelp.StandardError)
+            let helpAfterScript = await RunAsync(directory, gsiPath, sourcePath, "--help")
+            AssertSucceeded(helpAfterScript, "gsi help after script")
+            Assert.Contains("/r:<file>", helpAfterScript.StandardOutput)
+            Assert.Empty(helpAfterScript.StandardError)
         } finally {
             DeleteDirectory(directory)
         }

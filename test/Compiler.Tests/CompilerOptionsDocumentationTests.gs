@@ -9,6 +9,7 @@ import GSharp.Compiler
 import GSharp.Tests
 import System
 import System.Linq
+import System.Reflection
 import Xunit
 
 /// Issue #6529: the gsc option table, which the parser and `/help` read, matches the options table in
@@ -81,8 +82,37 @@ open class CompilerOptionsDocumentationTests {
                 Program.ParseCommandLine([]string{form, "a.gs"})
             } catch (expected Program.CommandLineException) {
                 // The handler ran and rejected the sample value; the entry is handled.
-
+                Assert.DoesNotContain("Unrecognized option", expected.Message)
             }
+        }
+    }
+
+    @Fact
+    func SlashFormWithEquals_RecognizesSwitchesAndPreservesUnixPaths() {
+        let parsed = Program.ParseCommandLine(
+            []string{"/out=bin/app.dll", "/r=/path/Lib.dll", "/Users/me/a=b/Program.gs"}
+        )
+        Assert.Equal("bin/app.dll", parsed.OutputPath)
+        Assert.Equal([]string{"/path/Lib.dll"}, parsed.References)
+        Assert.Equal([]string{"/Users/me/a=b/Program.gs"}, parsed.SourceFiles)
+    }
+
+    @Fact
+    func OptionTableFactories_AreNotPubliclyExported() {
+        let host = typeof(CompilerOptions).Assembly.GetType("GSharp.CommandLine.<Program>")
+        Assert.NotNull(host)
+        let publicFactories = host!!
+            .GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Where((method MethodInfo) -> !method.Name.StartsWith("<", StringComparison.Ordinal))
+            .ToArray()
+        Assert.Empty(publicFactories)
+        for name in[]string{"FlagOption", "TextOption", "ChoiceOption", "BooleanOption", "TableOf"} {
+            let method = host!!.GetMethod(
+                name,
+                BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+            )
+            Assert.NotNull(method)
+            Assert.True(method!!.IsAssembly, "$name should be internal (Assembly visibility).")
         }
     }
 

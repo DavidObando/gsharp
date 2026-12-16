@@ -22,10 +22,22 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
 
     @Fact
     func EverySwitchThatBuildTaskEmits_IsAGscEntry() {
-        let switches = Arguments(AllForwardedProperties()).Where(
-            (argument string) -> argument.StartsWith("/", StringComparison.Ordinal)
-        )
+        let switches = Arguments(AllForwardedProperties()).Where(IsSwitchArgument).ToArray()
         Assert.NotEmpty(switches)
+        let names = switches.Select(SwitchName).ToHashSet()
+        for expected in[]string{
+            "out",
+            "pdb",
+            "workers",
+            "worker-memory-mib",
+            "targetingpack",
+            "gsanalyzer",
+            "resource",
+            "gsdiag"
+        } {
+            Assert.Contains(expected, names)
+        }
+        Assert.Contains(switches, (argument string) -> argument.StartsWith("\"", StringComparison.Ordinal))
         for argument in switches {
             Assert.True(
                 CompilerOptions.Table.Resolve(SwitchName(argument)) != nil,
@@ -62,9 +74,24 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         this.root.Delete(recursive: true)
     }
 
-    /// The switch name of an argument such as `/warnaserror+:GS0001`, with its `+` or `-` suffix.
+    private func IsSwitchArgument(argument string) bool {
+        let unquoted = argument.Trim('"')
+        return unquoted.StartsWith("/", StringComparison.Ordinal) || unquoted.StartsWith("-", StringComparison.Ordinal)
+    }
+
+    /// The switch name of an argument such as `/warnaserror+:GS0001` or `--workers:1`, with its `+` or `-` suffix.
     private func SwitchName(argument string) string {
-        let body = argument.Trim('"').TrimStart('/')
+        let unquoted = argument.Trim('"')
+        let body = if unquoted.StartsWith("--", StringComparison.Ordinal) {
+            unquoted.Substring(2)
+        } else if unquoted.StartsWith("/", StringComparison.Ordinal) || unquoted.StartsWith(
+            "-",
+            StringComparison.Ordinal
+        ) {
+            unquoted.Substring(1)
+        } else {
+            unquoted
+        }
         let end = body.IndexOfAny([]char{':', '='})
         return (
             if end < 0 {
@@ -82,8 +109,12 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         return task
     }
 
-    /// A task with every string property that `BuildTask` forwards to gsc set to a value it forwards.
+    /// A task with every property, item group, and `.editorconfig` entry that `BuildTask` forwards to gsc populated.
     private func AllForwardedProperties() BuildTask {
+        File.WriteAllText(
+            Path.Combine(this.root.FullName, ".editorconfig"),
+            "root = true\n\n[*.gs]\ndotnet_diagnostic.GS0001.severity = warning\n"
+        )
         let task = BaseTask()
         for property in[]string{
             "DebugType",
@@ -104,6 +135,10 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         } {
             Set(task, property, "true")
         }
+        task.PdbFile = "out dir/probe.pdb"
+        task.TargetingPacks = cast[[]ITaskItem]([]TaskItem{TaskItem("packs/net11.0")})
+        task.GsAnalyzers = cast[[]ITaskItem]([]TaskItem{TaskItem("analyzers/GSharp.Analyzers.dll")})
+        task.Resources = cast[[]ITaskItem]([]TaskItem{TaskItem("strings.resources")})
         return task
     }
 

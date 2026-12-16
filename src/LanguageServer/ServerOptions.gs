@@ -26,7 +26,8 @@ internal shared class ServerOptions {
 
     /// The value of the first argument for the entry `name`: the text after `=`, empty when the argument
     /// has no value, or nil when no argument names the entry. A flag such as `--debug` takes no value, so
-    /// `--debug=true` does not name it.
+    /// `--debug=true` does not name it; an option with a required value such as `--pipe` ignores a bare
+    /// argument without `=`.
     func Value(args[]string, name string) string? {
         let entry = Table.Find(name) ??
             throw ArgumentException("The language server has no option '$name'.", nameof(name))
@@ -41,8 +42,14 @@ internal shared class ServerOptions {
             } else {
                 body.Substring(0, separator)
             }
-            let takesThisValue = entry.ValueKind != OptionValueKind.None || separator < 0
-            if takesThisValue && entry.Answers(argumentName.ToLowerInvariant()) {
+            let matchesForm = if entry.ValueKind == OptionValueKind.None {
+                separator < 0
+            } else if entry.ValuePresence == OptionValuePresence.Required {
+                separator >= 0
+            } else {
+                true
+            }
+            if matchesForm && entry.Answers(argumentName.ToLowerInvariant()) {
                 return if separator < 0 {
                     string.Empty
                 } else {

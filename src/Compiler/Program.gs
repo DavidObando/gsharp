@@ -1727,18 +1727,17 @@ open class Program {
             if arg == "/?" {
                 return true
             }
-            // On Unix `/` is also the path separator. We treat `/foo:value` as a
-            // switch only if the substring before the first colon contains no other
-            // path separator (e.g. `/out:bar.dll` is a switch but `/tmp/x.gs` is not).
-            // For `/foo` (no colon) we treat it as a switch only when the name after
-            // the leading `/` contains no path separators (e.g. `/warnaserror` is a
-            // switch but `/tmp/x.gs` is a file path).
-            let colon = arg.IndexOf(':')
-            if colon < 0 {
+            // On Unix `/` is also the path separator. Treat `/foo:value` or
+            // `/foo=value` as a switch only if the text before the first `:` or
+            // `=` contains no other path separator (e.g. `/out=bin/app.dll` is a
+            // switch, `/Users/me/a=b/Program.gs` is a source file). For `/foo`
+            // with no separator, require no path separators after the leading `/`.
+            let separator = IndexOfSwitchValueSeparator(arg)
+            if separator < 0 {
                 let nameOnly = arg.AsSpan(1)
                 return nameOnly.IndexOfAny('/', '\\') < 0
             }
-            let head = arg.AsSpan(1, colon - 1)
+            let head = arg.AsSpan(1, separator - 1)
             return head.IndexOfAny('/', '\\') < 0
         }
     }

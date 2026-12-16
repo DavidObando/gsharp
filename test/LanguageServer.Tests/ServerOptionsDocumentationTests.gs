@@ -53,6 +53,23 @@ class ServerOptionsDocumentationTests {
         Assert.Null(ServerOptions.Value([]string{"--stdio"}, "pipe"))
     }
 
+    @Fact
+    func BarePipe_IsSkippedSoLaterPipeValueWins() {
+        Assert.Equal("editor.sock", ServerOptions.Value([]string{"--pipe", "--pipe=editor.sock"}, "pipe"))
+        Assert.Null(ServerOptions.Value([]string{"--pipe"}, "pipe"))
+    }
+
+    @Fact
+    func BareLog_StillSelectsDefaultLog() {
+        Assert.Equal(string.Empty, ServerOptions.Value([]string{"--log"}, "log"))
+    }
+
+    @Fact
+    func FlagWithValue_IsSkippedSoLaterBareFlagWins() {
+        Assert.Equal(string.Empty, ServerOptions.Value([]string{"--debug=true", "--debug"}, "debug"))
+        Assert.Null(ServerOptions.Value([]string{"--debug=true"}, "debug"))
+    }
+
     /// The option name of a form such as `--log=<path>`.
     private func Name(form string) string {
         let body = form.Substring(2)
