@@ -32,9 +32,12 @@ open class DocTranscriptTests {
                     result.Diagnostics.Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.ToString())
                 )
             )
-            if cell.Expected != nil {
-                Assert.Equal(cell.Expected, ReplValueFormatter.Format(result.Value))
+            let actual string? = if result.Value != nil {
+                ReplValueFormatter.Format(result.Value)
+            } else {
+                default(string?)
             }
+            Assert.Equal(cell.Expected, actual)
         }
     }
 

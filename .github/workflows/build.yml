@@ -314,8 +314,8 @@ jobs:
           path: csharp-source
           fetch-depth: 0
 
-      - name: Setup .NET 10 SDK (for pinned csharp-source global.json)
-        if: contains(matrix.project, 'Cs2Gs.Tests')
+      - name: Setup .NET 10 SDK (for net10.0 doc examples and pinned csharp-source global.json)
+        if: contains(matrix.project, 'Cs2Gs.Tests') || matrix.name == 'compiler-conformance'
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
@@ -1405,6 +1405,11 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+
+      - name: Setup .NET 10 SDK (for net10.0 doc-example targeting pack)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
 
       - name: Restore doc-example test projects
         env:

@@ -4,13 +4,15 @@
 
 package GSharp.Tests
 
+import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Text
 import System.Text.RegularExpressions
 
-/// One fenced `gsharp` code block of the `next` documentation under
+/// One fenced G# code block of the `next` documentation under
 /// `website/docs` (issue #6524). `Line` is the 1-based line of the opening
 /// fence, so `Key` reads as `page.md:line`.
 internal data class DocCodeBlock(Page string, Line int32, Info string, Body string) : IEquatable[DocCodeBlock] {
@@ -45,31 +47,49 @@ internal shared class DocCodeBlocks {
             .OrderBy((page string) -> page, StringComparer.Ordinal)
             .ToArray()
         for page in pages {
-            let lines = File.ReadAllText(Path.Combine(docs, page)).ReplaceLineEndings("\n").Split('\n')
-            var index = 0
-            while index < lines.Length {
-                let fence = OpenFence.Match(lines[index])
-                if fence.Success {
-                    let indent = fence.Groups[1].Value
-                    let info = fence.Groups[2].Value.Trim()
-                    let fenceLine = index + 1
-                    let body = List[string]()
+            let text = File.ReadAllText(Path.Combine(docs, page))
+            blocks.AddRange(DiscoverInPage(page, text))
+        }
+        return blocks
+    }
+
+    /// Finds every fenced G# block in a single Markdown document, tracking all
+    /// CommonMark backtick and tilde fences so nested non-G# content is ignored.
+    func DiscoverInPage(page string, markdown string) IReadOnlyList[DocCodeBlock] {
+        let blocks = List[DocCodeBlock]()
+        let lines = markdown.ReplaceLineEndings("\n").Split('\n')
+        var index = 0
+        while index < lines.Length {
+            let fence = AnyOpenFence.Match(lines[index])
+            if fence.Success {
+                let indent = fence.Groups[1].Value
+                let marker = fence.Groups[2].Value
+                let rawInfo = fence.Groups[3].Value
+                let markerChar = marker[0]
+                if markerChar == '`' && rawInfo.Contains('`') {
                     index += 1
-                    while index < lines.Length && !CloseFence.IsMatch(lines[index]) {
-                        let line = lines[index]
-                        body.Add(
-                            if line.StartsWith(indent, StringComparison.Ordinal) {
-                                line.Substring(indent.Length)
-                            } else {
-                                line
-                            }
-                        )
-                        index += 1
-                    }
-                    blocks.Add(DocCodeBlock(page, fenceLine, info, string.Join("\n", body) + "\n"))
+                    continue
                 }
+                let fenceLine = index + 1
+                let body = List[string]()
                 index += 1
+                while index < lines.Length && !IsClosingFence(lines[index], markerChar, marker.Length) {
+                    let line = lines[index]
+                    body.Add(
+                        if line.StartsWith(indent, StringComparison.Ordinal) {
+                            line.Substring(indent.Length)
+                        } else {
+                            line
+                        }
+                    )
+                    index += 1
+                }
+                let (language, restInfo) = SplitFenceInfo(rawInfo)
+                if IsGSharpLanguage(language) {
+                    blocks.Add(DocCodeBlock(page, fenceLine, restInfo, string.Join("\n", body) + "\n"))
+                }
             }
+            index += 1
         }
         return blocks
     }
@@ -83,9 +103,9 @@ internal shared class DocCodeBlocks {
         return Discover(root)
     }
 
-    /// The source a block compiles as: blocks without a `package` line get the
-    /// package and `import System` every page assumes.
-    func Wrap(body string) string -> if PackageLine.IsMatch(body) {
+    /// The source a block compiles as: blocks without a `package` declaration get
+    /// the package and `import System` every page assumes.
+    func Wrap(body string) string -> if DeclaredPackage(body) != nil {
         body
     } else {
         "package DocBlock\n\nimport System\n\n" + body
@@ -100,50 +120,33 @@ internal shared class DocCodeBlocks {
         return HiddenNextLine.Replace(withoutBlocks, "")
     }
 
-    /// Removes a trailing `//` line comment without truncating `//` inside
-    /// double-quoted, single-quoted, or backtick-delimited literals.
-    func StripLineComment(line string) string {
-        var inDouble = false
-        var inSingle = false
-        var inBacktick = false
-        var i = 0
-        while i < line.Length {
-            let ch = line[i]
-            if inBacktick {
-                if ch == '`' {
-                    inBacktick = false
-                }
-            } else if inDouble {
-                if ch == '\\' && i + 1 < line.Length {
-                    i += 2
-                    continue
-                }
-                if ch == '"' {
-                    inDouble = false
-                }
-            } else if inSingle {
-                if ch == '\\' && i + 1 < line.Length {
-                    i += 2
-                    continue
-                }
-                if ch == '\'' {
-                    inSingle = false
+    /// Extracts trimmed non-empty code lines from a snippet using the G# lexer
+    /// so comments are ignored while `//` inside multiline raw strings or string
+    /// literals is preserved.
+    func CodeLines(text string)[]string {
+        let normalized = text.ReplaceLineEndings("\n")
+        let tokens = SyntaxTree.ParseTokens(normalized)
+        let sb = StringBuilder(normalized.Length)
+        for token in tokens {
+            if token.Kind == SyntaxKind.EndOfFileToken {
+                continue
+            }
+            if token.Kind == SyntaxKind.CommentToken || token.Kind == SyntaxKind.DocumentationCommentToken {
+                if token.Text.Contains('\n') {
+                    sb.Append('\n')
+                } else {
+                    sb.Append(' ')
                 }
             } else {
-                if ch == '/' && i + 1 < line.Length && line[i + 1] == '/' {
-                    return line.Substring(0, i)
-                }
-                if ch == '"' {
-                    inDouble = true
-                } else if ch == '\'' {
-                    inSingle = true
-                } else if ch == '`' {
-                    inBacktick = true
-                }
+                sb.Append(token.Text)
             }
-            i += 1
         }
-        return line
+        return sb
+            .ToString()
+            .Split('\n')
+            .Select((line string) -> line.Trim())
+            .Where((line string) -> line.Length > 0)
+            .ToArray()
     }
 
     /// Splits a transcript into REPL cells. A `»` line starts a cell, a
@@ -179,6 +182,30 @@ internal shared class DocCodeBlocks {
         return cells
     }
 
+    /// Returns the package name declared by `body` via the G# syntax tree (using
+    /// `ValueText` so escaped identifiers resolve to their semantic names), or nil.
+    func DeclaredPackage(body string) string? {
+        let tree = SyntaxTree.Parse(body)
+        for member in tree.Root.Members {
+            if member is PackageSyntax pkg && pkg.Identifiers.Length > 0 {
+                return string.Join(".", pkg.Identifiers.Select((token SyntaxToken) -> token.ValueText))
+            }
+        }
+        return nil
+    }
+
+    /// Returns the imported package paths declared by `body` via the G# syntax tree.
+    func ImportedPackages(body string) IReadOnlyList[string] {
+        let tree = SyntaxTree.Parse(body)
+        let imports = List[string]()
+        for member in tree.Root.Members {
+            if member is ImportSyntax imp && imp.Identifiers.Length > 0 {
+                imports.Add(string.Join(".", imp.Identifiers.Select((token SyntaxToken) -> token.ValueText)))
+            }
+        }
+        return imports
+    }
+
     /// Earlier blocks on the same page that declare a package `block`
     /// imports (including aliased imports and transitive companions).
     /// When multiple earlier blocks declare the same package name, only the
@@ -189,9 +216,8 @@ internal shared class DocCodeBlocks {
             if candidate.Page != block.Page || candidate.Line >= block.Line {
                 continue
             }
-            let declared = PackageName.Match(candidate.Body)
-            if declared.Success {
-                latestByPackage[declared.Groups[1].Value] = candidate
+            if DeclaredPackage(candidate.Body) is {} pkg {
+                latestByPackage[pkg] = candidate
             }
         }
         let needed = Queue[string]()
@@ -209,8 +235,7 @@ internal shared class DocCodeBlocks {
     }
 
     private func EnqueueImports(body string, queue Queue[string], visited HashSet[string]) {
-        for match in ImportLine.Matches(body) {
-            let pkg = match.Groups[1].Value
+        for pkg in ImportedPackages(body) {
             if visited.Add(pkg) {
                 queue.Enqueue(pkg)
             }
@@ -232,16 +257,102 @@ internal shared class DocCodeBlocks {
         }
     }
 
-    func HasInfoWord(info string, word string) bool -> info.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(
-        word,
-        StringComparer.Ordinal
+    /// Checks whether `word` appears as a standalone unquoted metadata token in
+    /// the fence info string (ignoring words inside quoted attributes such as
+    /// `title="A transcript example"`).
+    func HasInfoWord(info string, word string) bool {
+        var i = 0
+        while i < info.Length {
+            while i < info.Length && char.IsWhiteSpace(info[i]) {
+                i += 1
+            }
+            if i >= info.Length {
+                break
+            }
+            let start = i
+            var hasQuotes = false
+            while i < info.Length && !char.IsWhiteSpace(info[i]) {
+                let ch = info[i]
+                if ch == '"' || ch == '\'' {
+                    hasQuotes = true
+                    let quote = ch
+                    i += 1
+                    while i < info.Length && info[i] != quote {
+                        if info[i] == '\\' && i + 1 < info.Length {
+                            i += 2
+                            continue
+                        }
+                        i += 1
+                    }
+                    if i < info.Length {
+                        i += 1
+                    }
+                } else {
+                    i += 1
+                }
+            }
+            if !hasQuotes {
+                let token = info.Substring(start, i - start)
+                if string.Equals(token, word, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func IsClosingFence(line string, markerChar char, minLength int32) bool {
+        var i = 0
+        while i < line.Length && (line[i] == ' ' || line[i] == '\t') {
+            i += 1
+        }
+        var count = 0
+        while i < line.Length && line[i] == markerChar {
+            count += 1
+            i += 1
+        }
+        if count < minLength {
+            return false
+        }
+        while i < line.Length {
+            if !char.IsWhiteSpace(line[i]) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+
+    private func SplitFenceInfo(rawInfo string)(Language string, Attributes string) {
+        let trimmed = rawInfo.Trim()
+        if trimmed.Length == 0 {
+            return ("", "")
+        }
+        var i = 0
+        while i < trimmed.Length && !char.IsWhiteSpace(trimmed[i]) {
+            i += 1
+        }
+        let language = trimmed.Substring(0, i)
+        let rest = if i < trimmed.Length {
+            trimmed.Substring(i).Trim()
+        } else {
+            ""
+        }
+        return (language, rest)
+    }
+
+    private func IsGSharpLanguage(language string) bool -> string.Equals(
+        language,
+        "gsharp",
+        StringComparison.OrdinalIgnoreCase
+    ) ||
+        string.Equals(language, "gs", StringComparison.OrdinalIgnoreCase) || string.Equals(
+        language,
+        "g#",
+        StringComparison.OrdinalIgnoreCase
     )
 
-    private let OpenFence Regex = Regex("^(\\s*)```(?:gsharp|gs|g#)(?![\\w-])(.*)$", RegexOptions.IgnoreCase)
-    private let CloseFence Regex = Regex("^\\s*```\\s*$")
-    private let PackageLine Regex = Regex("(?m)^\\s*package\\s")
-    private let PackageName Regex = Regex("(?m)^\\s*package\\s+([\\w.]+)")
-    private let ImportLine Regex = Regex("(?m)^\\s*import\\s+(?:[\\w]+\\s*=\\s*)?([\\w.]+)\\s*(?://.*)?$")
+    private let AnyOpenFence Regex = Regex("^(\\s*)(`{3,}|~{3,})(.*)$")
     private let ResultLine Regex = Regex("^=\\s+(.*)$")
     private let TitleAttribute Regex = Regex("title=\"(samples/[^\" ]+)[^\"]*\"")
     private let HiddenBlock Regex = Regex("(?m)^[ \\t]*// hide-start\\n[\\s\\S]*?^[ \\t]*// hide-end(?:\\n|$)")

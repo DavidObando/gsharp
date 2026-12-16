@@ -65,6 +65,7 @@ up definitions incrementally:
 
 ```gsharp transcript
 » let xs = []int32{1, 2, 3}
+= [1, 2, 3]
 » import System.Linq
 » xs.Select((x int32) -> x * 2).Sum()
 = 12

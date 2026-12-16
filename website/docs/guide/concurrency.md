@@ -184,6 +184,10 @@ let work = chan[string](1)
 func handle(job string) {}
 let left = chan[int32](1)
 let right = chan[int32](1)
+left <- 1
+left.Close()
+right <- 2
+right.Close()
 // hide-end
 using let deadline = after(TimeSpan.FromSeconds(2))
 select {
@@ -319,6 +323,8 @@ should not pay that per element.
 ```gs
 // hide-start
 let input = chan[int32](16)
+input <- 1
+input.Close()
 func process(batch ReadOnlyMemory[int32]) {}
 // hide-end
 for batch in chunks(input, 1024) {

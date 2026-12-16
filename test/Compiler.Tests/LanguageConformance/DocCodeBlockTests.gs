@@ -5,6 +5,7 @@
 package GSharp.Compiler.Tests.LanguageConformance
 
 import GSharp.Compiler
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
 import System
 import System.Collections.Generic
@@ -70,9 +71,9 @@ open class DocCodeBlockTests {
         for block in titled {
             let samplePath = Path.Combine(root, DocCodeBlocks.TitledSample(block.Info)!!)
             Assert.True(File.Exists(samplePath), "${block.Key} names a sample that does not exist: $samplePath")
-            let sample = CodeLines(File.ReadAllText(samplePath))
+            let sample = DocCodeBlocks.CodeLines(File.ReadAllText(samplePath))
             var next = 0
-            for line in CodeLines(DocCodeBlocks.VisibleBody(block.Body)) {
+            for line in DocCodeBlocks.CodeLines(DocCodeBlocks.VisibleBody(block.Body)) {
                 while next < sample.Length && sample[next] != line {
                     next += 1
                 }
@@ -83,13 +84,22 @@ open class DocCodeBlockTests {
     }
 
     @Fact
-    func StripLineComment_PreservesDoubleSlashInsideLiterals() {
+    func CodeLines_PreservesDoubleSlashInsideLiteralsAndMultilineRawStrings() {
+        let source = "let url = \"https://example.com\" // comment\n" +
+            "let raw = `first\nhttps://example.test/old\nthird` // trailing\n" +
+            "/* block\ncomment */\n" +
+            "let escaped = \"a\\\"//b\"\n"
+        let lines = DocCodeBlocks.CodeLines(source)
         Assert.Equal(
-            "let url = \"https://example.com\" ",
-            DocCodeBlocks.StripLineComment("let url = \"https://example.com\" // comment")
+            []string{
+                "let url = \"https://example.com\"",
+                "let raw = `first",
+                "https://example.test/old",
+                "third`",
+                "let escaped = \"a\\\"//b\""
+            },
+            lines
         )
-        Assert.Equal("let raw = `a//b` ", DocCodeBlocks.StripLineComment("let raw = `a//b` // trailing"))
-        Assert.Equal("let escaped = \"a\\\"//b\"", DocCodeBlocks.StripLineComment("let escaped = \"a\\\"//b\""))
     }
 
     @Fact
@@ -99,13 +109,36 @@ open class DocCodeBlockTests {
     }
 
     @Fact
-    func Companions_ResolvesAliasedAndTransitiveImportsWithoutDuplicates() {
-        let olderA = DocCodeBlock("page.md", 1, "", "package PkgA\nclass Old {}\n")
-        let newerA = DocCodeBlock("page.md", 10, "", "package PkgA\nclass A {}\n")
-        let b = DocCodeBlock("page.md", 20, "", "package PkgB\nimport AliasA = PkgA // alias\nclass B {}\n")
-        let c = DocCodeBlock("page.md", 30, "", "import PkgB\nlet b = B()\n")
-        let companions = DocCodeBlocks.Companions(c, []DocCodeBlock{olderA, newerA, b, c})
-        Assert.Equal([]int32{10, 20}, companions.Select((item DocCodeBlock) -> item.Line).ToArray())
+    func HasInfoWord_IgnoresWordsInsideQuotedAttributes() {
+        let quoted = DocCodeBlock("page.md", 1, "title=\"A transcript nocheck example\"", "let x = 1\n")
+        Assert.False(quoted.IsTranscript)
+        Assert.False(quoted.IsExempt)
+        let flagged = DocCodeBlock("page.md", 2, "title=\"REPL demo\" transcript", "» 1\n= 1\n")
+        Assert.True(flagged.IsTranscript)
+        Assert.False(flagged.IsExempt)
+    }
+
+    @Fact
+    func DiscoverInPage_TracksMarkdownFencesAndIgnoresNestedNonGSharpBlocks() {
+        let markdown = "````md\n```gsharp\nnot real code\n```\n````\n\n" +
+            "````gsharp\nlet a = 1\n````\n\n" +
+            "~~~gs\nlet b = 2\n~~~\n"
+        let discovered = DocCodeBlocks.DiscoverInPage("test.md", markdown)
+        Assert.Equal(2, discovered.Count)
+        Assert.Equal("let a = 1\n", discovered[0].Body)
+        Assert.Equal("let b = 2\n", discovered[1].Body)
+    }
+
+    @Fact
+    func Companions_UsesSyntaxTreeForEscapedNamesAndIgnoresCommentsAndRawStrings() {
+        let commentOnly = DocCodeBlock("page.md", 1, "", "/*\npackage PkgA\n*/\nlet s = `\npackage PkgA\n`\n")
+        let olderA = DocCodeBlock("page.md", 10, "", "package $$class.Inner\nclass Old {}\n")
+        let newerA = DocCodeBlock("page.md", 20, "", "package $$class.Inner\nclass A {}\n")
+        let b = DocCodeBlock("page.md", 30, "", "package PkgB\nimport AliasA = $$class.Inner // alias\nclass B {}\n")
+        let c = DocCodeBlock("page.md", 40, "", "import PkgB\nlet b = B()\n")
+        Assert.Null(DocCodeBlocks.DeclaredPackage(commentOnly.Body))
+        let companions = DocCodeBlocks.Companions(c, []DocCodeBlock{commentOnly, olderA, newerA, b, c})
+        Assert.Equal([]int32{20, 30}, companions.Select((item DocCodeBlock) -> item.Line).ToArray())
     }
 
     shared {
@@ -125,12 +158,20 @@ open class DocCodeBlockTests {
             Path.GetDirectoryName(typeof(DocCodeBlockTests).Assembly.Location)
         )
 
-        private func CodeLines(text string)[]string -> text
-            .ReplaceLineEndings("\n")
-            .Split('\n')
-            .Select((line string) -> DocCodeBlocks.StripLineComment(line).Trim())
-            .Where((line string) -> line.Length > 0)
-            .ToArray()
+        private func Net10RefPackAssemblies()[]string {
+            let refDir = ReferenceResolver.FindReferencePackDirectory("net10.0", nil)
+            return Directory
+                .EnumerateFiles(refDir, "*.dll")
+                .OrderBy((path string) -> path, StringComparer.Ordinal)
+                .ToArray()
+        }
+
+        private func CheckoutExtensionsDirectory() string {
+            let dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Gsharp.Extensions"))
+            let assemblyPath = Path.Combine(dir, "Gsharp.Extensions.dll")
+            Assert.True(File.Exists(assemblyPath), "Expected checkout-built Gsharp.Extensions.dll at '$assemblyPath'.")
+            return dir
+        }
 
         private func Compile(block DocCodeBlock, target string) DocCompileResult {
             let directory = Directory.CreateTempSubdirectory("gs_doc_block_").FullName
@@ -143,17 +184,18 @@ open class DocCodeBlockTests {
                     File.WriteAllText(companionPath, DocCodeBlocks.Wrap(companion.Body))
                     companionPaths.Add(companionPath)
                 }
+                let extensionsDir = CheckoutExtensionsDirectory()
                 let arguments = List[string]{
                     "/out:" + Path.Combine(directory, "Block.dll"),
                     "/target:" + target,
                     "/targetframework:net10.0",
+                    "/sdktoolsdir:" + extensionsDir,
                     "/nowarn:GS9100"
                 }
-                // An SDK build passes the whole targeting pack and Gsharp.Extensions;
-                // without them gsc misses BCL types and implicit concurrency helpers
-                // such as `after`, `tick`, `merge`, and `chunks`.
-                arguments.AddRange(ReferenceClosure.RefPackAssemblies().Select((path string) -> "/r:" + path))
-                arguments.Add("/r:" + Assembly.Load("Gsharp.Extensions").Location)
+                // Match documented net10.0 SDK builds: supply the net10.0 targeting pack
+                // explicitly and reference the checkout-built Gsharp.Extensions.dll.
+                arguments.AddRange(Net10RefPackAssemblies().Select((path string) -> "/r:" + path))
+                arguments.Add("/r:" + Path.Combine(extensionsDir, "Gsharp.Extensions.dll"))
                 // Analyzer examples reference GSharp.Core, as an analyzer project does.
                 if block.Body.Contains("import GSharp.Core", StringComparison.Ordinal) {
                     arguments.Add("/r:" + Assembly.Load("GSharp.Core").Location)
