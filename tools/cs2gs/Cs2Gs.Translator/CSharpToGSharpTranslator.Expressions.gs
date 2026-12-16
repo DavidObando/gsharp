@@ -2391,7 +2391,10 @@ partial class CSharpToGSharpTranslator {
                         if modelScope == nil {
                             return nil
                         }
-                        mappedReturn = this.MapReturnType(invokedMethod, declaration)
+                        mappedReturn = this.typeMapper.RunForInspection(
+                            this.context,
+                            () -> this.MapReturnType(invokedMethod, declaration, preserveEnvelope: true)
+                        )
                     }
                     if mappedReturn is ArrayTypeReference && mappedReturn.ElementType.IsNullable == true {
                         let projectedReturn = NullabilityImportAdapter.WithAnnotationFrom(

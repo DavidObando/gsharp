@@ -4367,10 +4367,9 @@ partial class CSharpToGSharpTranslator {
             if expression is MemberAccessExpressionSyntax member &&
                 this.context.GetSymbolInfo(member).Symbol is IPropertySymbol property &&
                 property.ContainingType.IsAnonymousType &&
-                this.typeMapper.GetAnonymousPropertyType(
-                property,
+                this.typeMapper.RunForInspection(
                 this.context,
-                member.GetLocation()
+                () -> this.typeMapper.GetAnonymousPropertyType(property, this.context, member.GetLocation())
             ) is ArrayTypeReference mergedArray {
                 return mergedArray.ElementType
             }
@@ -4379,10 +4378,11 @@ partial class CSharpToGSharpTranslator {
                 .ManagedReferenceArrayNullable
                 .MappedArrayElementByElementType
                 .TryGetValue(array.ElementType, out var mappedElement) {
-                // Issue #4556: only the element's shape is read here; the
-                // mapping is never printed, so it must not synthesize imports.
+                // Issue #4556 / ADR-0233 D3: only the element's shape is read here;
+                // the mapping is never printed, so it must neither synthesize imports
+                // nor register anonymous data classes or diagnostics.
                 mappedElement = (
-                    this.typeMapper.MapWithoutImportTracking(
+                    this.typeMapper.MapForInspection(
                         array,
                         this.context,
                         expression!!.GetLocation()

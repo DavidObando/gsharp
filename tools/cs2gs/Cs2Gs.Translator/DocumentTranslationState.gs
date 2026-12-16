@@ -160,7 +160,7 @@ internal class DocumentTranslationState {
             SymbolEqualityComparer.Default
         )
         EmittedParameterTypes = EpochTrackedDictionary[IParameterSymbol, GTypeReference](
-            overlayEpoch,
+            managedReferenceOverlayEpoch,
             SymbolEqualityComparer.Default
         )
         RecursiveLocalFunctionGroups = Dictionary[IMethodSymbol, RecursiveLocalFunctionGroup](

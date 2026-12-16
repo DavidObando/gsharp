@@ -5017,6 +5017,8 @@ partial class CSharpToGSharpTranslator {
                 if !result {
                     if this.context.IsSuppressingDiagnostics {
                         this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                    } else {
+                        this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[call] = nil
                     }
                     this.DiscardDependentManagedReferenceArrayProjections(call)
                 }

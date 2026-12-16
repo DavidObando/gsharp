@@ -573,6 +573,9 @@ internal class EpochTrackedDictionary[TKey, TValue] {
             if left is ITypeSymbol leftType && right is ITypeSymbol rightType {
                 return EffectiveType.HasSameProjectedNullability(leftType, rightType)
             }
+            if left is GTypeReference leftRef && right is GTypeReference rightRef {
+                return EffectiveType.GTypeReferenceEquals(leftRef, rightRef)
+            }
             return EqualityComparer[TValue].Default.Equals(left, right)
         }
     }

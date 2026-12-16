@@ -975,7 +975,6 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(ITypeSymbol?)
             }
-            let hasExplicitOverlay = explicitOverlayType != nil
             if !hasImplicitBaseOverride &&
                 structuralProjected == nil &&
                 explicitOverlayType != nil &&
@@ -1059,12 +1058,14 @@ partial class CSharpToGSharpTranslator {
             // G# use-site flow narrowing (ADR-0233 D2 / Issue5609AuthorSuppressionTests).
             let isFlowNarrowed = (symbol is ILocalSymbol || symbol is IParameterSymbol) &&
                 acceptsNil &&
-                !hasExplicitOverlay &&
                 this.IsGSharpFlowNarrowedLocal(identifier)
             if isFlowNarrowed {
                 acceptsNil = false
                 if effectiveRoslyn != nil {
                     effectiveRoslyn = NullabilityImportAdapter.WithDeclaredNonNull(effectiveRoslyn)
+                }
+                if structuralProjected != nil {
+                    structuralProjected = NullabilityImportAdapter.WithDeclaredNonNull(structuralProjected)
                 }
                 if emitted != nil {
                     emitted = CSharpTypeMapper.WithNullable(emitted, false)
@@ -1231,21 +1232,11 @@ partial class CSharpToGSharpTranslator {
                 return EffectiveType.Empty
             }
             if wasProjected && original != nil {
-                return EffectiveType.Create(
-                    original.ReturnType,
+                return this.ComposeProjectedCallableSlotType(
+                    original,
                     original.ReturnType,
                     effectiveMethod.ReturnType,
-                    nil,
-                    nil,
-                    EffectiveTypeProjectionKind.ProjectedCallableSignature,
-                    NullabilityImportAdapter.IsDeclaredNullable(effectiveMethod.ReturnType),
-                    ComputeArrayElementAcceptsNil(effectiveMethod.ReturnType, nil),
-                    if !EffectiveType.HasSameProjectedNullability(original.ReturnType, effectiveMethod.ReturnType) {
-                        effectiveMethod.ReturnType
-                    } else {
-                        default(ITypeSymbol?)
-                    },
-                    inspectionMapper: resolver
+                    resolver
                 )
             }
             return resolver.GetDeclarationType(effectiveMethod, DeclarationTypeView.Storage)
@@ -1275,21 +1266,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 if wasProjected {
                     paramBuilder.Add(
-                        EffectiveType.Create(
-                            originalParam.Type,
+                        this.ComposeProjectedCallableSlotType(
+                            originalParam,
                             originalParam.Type,
                             effectiveParam.Type,
-                            nil,
-                            nil,
-                            EffectiveTypeProjectionKind.ProjectedCallableSignature,
-                            NullabilityImportAdapter.IsDeclaredNullable(effectiveParam.Type),
-                            ComputeArrayElementAcceptsNil(effectiveParam.Type, nil),
-                            if !EffectiveType.HasSameProjectedNullability(originalParam.Type, effectiveParam.Type) {
-                                effectiveParam.Type
-                            } else {
-                                default(ITypeSymbol?)
-                            },
-                            inspectionMapper: resolver
+                            resolver
                         )
                     )
                 } else {
@@ -1297,6 +1278,63 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             return paramBuilder.ToImmutable()
+        }
+
+        private func ComposeProjectedCallableSlotType(
+            originalSymbol ISymbol,
+            originalSlotType ITypeSymbol,
+            projectedSlotType ITypeSymbol,
+            resolver EffectiveTypeResolver
+        ) EffectiveType {
+            let declContract = resolver.GetDeclarationType(originalSymbol, DeclarationTypeView.Storage)
+            if EffectiveType.HasSameProjectedNullability(originalSlotType, projectedSlotType) {
+                return declContract
+            }
+            var effectiveRoslyn = projectedSlotType
+            var candidateKinds = declContract.ProjectionKinds | EffectiveTypeProjectionKind.ProjectedCallableSignature
+            if declContract.AcceptsNilInEmittedGSharp &&
+                effectiveRoslyn.IsReferenceType &&
+                !NullabilityImportAdapter.IsDeclaredNullable(effectiveRoslyn) {
+                effectiveRoslyn = NullabilityImportAdapter.WithDeclaredNullable(effectiveRoslyn)
+            }
+            let hasGSharpOnly = declContract.HasProjection(
+                EffectiveTypeProjectionKind.AnalyzerApiRemapping |
+                EffectiveTypeProjectionKind.ObliviousContainerStorage |
+                EffectiveTypeProjectionKind.ParamsArrayStorage |
+                EffectiveTypeProjectionKind.SharedCaptureCell
+            )
+            let baselineGSharp = if hasGSharpOnly {
+                this.typeMapper.MapForInspection(originalSlotType, this.context)
+            } else {
+                default(GTypeReference?)
+            }
+            var emitted GTypeReference? = nil
+            if hasGSharpOnly {
+                emitted = this.typeMapper.MapForInspection(effectiveRoslyn, this.context)
+                if declContract.AcceptsNilInEmittedGSharp && emitted != nil && !emitted.IsNullable {
+                    emitted = MakeNullable(emitted)
+                }
+            }
+            let acceptsNil = declContract.AcceptsNilInEmittedGSharp || NullabilityImportAdapter.IsDeclaredNullable(
+                effectiveRoslyn
+            )
+            let elementAcceptsNil = declContract.ElementAcceptsNilInEmittedGSharp ||
+                ComputeArrayElementAcceptsNil(effectiveRoslyn, emitted)
+            return EffectiveType.Create(
+                originalSlotType,
+                originalSlotType,
+                effectiveRoslyn,
+                emitted,
+                baselineGSharp,
+                candidateKinds,
+                acceptsNil,
+                elementAcceptsNil,
+                projectedSlotType,
+                hasGSharpObliviousCandidate: declContract.HasProjection(
+                    EffectiveTypeProjectionKind.ObliviousContainerStorage
+                ),
+                inspectionMapper: resolver
+            )
         }
 
         func ComputeProjectedCollectionType(
