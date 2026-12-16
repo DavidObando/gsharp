@@ -38,18 +38,28 @@ jobs:
       - name: Install and verify bubblewrap sandbox
         run: |
           command -v bwrap >/dev/null || { sudo apt-get update && sudo apt-get install -y bubblewrap; }
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           bwrap --ro-bind / / --unshare-user --unshare-pid --unshare-net true
 
-      - name: Acquire and verify pinned .NET SDK archive
+      - name: Acquire and verify pinned .NET SDK archives
         run: |
-          archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk.tar.gz"
+          archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk-11.0.100.tar.gz"
+          extra_archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk-10.0.405.tar.gz"
           python3 build/selfhost-stage2.py --acquire-dotnet-archive "$archive"
-          python3 build/selfhost-stage2.py --probe-toolchain --dotnet-archive "$archive"
+          python3 build/selfhost-stage2.py --acquire-dotnet-extra-archive net10.0 "$extra_archive"
+          python3 build/selfhost-stage2.py --probe-toolchain --dotnet-archive "$archive" --dotnet-extra-archive "$extra_archive"
 
       - name: Setup .NET SDK (for NuGet package cache seeding)
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+
+      - name: Setup .NET 10 SDK (for net10.0 restore cache parity)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
 
       - name: Seed NuGet package cache and stage-0 bootstrap package
         run: |
@@ -73,7 +83,9 @@ jobs:
           STAGE2_CONFIG: ${{ inputs.config }}
         run: |
           work="$RUNNER_TEMP/stage2-certification"
-          archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk.tar.gz"
+          mkdir -p "$work"
+          archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk-11.0.100.tar.gz"
+          extra_archive="$RUNNER_TEMP/stage2-dotnet-archive/dotnet-sdk-10.0.405.tar.gz"
           pin=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['msbuild-sdks']['Gsharp.NET.Sdk'])" global.json)
           bootstrap="$RUNNER_TEMP/stage2-bootstrap/Gsharp.NET.Sdk.${pin}.nupkg"
 
@@ -98,6 +110,7 @@ jobs:
             --tree . \
             --bootstrap "$bootstrap" \
             --dotnet-archive "$archive" \
+            --dotnet-extra-archive "$extra_archive" \
             --work "$work/controller" \
             --config "$STAGE2_CONFIG" \
             --command-timeout 7200 \

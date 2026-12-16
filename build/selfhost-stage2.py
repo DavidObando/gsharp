@@ -87,6 +87,8 @@ HEX64_RE = re.compile(r"[0-9a-f]{64}")
 HEX128_RE = re.compile(r"[0-9a-f]{128}")
 DOTNET_RID_RE = re.compile(r"[a-z]+-[a-z0-9]+")
 DOTNET_SDK_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
+SUPPLEMENTARY_LABEL_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]*")
+SUPPLEMENTARY_ALLOWED_EXTRACT_ROOTS = frozenset({"shared", "packs"})
 
 
 def _load_initial_dotnet_sdk_manifest(path: Path) -> tuple[dict[str, Any], str]:
@@ -1660,6 +1662,33 @@ def validate_dotnet_archive_url(url: str) -> str:
     return url
 
 
+def _validate_manifest_archives(archives: Any, path: Path, context: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(archives, dict) or not archives:
+        raise CertificationError(f"dotnet SDK manifest has no {context}: {path}")
+    validated: dict[str, dict[str, Any]] = {}
+    for rid, entry in archives.items():
+        if not isinstance(rid, str) or not DOTNET_RID_RE.fullmatch(rid):
+            raise CertificationError(f"invalid RID in dotnet SDK manifest ({context}): {rid!r}")
+        if not isinstance(entry, dict):
+            raise CertificationError(f"invalid archive entry for {rid!r} ({context}) in {path}")
+        name = entry.get("name")
+        if (not isinstance(name, str) or not name or "/" in name or "\\" in name
+                or ".." in name or not name.endswith((".tar.gz", ".zip"))):
+            raise CertificationError(f"invalid archive name for {rid!r} ({context}): {name!r}")
+        url = validate_dotnet_archive_url(entry.get("url", ""))
+        sha512 = entry.get("sha512")
+        if not isinstance(sha512, str) or not HEX128_RE.fullmatch(sha512):
+            raise CertificationError(f"invalid sha512 for {rid!r} ({context}) in {path}")
+        normalized: dict[str, Any] = {"name": name, "url": url, "sha512": sha512}
+        if "sha256" in entry:
+            sha256 = entry["sha256"]
+            if not isinstance(sha256, str) or not HEX64_RE.fullmatch(sha256):
+                raise CertificationError(f"invalid sha256 for {rid!r} ({context}) in {path}")
+            normalized["sha256"] = sha256
+        validated[rid] = normalized
+    return validated
+
+
 def load_dotnet_sdk_manifest(path: Path = DOTNET_SDK_MANIFEST_PATH) -> dict[str, Any]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -1670,35 +1699,56 @@ def load_dotnet_sdk_manifest(path: Path = DOTNET_SDK_MANIFEST_PATH) -> dict[str,
     sdk_version = document.get("sdkVersion")
     if not isinstance(sdk_version, str) or not DOTNET_SDK_VERSION_RE.fullmatch(sdk_version):
         raise CertificationError(f"invalid sdkVersion in dotnet SDK manifest: {sdk_version!r}")
-    archives = document.get("archives")
-    if not isinstance(archives, dict) or not archives:
-        raise CertificationError(f"dotnet SDK manifest has no archives: {path}")
-    validated: dict[str, dict[str, Any]] = {}
-    for rid, entry in archives.items():
-        if not isinstance(rid, str) or not DOTNET_RID_RE.fullmatch(rid):
-            raise CertificationError(f"invalid RID in dotnet SDK manifest: {rid!r}")
-        if not isinstance(entry, dict):
-            raise CertificationError(f"invalid archive entry for {rid!r} in {path}")
-        name = entry.get("name")
-        if (not isinstance(name, str) or not name or "/" in name or "\\" in name
-                or ".." in name or not name.endswith((".tar.gz", ".zip"))):
-            raise CertificationError(f"invalid archive name for {rid!r}: {name!r}")
-        url = validate_dotnet_archive_url(entry.get("url", ""))
-        sha512 = entry.get("sha512")
-        if not isinstance(sha512, str) or not HEX128_RE.fullmatch(sha512):
-            raise CertificationError(f"invalid sha512 for {rid!r} in {path}")
-        normalized: dict[str, Any] = {"name": name, "url": url, "sha512": sha512}
-        if "sha256" in entry:
-            sha256 = entry["sha256"]
-            if not isinstance(sha256, str) or not HEX64_RE.fullmatch(sha256):
-                raise CertificationError(f"invalid sha256 for {rid!r} in {path}")
-            normalized["sha256"] = sha256
-        validated[rid] = normalized
+    validated = _validate_manifest_archives(document.get("archives"), path, "archives")
+    validated_supplementary: dict[str, dict[str, Any]] = {}
+    supplementary = document.get("supplementary", {})
+    if not isinstance(supplementary, dict):
+        raise CertificationError(f"invalid supplementary section in dotnet SDK manifest: {path}")
+    for label, spec in supplementary.items():
+        if not isinstance(label, str) or not SUPPLEMENTARY_LABEL_RE.fullmatch(label):
+            raise CertificationError(f"invalid supplementary label in dotnet SDK manifest: {label!r}")
+        if not isinstance(spec, dict):
+            raise CertificationError(f"invalid supplementary entry {label!r} in {path}")
+        sub_sdk = spec.get("sdkVersion")
+        if not isinstance(sub_sdk, str) or not DOTNET_SDK_VERSION_RE.fullmatch(sub_sdk):
+            raise CertificationError(
+                f"invalid supplementary sdkVersion for {label!r}: {sub_sdk!r}")
+        sub_runtime = spec.get("runtimeVersion")
+        if not isinstance(sub_runtime, str) or not DOTNET_SDK_VERSION_RE.fullmatch(sub_runtime):
+            raise CertificationError(
+                f"invalid supplementary runtimeVersion for {label!r}: {sub_runtime!r}")
+        extract_roots = spec.get("extractRoots")
+        if (not isinstance(extract_roots, list) or not extract_roots
+                or any(not isinstance(item, str) or item not in SUPPLEMENTARY_ALLOWED_EXTRACT_ROOTS
+                       for item in extract_roots)
+                or len(extract_roots) != len(set(extract_roots))):
+            raise CertificationError(
+                f"invalid supplementary extractRoots for {label!r}: {extract_roots!r}")
+        required_paths = spec.get("requiredPaths")
+        if (not isinstance(required_paths, list) or not required_paths
+                or any(not isinstance(item, str) or not item or item.startswith("/")
+                       or "\\" in item or ".." in Path(item).parts
+                       or Path(item).parts[0] not in extract_roots
+                       for item in required_paths)
+                or len(required_paths) != len(set(required_paths))):
+            raise CertificationError(
+                f"invalid supplementary requiredPaths for {label!r}: {required_paths!r}")
+        sub_archives = _validate_manifest_archives(
+            spec.get("archives"), path, f"supplementary.{label}.archives")
+        validated_supplementary[label] = {
+            "sdkVersion": sub_sdk,
+            "runtimeVersion": sub_runtime,
+            "releaseMetadataUrl": spec.get("releaseMetadataUrl", ""),
+            "extractRoots": list(extract_roots),
+            "requiredPaths": list(required_paths),
+            "archives": sub_archives,
+        }
     return {
         "schema": 1,
         "sdkVersion": sdk_version,
         "releaseMetadataUrl": document.get("releaseMetadataUrl", ""),
         "archives": validated,
+        "supplementary": validated_supplementary,
     }
 
 
@@ -1736,6 +1786,40 @@ def manifest_archive_entry(
     return resolved_rid, dict(archives[resolved_rid]), resolved_manifest
 
 
+def manifest_supplementary_entry(
+    label: str,
+    rid: str | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    resolved_manifest = load_dotnet_sdk_manifest() if manifest is None else manifest
+    resolved_rid = rid if rid is not None else host_dotnet_rid()
+    supplementary = resolved_manifest.get("supplementary", {})
+    if label not in supplementary:
+        raise CertificationError(
+            f"dotnet SDK manifest has no supplementary entry {label!r}; "
+            f"available: {', '.join(sorted(supplementary))}")
+    spec = supplementary[label]
+    archives = spec.get("archives", {})
+    if resolved_rid not in archives:
+        raise CertificationError(
+            f"supplementary entry {label!r} has no pinned archive for RID {resolved_rid!r}")
+    return resolved_rid, dict(spec), dict(archives[resolved_rid]), resolved_manifest
+
+
+def manifest_supplementary_entries(
+    rid: str | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> tuple[str, list[tuple[str, dict[str, Any], dict[str, Any]]], dict[str, Any]]:
+    resolved_manifest = load_dotnet_sdk_manifest() if manifest is None else manifest
+    resolved_rid = rid if rid is not None else host_dotnet_rid()
+    supplementary = resolved_manifest.get("supplementary", {})
+    items: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    for label in sorted(supplementary):
+        _, spec, entry, _ = manifest_supplementary_entry(label, resolved_rid, resolved_manifest)
+        items.append((label, spec, entry))
+    return resolved_rid, items, resolved_manifest
+
+
 class _StrictDotnetRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
         validate_dotnet_archive_url(newurl)
@@ -1747,17 +1831,44 @@ def acquire_pinned_dotnet_archive(
     rid: str | None = None,
     manifest: dict[str, Any] | None = None,
     *,
+    supplementary: str | None = None,
     manifest_path: Path = DOTNET_SDK_MANIFEST_PATH,
     opener: Any | None = None,
     timeout: int = 300,
 ) -> dict[str, Any]:
-    resolved_rid, entry, resolved_manifest = manifest_archive_entry(rid, manifest)
+    if supplementary is not None:
+        resolved_rid, spec, entry, resolved_manifest = manifest_supplementary_entry(
+            supplementary, rid, manifest)
+        sdk_version = spec["sdkVersion"]
+    else:
+        resolved_rid, entry, resolved_manifest = manifest_archive_entry(rid, manifest)
+        spec = None
+        sdk_version = resolved_manifest["sdkVersion"]
     url = validate_dotnet_archive_url(entry["url"])
     expected_sha512 = entry["sha512"]
     expected_sha256 = entry.get("sha256")
     reject_path_alias("dotnet archive destination", destination)
     if destination.is_symlink():
         raise CertificationError(f"dotnet archive destination is a symbolic link: {destination}")
+
+    def build_result(actual_sha512: str, actual_sha256: str, cached: bool) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "rid": resolved_rid,
+            "sdkVersion": sdk_version,
+            "name": entry["name"],
+            "url": url,
+            "path": str(real(destination)),
+            "sha512": actual_sha512,
+            "sha256": actual_sha256,
+            "manifestPath": str(manifest_path),
+            "pinnedManifestSha256": sha256_file(manifest_path) if manifest_path.is_file() else "",
+            "cached": cached,
+        }
+        if supplementary is not None and spec is not None:
+            result["label"] = supplementary
+            result["runtimeVersion"] = spec["runtimeVersion"]
+        return result
+
     if destination.exists():
         owned_file(destination, "dotnet archive")
         actual_sha512 = sha512_file(destination)
@@ -1767,18 +1878,7 @@ def acquire_pinned_dotnet_archive(
                     and not hmac.compare_digest(actual_sha256, expected_sha256))):
             raise CertificationError(
                 f"cached dotnet archive does not match pinned manifest hash: {destination}")
-        return {
-            "rid": resolved_rid,
-            "sdkVersion": resolved_manifest["sdkVersion"],
-            "name": entry["name"],
-            "url": url,
-            "path": str(real(destination)),
-            "sha512": actual_sha512,
-            "sha256": actual_sha256,
-            "manifestPath": str(manifest_path),
-            "pinnedManifestSha256": sha256_file(manifest_path) if manifest_path.is_file() else "",
-            "cached": True,
-        }
+        return build_result(actual_sha512, actual_sha256, cached=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.{secrets.token_hex(8)}.part")
     http_opener = (
@@ -1818,18 +1918,7 @@ def acquire_pinned_dotnet_archive(
         os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)
-    return {
-        "rid": resolved_rid,
-        "sdkVersion": resolved_manifest["sdkVersion"],
-        "name": entry["name"],
-        "url": url,
-        "path": str(real(destination)),
-        "sha512": actual_sha512,
-        "sha256": actual_sha256,
-        "manifestPath": str(manifest_path),
-        "pinnedManifestSha256": sha256_file(manifest_path) if manifest_path.is_file() else "",
-        "cached": False,
-    }
+    return build_result(actual_sha512, actual_sha256, cached=False)
 
 
 def _cleanup_failed_tree(root: Path) -> None:
@@ -1851,13 +1940,12 @@ def _cleanup_failed_tree(root: Path) -> None:
     shutil.rmtree(root, ignore_errors=True)
 
 
-def extract_verified_dotnet_archive(
+def _freeze_and_verify_dotnet_archive(
     archive_path: Path,
-    destination: Path,
-    allowed_hashes: set[str] | None = None,
-    snapshot_path: Path | None = None,
-    *,
-    allowed_sha512: set[str] | None = None,
+    allowed_hashes: set[str] | None,
+    allowed_sha512: set[str] | None,
+    snapshot_path: Path | None,
+    default_snapshot: Path,
 ) -> Path:
     if not archive_path.is_file():
         raise CertificationError(f"dotnet archive does not exist: {archive_path}")
@@ -1873,14 +1961,7 @@ def extract_verified_dotnet_archive(
     if any(not HEX128_RE.fullmatch(value) for value in sha512_set):
         raise CertificationError(
             "dotnet archive verification requires lowercase SHA-512 hashes")
-    if destination.exists() or destination.is_symlink():
-        raise CertificationError(
-            f"dotnet archive extraction root must not already exist: {destination}")
-    frozen_archive = (
-        snapshot_path
-        if snapshot_path is not None
-        else destination.parent / f".{destination.name}.archive"
-    )
+    frozen_archive = snapshot_path if snapshot_path is not None else default_snapshot
     if snapshot_path is None:
         reject_root_collisions({
             "dotnet archive": archive_path,
@@ -1906,43 +1987,137 @@ def extract_verified_dotnet_archive(
             frozen_archive.unlink(missing_ok=True)
         raise CertificationError(
             f"dotnet archive hash is not in the approved set: {archive_path}")
-    allowed_roots = {relative.parts[0] for relative in TRUSTED_DOTNET_COMPONENTS} | {"dotnet.exe"}
+    return frozen_archive
+
+
+def _extract_dotnet_members(
+    archive_path: Path,
+    frozen_archive: Path,
+    destination: Path,
+    allowed_roots: set[str],
+    *,
+    create_destination: bool,
+    reject_existing_files: bool,
+) -> None:
     is_zip = archive_path.name.lower().endswith(".zip")
+    with archive_read_errors(archive_path, "dotnet archive"):
+        if is_zip:
+            with zipfile.ZipFile(frozen_archive) as archive:
+                members = validated_archive_members(archive)
+                if create_destination:
+                    destination.mkdir(parents=True, mode=0o700)
+                for rel, member, directory in members:
+                    if not rel.parts or rel.parts[0] not in allowed_roots:
+                        continue
+                    target = destination / rel
+                    if directory:
+                        if target.is_symlink() or (target.exists() and not target.is_dir()):
+                            raise CertificationError(
+                                f"dotnet archive directory collides with existing entry: {rel.as_posix()!r}")
+                        target.mkdir(parents=True, exist_ok=True)
+                        continue
+                    if reject_existing_files and (target.exists() or target.is_symlink()):
+                        raise CertificationError(
+                            f"supplementary dotnet archive collides with existing file: {rel.as_posix()!r}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(archive.read(member))
+                    unix_mode = member.external_attr >> 16
+                    executable_bit = bool(unix_mode & 0o111) or rel.as_posix() in {"dotnet", "dotnet.exe"}
+                    os.chmod(target, 0o755 if executable_bit else 0o644)
+        else:
+            with tarfile.open(frozen_archive, "r:*") as archive:
+                members = validated_archive_members(archive)
+                if create_destination:
+                    destination.mkdir(parents=True, mode=0o700)
+                for rel, member, directory in members:
+                    if not rel.parts or rel.parts[0] not in allowed_roots:
+                        continue
+                    target = destination / rel
+                    if directory:
+                        if target.is_symlink() or (target.exists() and not target.is_dir()):
+                            raise CertificationError(
+                                f"dotnet archive directory collides with existing entry: {rel.as_posix()!r}")
+                        target.mkdir(parents=True, exist_ok=True)
+                        continue
+                    if reject_existing_files and (target.exists() or target.is_symlink()):
+                        raise CertificationError(
+                            f"supplementary dotnet archive collides with existing file: {rel.as_posix()!r}")
+                    extracted = archive.extractfile(member)
+                    if extracted is None:
+                        raise CertificationError(f"cannot read dotnet archive entry: {member.name!r}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(extracted.read())
+                    os.chmod(target, 0o755 if (member.mode & 0o111) else 0o644)
+
+
+def overlay_verified_dotnet_archive(
+    archive_path: Path,
+    destination: Path,
+    allowed_hashes: set[str] | None = None,
+    snapshot_path: Path | None = None,
+    *,
+    allowed_sha512: set[str] | None = None,
+    extract_roots: tuple[str, ...] | list[str] = ("shared", "packs"),
+    required_paths: tuple[str, ...] | list[str] = (),
+) -> None:
+    if not destination.is_dir() or destination.is_symlink():
+        raise CertificationError(
+            f"supplementary dotnet archive destination must be an existing directory: {destination}")
+    roots = set(extract_roots)
+    if not roots or not roots.issubset(SUPPLEMENTARY_ALLOWED_EXTRACT_ROOTS):
+        raise CertificationError(
+            f"supplementary dotnet archive extractRoots must be a subset of "
+            f"{sorted(SUPPLEMENTARY_ALLOWED_EXTRACT_ROOTS)}: {sorted(roots)!r}")
+    frozen_archive = _freeze_and_verify_dotnet_archive(
+        archive_path, allowed_hashes, allowed_sha512, snapshot_path,
+        destination.parent / f".{destination.name}.{archive_path.name}.archive",
+    )
+    _extract_dotnet_members(
+        archive_path, frozen_archive, destination, roots,
+        create_destination=False, reject_existing_files=True,
+    )
+    for rel_text in required_paths:
+        rel = Path(rel_text)
+        if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+            raise CertificationError(f"unsafe supplementary required path: {rel_text!r}")
+        target = destination / rel
+        if target.is_symlink() or not target.exists():
+            raise CertificationError(
+                f"supplementary dotnet archive did not provide required path: {rel_text}")
+
+
+def extract_verified_dotnet_archive(
+    archive_path: Path,
+    destination: Path,
+    allowed_hashes: set[str] | None = None,
+    snapshot_path: Path | None = None,
+    *,
+    allowed_sha512: set[str] | None = None,
+    supplementary_archives: list[dict[str, Any]] | None = None,
+) -> Path:
+    if destination.exists() or destination.is_symlink():
+        raise CertificationError(
+            f"dotnet archive extraction root must not already exist: {destination}")
+    frozen_archive = _freeze_and_verify_dotnet_archive(
+        archive_path, allowed_hashes, allowed_sha512, snapshot_path,
+        destination.parent / f".{destination.name}.archive",
+    )
+    allowed_roots = {relative.parts[0] for relative in TRUSTED_DOTNET_COMPONENTS} | {"dotnet.exe"}
     try:
-        with archive_read_errors(archive_path, "dotnet archive"):
-            if is_zip:
-                with zipfile.ZipFile(frozen_archive) as archive:
-                    members = validated_archive_members(archive)
-                    destination.mkdir(parents=True, mode=0o700)
-                    for rel, member, directory in members:
-                        if not rel.parts or rel.parts[0] not in allowed_roots:
-                            continue
-                        target = destination / rel
-                        if directory:
-                            target.mkdir(parents=True, exist_ok=True)
-                            continue
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(archive.read(member))
-                        unix_mode = member.external_attr >> 16
-                        executable_bit = bool(unix_mode & 0o111) or rel.as_posix() in {"dotnet", "dotnet.exe"}
-                        os.chmod(target, 0o755 if executable_bit else 0o644)
-            else:
-                with tarfile.open(frozen_archive, "r:*") as archive:
-                    members = validated_archive_members(archive)
-                    destination.mkdir(parents=True, mode=0o700)
-                    for rel, member, directory in members:
-                        if not rel.parts or rel.parts[0] not in allowed_roots:
-                            continue
-                        target = destination / rel
-                        if directory:
-                            target.mkdir(parents=True, exist_ok=True)
-                            continue
-                        extracted = archive.extractfile(member)
-                        if extracted is None:
-                            raise CertificationError(f"cannot read dotnet archive entry: {member.name!r}")
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(extracted.read())
-                        os.chmod(target, 0o755 if (member.mode & 0o111) else 0o644)
+        _extract_dotnet_members(
+            archive_path, frozen_archive, destination, allowed_roots,
+            create_destination=True, reject_existing_files=False,
+        )
+        for item in supplementary_archives or []:
+            overlay_verified_dotnet_archive(
+                item["archive"],
+                destination,
+                item.get("allowed_sha256"),
+                snapshot_path=item.get("snapshot"),
+                allowed_sha512=item.get("allowed_sha512"),
+                extract_roots=item.get("extract_roots", ("shared", "packs")),
+                required_paths=item.get("required_paths", ()),
+            )
         dotnet_manifest_sha256(destination)
         executable = destination / "dotnet"
         if not executable.is_file() and (destination / "dotnet.exe").is_file():
@@ -2198,6 +2373,8 @@ class Controller:
         }
         if getattr(args, "dotnet_archive", None) is not None:
             self.lexical_roots["dotnet archive"] = args.dotnet_archive
+        for index, extra_archive in enumerate(getattr(args, "dotnet_extra_archive", [])):
+            self.lexical_roots[f"dotnet extra archive {index}"] = extra_archive
         if getattr(args, "dotnet_archive_cache", None) is not None:
             self.lexical_roots["dotnet archive cache"] = args.dotnet_archive_cache
         self.caller = real(caller_arg)
@@ -2208,6 +2385,10 @@ class Controller:
             real(args.dotnet_archive)
             if getattr(args, "dotnet_archive", None) is not None else None
         )
+        self.dotnet_extra_archives: list[Path] = [
+            real(item) for item in getattr(args, "dotnet_extra_archive", [])
+        ]
+        self.dotnet_extra_archive_sources: list[Path | str] = []
         self.fetch_dotnet_archive = bool(getattr(args, "fetch_dotnet_archive", False))
         self.dotnet_rid = getattr(args, "dotnet_rid", None)
         self.dotnet_archive_cache = (
@@ -2215,6 +2396,7 @@ class Controller:
             if getattr(args, "dotnet_archive_cache", None) is not None else None
         )
         self.dotnet_archive_provenance: dict[str, Any] | None = None
+        self.dotnet_extra_provenances: list[dict[str, Any]] = []
         self.extracted_dotnet: Path | None = None
         self.source = self.work / "source"
         self.stage1 = self.work / "stage-1"
@@ -2255,6 +2437,9 @@ class Controller:
         if self.dotnet_archive is not None and self.fetch_dotnet_archive:
             raise CertificationError(
                 "pass either --dotnet-archive or --fetch-dotnet-archive, not both")
+        if self.dotnet_extra_archives and self.dotnet_archive is None:
+            raise CertificationError(
+                "--dotnet-extra-archive requires --dotnet-archive")
         if self.dotnet_rid is not None:
             manifest_archive_entry(self.dotnet_rid)
         if self.dotnet_archive is not None:
@@ -2263,6 +2448,14 @@ class Controller:
                     f"dotnet archive does not exist: {self.dotnet_archive}")
             if self.dotnet_archive.stat().st_nlink != 1:
                 raise CertificationError("dotnet archive is hard-linked")
+        for extra_archive in self.dotnet_extra_archives:
+            if not extra_archive.is_file():
+                raise CertificationError(
+                    f"dotnet extra archive does not exist: {extra_archive}")
+            if extra_archive.stat().st_nlink != 1:
+                raise CertificationError("dotnet extra archive is hard-linked")
+        if len(self.dotnet_extra_archives) != len(set(self.dotnet_extra_archives)):
+            raise CertificationError("repeated --dotnet-extra-archive values are not allowed")
         if self.dotnet_archive_cache is not None:
             if not self.fetch_dotnet_archive:
                 raise CertificationError(
@@ -2272,10 +2465,12 @@ class Controller:
                     f"--dotnet-archive-cache must be a directory: {self.dotnet_archive_cache}")
         if self.fetch_dotnet_archive and (
                 getattr(self.args, "dotnet_archive_sha256", [])
-                or getattr(self.args, "dotnet_archive_sha512", [])):
+                or getattr(self.args, "dotnet_archive_sha512", [])
+                or getattr(self.args, "dotnet_extra_archive_sha256", [])
+                or getattr(self.args, "dotnet_extra_archive_sha512", [])):
             raise CertificationError(
                 "--fetch-dotnet-archive uses the pinned manifest hashes and cannot be combined "
-                "with --dotnet-archive-sha256 or --dotnet-archive-sha512")
+                "with explicit --dotnet-archive-sha* or --dotnet-extra-archive-sha* flags")
         if self.args.stage1_version is not None:
             if not packer.VERSION_RE.fullmatch(self.args.stage1_version):
                 raise CertificationError(
@@ -2297,6 +2492,8 @@ class Controller:
         }
         if self.dotnet_archive is not None:
             collision_roots["dotnet archive"] = self.dotnet_archive
+        for index, extra_archive in enumerate(self.dotnet_extra_archives):
+            collision_roots[f"dotnet extra archive {index}"] = extra_archive
         if self.dotnet_archive_cache is not None:
             collision_roots["dotnet archive cache"] = self.dotnet_archive_cache
         reject_root_collisions(collision_roots)
@@ -2316,6 +2513,7 @@ class Controller:
                 raise CertificationError(f"repeated --{label} values are not allowed")
         for flag_name, flag_values in (
             ("--dotnet-archive-sha256", getattr(self.args, "dotnet_archive_sha256", [])),
+            ("--dotnet-extra-archive-sha256", getattr(self.args, "dotnet_extra_archive_sha256", [])),
             ("--dotnet-host-sha256", getattr(self.args, "dotnet_host_sha256", [])),
             ("--dotnet-root-manifest-sha256", getattr(self.args, "dotnet_root_manifest_sha256", [])),
         ):
@@ -2323,11 +2521,14 @@ class Controller:
                     or any(not HEX64_RE.fullmatch(value) for value in flag_values)):
                 raise CertificationError(
                     f"{flag_name} values must be unique lowercase SHA-256 hashes")
-        archive_sha512s = getattr(self.args, "dotnet_archive_sha512", [])
-        if (len(archive_sha512s) != len(set(archive_sha512s))
-                or any(not HEX128_RE.fullmatch(value) for value in archive_sha512s)):
-            raise CertificationError(
-                "--dotnet-archive-sha512 values must be unique lowercase SHA-512 hashes")
+        for flag_name, flag_values in (
+            ("--dotnet-archive-sha512", getattr(self.args, "dotnet_archive_sha512", [])),
+            ("--dotnet-extra-archive-sha512", getattr(self.args, "dotnet_extra_archive_sha512", [])),
+        ):
+            if (len(flag_values) != len(set(flag_values))
+                    or any(not HEX128_RE.fullmatch(value) for value in flag_values)):
+                raise CertificationError(
+                    f"{flag_name} values must be unique lowercase SHA-512 hashes")
         self.work.mkdir(mode=0o700)
         for path in (self.evidence, self.reports, self.logs, self.mutable, self.toolchains):
             path.mkdir(mode=0o700)
@@ -2367,21 +2568,54 @@ class Controller:
         atomic_bytes(destination, source.read_bytes())
         archive_source: Path | str | None = self.dotnet_archive
         archive_destination: Path | None = None
+        extra_sources: list[Path | str] = []
+        extra_destinations: list[Path] = []
         if self.fetch_dotnet_archive:
-            resolved_rid, entry, _ = manifest_archive_entry(self.dotnet_rid)
+            resolved_rid, entry, resolved_manifest = manifest_archive_entry(self.dotnet_rid)
             archive_destination = inputs / "dotnet-archive" / entry["name"]
             if self.dotnet_archive_cache is not None:
                 cached = self.dotnet_archive_cache / entry["name"]
-                provenance = acquire_pinned_dotnet_archive(cached, rid=resolved_rid)
+                provenance = acquire_pinned_dotnet_archive(
+                    cached, rid=resolved_rid, manifest=resolved_manifest)
                 atomic_copy_file(cached, archive_destination)
                 archive_source = cached
             else:
-                provenance = acquire_pinned_dotnet_archive(archive_destination, rid=resolved_rid)
+                provenance = acquire_pinned_dotnet_archive(
+                    archive_destination, rid=resolved_rid, manifest=resolved_manifest)
                 archive_source = provenance["url"]
             self.dotnet_archive_provenance = provenance
+            _, supplementary_items, _ = manifest_supplementary_entries(
+                resolved_rid, resolved_manifest)
+            self.dotnet_extra_provenances = []
+            for label, _, sub_entry in supplementary_items:
+                sub_destination = (
+                    inputs / "dotnet-archive" / "supplementary" / label / sub_entry["name"]
+                )
+                if self.dotnet_archive_cache is not None:
+                    sub_cached = self.dotnet_archive_cache / sub_entry["name"]
+                    sub_provenance = acquire_pinned_dotnet_archive(
+                        sub_cached, rid=resolved_rid, manifest=resolved_manifest,
+                        supplementary=label)
+                    atomic_copy_file(sub_cached, sub_destination)
+                    extra_sources.append(sub_cached)
+                else:
+                    sub_provenance = acquire_pinned_dotnet_archive(
+                        sub_destination, rid=resolved_rid, manifest=resolved_manifest,
+                        supplementary=label)
+                    extra_sources.append(sub_provenance["url"])
+                extra_destinations.append(sub_destination)
+                self.dotnet_extra_provenances.append(sub_provenance)
         elif self.dotnet_archive is not None:
             archive_destination = inputs / "dotnet-archive" / self.dotnet_archive.name
             atomic_copy_file(self.dotnet_archive, archive_destination)
+            for index, extra_source in enumerate(self.dotnet_extra_archives):
+                extra_dest = (
+                    inputs / "dotnet-archive" / "supplementary"
+                    / f"{index}-{extra_source.name}"
+                )
+                atomic_copy_file(extra_source, extra_dest)
+                extra_sources.append(extra_source)
+                extra_destinations.append(extra_dest)
         helper_source = inputs / "selfhost"
         helper_source.mkdir()
         helper_files = (
@@ -2412,6 +2646,9 @@ class Controller:
         if archive_destination is not None:
             self.dotnet_archive_source = archive_source
             self.dotnet_archive = archive_destination
+        if extra_destinations:
+            self.dotnet_extra_archive_sources = extra_sources
+            self.dotnet_extra_archives = extra_destinations
         self.report["bootstrap"] = {
             "source": str(source),
             "snapshot": str(destination),
@@ -2834,17 +3071,124 @@ class Controller:
                 explicit_sha512 = set(getattr(self.args, "dotnet_archive_sha512", []))
                 manifest_rid: str | None = None
                 manifest_entry: dict[str, Any] | None = None
+                resolved_manifest: dict[str, Any] | None = None
+                supplementary_specs: list[dict[str, Any]] = []
+                supplementary_reports: list[dict[str, Any]] = []
                 if self.fetch_dotnet_archive or (not explicit_sha256 and not explicit_sha512):
-                    manifest_rid, manifest_entry, _ = manifest_archive_entry(self.dotnet_rid)
+                    manifest_rid, manifest_entry, resolved_manifest = manifest_archive_entry(
+                        self.dotnet_rid)
                     allowed_sha512 = {manifest_entry["sha512"]}
                     allowed_sha256 = (
                         {manifest_entry["sha256"]} if "sha256" in manifest_entry else set()
                     )
                     trust_anchor = "pinned-manifest"
+                    _, declared_supplementary, _ = manifest_supplementary_entries(
+                        manifest_rid, resolved_manifest)
+                    if declared_supplementary:
+                        remaining: dict[int, tuple[Path, Path | str, str, str]] = {}
+                        for index, extra_path in enumerate(self.dotnet_extra_archives):
+                            extra_snap = (
+                                extra_path
+                                if self.toolchains in extra_path.parents
+                                else self.toolchains / "controller-inputs" / "dotnet-archive" / "supplementary" / f"{index}-{extra_path.name}"
+                            )
+                            source_label = (
+                                self.dotnet_extra_archive_sources[index]
+                                if index < len(self.dotnet_extra_archive_sources)
+                                else extra_path
+                            )
+                            remaining[index] = (
+                                extra_path, source_label,
+                                sha256_file(extra_path), sha512_file(extra_path),
+                            )
+                        for label, spec, sub_entry in declared_supplementary:
+                            match_index = next(
+                                (
+                                    idx for idx, (_, _, item_sha256, item_sha512) in remaining.items()
+                                    if hmac.compare_digest(item_sha512, sub_entry["sha512"])
+                                    and ("sha256" not in sub_entry
+                                         or hmac.compare_digest(item_sha256, sub_entry["sha256"]))
+                                ),
+                                None,
+                            )
+                            if match_index is None:
+                                raise CertificationError(
+                                    f"missing pinned supplementary dotnet archive for {label!r} "
+                                    f"(RID {manifest_rid}, expected SHA-512 {sub_entry['sha512'][:16]}...); "
+                                    f"supply --dotnet-extra-archive or use --fetch-dotnet-archive")
+                            extra_path, source_label, item_sha256, item_sha512 = remaining.pop(match_index)
+                            extra_snap = (
+                                extra_path
+                                if self.toolchains in extra_path.parents
+                                else self.toolchains / "controller-inputs" / "dotnet-archive" / "supplementary" / label / extra_path.name
+                            )
+                            supplementary_specs.append({
+                                "archive": extra_path,
+                                "snapshot": extra_snap,
+                                "allowed_sha256": (
+                                    {sub_entry["sha256"]} if "sha256" in sub_entry else set()
+                                ),
+                                "allowed_sha512": {sub_entry["sha512"]},
+                                "extract_roots": spec["extractRoots"],
+                                "required_paths": spec["requiredPaths"],
+                            })
+                            supplementary_reports.append({
+                                "label": label,
+                                "rid": manifest_rid,
+                                "sdkVersion": spec["sdkVersion"],
+                                "runtimeVersion": spec["runtimeVersion"],
+                                "name": sub_entry["name"],
+                                "url": sub_entry["url"],
+                                "source": str(source_label),
+                                "path": str(extra_snap),
+                                "sha256": item_sha256,
+                                "sha512": item_sha512,
+                                "extractRoots": list(spec["extractRoots"]),
+                                "requiredPaths": list(spec["requiredPaths"]),
+                                "trustAnchor": "pinned-manifest",
+                            })
+                        if remaining:
+                            raise CertificationError(
+                                "unrecognized --dotnet-extra-archive inputs do not match "
+                                "declared supplementary entries in dotnet-sdk-manifest.json")
                 else:
                     allowed_sha256 = explicit_sha256
                     allowed_sha512 = explicit_sha512
                     trust_anchor = "explicit-hash"
+                    extra_allowed_sha256 = set(getattr(self.args, "dotnet_extra_archive_sha256", []))
+                    extra_allowed_sha512 = set(getattr(self.args, "dotnet_extra_archive_sha512", []))
+                    if self.dotnet_extra_archives and not extra_allowed_sha256 and not extra_allowed_sha512:
+                        raise CertificationError(
+                            "--dotnet-extra-archive in explicit-hash mode requires "
+                            "--dotnet-extra-archive-sha256 or --dotnet-extra-archive-sha512")
+                    for index, extra_path in enumerate(self.dotnet_extra_archives):
+                        extra_snap = (
+                            extra_path
+                            if self.toolchains in extra_path.parents
+                            else self.toolchains / "controller-inputs" / "dotnet-archive" / "supplementary" / f"{index}-{extra_path.name}"
+                        )
+                        source_label = (
+                            self.dotnet_extra_archive_sources[index]
+                            if index < len(self.dotnet_extra_archive_sources)
+                            else extra_path
+                        )
+                        supplementary_specs.append({
+                            "archive": extra_path,
+                            "snapshot": extra_snap,
+                            "allowed_sha256": extra_allowed_sha256,
+                            "allowed_sha512": extra_allowed_sha512,
+                            "extract_roots": ("shared", "packs"),
+                            "required_paths": (),
+                        })
+                        supplementary_reports.append({
+                            "label": f"extra-{index}",
+                            "source": str(source_label),
+                            "path": str(extra_snap),
+                            "sha256": sha256_file(extra_path),
+                            "sha512": sha512_file(extra_path),
+                            "extractRoots": ["shared", "packs"],
+                            "trustAnchor": "explicit-hash",
+                        })
                 snapshot = (
                     self.dotnet_archive
                     if self.toolchains in self.dotnet_archive.parents
@@ -2853,7 +3197,8 @@ class Controller:
                 extracted_root = self.toolchains / "dotnet-archive"
                 self.extracted_dotnet = extract_verified_dotnet_archive(
                     self.dotnet_archive, extracted_root, allowed_sha256,
-                    snapshot_path=snapshot, allowed_sha512=allowed_sha512)
+                    snapshot_path=snapshot, allowed_sha512=allowed_sha512,
+                    supplementary_archives=supplementary_specs)
                 self.dotnet_archive = snapshot
                 snapshot_sha256 = sha256_file(snapshot)
                 snapshot_sha512 = sha512_file(snapshot)
@@ -2881,6 +3226,8 @@ class Controller:
                         "manifestPath": str(DOTNET_SDK_MANIFEST_PATH),
                         "pinnedManifestSha256": DOTNET_SDK_MANIFEST_SHA256,
                     })
+                if supplementary_reports:
+                    archive_report["supplementaryArchives"] = supplementary_reports
                 self.report["dotnetArchive"] = archive_report
             return self.extracted_dotnet
         return trusted_dotnet(
@@ -4524,8 +4871,11 @@ def main(argv: list[str]) -> int:
         "--dotnet-archive", type=Path,
         help="pinned .NET SDK archive extracted into a controller-owned root")
     parser.add_argument(
+        "--dotnet-extra-archive", action="append", type=Path, default=[],
+        help="supplementary .NET archive overlaid into shared/ and packs/ (e.g. net10.0 runtime/targeting packs)")
+    parser.add_argument(
         "--fetch-dotnet-archive", action="store_true",
-        help="acquire and verify the pinned .NET SDK archive from build/selfhost/dotnet-sdk-manifest.json")
+        help="acquire and verify the pinned .NET SDK archive and declared supplementary archives from build/selfhost/dotnet-sdk-manifest.json")
     parser.add_argument(
         "--dotnet-rid",
         help="target RID for build/selfhost/dotnet-sdk-manifest.json (defaults to host RID)")
@@ -4538,6 +4888,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--dotnet-archive-sha512", action="append", default=[], metavar="SHA512",
         help="approved SHA-512 hash for --dotnet-archive")
+    parser.add_argument(
+        "--dotnet-extra-archive-sha256", action="append", default=[], metavar="SHA256",
+        help="approved SHA-256 hash for --dotnet-extra-archive in explicit-hash mode")
+    parser.add_argument(
+        "--dotnet-extra-archive-sha512", action="append", default=[], metavar="SHA512",
+        help="approved SHA-512 hash for --dotnet-extra-archive in explicit-hash mode")
     parser.add_argument(
         "--dotnet-host-sha256", action="append", default=[], metavar="SHA256",
         help="additional approved SHA-256 hash for a user-installed dotnet host")
@@ -4572,6 +4928,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--acquire-dotnet-archive", type=Path, metavar="DESTINATION",
         help="download or verify offline the pinned .NET SDK archive from build/selfhost/dotnet-sdk-manifest.json")
+    parser.add_argument(
+        "--acquire-dotnet-extra-archive", nargs=2, metavar=("LABEL", "DESTINATION"),
+        help="download or verify offline a declared supplementary .NET archive (e.g. net10.0) from build/selfhost/dotnet-sdk-manifest.json")
     parser.add_argument(
         "--verify-dotnet-archive", nargs=3,
         metavar=("ARCHIVE", "EXPECTED_HASH", "DESTINATION"),
@@ -4659,6 +5018,16 @@ def main(argv: list[str]) -> int:
         try:
             provenance = acquire_pinned_dotnet_archive(
                 args.acquire_dotnet_archive, rid=args.dotnet_rid)
+            print(json.dumps(provenance, sort_keys=True))
+        except (CertificationError, OSError) as error:
+            print(f"selfhost-stage2: {error}", file=sys.stderr)
+            return 2
+        return 0
+    if args.acquire_dotnet_extra_archive:
+        label, dest_name = args.acquire_dotnet_extra_archive
+        try:
+            provenance = acquire_pinned_dotnet_archive(
+                Path(dest_name), rid=args.dotnet_rid, supplementary=label)
             print(json.dumps(provenance, sort_keys=True))
         except (CertificationError, OSError) as error:
             print(f"selfhost-stage2: {error}", file=sys.stderr)
@@ -4753,7 +5122,7 @@ def main(argv: list[str]) -> int:
                     "sha512": actual_sha512,
                 }
                 if not explicit_sha256 and not explicit_sha512:
-                    rid, entry, _ = manifest_archive_entry(args.dotnet_rid)
+                    rid, entry, resolved_manifest = manifest_archive_entry(args.dotnet_rid)
                     if (not hmac.compare_digest(actual_sha512, entry["sha512"])
                             or ("sha256" in entry
                                 and not hmac.compare_digest(actual_sha256, entry["sha256"]))):
@@ -4761,12 +5130,86 @@ def main(argv: list[str]) -> int:
                             f"dotnet archive hash does not match pinned manifest for {rid}: "
                             f"{archive_path}")
                     payload.update({"trustAnchor": "pinned-manifest", "rid": rid})
+                    _, declared_supplementary, _ = manifest_supplementary_entries(
+                        rid, resolved_manifest)
+                    if declared_supplementary:
+                        remaining_extras: dict[int, tuple[Path, str, str]] = {}
+                        for idx, extra_raw in enumerate(args.dotnet_extra_archive):
+                            extra_path = real(extra_raw)
+                            if not extra_path.is_file():
+                                raise CertificationError(
+                                    f"dotnet extra archive does not exist: {extra_path}")
+                            owned_file(extra_path, "dotnet extra archive")
+                            remaining_extras[idx] = (
+                                extra_path, sha256_file(extra_path), sha512_file(extra_path),
+                            )
+                        probed_extras = []
+                        for label, spec, sub_entry in declared_supplementary:
+                            match_idx = next(
+                                (
+                                    idx for idx, (_, e256, e512) in remaining_extras.items()
+                                    if hmac.compare_digest(e512, sub_entry["sha512"])
+                                    and ("sha256" not in sub_entry
+                                         or hmac.compare_digest(e256, sub_entry["sha256"]))
+                                ),
+                                None,
+                            )
+                            if match_idx is None:
+                                raise CertificationError(
+                                    f"missing pinned supplementary dotnet archive for {label!r} "
+                                    f"(RID {rid})")
+                            e_path, e256, e512 = remaining_extras.pop(match_idx)
+                            probed_extras.append({
+                                "label": label,
+                                "archive": str(e_path),
+                                "sdkVersion": spec["sdkVersion"],
+                                "runtimeVersion": spec["runtimeVersion"],
+                                "sha256": e256,
+                                "sha512": e512,
+                            })
+                        if remaining_extras:
+                            raise CertificationError(
+                                "unrecognized --dotnet-extra-archive inputs do not match "
+                                "declared supplementary entries")
+                        payload["supplementaryArchives"] = probed_extras
                 else:
                     if ((explicit_sha256 and actual_sha256 not in explicit_sha256)
                             or (explicit_sha512 and actual_sha512 not in explicit_sha512)):
                         raise CertificationError(
                             f"dotnet archive hash is not in the approved set: {archive_path}")
                     payload["trustAnchor"] = "explicit-hash"
+                    if args.dotnet_extra_archive:
+                        extra_sha256 = set(args.dotnet_extra_archive_sha256)
+                        extra_sha512 = set(args.dotnet_extra_archive_sha512)
+                        if any(not HEX64_RE.fullmatch(value) for value in extra_sha256):
+                            raise CertificationError(
+                                "--dotnet-extra-archive-sha256 values must be lowercase SHA-256 hashes")
+                        if any(not HEX128_RE.fullmatch(value) for value in extra_sha512):
+                            raise CertificationError(
+                                "--dotnet-extra-archive-sha512 values must be lowercase SHA-512 hashes")
+                        if not extra_sha256 and not extra_sha512:
+                            raise CertificationError(
+                                "--dotnet-extra-archive in explicit-hash mode requires "
+                                "--dotnet-extra-archive-sha256 or --dotnet-extra-archive-sha512")
+                        probed_extras = []
+                        for extra_raw in args.dotnet_extra_archive:
+                            extra_path = real(extra_raw)
+                            if not extra_path.is_file():
+                                raise CertificationError(
+                                    f"dotnet extra archive does not exist: {extra_path}")
+                            owned_file(extra_path, "dotnet extra archive")
+                            e256 = sha256_file(extra_path)
+                            e512 = sha512_file(extra_path)
+                            if ((extra_sha256 and e256 not in extra_sha256)
+                                    or (extra_sha512 and e512 not in extra_sha512)):
+                                raise CertificationError(
+                                    f"dotnet extra archive hash is not in the approved set: {extra_path}")
+                            probed_extras.append({
+                                "archive": str(extra_path),
+                                "sha256": e256,
+                                "sha512": e512,
+                            })
+                        payload["supplementaryArchives"] = probed_extras
                 print(json.dumps(payload, sort_keys=True))
                 return 0
             print(trusted_dotnet(

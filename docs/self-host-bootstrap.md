@@ -110,29 +110,38 @@ Existing source `.nugs` lookup and build-output precedence remain unchanged.
 
 The controller supports a reproducible, machine-independent toolchain trust
 anchor pinned by official Microsoft release-metadata SHA-512 digests in
-`build/selfhost/dotnet-sdk-manifest.json` (keyed by RID and matching
-`global.json`'s `sdk.version`).
+`build/selfhost/dotnet-sdk-manifest.json` (keyed by RID, matching
+`global.json`'s `sdk.version` `11.0.100`, plus the verified `net10.0`
+supplementary runtime and targeting-pack archive `10.0.405` / `10.0.16`
+overlaid strictly into `shared/` and `packs/` with collision rejection so
+`net10.0` projects and controller helpers build and run offline inside the
+isolated sandbox).
 
-- Acquire and verify the pinned archive into a controller-owned path (reuses
-  an already-verified cached archive offline without network access):
+- Acquire and verify both pinned archives into controller-owned paths (reuses
+  already-verified cached archives offline without network access):
 
   ```sh
-  python3 build/selfhost-stage2.py --acquire-dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk.tar.gz
-  python3 build/selfhost-stage2.py --probe-toolchain --dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk.tar.gz
+  python3 build/selfhost-stage2.py --acquire-dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk-11.0.100.tar.gz
+  python3 build/selfhost-stage2.py --acquire-dotnet-extra-archive net10.0 ~/.cache/stage2-sdk/dotnet-sdk-10.0.405.tar.gz
+  python3 build/selfhost-stage2.py --probe-toolchain \
+    --dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk-11.0.100.tar.gz \
+    --dotnet-extra-archive ~/.cache/stage2-sdk/dotnet-sdk-10.0.405.tar.gz
   ```
 
 - Run certification directly against the G# Git tree (`--tree .`, no C#
-  migration leg required) using either an offline pre-acquired archive
-  (`--dotnet-archive ARCHIVE`, automatically verified against
-  `build/selfhost/dotnet-sdk-manifest.json`) or controller-managed acquisition
-  (`--fetch-dotnet-archive`, optionally with `--dotnet-archive-cache DIR` and
-  `--dotnet-rid RID`):
+  migration leg required) using either offline pre-acquired archives
+  (`--dotnet-archive` + `--dotnet-extra-archive`, automatically verified
+  against `build/selfhost/dotnet-sdk-manifest.json`) or controller-managed
+  acquisition (`--fetch-dotnet-archive`, which fetches both the primary SDK
+  and all declared supplementary archives, optionally with
+  `--dotnet-archive-cache DIR` and `--dotnet-rid RID`):
 
   ```sh
   python3 build/selfhost-stage2.py \
     --tree . \
     --bootstrap ~/.nuget/packages/gsharp.net.sdk/<pin>/gsharp.net.sdk.<pin>.nupkg \
-    --dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk.tar.gz \
+    --dotnet-archive ~/.cache/stage2-sdk/dotnet-sdk-11.0.100.tar.gz \
+    --dotnet-extra-archive ~/.cache/stage2-sdk/dotnet-sdk-10.0.405.tar.gz \
     --work ~/.cache/stage2-run \
     --project src/Core/Core.gsproj \
     --project src/Compiler/Compiler.gsproj \
@@ -146,23 +155,28 @@ anchor pinned by official Microsoft release-metadata SHA-512 digests in
     --test-adapter-sha256 3166dc70323fb30ccf1cedb0fe86f2ad122c46d254542342d90386efc4c9285c
   ```
 
-- Explicit hash pins (`--dotnet-archive-sha256` / `--dotnet-archive-sha512`)
+- Explicit hash pins (`--dotnet-archive-sha256` / `--dotnet-archive-sha512`,
+  plus `--dotnet-extra-archive-sha256` / `--dotnet-extra-archive-sha512`)
   and `--verify-dotnet-archive ARCHIVE <sha256|sha512|manifest> DESTINATION`
   remain supported for custom or offline archive inspection.
 - Migration and certification can still use separate jobs through
   `--migrated-tree`.
 - On-demand hosted CI certification is available via the manual
   `workflow_dispatch`-only workflow `.github/workflows/selfhost-stage2.yml`
-  (defaulting to `ubuntu-latest`, running directly against `--tree .`); it is
-  not a pull-request or scheduled check.
+  (defaulting to `ubuntu-latest`, disabling AppArmor userns restrictions before
+  probing `bwrap`, and running directly against `--tree .`); it is not a
+  pull-request or scheduled check.
 - `python3 build/selfhost-stage2.py --probe-toolchain` reports in seconds
-  whether a local host installation qualifies (or pass `--dotnet-archive` to
-  validate a pinned archive).
+  whether a local host installation qualifies (or pass `--dotnet-archive` and
+  `--dotnet-extra-archive` to validate pinned archives).
 - `build/verify-stage2-report.py` rejects a report unless it is a real
   `certified: true` with equal `GSharp.Core.dll` and `gsc.dll`, positive
   passing tests, and (whenever `dotnetArchive` is recorded or
-  `--require-dotnet-archive` is passed) rehashed, controller-owned archive
-  provenance matching the pinned manifest or explicit hash flags.
+  `--require-dotnet-archive` is passed) symlink-free controller-owned archive
+  and supplementary-archive snapshots rehashed against the pinned manifest.
+  When `--require-dotnet-archive` is passed without `--dotnet-archive-sha256`
+  or `--dotnet-archive-sha512`, self-asserted `explicit-hash` reports are
+  rejected and `pinned-manifest` verification is mandatory.
 
 Recorded runs on the 0.4.13xx line certified with
 both assemblies byte-identical (the MVID slot happened to match too), with 11229

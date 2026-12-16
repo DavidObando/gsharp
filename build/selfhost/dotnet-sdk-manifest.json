@@ -28,5 +28,47 @@
       "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-win-x64.zip",
       "sha512": "5cdd9122c84873f090038548ebe8a4786e5c50a6b1b9792ca2c6dab82fd74a0d7f1d6cdf59e7dcd25e4903dd44f37af5d7ed73ecd3bca4d0cce948b5572452c3"
     }
+  },
+  "supplementary": {
+    "net10.0": {
+      "sdkVersion": "10.0.405",
+      "runtimeVersion": "10.0.16",
+      "releaseMetadataUrl": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json",
+      "extractRoots": [
+        "shared",
+        "packs"
+      ],
+      "requiredPaths": [
+        "shared/Microsoft.NETCore.App/10.0.16",
+        "packs/Microsoft.NETCore.App.Ref/10.0.16"
+      ],
+      "archives": {
+        "linux-arm64": {
+          "name": "dotnet-sdk-10.0.405-linux-arm64.tar.gz",
+          "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz",
+          "sha512": "edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb"
+        },
+        "linux-x64": {
+          "name": "dotnet-sdk-10.0.405-linux-x64.tar.gz",
+          "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
+          "sha512": "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5"
+        },
+        "osx-arm64": {
+          "name": "dotnet-sdk-10.0.405-osx-arm64.tar.gz",
+          "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz",
+          "sha512": "4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543"
+        },
+        "osx-x64": {
+          "name": "dotnet-sdk-10.0.405-osx-x64.tar.gz",
+          "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz",
+          "sha512": "7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5"
+        },
+        "win-x64": {
+          "name": "dotnet-sdk-10.0.405-win-x64.zip",
+          "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip",
+          "sha512": "0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282"
+        }
+      }
+    }
   }
 }

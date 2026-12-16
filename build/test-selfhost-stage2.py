@@ -830,6 +830,17 @@ class ReportVerifierTests(unittest.TestCase):
         archive.write_bytes(archive_bytes)
         sha256 = hashlib.sha256(archive_bytes).hexdigest()
         sha512 = hashlib.sha512(archive_bytes).hexdigest()
+
+        extra = (
+            self.root / "toolchains" / "controller-inputs" / "dotnet-archive"
+            / "supplementary" / "net10.0" / "sdk10.tar.gz"
+        )
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra_bytes = b"synthetic-pinned-net10-supplementary-archive"
+        extra.write_bytes(extra_bytes)
+        extra_sha256 = hashlib.sha256(extra_bytes).hexdigest()
+        extra_sha512 = hashlib.sha512(extra_bytes).hexdigest()
+
         manifest_path = self.root / "dotnet-sdk-manifest.json"
         manifest_path.write_text(json.dumps({
             "schema": 1,
@@ -839,6 +850,24 @@ class ReportVerifierTests(unittest.TestCase):
                     "name": "sdk.tar.gz",
                     "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/sdk.tar.gz",
                     "sha512": sha512,
+                },
+            },
+            "supplementary": {
+                "net10.0": {
+                    "sdkVersion": "10.0.405",
+                    "runtimeVersion": "10.0.16",
+                    "extractRoots": ["shared", "packs"],
+                    "requiredPaths": [
+                        "shared/Microsoft.NETCore.App/10.0.16",
+                        "packs/Microsoft.NETCore.App.Ref/10.0.16",
+                    ],
+                    "archives": {
+                        "linux-x64": {
+                            "name": "sdk10.tar.gz",
+                            "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/sdk10.tar.gz",
+                            "sha512": extra_sha512,
+                        },
+                    },
                 },
             },
         }), encoding="utf-8")
@@ -856,6 +885,24 @@ class ReportVerifierTests(unittest.TestCase):
                 "trustAnchor": "pinned-manifest",
                 "rid": "linux-x64",
                 "pinnedManifestSha256": manifest_sha256,
+                "supplementaryArchives": [{
+                    "label": "net10.0",
+                    "rid": "linux-x64",
+                    "sdkVersion": "10.0.405",
+                    "runtimeVersion": "10.0.16",
+                    "name": "sdk10.tar.gz",
+                    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/sdk10.tar.gz",
+                    "source": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/sdk10.tar.gz",
+                    "path": str(extra),
+                    "sha256": extra_sha256,
+                    "sha512": extra_sha512,
+                    "extractRoots": ["shared", "packs"],
+                    "requiredPaths": [
+                        "shared/Microsoft.NETCore.App/10.0.16",
+                        "packs/Microsoft.NETCore.App.Ref/10.0.16",
+                    ],
+                    "trustAnchor": "pinned-manifest",
+                }],
             }
             return report
 
@@ -871,6 +918,17 @@ class ReportVerifierTests(unittest.TestCase):
             pinned_report(), expected_archive_sha256="0" * 64, manifest_path=manifest_path))
         self.assertIsNotNone(self.check(
             pinned_report(), expected_archive_sha512="0" * 128, manifest_path=manifest_path))
+
+        # Finding 5: --require-dotnet-archive without an explicit expected hash MUST reject
+        # a forged self-asserted explicit-hash report (even when its self-computed hashes match).
+        forged_explicit = pinned_report()
+        forged_explicit["dotnetArchive"]["trustAnchor"] = "explicit-hash"
+        self.assertIsNotNone(self.check(
+            forged_explicit, require_dotnet_archive=True, manifest_path=manifest_path))
+        # When the caller supplies an independent expected digest, explicit-hash is accepted.
+        self.assertIsNone(self.check(
+            forged_explicit, require_dotnet_archive=True,
+            expected_archive_sha256=sha256, manifest_path=manifest_path))
 
         outside = self.root / "outside.tar.gz"
         outside.write_bytes(archive_bytes)
@@ -889,19 +947,64 @@ class ReportVerifierTests(unittest.TestCase):
                 path=f"{self.root}/toolchains/../../{outside.name}"),
             "symlink snapshot": lambda r: r["dotnetArchive"].update(path=str(symlink_snapshot)),
             "missing manifestSha256": lambda r: r["dotnetArchive"].pop("manifestSha256"),
+            "missing supplementary": lambda r: r["dotnetArchive"].pop("supplementaryArchives"),
+            "wrong supplementary runtimeVersion": lambda r: r["dotnetArchive"]["supplementaryArchives"][0].update(
+                runtimeVersion="9.0.0"),
+            "wrong supplementary sha512": lambda r: r["dotnetArchive"]["supplementaryArchives"][0].update(
+                sha512="0" * 128),
+            "supplementary outside work root": lambda r: r["dotnetArchive"]["supplementaryArchives"][0].update(
+                path=str(outside)),
         }.items():
             report = pinned_report()
             mutate(report)
             with self.subTest(name):
                 self.assertIsNotNone(self.check(report, manifest_path=manifest_path))
 
-        # Tampering the archive bytes on disk must fail even with an untouched report.
+        # Tampering primary or supplementary archive bytes on disk must fail.
         report = pinned_report()
         archive.write_bytes(b"tampered-on-disk")
         self.assertIsNotNone(self.check(report, manifest_path=manifest_path))
         archive.write_bytes(archive_bytes)
 
-        # CLI --require-dotnet-archive end-to-end check.
+        extra.write_bytes(b"tampered-supplementary-on-disk")
+        self.assertIsNotNone(self.check(pinned_report(), manifest_path=manifest_path))
+        extra.write_bytes(extra_bytes)
+
+        # Finding 4: symlinked work/toolchains or intermediate directory pointing outside
+        # MUST be rejected even when an independently supplied archive hash matches.
+        external_dir = Path(tempfile.mkdtemp(prefix="stage2-outside-"))
+        self.addCleanup(remove_tree, external_dir)
+        ext_archive = external_dir / "controller-inputs" / "dotnet-archive" / "sdk.tar.gz"
+        ext_archive.parent.mkdir(parents=True, exist_ok=True)
+        ext_archive.write_bytes(archive_bytes)
+
+        # Case 4a: intermediate directory work/toolchains/controller-inputs is a symlink.
+        real_inputs = self.root / "toolchains" / "controller-inputs"
+        backup_inputs = self.root / "toolchains-inputs-backup"
+        shutil.move(str(real_inputs), str(backup_inputs))
+        real_inputs.symlink_to(external_dir / "controller-inputs", target_is_directory=True)
+        try:
+            self.assertIsNotNone(self.check(
+                forged_explicit, require_dotnet_archive=True,
+                expected_archive_sha256=sha256, manifest_path=manifest_path))
+        finally:
+            real_inputs.unlink()
+            shutil.move(str(backup_inputs), str(real_inputs))
+
+        # Case 4b: work/toolchains itself is a symlink to external_dir.
+        real_toolchains = self.root / "toolchains"
+        backup_toolchains = self.root / "toolchains-backup"
+        shutil.move(str(real_toolchains), str(backup_toolchains))
+        real_toolchains.symlink_to(external_dir, target_is_directory=True)
+        try:
+            self.assertIsNotNone(self.check(
+                forged_explicit, require_dotnet_archive=True,
+                expected_archive_sha256=sha256, manifest_path=manifest_path))
+        finally:
+            real_toolchains.unlink()
+            shutil.move(str(backup_toolchains), str(real_toolchains))
+
+        # CLI --require-dotnet-archive end-to-end checks.
         report_file = self.root / "stage2-report.json"
         report_file.write_text(json.dumps(pinned_report()), encoding="utf-8")
         cli_ok = subprocess.run(
@@ -913,12 +1016,29 @@ class ReportVerifierTests(unittest.TestCase):
                 "--test", "a::f",
                 "--test", "b::g",
                 "--require-dotnet-archive",
-                "--dotnet-archive-sha512", sha512,
                 "--dotnet-sdk-manifest", str(manifest_path),
             ],
             cwd=REPO, text=True, capture_output=True,
         )
         self.assertEqual(0, cli_ok.returncode, cli_ok.stdout + cli_ok.stderr)
+
+        report_file.write_text(json.dumps(forged_explicit), encoding="utf-8")
+        cli_forged = subprocess.run(
+            [
+                sys.executable, str(REPO / "build" / "verify-stage2-report.py"),
+                str(report_file),
+                "--assembly", "Core/GSharp.Core.dll",
+                "--assembly", "Compiler/gsc.dll",
+                "--test", "a::f",
+                "--test", "b::g",
+                "--require-dotnet-archive",
+                "--dotnet-sdk-manifest", str(manifest_path),
+            ],
+            cwd=REPO, text=True, capture_output=True,
+        )
+        self.assertEqual(1, cli_forged.returncode, cli_forged.stdout + cli_forged.stderr)
+        self.assertIn("pinned-manifest", cli_forged.stderr)
+
         report_file.write_text(json.dumps(self.good()), encoding="utf-8")
         cli_missing = subprocess.run(
             [
@@ -3126,6 +3246,24 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
                 archive.writestr(info, b"pinned-" + arcname.encode())
         return path.read_bytes()
 
+    def _build_supplementary_tar(
+        self, path: Path, *,
+        files: dict[str, bytes] | None = None,
+    ) -> bytes:
+        entries = files if files is not None else {
+            "dotnet": b"should-not-overwrite-primary-dotnet",
+            "sdk/10.0.405/Sdks/ignored.txt": b"should-not-be-extracted",
+            "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll": b"net10-runtime",
+            "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll": b"net10-ref",
+        }
+        with tarfile.open(path, "w:gz") as archive:
+            for name, data in sorted(entries.items()):
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                member.mode = 0o755 if name == "dotnet" else 0o644
+                archive.addfile(member, io.BytesIO(data))
+        return path.read_bytes()
+
     def test_checked_in_dotnet_sdk_manifest_matches_global_json_and_rids(self) -> None:
         manifest = stage2.load_dotnet_sdk_manifest()
         global_json = json.loads((REPO / "global.json").read_text(encoding="utf-8"))
@@ -3138,6 +3276,16 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
             self.assertTrue(entry["url"].startswith("https://builds.dotnet.microsoft.com/"))
             self.assertRegex(entry["sha512"], r"^[0-9a-f]{128}$")
             self.assertIn(entry["sha512"], stage2.ALLOWED_DOTNET_ARCHIVE_SHA512S)
+        self.assertIn("net10.0", manifest["supplementary"])
+        net10 = manifest["supplementary"]["net10.0"]
+        self.assertEqual(["shared", "packs"], net10["extractRoots"])
+        self.assertIn("shared/Microsoft.NETCore.App/10.0.16", net10["requiredPaths"])
+        self.assertIn("packs/Microsoft.NETCore.App.Ref/10.0.16", net10["requiredPaths"])
+        self.assertTrue(required_rids.issubset(set(net10["archives"])))
+        for rid in required_rids:
+            entry = net10["archives"][rid]
+            self.assertTrue(entry["url"].startswith("https://builds.dotnet.microsoft.com/"))
+            self.assertRegex(entry["sha512"], r"^[0-9a-f]{128}$")
 
     def test_load_dotnet_sdk_manifest_rejects_malformed_inputs(self) -> None:
         base = {
@@ -3165,6 +3313,24 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
             "uppercase sha512": lambda d: d["archives"]["linux-x64"].update(sha512="A" * 128),
             "traversal filename": lambda d: d["archives"]["linux-x64"].update(name="../sdk.tar.gz"),
             "bad sha256": lambda d: d["archives"]["linux-x64"].update(sha256="not-hex"),
+            "forbidden supplementary extract root": lambda d: d.update(supplementary={
+                "net10.0": {
+                    "sdkVersion": "10.0.405",
+                    "runtimeVersion": "10.0.16",
+                    "extractRoots": ["sdk"],
+                    "requiredPaths": ["sdk/10.0.405"],
+                    "archives": d["archives"],
+                },
+            }),
+            "supplementary required path outside extract root": lambda d: d.update(supplementary={
+                "net10.0": {
+                    "sdkVersion": "10.0.405",
+                    "runtimeVersion": "10.0.16",
+                    "extractRoots": ["packs"],
+                    "requiredPaths": ["shared/Microsoft.NETCore.App/10.0.16"],
+                    "archives": d["archives"],
+                },
+            }),
         }
         for label, mutate in mutations.items():
             doc = json.loads(json.dumps(base))
@@ -3316,11 +3482,100 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
                         evil_tar, evil_dest, allowed_sha512={evil_sha512})
                 self.assertFalse(evil_dest.exists())
 
+    def test_supplementary_net10_overlay_supplies_runtime_and_packs_without_overwriting_primary(self) -> None:
+        primary_path = self.root / "dotnet-sdk-11.0.100-linux-x64.tar.gz"
+        primary_bytes = self._build_tar_archive(primary_path)
+        primary_sha512 = hashlib.sha512(primary_bytes).hexdigest()
+
+        extra_path = self.root / "dotnet-sdk-10.0.405-linux-x64.tar.gz"
+        extra_bytes = self._build_supplementary_tar(extra_path)
+        extra_sha512 = hashlib.sha512(extra_bytes).hexdigest()
+
+        # Valid overlay adds shared/10.0.16 and packs/10.0.16 without touching dotnet or sdk/.
+        dest = self.root / "combined-root"
+        exe = stage2.extract_verified_dotnet_archive(
+            primary_path, dest, allowed_sha512={primary_sha512},
+            supplementary_archives=[{
+                "archive": extra_path,
+                "allowed_sha512": {extra_sha512},
+                "extract_roots": ("shared", "packs"),
+                "required_paths": (
+                    "shared/Microsoft.NETCore.App/10.0.16",
+                    "packs/Microsoft.NETCore.App.Ref/10.0.16",
+                ),
+            }],
+        )
+        self.assertEqual(b"pinned-dotnet", exe.read_bytes())
+        self.assertFalse((dest / "sdk" / "10.0.405").exists())
+        self.assertTrue((dest / "sdk" / stage2.TRUSTED_DOTNET_SDK_VERSION / "Sdks" / "marker.txt").is_file())
+        self.assertEqual(
+            b"net10-runtime",
+            (dest / "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll").read_bytes())
+        self.assertEqual(
+            b"net10-ref",
+            (dest / "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll").read_bytes())
+
+        # Tampered supplementary archive hash fails closed and cleans up destination.
+        bad_hash_dest = self.root / "bad-extra-hash"
+        with self.assertRaisesRegex(stage2.CertificationError, "hash is not in the approved set"):
+            stage2.extract_verified_dotnet_archive(
+                primary_path, bad_hash_dest, allowed_sha512={primary_sha512},
+                supplementary_archives=[{
+                    "archive": extra_path,
+                    "allowed_sha512": {"0" * 128},
+                    "extract_roots": ("shared", "packs"),
+                }],
+            )
+        self.assertFalse(bad_hash_dest.exists())
+
+        # Supplementary archive colliding with an existing primary file fails closed.
+        colliding_path = self.root / "colliding-extra.tar.gz"
+        colliding_bytes = self._build_supplementary_tar(
+            colliding_path, files={"shared/marker.txt": b"overwrites-primary"})
+        colliding_sha512 = hashlib.sha512(colliding_bytes).hexdigest()
+        collide_dest = self.root / "colliding-dest"
+        with self.assertRaisesRegex(stage2.CertificationError, "collides with existing file"):
+            stage2.extract_verified_dotnet_archive(
+                primary_path, collide_dest, allowed_sha512={primary_sha512},
+                supplementary_archives=[{
+                    "archive": colliding_path,
+                    "allowed_sha512": {colliding_sha512},
+                    "extract_roots": ("shared", "packs"),
+                }],
+            )
+        self.assertFalse(collide_dest.exists())
+
+        # Missing required path in supplementary archive fails closed.
+        incomplete_path = self.root / "incomplete-extra.tar.gz"
+        incomplete_bytes = self._build_supplementary_tar(
+            incomplete_path, files={"shared/Microsoft.NETCore.App/10.0.16/core.dll": b"only-runtime"})
+        incomplete_sha512 = hashlib.sha512(incomplete_bytes).hexdigest()
+        incomplete_dest = self.root / "incomplete-dest"
+        with self.assertRaisesRegex(stage2.CertificationError, "did not provide required path"):
+            stage2.extract_verified_dotnet_archive(
+                primary_path, incomplete_dest, allowed_sha512={primary_sha512},
+                supplementary_archives=[{
+                    "archive": incomplete_path,
+                    "allowed_sha512": {incomplete_sha512},
+                    "extract_roots": ("shared", "packs"),
+                    "required_paths": (
+                        "shared/Microsoft.NETCore.App/10.0.16",
+                        "packs/Microsoft.NETCore.App.Ref/10.0.16",
+                    ),
+                }],
+            )
+        self.assertFalse(incomplete_dest.exists())
+
     def test_controller_reproducible_manifest_pin_fetch_and_probe(self) -> None:
         archive_path = self.root / "dotnet-sdk-11.0.100-linux-x64.tar.gz"
         archive_bytes = self._build_tar_archive(archive_path)
         sha512 = hashlib.sha512(archive_bytes).hexdigest()
         sha256 = hashlib.sha256(archive_bytes).hexdigest()
+
+        extra_path = self.root / "dotnet-sdk-10.0.405-linux-x64.tar.gz"
+        extra_bytes = self._build_supplementary_tar(extra_path)
+        extra_sha512 = hashlib.sha512(extra_bytes).hexdigest()
+        extra_sha256 = hashlib.sha256(extra_bytes).hexdigest()
 
         # Without --dotnet-archive-sha256, an unpinned archive is rejected by --probe-toolchain.
         unpinned_probe = run_driver(
@@ -3328,15 +3583,19 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         self.assertEqual(2, unpinned_probe.returncode)
         self.assertIn("does not match pinned manifest", unpinned_probe.stderr)
 
-        # With explicit --dotnet-archive-sha512, --probe-toolchain succeeds offline.
+        # With explicit --dotnet-archive-sha512 + --dotnet-extra-archive-sha512, --probe-toolchain succeeds offline.
         explicit_probe = run_driver(
             "--probe-toolchain", "--dotnet-archive", archive_path,
-            "--dotnet-archive-sha512", sha512)
+            "--dotnet-archive-sha512", sha512,
+            "--dotnet-extra-archive", extra_path,
+            "--dotnet-extra-archive-sha512", extra_sha512)
         self.assertEqual(0, explicit_probe.returncode, explicit_probe.stdout + explicit_probe.stderr)
         probed = json.loads(explicit_probe.stdout)
         self.assertEqual("explicit-hash", probed["trustAnchor"])
         self.assertEqual(sha512, probed["sha512"])
         self.assertEqual(sha256, probed["sha256"])
+        self.assertEqual(1, len(probed["supplementaryArchives"]))
+        self.assertEqual(extra_sha512, probed["supplementaryArchives"][0]["sha512"])
 
         bootstrap = self.root / f"{stage2.SDK_ID}.0.6.73.nupkg"
         with zipfile.ZipFile(bootstrap, "w") as zf:
@@ -3366,16 +3625,35 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
                     "sha512": sha512,
                 },
             },
+            "supplementary": {
+                "net10.0": {
+                    "sdkVersion": "10.0.405",
+                    "runtimeVersion": "10.0.16",
+                    "extractRoots": ["shared", "packs"],
+                    "requiredPaths": [
+                        "shared/Microsoft.NETCore.App/10.0.16",
+                        "packs/Microsoft.NETCore.App.Ref/10.0.16",
+                    ],
+                    "archives": {
+                        "linux-x64": {
+                            "name": extra_path.name,
+                            "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz",
+                            "sha512": extra_sha512,
+                        },
+                    },
+                },
+            },
         }
 
         # Mutual exclusion: --dotnet-archive + --fetch-dotnet-archive fails preflight.
         bad_args = argparse.Namespace(
             tree=caller, migrated_tree=None, bootstrap=bootstrap, package_cache=pkg_cache,
             work=self.root / "work-conflict", dotnet_archive=archive_path,
-            fetch_dotnet_archive=True, dotnet_rid="linux-x64", dotnet_archive_cache=None,
-            dotnet_archive_sha256=[], dotnet_archive_sha512=[], dotnet_host_sha256=[],
-            dotnet_root_manifest_sha256=[], allow_system_dotnet_manifest=False,
-            config="Release", project=None, assembly=None,
+            dotnet_extra_archive=[], fetch_dotnet_archive=True, dotnet_rid="linux-x64",
+            dotnet_archive_cache=None, dotnet_archive_sha256=[], dotnet_archive_sha512=[],
+            dotnet_extra_archive_sha256=[], dotnet_extra_archive_sha512=[],
+            dotnet_host_sha256=[], dotnet_root_manifest_sha256=[],
+            allow_system_dotnet_manifest=False, config="Release", project=None, assembly=None,
             test=["test/Core.Tests/Core.Tests.gsproj"], test_adapter_sha256=[],
             test_env=[], stage1_version=None, min_tests=[], command_timeout=900,
         )
@@ -3393,8 +3671,7 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         with self.assertRaisesRegex(stage2.CertificationError, "cannot be combined"):
             stage2.Controller(mixed_args).preflight()
 
-        # Offline --dotnet-archive without explicit hash flags verifies against the pinned manifest
-        # and fails closed when the archive does not match the checked-in manifest.
+        # Offline --dotnet-archive without explicit hash flags fails closed on unpinned archive.
         offline_args = argparse.Namespace(**{
             **vars(bad_args),
             "work": self.root / "work-offline-unpinned",
@@ -3403,12 +3680,25 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         })
         offline_unpinned = stage2.Controller(offline_args)
         offline_unpinned.preflight()
-        with self.assertRaisesRegex(stage2.CertificationError, "hash is not in the approved set"):
+        with self.assertRaisesRegex(stage2.CertificationError, "missing pinned supplementary"):
             offline_unpinned.resolve_installed_dotnet()
 
+        # Offline --dotnet-archive matching manifest WITHOUT declared supplementary archive fails closed.
+        missing_extra_args = argparse.Namespace(**{
+            **vars(offline_args),
+            "work": self.root / "work-offline-missing-extra",
+        })
+        with mock.patch.object(stage2, "load_dotnet_sdk_manifest", return_value=fake_manifest):
+            missing_extra = stage2.Controller(missing_extra_args)
+            missing_extra.preflight()
+            with self.assertRaisesRegex(stage2.CertificationError, "missing pinned supplementary"):
+                missing_extra.resolve_installed_dotnet()
+
+        # Offline --dotnet-archive + --dotnet-extra-archive matching manifest succeeds and overlays net10.0.
         offline_pinned_args = argparse.Namespace(**{
             **vars(offline_args),
             "work": self.root / "work-offline-pinned",
+            "dotnet_extra_archive": [extra_path],
         })
         with mock.patch.object(stage2, "load_dotnet_sdk_manifest", return_value=fake_manifest):
             offline_pinned = stage2.Controller(offline_pinned_args)
@@ -3416,12 +3706,22 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
             offline_pinned.seed_sdk_resolution("stage-1", offline_pinned.bootstrap)
             self.assertEqual("pinned-manifest", offline_pinned.report["dotnetArchive"]["trustAnchor"])
             self.assertEqual(sha512, offline_pinned.report["dotnetArchive"]["sha512"])
+            self.assertEqual(
+                extra_sha512,
+                offline_pinned.report["dotnetArchive"]["supplementaryArchives"][0]["sha512"])
+            self.assertTrue(
+                (offline_pinned.stage_dotnet("stage-1")
+                 / "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll").is_file())
+            self.assertTrue(
+                (offline_pinned.stage_dotnet("stage-1")
+                 / "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll").is_file())
 
-        # --fetch-dotnet-archive with verified --dotnet-archive-cache runs completely offline
-        # and records full pinned-manifest provenance in report["dotnetArchive"].
+        # --fetch-dotnet-archive with verified --dotnet-archive-cache runs completely offline,
+        # acquires both primary + net10.0 supplementary archives, and records full provenance.
         archive_cache = self.root / "sdk-archive-cache"
         archive_cache.mkdir()
         (archive_cache / archive_path.name).write_bytes(archive_bytes)
+        (archive_cache / extra_path.name).write_bytes(extra_bytes)
         fetch_args = argparse.Namespace(**{
             **vars(bad_args),
             "work": self.root / "work-fetch",
@@ -3441,6 +3741,14 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
             self.assertEqual(sha512, archive_report["sha512"])
             self.assertEqual(sha256, archive_report["sha256"])
             self.assertTrue(Path(archive_report["path"]).is_file())
+            self.assertEqual(1, len(archive_report["supplementaryArchives"]))
+            sub = archive_report["supplementaryArchives"][0]
+            self.assertEqual("net10.0", sub["label"])
+            self.assertEqual("10.0.405", sub["sdkVersion"])
+            self.assertEqual("10.0.16", sub["runtimeVersion"])
+            self.assertEqual(extra_sha512, sub["sha512"])
+            self.assertEqual(extra_sha256, sub["sha256"])
+            self.assertTrue(Path(sub["path"]).is_file())
 
     def test_selfhost_stage2_workflow_is_manual_and_targets_hosted_gsharp_tree(self) -> None:
         workflow_path = REPO / ".github" / "workflows" / "selfhost-stage2.yml"
@@ -3452,7 +3760,18 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         self.assertIn("default: 'ubuntu-latest'", text)
         self.assertIn("timeout-minutes: 330", text)
         self.assertIn("contents: read", text)
+        # Finding 1: disable AppArmor userns restriction before probing bubblewrap.
+        apparmor_idx = text.index("kernel.apparmor_restrict_unprivileged_userns=0")
+        bwrap_probe_idx = text.index("bwrap --ro-bind / / --unshare-user --unshare-pid --unshare-net true")
+        self.assertLess(apparmor_idx, bwrap_probe_idx)
+        # Finding 2: create $work parent before invoking controller with --work "$work/controller".
+        mkdir_work_idx = text.index('mkdir -p "$work"')
+        work_flag_idx = text.index('--work "$work/controller"')
+        self.assertLess(mkdir_work_idx, work_flag_idx)
+        # Finding 3: acquire and pass net10.0 supplementary runtime/targeting-pack archive.
         self.assertIn("--acquire-dotnet-archive", text)
+        self.assertIn("--acquire-dotnet-extra-archive net10.0", text)
+        self.assertIn("--dotnet-extra-archive", text)
         self.assertIn("--tree .", text)
         self.assertIn("--require-dotnet-archive", text)
         self.assertNotIn("run-selfhost-stage2-certification.sh", text)
