@@ -84,8 +84,8 @@ internal shared class EmitMetadataHelpers {
         if bare == nil {
             return false
         }
-        if bare is StructSymbol structSym {
-            return structSym.IsRefStruct
+        if bare is StructSymbol structSym && structSym.IsRefStruct {
+            return true
         }
         if MetadataSymbolEmitter.IsHandleBackedByRefLike(bare) {
             return true
@@ -171,22 +171,15 @@ internal shared class EmitMetadataHelpers {
         return false
     }
 
-    /// Extracts the element types when handle-backed [`actual`](paramref) is an authenticated
-    /// `System.ValueTuple`1`..`8` instantiation.
+    /// Extracts the flattened element types when handle-backed [`actual`](paramref) is a canonical
+    /// authenticated `System.ValueTuple` instantiation (including `ValueTuple`8` rest chains).
     internal func TryGetHandleBackedValueTupleElements(
         actual TypeSymbol?,
         out elements ImmutableArray[TypeSymbol]
     ) bool {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(actual)
-        if bare is ConstructedMetadataTypeSymbol cmd &&
-            cmd.TypeArguments.Length >= 1 &&
-            cmd.TypeArguments.Length <= 8 &&
-            MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclModule(cmd.Definition.Module) {
-            let expectedName = "System.ValueTuple`" + cmd.TypeArguments.Length.ToString()
-            if string.Equals(cmd.Definition.FullName, expectedName, StringComparison.Ordinal) {
-                elements = cmd.TypeArguments
-                return true
-            }
+        if bare is ConstructedMetadataTypeSymbol && TupleTypeSymbol.TryGetTupleShape(bare, out elements) {
+            return true
         }
         elements = default(ImmutableArray[TypeSymbol])
         return false

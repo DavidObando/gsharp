@@ -452,6 +452,203 @@ public class InitHolder {
         Assert.Equal(mlcBytes.Length, handlesBytes.Length)
     }
 
+    // -------------------------------------------------------------------------
+    // 6. PR #6539 review regression: 8-element and 9+-element ValueTuple`8 rest flattening
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func TryGetHandleBackedValueTupleElements_Flattens_8Element_And_9Element_ValueTuple8_RestChains() {
+        using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let vt1Def = RequireType(coreLib, "System.ValueTuple`1")
+        let vt2Def = RequireType(coreLib, "System.ValueTuple`2")
+        let vt8Def = RequireType(coreLib, "System.ValueTuple`8")
+        let dateTime = RequireType(coreLib, "System.DateTime")
+
+        // 8-element canonical ValueTuple<int..int, ValueTuple<DateTime>> -> 8 flat elements ending in DateTime.
+        let rest1 = set.GetConstructed(vt1Def, ImmutableArray.Create[TypeSymbol](dateTime))
+        let tuple8 = set.GetConstructed(
+            vt8Def,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                rest1
+            )
+        )
+        Assert.True(EmitMetadataHelpers.TryGetHandleBackedValueTupleElements(tuple8, out var elems8))
+        Assert.Equal(8, elems8.Length)
+        Assert.Equal(dateTime, elems8[7])
+
+        // 9-element canonical ValueTuple<int..int, ValueTuple<DateTime, string>> -> 9 flat elements.
+        let rest2 = set.GetConstructed(vt2Def, ImmutableArray.Create[TypeSymbol](dateTime, TypeSymbol.String))
+        let tuple9 = set.GetConstructed(
+            vt8Def,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                rest2
+            )
+        )
+        Assert.True(EmitMetadataHelpers.TryGetHandleBackedValueTupleElements(tuple9, out var elems9))
+        Assert.Equal(9, elems9.Length)
+        Assert.Equal(dateTime, elems9[7])
+        Assert.Equal(TypeSymbol.String, elems9[8])
+
+        // Non-canonical ValueTuple`8 whose TRest is not a ValueTuple must be rejected.
+        let nonCanonical8 = set.GetConstructed(
+            vt8Def,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                dateTime
+            )
+        )
+        Assert.False(EmitMetadataHelpers.TryGetHandleBackedValueTupleElements(nonCanonical8, out _))
+
+        // End-to-end 8-element and 9-element imported ValueTuple unification in both mlc and handles.
+        using let tupleFixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace LongTuple5144 {\n" +
+                "    public static class TupleProvider {\n" +
+                "        public static (int, int, int, int, int, int, int, DateTime) Make8() => (1, 2, 3, 4, 5, 6, 7, DateTime.MinValue);\n" +
+                "        public static (int, int, int, int, int, int, int, DateTime, string) Make9() => (1, 2, 3, 4, 5, 6, 7, DateTime.MinValue, \"ok\");\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "LongTuple5144Lib"
+        )
+        let source = `package P5144LongTuple
+import System
+import LongTuple5144
+
+public class LongTupleHost {
+    public func Take8[T](value (int32, int32, int32, int32, int32, int32, int32, T)) T {
+        return value.Item8
+    }
+
+    public func Take9[T](value (int32, int32, int32, int32, int32, int32, int32, DateTime, T)) T {
+        return value.Item9
+    }
+
+    public func Run() (DateTime, string) {
+        let a = this.Take8(TupleProvider.Make8())
+        let b = this.Take9(TupleProvider.Make9())
+        return (a, b)
+    }
+}
+`
+        let witnessSource = source.Replace("return (a, b)", "let _ = a\n        return (DateTime.MaxValue, b)")
+        let _ = AssertMlcHandlesByteParity(tupleFixture.AssemblyPath, source, witnessSource, "Issue5144LongTupleParity")
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. PR #6539 review regression: declarationless imported ref struct StructSymbol aggregate
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func IsByRefLike_Detects_Declarationless_Imported_PrimaryCtor_RefStruct_And_Skips_CachedDelegateField() {
+        // Direct regression check: a declarationless StructSymbol backed by a ref struct ClrType
+        // has IsRefStruct == false (no syntax Declaration), yet EmitMetadataHelpers.IsByRefLike MUST return true.
+        let importedRefStructAggregate = StructSymbol(
+            name: "ReadOnlySpan",
+            fields: ImmutableArray[FieldSymbol].Empty,
+            accessibility: Accessibility.Public,
+            declaration: nil,
+            packageName: "System",
+            isData: false,
+            isInline: false,
+            isClass: false,
+            primaryConstructorParameters: ImmutableArray[ParameterSymbol].Empty,
+            isOpen: false,
+            baseClass: nil,
+            clrType: typeof(ReadOnlySpan[char])
+        )
+        Assert.False(importedRefStructAggregate.IsRefStruct)
+        Assert.True(EmitMetadataHelpers.IsByRefLike(importedRefStructAggregate))
+
+        // End-to-end check: imported primary-constructor ref struct in a non-capturing lambda
+        // must not synthesize a cached System.Func<SpanBox, int> field in either mlc or handles mode.
+        using let refStructFixture = CSharpFixture(
+            "#nullable enable\n" +
+                "using System;\n" +
+                "namespace RefStruct5144 {\n" +
+                "    public ref struct SpanBox(int value) {\n" +
+                "        public int Code => value;\n" +
+                "    }\n" +
+                "    public delegate int SpanBoxFn(SpanBox b);\n" +
+                "    public static class Runner {\n" +
+                "        public static int Apply(SpanBoxFn fn, SpanBox b) => fn(b);\n" +
+                "    }\n" +
+                "}\n",
+            assemblyName: "RefStruct5144Lib"
+        )
+        let source = `package P5144RefStruct
+import System
+import RefStruct5144
+
+public class RefStructHost {
+    public func Invoke(x int32) int32 {
+        let box = SpanBox(x)
+        return Runner.Apply((b SpanBox) -> b.Code + 1, box)
+    }
+}
+`
+        let witnessSource = source.Replace("b.Code + 1", "b.Code + 2")
+        let (_, handlesBytes) = AssertMlcHandlesByteParity(
+            refStructFixture.AssemblyPath,
+            source,
+            witnessSource,
+            "Issue5144RefStructParity"
+        )
+        using let pe = PEReader(ImmutableArray.Create(handlesBytes))
+        let reader = pe.GetMetadataReader()
+        for tdHandle in reader.TypeDefinitions {
+            let td = reader.GetTypeDefinition(tdHandle)
+            let typeName = reader.GetString(td.Name)
+            if typeName.Contains("<>c") {
+                for fieldHandle in td.GetFields() {
+                    let field = reader.GetFieldDefinition(fieldHandle)
+                    var sig = reader.GetBlobReader(field.Signature)
+                    let _ = sig.ReadSignatureHeader()
+                    if sig.RemainingBytes > 0 && sig.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance {
+                        let _ = sig.ReadSignatureTypeCode()
+                        let openHandle = sig.ReadTypeHandle()
+                        if openHandle.Kind == HandleKind.TypeReference {
+                            let openName = reader.GetString(
+                                reader.GetTypeReference(TypeReferenceHandle(openHandle)).Name
+                            )
+                            Assert.False(
+                                openName.StartsWith("Func`", StringComparison.Ordinal) || openName.StartsWith(
+                                    "Action`",
+                                    StringComparison.Ordinal
+                                ),
+                                "Ref struct SpanBox must never appear as a cached System.Func/Action field type."
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     shared {
         private let DotClrTypePattern Regex = Regex("\\.ClrType\\b", RegexOptions.Compiled)
         private let PatternClrTypePattern Regex = Regex("\\bClrType\\s*:", RegexOptions.Compiled)
