@@ -1062,6 +1062,90 @@ open class CompilerWorkerTests : IDisposable {
     }
 
     @Fact
+    func AnalyzerLoadingDirectNativeLibraryPathRetiresWorker() {
+        let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location) ??
+            throw InvalidOperationException("Host runtime directory is required.")
+        let sourceName = if OperatingSystem.IsWindows() {
+            "System.IO.Compression.Native.dll"
+        } else if OperatingSystem.IsMacOS() {
+            "libSystem.IO.Compression.Native.dylib"
+        } else {
+            "libSystem.IO.Compression.Native.so"
+        }
+        let sourceNative = Path.Combine(runtimeDir, sourceName)
+        Assert.True(File.Exists(sourceNative), sourceNative)
+        let externalNativeDir = Path.Combine(directory, "external-native")
+        Directory.CreateDirectory(externalNativeDir)
+        let directNativePath = Path.Combine(externalNativeDir, sourceName)
+        File.Copy(sourceNative, directNativePath, overwrite: true)
+        let analyzer = CreateDiagnosticProbeAnalyzer(
+            "direct-native-analyzer.dll",
+            "d1",
+            leakMode: "directnative",
+            extraPath: directNativePath
+        )
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let output = List[string]()
+        let errors = List[string]()
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"},
+                output,
+                errors,
+                out var firstExit
+            )
+        )
+        Assert.Equal(0, firstExit)
+        Assert.Contains(output, (line string) -> line.Contains("WRK5138") && line.Contains("probe:d1"))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result2.dll", "/target:library", "input.gs"},
+                List[string](),
+                List[string](),
+                out var secondExit
+            )
+        )
+        Assert.Equal(0, secondExit)
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
+    func CleanAnalyzerWithCompletedAsyncFileReadReusesWorker() {
+        let dataPath = Path.Combine(directory, "async-probe.txt")
+        File.WriteAllText(dataPath, "async-ok")
+        let analyzer = CreateDiagnosticProbeAnalyzer(
+            "async-read-analyzer.dll",
+            "a1",
+            leakMode: "asyncread",
+            extraPath: dataPath
+        )
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        for var i = 0; i < 2; i++ {
+            let output = List[string]()
+            let errors = List[string]()
+            Assert.True(
+                Run(
+                    directory,
+                    []string{"/out:result${i}.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"},
+                    output,
+                    errors,
+                    out var exit
+                )
+            )
+            Assert.Equal(0, exit)
+            Assert.Contains(output, (line string) -> line.Contains("WRK5138") && line.Contains("probe:a1"))
+            Assert.Contains("retire=False", messages.Last())
+        }
+        let completed = messages.Where((m string) -> m.Contains("worker completed:")).ToArray()
+        Assert.Equal(2, completed.Length)
+        Assert.Equal(completed[0].Split(',')[0], completed[1].Split(',')[0])
+    }
+
+    @Fact
     func ThrowingAnalyzerRetiresWorkerWithoutDroppingDiagnostics() {
         let analyzer = CreateDiagnosticProbeAnalyzer("throwing-analyzer.dll", "e1", leakMode: "throw")
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
@@ -2003,7 +2087,8 @@ open class CompilerWorkerTests : IDisposable {
         fileName string,
         tag string,
         markerPath string? = nil,
-        leakMode string = ""
+        leakMode string = "",
+        extraPath string? = nil
     ) string {
         let markerCode = if markerPath != nil {
             let escapedMarker = EscapeSource(markerPath)
@@ -2029,6 +2114,16 @@ open class CompilerWorkerTests : IDisposable {
             "let nativeHandle = NativeLibrary.Load(\"probe_worker_native_5138\", typeof(ProbeAnalyzer).Assembly, nil)\n" +
                 "if nativeHandle == IntPtr.Zero { throw Exception(\"native library did not load\") }\n" +
                 "NativeLibrary.Free(nativeHandle)\n"
+        } else if leakMode == "directnative" {
+            let escapedNative = EscapeSource(extraPath ?? "")
+            "let nativeHandle = NativeLibrary.Load(\"$escapedNative\")\n" +
+                "if nativeHandle == IntPtr.Zero { throw Exception(\"direct native library did not load\") }\n" +
+                "NativeLibrary.Free(nativeHandle)\n"
+        } else if leakMode == "asyncread" {
+            let escapedFile = EscapeSource(extraPath ?? "")
+            "using let stream = FileStream(\"$escapedFile\", FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.Asynchronous)\n" +
+                "let buf = [1]uint8\n" +
+                "if stream.ReadAsync(buf, 0, 1).GetAwaiter().GetResult() != 1 { throw Exception(\"async read failed\") }\n"
         } else if leakMode == "processexit" {
             "AppDomain.CurrentDomain.ProcessExit += (_ object?, _ EventArgs) -> { let _ = typeof(ProbeAnalyzer).FullName }\n"
         } else if leakMode == "throw" {

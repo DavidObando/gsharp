@@ -13,6 +13,10 @@ import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import System.Runtime.InteropServices
 import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Text
@@ -144,7 +148,7 @@ class AnalyzerAssemblyLoader : IDisposable {
     /// @returns The loaded assembly from the cached collectible load context.
     func LoadAssembly(analyzerPath string) Assembly {
         ArgumentNullException.ThrowIfNull(analyzerPath, paramName: "analyzerPath")
-        return GetOrLoadEntry(analyzerPath).Assembly
+        return GetOrLoadEntry(analyzerPath, retainAssembly: true).Assembly
     }
 
     /// Loads every assembly in [`analyzerPaths`](paramref) and returns fresh instances of their
@@ -481,7 +485,7 @@ class AnalyzerAssemblyLoader : IDisposable {
         let _ = Interlocked.Increment(&nativeLibraryLoadCount)
     }
 
-    private func GetOrLoadEntry(path string, reserveActivation bool = false) CachedEntry {
+    private func GetOrLoadEntry(path string, reserveActivation bool = false, retainAssembly bool = false) CachedEntry {
         let fullPath = Path.GetFullPath(path)
         var staleContexts List[AnalyzerLoadContext]? = nil
         var result CachedEntry? = nil
@@ -524,6 +528,9 @@ class AnalyzerAssemblyLoader : IDisposable {
                             if reserveActivation {
                                 existing.PendingActivations++
                             }
+                            if retainAssembly {
+                                existing.RetainedByLoadAssembly = true
+                            }
                             result = existing
                         } else {
                             cache.Remove(fullPath)
@@ -551,7 +558,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                             if victim != nil {
                                 cache.Remove(victim.FullPath)
                                 if victim.HasLiveConsumers() {
-                                    // Defer unloading until active analyzer or code-fix instances finish (#5138).
+                                    // Defer unloading until active analyzer, provider, or LoadAssembly consumers finish (#5138).
                                     deferredUnloads.Add(victim)
                                 } else {
                                     TrackPendingUnloadLocked(victim.LoadContext)
@@ -563,6 +570,9 @@ class AnalyzerAssemblyLoader : IDisposable {
                         loaded.LastAccessSequence = nextAccessSequence
                         if reserveActivation {
                             loaded.PendingActivations++
+                        }
+                        if retainAssembly {
+                            loaded.RetainedByLoadAssembly = true
                         }
                         cache[fullPath] = loaded
                         result = loaded
@@ -695,6 +705,7 @@ class AnalyzerAssemblyLoader : IDisposable {
         private let activeConsumers List[WeakReference] = List[WeakReference]()
 
         var PendingActivations int32
+        var RetainedByLoadAssembly bool
 
         func TrackConsumer(consumer object) {
             PruneDeadConsumers()
@@ -703,7 +714,7 @@ class AnalyzerAssemblyLoader : IDisposable {
 
         func HasLiveConsumers() bool {
             PruneDeadConsumers()
-            return PendingActivations > 0 || activeConsumers.Count > 0
+            return RetainedByLoadAssembly || PendingActivations > 0 || activeConsumers.Count > 0
         }
 
         func ReleaseConsumers(instances IReadOnlyList[GSharpDiagnosticAnalyzer]) {
@@ -813,8 +824,16 @@ class AnalyzerAssemblyLoader : IDisposable {
         internal func LoadFromFileBytes(fullPath string, out contentHash[]uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
             contentHash = SHA256.HashData(bytes)
+            let usesNativeInterop = AssemblyUsesNativeInterop(bytes)
             using let stream = MemoryStream(bytes, writable: false)
-            return LoadFromStream(stream)
+            let loaded = LoadFromStream(stream)
+            if usesNativeInterop {
+                lock dependencyGate {
+                    hasLoadedNativeDependencies = true
+                }
+                onNativeLibraryLoaded()
+            }
+            return loaded
         }
 
         internal func AllLoadedDependenciesMatchDisk() bool {
@@ -1022,6 +1041,33 @@ class AnalyzerAssemblyLoader : IDisposable {
             let target = list ?? List[AnalyzerLoadContext]()
             target.Add(context)
             return target
+        }
+
+        private func AssemblyUsesNativeInterop(bytes[]uint8) bool {
+            try {
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
+                if !pe.HasMetadata {
+                    return false
+                }
+                let reader = pe.GetMetadataReader()
+                if reader.GetTableRowCount(TableIndex.ImplMap) > 0 {
+                    return true
+                }
+                for handle in reader.TypeReferences {
+                    let typeRef = reader.GetTypeReference(handle)
+                    if reader.GetString(typeRef.Namespace) == "System.Runtime.InteropServices" {
+                        let name = reader.GetString(typeRef.Name)
+                        if name == "NativeLibrary" || name == "DllImportAttribute" || name == "LibraryImportAttribute" {
+                            return true
+                        }
+                    }
+                }
+            } catch (BadImageFormatException) {
+                return false
+            } catch (IOException) {
+                return false
+            }
+            return false
         }
 
         private func ComputeFileContentHash(fullPath string)[]uint8 {

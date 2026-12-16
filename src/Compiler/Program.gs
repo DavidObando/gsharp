@@ -321,7 +321,7 @@ open class Program {
         private var analyzerBaselineThreadIds HashSet[int32]? = nil
         private var analyzerBaselinePoolThreads int32 = 0
         private var analyzerBaselineActiveTimers int64 = 0
-        private var timerInfrastructureWarmed bool = false
+        private var runtimeInfrastructureWarmed bool = false
 
         /// Entry point to the GSharp compiler.
         /// @param args Command line arguments.
@@ -342,13 +342,15 @@ open class Program {
             !HasLeakedActiveTimers()
 
         private func CaptureAnalyzerBaseline() {
-            if !timerInfrastructureWarmed {
-                // Initialize CLR timer and thread-pool gate threads once before snapshotting thread IDs
-                // so a clean analyzer using a completed delay or task does not trigger false retirement (#5138).
+            if !runtimeInfrastructureWarmed {
+                // Initialize CLR timer, thread-pool gate, and async file I/O completion poller
+                // threads once before snapshotting thread IDs so a clean analyzer using a completed
+                // delay, task, or async file read does not trigger false retirement (#5138).
                 using let fired = ManualResetEventSlim(false)
                 using let warmup = Timer((_ object?) -> fired.Set(), nil, 1, Timeout.Infinite)
                 let _ = fired.Wait(5000)
-                timerInfrastructureWarmed = true
+                WarmAsyncFileIo()
+                runtimeInfrastructureWarmed = true
             }
             using let process = Process.GetCurrentProcess()
             let ids = HashSet[int32]()
@@ -358,6 +360,25 @@ open class Program {
             analyzerBaselineThreadIds = ids
             analyzerBaselinePoolThreads = ThreadPool.ThreadCount
             analyzerBaselineActiveTimers = Timer.ActiveCount
+        }
+
+        private func WarmAsyncFileIo() {
+            let location = typeof(Program).Assembly.Location
+            if string.IsNullOrEmpty(location) || !File.Exists(location) {
+                return
+            }
+            try {
+                using let stream = FileStream(
+                    location,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete,
+                    1,
+                    FileOptions.Asynchronous
+                )
+                let buffer = [1]uint8
+                let _ = stream.ReadAsync(buffer, 0, 1).GetAwaiter().GetResult()
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
         private func HasLeakedActiveTimers() bool -> analyzerBaselineThreadIds != nil &&

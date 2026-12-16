@@ -1134,6 +1134,94 @@ class EmptyPadAnalyzer : GSharpDiagnosticAnalyzer {
     }
 
     @Fact
+    func AnalyzerAssemblyLoader_RetainedAssemblyAfterCapacityEviction_LoadsLazyDependency() {
+        let tempDir = CreateTempDirectory("retained-assembly-65")
+        try {
+            let helperDll = Path.Combine(tempDir, "LazyDepRetained5138.dll")
+            let lazyAnalyzerDll = Path.Combine(tempDir, "LazyUserRetained5138.dll")
+            let padSeedDll = Path.Combine(tempDir, "PadSeedRetained5138.dll")
+            EmitTestPluginAssembly(helperDll, `package LazyDepRetained5138
+shared class Tag {
+    func Value() string -> "retained-lazy-ok"
+}
+`)
+            EmitTestPluginAssembly(lazyAnalyzerDll, `package LazyUserRetained5138
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import LazyDepRetained5138
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class RetainedLazyAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+    override func Initialize(context AnalysisContext) {
+        context.RegisterCompilationAction(
+            (ctx CompilationAnalysisContext) -> ctx.ReportDiagnostic(
+                Diagnostic.Create(Rule, default(GSharp.Core.CodeAnalysis.Text.TextLocation), Tag.Value())
+            )
+        )
+    }
+    shared {
+        let Rule DiagnosticDescriptor = DiagnosticDescriptor("LAZYR5138", "t", "{0}", "c", DiagnosticSeverity.Warning, true)
+    }
+}
+`, extraReferences: []string{helperDll})
+            EmitTestPluginAssembly(padSeedDll, `package PadSeedRetained5138
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class EmptyPadRetainedAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray[DiagnosticDescriptor].Empty
+    override func Initialize(context AnalysisContext) { }
+}
+`)
+            let padCount = AnalyzerAssemblyLoader.MaxCachedAssemblies
+            let padPaths = [padCount]string
+            for var i = 0; i < padCount; i++ {
+                let copy = Path.Combine(tempDir, "PadRetained_${i}.dll")
+                File.Copy(padSeedDll, copy)
+                padPaths[i] = copy
+            }
+            let tree = SyntaxTree.Parse(SourceText.From(SimpleSource, "retained65.gs"))
+            using let compilation = Compilation(tree)
+            using let loader = AnalyzerAssemblyLoader()
+            let produced = RunRetainedAssemblyAfterEviction(loader, compilation, lazyAnalyzerDll, padPaths)
+            Assert.DoesNotContain(produced, (d Diagnostic) -> d.Id == "GS9300")
+            let reported = Assert.Single(produced, (d Diagnostic) -> d.Id == "LAZYR5138")
+            Assert.Equal("retained-lazy-ok", reported.Message)
+            Assert.Equal(AnalyzerAssemblyLoader.MaxCachedAssemblies, loader.CachedAssemblyCount)
+            loader.Clear()
+            for var i = 0; i < 6 && !loader.AllEvictedContextsUnloaded(); i++ {
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+                GC.Collect()
+            }
+            Assert.True(loader.AllEvictedContextsUnloaded())
+            Assert.Equal(0, loader.PendingUnloadCount)
+        } finally {
+            TryDeleteDirectory(tempDir)
+        }
+    }
+
+    @MethodImpl(MethodImplOptions.NoInlining)
+    private func RunRetainedAssemblyAfterEviction(
+        loader AnalyzerAssemblyLoader,
+        compilation Compilation,
+        lazyAnalyzerDll string,
+        padPaths[]string
+    ) ImmutableArray[Diagnostic] {
+        let retained = loader.LoadAssembly(lazyAnalyzerDll)
+        for path in padPaths {
+            let _ = loader.LoadAssembly(path)
+        }
+        let analyzerType = retained.GetType("LazyUserRetained5138.RetainedLazyAnalyzer")!!
+        let analyzer = cast[GSharpDiagnosticAnalyzer](Activator.CreateInstance(analyzerType)!!)
+        return GSharpAnalyzerDriver.Run(compilation, ImmutableArray.Create(analyzer))
+    }
+
+    @Fact
     func AnalyzerAssemblyLoader_NativeDependencySameLengthSameTimestampOverwrite_ReloadsContext() {
         let tempDir = CreateTempDirectory("native-hash-reload")
         try {
