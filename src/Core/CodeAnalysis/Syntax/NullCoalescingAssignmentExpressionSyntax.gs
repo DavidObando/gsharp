@@ -25,6 +25,7 @@ partial class NullCoalescingAssignmentExpressionSyntax : ExpressionSyntax {
         Target = target
         OperatorToken = operatorToken
         Value = value
+        syntaxTree.RecordNullCoalescingAssignment()
     }
 
     /// ```xmldoc

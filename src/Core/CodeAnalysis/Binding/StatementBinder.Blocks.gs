@@ -255,7 +255,8 @@ internal partial class StatementBinder {
                     () -> {
                         return BindSwitchBody(caseSyntax.Body, frame, fallthroughState)
                     },
-                    caseSyntax.Body
+                    caseSyntax.Body,
+                    caseSyntax
                 )
                 $scope = $scope.Pop()
                 AddBranchExits(joinExits, body)
@@ -383,7 +384,23 @@ internal partial class StatementBinder {
         let callableEntry = CaptureExternalCallableAliases()
         let nonNullByRefEntry = CaptureNonNullByRefVariables()
         let reachabilityGeneration = internalReachabilityGeneration
-        let tryBlock = BindWithinFinallyScope(syntax.FinallyClause, () -> BindBlockStatement(syntax.TryBlock))
+        let activeFiltersStart = binderCtx.ActiveTryCatchFilters?.Count ?? 0
+        for catchClause in syntax.CatchClauses {
+            if catchClause.Filter is {} catchFilter {
+                let activeFilters = binderCtx.ActiveTryCatchFilters ??
+                    List[(TryBlock SyntaxNode, Filter ExpressionSyntax)]()
+                binderCtx.ActiveTryCatchFilters = activeFilters
+                activeFilters.Add((syntax.TryBlock, catchFilter))
+            }
+        }
+        var tryBlock BoundStatement
+        try {
+            tryBlock = BindWithinFinallyScope(syntax.FinallyClause, () -> BindBlockStatement(syntax.TryBlock))
+        } finally {
+            if binderCtx.ActiveTryCatchFilters is {} activeFilters && activeFilters.Count > activeFiltersStart {
+                activeFilters.RemoveRange(activeFiltersStart, activeFilters.Count - activeFiltersStart)
+            }
+        }
         AddBranchExits(joinExits, tryBlock)
         let callableTryExit = CaptureExternalCallableAliases()
         let nonNullByRefTryExit = CaptureNonNullByRefVariables()
@@ -500,7 +517,8 @@ internal partial class StatementBinder {
                         binderCtx,
                         filterWhenTrue,
                         () -> BindBlockStatement(catchSyntax.Body),
-                        catchSyntax.Body
+                        catchSyntax.Body,
+                        catchSyntax
                     )
                 )
             } finally {
@@ -649,18 +667,12 @@ internal partial class StatementBinder {
     /// [`start`](paramref).
     private func CollectCatchFiltersAbove(start SyntaxNode) List[ExpressionSyntax] {
         let filters = List[ExpressionSyntax]()
-        var child SyntaxNode = start
-        var parent = start.Parent
-        while parent != nil {
-            if parent is TryStatementSyntax outer && object.ReferenceEquals(outer.TryBlock, child) {
-                for clause in outer.CatchClauses {
-                    if clause.Filter != nil {
-                        filters.Add(clause.Filter)
-                    }
-                }
-            }
-            child = parent
-            parent = parent.Parent
+        if binderCtx.ActiveTryCatchFilters is not{Count: > 0} activeFilters {
+            return filters
+        }
+        // Preserve innermost-first order matching the parent walk.
+        for var i = activeFilters.Count - 1; i >= 0; i-- {
+            filters.Add(activeFilters[i].Filter)
         }
         return filters
     }
@@ -691,7 +703,16 @@ internal partial class StatementBinder {
             CollectWritableRefArgumentNames(filter, names)
             CollectFilterWriteTargets(filter, names)
             if names.Count > 0 {
-                let tryBlock = (filter.Parent?.Parent as TryStatementSyntax)?.TryBlock
+                var tryBlock SyntaxNode? = nil
+                if binderCtx.ActiveTryCatchFilters is {} activeFilters {
+                    for var i = activeFilters.Count - 1; i >= 0; i-- {
+                        if object.ReferenceEquals(activeFilters[i].Filter, filter) {
+                            tryBlock = activeFilters[i].TryBlock
+                            break
+                        }
+                    }
+                }
+                tryBlock ??= (filter.Parent?.Parent as TryStatementSyntax)?.TryBlock
                 writes.Add((tryBlock, names))
             }
         }
@@ -3077,7 +3098,8 @@ internal partial class StatementBinder {
             out var breakLabel,
             out var continueLabel,
             iterationRunsUserCode: true,
-            enumeratorDisposalRunsUserCode: true
+            enumeratorDisposalRunsUserCode: true,
+            loopSyntax: syntax
         )
         if typedVariablePrelude != nil {
             body = BoundBlockStatement(originatingSyntax, ImmutableArray.Create(typedVariablePrelude, body))
@@ -3107,7 +3129,7 @@ internal partial class StatementBinder {
             bindTypeClause(syntax.TypeClause) ?? TypeSymbol.Error
         }
         let variable = bindLocalVariable(syntax.Identifier, false, declaredType)
-        let body = BindLoopBody(syntax.Body, labelName, out var breakLabel, out var continueLabel)
+        let body = BindLoopBody(syntax.Body, labelName, out var breakLabel, out var continueLabel, loopSyntax: syntax)
         $scope = $scope.Pop()
         return BoundBlockStatement(
             originatingSyntax,

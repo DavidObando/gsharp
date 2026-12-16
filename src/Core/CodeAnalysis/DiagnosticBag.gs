@@ -1136,6 +1136,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             functionCandidates ImmutableArray[FunctionSymbol] = default(ImmutableArray[FunctionSymbol]),
             methodCandidates IReadOnlyList[MethodBase]? = nil,
             receiverSpan TextSpan? = nil,
+            receiverMemberNode SyntaxNode? = nil,
+            receiverSyntax SyntaxNode? = nil,
+            receiverStart int32? = nil,
             receiverType TypeSymbol? = nil,
             clrReceiverType Type? = nil,
             symbolicDeclaringType TypeSymbol? = nil,
@@ -1154,6 +1157,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             FunctionCandidates = functionCandidates
             MethodCandidates = methodCandidates
             ReceiverSpan = receiverSpan
+            ReceiverMemberNode = receiverMemberNode
+            ReceiverSyntax = receiverSyntax
+            ReceiverStart = receiverStart
             ReceiverType = receiverType
             ClrReceiverType = clrReceiverType
             SymbolicDeclaringType = symbolicDeclaringType
@@ -1206,6 +1212,18 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
 
         internal prop ReceiverSpan TextSpan? {
+            get;
+        }
+
+        internal prop ReceiverMemberNode SyntaxNode? {
+            get;
+        }
+
+        internal prop ReceiverSyntax SyntaxNode? {
+            get;
+        }
+
+        internal prop ReceiverStart int32? {
             get;
         }
 

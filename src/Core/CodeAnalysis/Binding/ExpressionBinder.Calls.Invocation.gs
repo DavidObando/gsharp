@@ -970,14 +970,13 @@ internal partial class ExpressionBinder {
             staticFn.Method,
             symbolicMethodTypeArgs
         )
-        let symbolicStaticReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text)
         using let _ = Diagnostics.PushCallDiagnosticContext(
             DiagnosticBag.CallDiagnosticContext(
                 callText: ce.Location.Text,
                 callSpan: ce.Location.Span,
                 calleeName: staticFn.Method.Name,
                 calleeMethod: staticFn.Method,
-                receiverSpan: symbolicStaticReceiverSpan,
+                receiverMemberNode: ce,
                 receiverType: classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver,
                 clrReceiverType: classSymbol.ClassType,
                 symbolicDeclaringType: classSymbol.ConstructedReceiver ?? classSymbol.SymbolicReceiver,
@@ -4352,19 +4351,15 @@ internal partial class ExpressionBinder {
                     let staticCallReceiverType = classSymbol.ConstructedReceiver ??
                         classSymbol.SymbolicReceiver ??
                         receiver?.Type
-                    let staticCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
-                        ce,
-                        receiverSyntax,
-                        receiverStart,
-                        ce.Location.Text
-                    )
                     using let _ = Diagnostics.PushCallDiagnosticContext(
                         DiagnosticBag.CallDiagnosticContext(
                             callText: ce.Location.Text,
                             callSpan: ce.Location.Span,
                             calleeName: methodName,
                             calleeMethod: staticFn.Method,
-                            receiverSpan: staticCallReceiverSpan,
+                            receiverMemberNode: ce,
+                            receiverSyntax: receiverSyntax,
+                            receiverStart: receiverStart,
                             receiverType: staticCallReceiverType,
                             clrReceiverType: if staticCallReceiverType == nil {
                                 classSymbol.ClassType
@@ -6097,12 +6092,6 @@ internal partial class ExpressionBinder {
                             for candidate in candidates {
                                 instCandidates.Add(candidate)
                             }
-                            let instCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
-                                ce,
-                                receiverSyntax ?? receiver?.Syntax,
-                                receiverStart,
-                                ce.Location.Text
-                            )
                             using let _ = Diagnostics.PushCallDiagnosticContext(
                                 DiagnosticBag.CallDiagnosticContext(
                                     callText: ce.Location.Text,
@@ -6110,7 +6099,9 @@ internal partial class ExpressionBinder {
                                     calleeName: methodName,
                                     calleeMethod: method,
                                     methodCandidates: instCandidates,
-                                    receiverSpan: instCallReceiverSpan,
+                                    receiverMemberNode: ce,
+                                    receiverSyntax: receiverSyntax ?? receiver?.Syntax,
+                                    receiverStart: receiverStart,
                                     receiverType: receiver?.Type ?? effectiveReceiverType,
                                     clrReceiverType: clrType,
                                     symbolicDeclaringType: effectiveReceiverType,

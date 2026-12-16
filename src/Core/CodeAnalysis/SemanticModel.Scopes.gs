@@ -1487,29 +1487,50 @@ partial class SemanticModel {
             tree SyntaxTree,
             typeClauseTokens Dictionary[SyntaxToken, TypeSymbol]
         ) {
+            if declaredBySyntax.Count == 0 {
+                return
+            }
             let record = (identifier SyntaxToken, named TypeSymbol) -> {
                 if object.ReferenceEquals(identifier.SyntaxTree, tree) {
                     typeClauseTokens[identifier] = named
                 }
             }
-            for pair in declaredBySyntax {
-                if pair.Key is not SyntaxToken identifier {
-                    continue
-                }
-                switch pair.Value {
-                    case variable is VariableSymbol {
-                        if identifier.Parent is VariableDeclarationSyntax declaration {
+            // Walk the tree top-down instead of reading `identifier.Parent`, which would force
+            // a full parent-index build for every SemanticModel (#5289).
+            let pending = Stack[SyntaxNode]()
+            pending.Push(tree.Root)
+            while pending.Count > 0 {
+                let current = pending.Pop()
+                switch current {
+                    case declaration is VariableDeclarationSyntax {
+                        if declaredBySyntax.TryGetValue(declaration.Identifier, out var symbol) &&
+                            symbol is VariableSymbol variable {
                             RecordTypeClause(declaration.TypeClause, variable.Type, record)
-                        } else if identifier.Parent is ParameterSyntax parameterSyntax {
+                        }
+                    }
+                    case parameterSyntax is ParameterSyntax {
+                        if parameterSyntax.Identifier is {} paramId && declaredBySyntax.TryGetValue(
+                            paramId,
+                            out var symbol
+                        ) &&
+                            symbol is VariableSymbol variable {
                             RecordTypeClause(parameterSyntax.Type, variable.Type, record)
                         }
                     }
-                    case property is PropertySymbol {
-                        if identifier.Parent is PropertyDeclarationSyntax propertyDeclaration {
+                    case propertyDeclaration is PropertyDeclarationSyntax {
+                        if declaredBySyntax.TryGetValue(propertyDeclaration.Identifier, out var symbol) &&
+                            symbol is PropertySymbol property {
                             RecordTypeClause(propertyDeclaration.Type, property.Type, record)
                         }
                     }
                     default { }
+                }
+                let count = current.ChildCount
+                for var i = count - 1; i >= 0; i-- {
+                    let child = current.GetChild(i)
+                    if !(child is SyntaxToken) {
+                        pending.Push(child)
+                    }
                 }
             }
         }

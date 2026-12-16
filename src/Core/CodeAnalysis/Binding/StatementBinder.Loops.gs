@@ -28,6 +28,14 @@ internal partial class StatementBinder {
         return BindForInfiniteStatementCore(syntax, syntax.Body, labelName: nil)
     }
 
+    private func UnwrapLoopSyntax(syntax SyntaxNode) SyntaxNode {
+        var current = syntax
+        while current is LabeledStatementSyntax labeled {
+            current = labeled.Statement
+        }
+        return current
+    }
+
     /// Binds a `for { body }` infinite loop, with optional ADR-0070 label.
     /// @param originatingSyntax Originating syntax for diagnostics.
     /// @param bodySyntax The loop body.
@@ -39,7 +47,13 @@ internal partial class StatementBinder {
         labelName string?
     ) BoundStatement {
         $scope = BoundScope($scope)
-        let body = BindLoopBody(bodySyntax, labelName, out var breakLabel, out var continueLabel)
+        let body = BindLoopBody(
+            bodySyntax,
+            labelName,
+            out var breakLabel,
+            out var continueLabel,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax)
+        )
         $scope = $scope.Pop()
         return BoundForInfiniteStatement(originatingSyntax, body, breakLabel, continueLabel)
     }
@@ -65,7 +79,7 @@ internal partial class StatementBinder {
         RestoreExternalCallableAliases(AliasesAfter(upperBound, aliasesBeforeUpper, syntax.UpperBound))
         $scope = BoundScope($scope)
         let variable = bindLocalVariable(syntax.Identifier, false, TypeSymbol.Int32)
-        let body = BindLoopBody(syntax.Body, labelName, out var breakLabel, out var continueLabel)
+        let body = BindLoopBody(syntax.Body, labelName, out var breakLabel, out var continueLabel, loopSyntax: syntax)
         $scope = $scope.Pop()
         return BoundForEllipsisStatement(nil, variable, lowerBound, upperBound, body, breakLabel, continueLabel)
     }
@@ -516,7 +530,8 @@ internal partial class StatementBinder {
             out var breakLabel,
             out var continueLabel,
             iterationRunsUserCode: iterationKind != ForRangeKind.Indexed || LoopPreludeRunsUserCode(prelude),
-            enumeratorDisposalRunsUserCode: iterationKind != ForRangeKind.Indexed
+            enumeratorDisposalRunsUserCode: iterationKind != ForRangeKind.Indexed,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax)
         )
         if !prelude.IsEmpty {
             body = BoundBlockStatement(originatingSyntax, prelude.Add(body))
@@ -568,7 +583,13 @@ internal partial class StatementBinder {
         }
         let prelude = bindLoopPrelude?(valueVariable) ?? ImmutableArray[BoundStatement].Empty
         let headerDeclarations = DeclareRecoveredHeaderVariables(prelude)
-        let body = BindLoopBody(syntax.Body, labelName, out var breakLabel, out var continueLabel)
+        let body = BindLoopBody(
+            syntax.Body,
+            labelName,
+            out var breakLabel,
+            out var continueLabel,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax)
+        )
         $scope = $scope.Pop()
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         statements.Add(BoundExpressionStatement(syntax, collection))
@@ -638,7 +659,8 @@ internal partial class StatementBinder {
             out var continueLabel,
             out var condition,
             out _,
-            postSyntax: nil
+            postSyntax: nil,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax)
         )
         $scope = $scope.Pop()
         let bodyLabel = BoundLabel("body${binderCtx.LabelCounter}")
@@ -722,7 +744,8 @@ internal partial class StatementBinder {
             out var continueLabel,
             out var condition,
             out var post,
-            syntax.Post
+            syntax.Post,
+            loopSyntax: syntax
         )
         $scope = $scope.Pop()
         let bodyLabel = BoundLabel("body${binderCtx.LabelCounter}")
@@ -781,7 +804,8 @@ internal partial class StatementBinder {
         out continueLabel BoundLabel,
         out condition BoundExpression?,
         out post BoundStatement?,
-        postSyntax StatementSyntax?
+        postSyntax StatementSyntax?,
+        loopSyntax SyntaxNode
     ) BoundStatement {
         var boundCondition BoundExpression? = nil
         var boundPost BoundStatement? = nil
@@ -791,6 +815,7 @@ internal partial class StatementBinder {
             labelName,
             out breakLabel,
             out continueLabel,
+            loopSyntax: loopSyntax,
             bindIteration: func () BoundStatement {
                 // The header executes on every iteration, so it is bound inside the loop's
                 // label scope under the lower bound of the loop (ADR-0213 section 6, I6).
@@ -913,6 +938,7 @@ internal partial class StatementBinder {
             labelName,
             out var breakLabel,
             out var continueLabel,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax),
             bindIteration: func () BoundStatement {
                 $scope = BoundScope(enclosingScope)
                 let loopScope = $scope
@@ -1196,6 +1222,7 @@ internal partial class StatementBinder {
             labelName,
             out var breakLabel,
             out var continueLabel,
+            loopSyntax: UnwrapLoopSyntax(originatingSyntax),
             bindIteration: func () BoundStatement {
                 $scope = BoundScope(headerParentScope)
                 try {

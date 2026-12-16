@@ -65,6 +65,7 @@ internal partial class ExpressionBinder {
     private let bindStatementList(
         ImmutableArray[StatementSyntax],
         (() -> BoundStatement)?,
+        SyntaxNode?,
         SyntaxNode?
     ) -> ImmutableArray[BoundStatement]
     private let bindRichAnonymousObject(AnonymousClassExpressionSyntax, StructSymbol) -> BoundExpression
@@ -316,9 +317,12 @@ internal partial class ExpressionBinder {
         reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void,
         isAsyncIteratorReturnType(TypeSymbol) -> bool,
         getCurrentFunction() -> FunctionSymbol?,
-        bindStatementList(ImmutableArray[StatementSyntax], (() -> BoundStatement)?, SyntaxNode?) -> ImmutableArray[
-            BoundStatement
-        ],
+        bindStatementList(
+            ImmutableArray[StatementSyntax],
+            (() -> BoundStatement)?,
+            SyntaxNode?,
+            SyntaxNode?
+        ) -> ImmutableArray[BoundStatement],
         bindLocalVariable(SyntaxToken, bool, TypeSymbol) -> VariableSymbol,
         bindRichAnonymousObject(AnonymousClassExpressionSyntax, StructSymbol) -> BoundExpression,
         bindStructuralAdaptation(CallExpressionSyntax) -> BoundExpression,
@@ -1244,7 +1248,10 @@ internal partial class ExpressionBinder {
     }
 
     internal func BindInSavedCheckedContext(syntax SyntaxNode?, bind() -> BoundExpression) BoundExpression {
-        var current = syntax?.Parent
+        if syntax == nil || !syntax.SyntaxTree.MayContainCheckedExpressions {
+            return bind()
+        }
+        var current = syntax.Parent
         while current != nil {
             if current is CheckedExpressionSyntax checkedExpr {
                 using let scope_ = binderCtx.PushCheckedContext(checkedExpr.IsChecked)
@@ -1430,6 +1437,7 @@ internal partial class ExpressionBinder {
             let entryAliases = GetCurrentExpressionCallableAliases()
             // ADR-0169: guarantee the dispatch-level anchor (see the canBeVoid
             // overload for the BoundErrorExpression exemption rationale).
+            binderCtx.ExpectCallSyntax(syntax)
             let result = BindExpressionWithTargetTypeCore(syntax, targetType)
             binderCtx.CompleteCallSyntax(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)
@@ -1626,10 +1634,7 @@ internal partial class ExpressionBinder {
 
     internal func BindExpression(syntax ExpressionSyntax, canBeVoid bool = false) BoundExpression {
         applyPendingMultiAssignmentValueSnapshot?(syntax)
-        if syntax.Parent is EventSubscriptionExpressionSyntax ||
-            syntax.Parent is CompoundIndexAssignmentExpressionSyntax ||
-            syntax.Parent is IndirectCompoundAssignmentExpressionSyntax ||
-            syntax.Parent is RelationalPatternSyntax {
+        if binderCtx.ShouldCaptureCompoundRhsEntrySnapshot(syntax) {
             compoundRhsEntrySnapshots[syntax] = CaptureNarrowingBindSnapshot()
         }
         let pushedRootFrame = !HasActiveExpressionNarrowings()
@@ -1645,6 +1650,7 @@ internal partial class ExpressionBinder {
             let entryAliases = GetCurrentExpressionCallableAliases()
             // Issue #2620: discard context must reach wrappers and tail-if arms,
             // not merely suppress the final void-result check.
+            binderCtx.ExpectCallSyntax(syntax)
             let result = BindExpressionWithConditionalElision(syntax, canBeVoid)
             binderCtx.CompleteCallSyntax(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)
@@ -4161,8 +4167,9 @@ internal partial class ExpressionBinder {
     private func BindWithPatternVariables(
         variables ImmutableArray[LocalVariableSymbol],
         bind() -> BoundExpression,
-        regionSyntax SyntaxNode? = nil
-    ) BoundExpression -> PatternVariables.BindInScope(binderCtx, variables, bind, regionSyntax)
+        regionSyntax SyntaxNode? = nil,
+        regionOwner SyntaxNode? = nil
+    ) BoundExpression -> PatternVariables.BindInScope(binderCtx, variables, bind, regionSyntax, regionOwner)
 
     private func BindAsExpression(syntax AsExpressionSyntax) BoundExpression {
         var expression = BindExpression(syntax.Expression)

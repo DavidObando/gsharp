@@ -96,6 +96,21 @@ internal class BinderContext {
     /// Instance access is unavailable until the selected constructor has run.
     var ConstructorInitializerDepth int32
 
+    /// Enclosing member declaration (function, constructor, accessor, or deinitializer) being
+    /// bound by this binder (#5289), avoiding (cref:SyntaxNode.Parent) walks in closure-effect scans.
+    internal var EnclosingMemberDeclaration SyntaxNode?
+
+    /// True when the enclosing type declaration of (cref:EnclosingMemberDeclaration) is `unsafe`.
+    internal var EnclosingMemberInUnsafeType bool
+
+    /// Number of `??=` expressions bound so far in this binder (#5289), allowing
+    /// narrowing helpers to skip `SyntaxNode.Parent` walks when no `??=` has been bound.
+    internal var NullCoalescingAssignmentBindCount int32
+
+    /// Active `try` block `catch ... when` filters enclosing the current binding point (#5289),
+    /// eliminating `SyntaxNode.Parent` walks in `CollectCatchFiltersAbove`.
+    internal var ActiveTryCatchFilters List[(TryBlock SyntaxNode, Filter ExpressionSyntax)]?
+
     /// Issue #6150: the last bound value of each argument of a call being bound, by the argument's
     /// value syntax. (cref:CompleteCall) gives a call that failed the arguments it bound, and
     /// forgets them either way. Allocated on the first argument. A (cref:BinderContext) belongs to
@@ -103,14 +118,34 @@ internal class BinderContext {
     /// not shared between threads.
     private var callArguments Dictionary[SyntaxNode, BoundExpression]?
 
-    /// The arguments of calls being bound whose argument list is not their syntax parent: a call
-    /// the binder synthesized over source expressions (the `Add` of a collection initializer).
-    private var expectedArguments HashSet[SyntaxNode]?
+    /// Active call arguments (and their inner `(...)` / `checked(...)` / `ref`/`out` wrappers)
+    /// mapped to the argument's value syntax (#6150, #5289), so (cref:RecordCallArgument) avoids
+    /// walking (cref:SyntaxNode.Parent) on every expression.
+    private var expectedArgumentKeys Dictionary[SyntaxNode, SyntaxNode]?
+
+    /// Active RHS/value expression nodes whose entry narrowing snapshot must be captured on
+    /// entering `BindExpression` (#5289), avoiding four `SyntaxNode.Parent` checks per expression.
+    private var expectedSnapshotTargets HashSet[SyntaxNode]?
 
     /// Issue #6189: the callee of each call through a function value being bound, by the call's
     /// syntax, built only when the call fails. (cref:CompleteCall) gives a call that failed its
     /// callee, and forgets it either way.
     private var callCallees Dictionary[CallExpressionSyntax, Func[BoundExpression?]]?
+
+    internal func TrackCompoundRhsEntrySnapshot(target SyntaxNode) bool {
+        let targets = expectedSnapshotTargets ?? HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
+        expectedSnapshotTargets = targets
+        return targets.Add(target)
+    }
+
+    internal func UntrackCompoundRhsEntrySnapshot(target SyntaxNode, tracked bool) {
+        if tracked {
+            let _ = expectedSnapshotTargets?.Remove(target)
+        }
+    }
+
+    internal func ShouldCaptureCompoundRhsEntrySnapshot(syntax SyntaxNode) bool ->
+    expectedSnapshotTargets is {Count: > 0} targets && targets.Contains(syntax)
 
     /// Remembers how to build the callee of [`call`](paramref), a call through a function value, so
     /// a call that fails keeps it for the semantic model (#6189). The callee is built only when the
@@ -131,20 +166,38 @@ internal class BinderContext {
         let _ = callCallees?.Remove(call)
     }
 
-    /// Declares the arguments of a call about to be bound, so they are recorded even when the call
-    /// is not their syntax parent (a synthesized call over source expressions, #6150).
+    /// Declares the arguments of a call about to be bound so (cref:RecordCallArgument) matches
+    /// them without reading (cref:SyntaxNode.Parent) (#6150, #5289).
     /// @param arguments The call's argument list.
     internal func ExpectCallArguments(arguments SeparatedSyntaxList[ExpressionSyntax]) {
         if arguments.Count == 0 {
             return
         }
-        let expected = expectedArguments ?? HashSet[SyntaxNode](ReferenceEqualityComparer.Instance)
-        expectedArguments = expected
+        let expected = expectedArgumentKeys ?? Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
+        expectedArgumentKeys = expected
         for argument in arguments {
             let value = ArgumentValue(argument)
-            if !(value.Parent is CallExpressionSyntax or NamedArgumentExpressionSyntax) {
-                let _ = expected.Add(value)
+            var current ExpressionSyntax? = value
+            while current != nil {
+                expected[current] = value
+                current = UnwrapCallArgumentExpression(current)
             }
+        }
+    }
+
+    /// Declares the arguments of the call that [`syntax`](paramref) spells, if any.
+    /// @param syntax The expression about to be bound.
+    internal func ExpectCallSyntax(syntax ExpressionSyntax) {
+        var terminal ExpressionSyntax = syntax
+        while terminal is AccessorExpressionSyntax accessor {
+            terminal = accessor.RightPart
+        }
+        if terminal is CallExpressionSyntax call {
+            ExpectCallArguments(call.Arguments)
+        } else if terminal is BaseClassCallExpressionSyntax baseClassCall {
+            ExpectCallArguments(baseClassCall.Call.Arguments)
+        } else if terminal is BaseInterfaceCallExpressionSyntax baseCall {
+            ExpectCallArguments(baseCall.Arguments)
         }
     }
 
@@ -157,21 +210,7 @@ internal class BinderContext {
     /// @param syntax The expression the binder bound.
     /// @param bound Its bound node.
     internal func RecordCallArgument(syntax SyntaxNode, bound BoundExpression) {
-        var argument SyntaxNode = syntax
-        while argument.Parent is {} enclosing and
-            (ParenthesizedExpressionSyntax or CheckedExpressionSyntax or RefArgumentExpressionSyntax) {
-            argument = enclosing
-        }
-        var listed SyntaxNode = argument
-        if argument.Parent is {} wrapper and (NamedArgumentExpressionSyntax or NamedTupleElementSyntax) {
-            listed = wrapper
-        }
-        let expected = expectedArguments?.Contains(argument) == true
-        if !expected && listed.Parent is not(CallExpressionSyntax or BaseInterfaceCallExpressionSyntax) {
-            return
-        }
-        // The callee of an indirect call (`(f)(x)`) is a child of the call too, but not an argument.
-        if listed.Parent is CallExpressionSyntax{Callee: {} callee} && object.ReferenceEquals(callee, listed) {
+        if expectedArgumentKeys is not{Count: > 0} expected || !expected.TryGetValue(syntax, out var argument) {
             return
         }
         let table = callArguments ?? Dictionary[SyntaxNode, BoundExpression](ReferenceEqualityComparer.Instance)
@@ -187,7 +226,9 @@ internal class BinderContext {
     /// @param syntax The expression the binder bound.
     /// @param bound Its bound node.
     internal func CompleteCallSyntax(syntax ExpressionSyntax, bound BoundExpression) {
-        if callCallees is not{Count: > 0} && callArguments is not{Count: > 0} {
+        if callCallees is not{Count: > 0} &&
+            callArguments is not{Count: > 0} &&
+            expectedArgumentKeys is not{Count: > 0} {
             return
         }
         var terminal ExpressionSyntax = syntax
@@ -196,6 +237,8 @@ internal class BinderContext {
         }
         if terminal is CallExpressionSyntax call {
             CompleteCall(bound, call.Arguments, call: call)
+        } else if terminal is BaseClassCallExpressionSyntax baseClassCall {
+            CompleteCall(bound, baseClassCall.Call.Arguments, call: baseClassCall.Call)
         } else if terminal is BaseInterfaceCallExpressionSyntax baseCall {
             CompleteCall(bound, baseCall.Arguments)
         }
@@ -249,9 +292,13 @@ internal class BinderContext {
         }
         var failed ImmutableArray[BoundExpression].Builder? = nil
         let error = BoundErrorExpression.FindFailedCall(bound)
-        if expectedArguments is {Count: > 0} expected {
+        if expectedArgumentKeys is {Count: > 0} expected {
             for argument in arguments {
-                let _ = expected.Remove(ArgumentValue(argument))
+                var current ExpressionSyntax? = ArgumentValue(argument)
+                while current != nil {
+                    let _ = expected.Remove(current)
+                    current = UnwrapCallArgumentExpression(current)
+                }
             }
         }
         if callArguments is {Count: > 0} table {
@@ -281,6 +328,13 @@ internal class BinderContext {
         case named is NamedArgumentExpressionSyntax: named.Expression
         case namedTuple is NamedTupleElementSyntax: namedTuple.Expression
         default: argument
+    }
+
+    private func UnwrapCallArgumentExpression(expression ExpressionSyntax) ExpressionSyntax? -> switch expression {
+        case paren is ParenthesizedExpressionSyntax: paren.Expression
+        case checkedExpr is CheckedExpressionSyntax: checkedExpr.Expression
+        case refArg is RefArgumentExpressionSyntax: refArg.Expression
+        default: default(ExpressionSyntax?)
     }
 
     /// True when the active compilation targets a library (no executable entry point).

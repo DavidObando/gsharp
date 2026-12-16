@@ -192,26 +192,36 @@ abstract class BoundExpression : BoundNode {
 
     /// Retains the actual type-receiver decision before inherited syntax anchors
     /// lose its provenance. These references are not bound/syntax tree children.
-    internal func RecordStaticQualifier(type TypeSymbol, member ExpressionSyntax) {
+    internal func RecordStaticQualifier(
+        type TypeSymbol,
+        member ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
+    ) {
         if StaticQualifierType != nil {
             return
         }
-        var current SyntaxNode = member
-        while true {
-            if current.Parent is IndexExpressionSyntax index && object.ReferenceEquals(index.Target, current) {
-                current = index
-            } else if current.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
-                accessor.LeftPart,
-                current
-            ) {
-                current = accessor
-            } else {
-                break
+        var resolvedQualifier ExpressionSyntax? = qualifierSyntax
+        if resolvedQualifier == nil {
+            var current SyntaxNode = member
+            while true {
+                if current.Parent is IndexExpressionSyntax index && object.ReferenceEquals(index.Target, current) {
+                    current = index
+                } else if current.Parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(
+                    accessor.LeftPart,
+                    current
+                ) {
+                    current = accessor
+                } else {
+                    break
+                }
+            }
+            if current.Parent is AccessorExpressionSyntax owner && object.ReferenceEquals(owner.RightPart, current) {
+                resolvedQualifier = owner.LeftPart
             }
         }
-        if current.Parent is AccessorExpressionSyntax owner && object.ReferenceEquals(owner.RightPart, current) {
+        if resolvedQualifier != nil {
             StaticQualifierType = type
-            StaticQualifierSyntax = owner.LeftPart
+            StaticQualifierSyntax = resolvedQualifier
             StaticMemberSyntax = member
             if this is BoundFieldAccessExpression{Field: {IsConst: true}} field {
                 StaticConstantFieldRead = field
@@ -223,12 +233,17 @@ abstract class BoundExpression : BoundNode {
         }
     }
 
-    internal func RecordStaticEnumQualifier(type EnumSymbol, member ExpressionSyntax, selected EnumMemberSymbol) {
+    internal func RecordStaticEnumQualifier(
+        type EnumSymbol,
+        member ExpressionSyntax,
+        selected EnumMemberSymbol,
+        qualifierSyntax ExpressionSyntax? = nil
+    ) {
         if this is not BoundLiteralExpression literal || !object.ReferenceEquals(literal.Type, type) ||
             !object.ReferenceEquals(selected.EnumType, type) || !object.Equals(literal.Value, selected.Value) {
             return
         }
-        RecordStaticQualifier(type, member)
+        RecordStaticQualifier(type, member, qualifierSyntax)
         if StaticEnumMember == nil && object.ReferenceEquals(StaticQualifierType, type) && object.ReferenceEquals(
             StaticMemberSyntax,
             member

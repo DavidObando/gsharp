@@ -382,7 +382,17 @@ internal partial class StatementBinder {
             using let _ = binderCtx.PushUnsafeContext(entersUnsafe)
             let blockFrameIndex = binderCtx.NarrowedVariables.Count
             let blockAliasesAtEntry = externalCallableAliases.ToImmutableArray()
-            let fallsThrough = BindBlockStatements(syntax.Statements, 0, statements)
+            let previousEnclosingBlock = currentEnclosingBlock
+            let previousUseStatementTreeRoot = useStatementTreeRootAsEnclosingBlock
+            currentEnclosingBlock = syntax
+            useStatementTreeRootAsEnclosingBlock = false
+            var fallsThrough bool
+            try {
+                fallsThrough = BindBlockStatements(syntax.Statements, 0, statements)
+            } finally {
+                currentEnclosingBlock = previousEnclosingBlock
+                useStatementTreeRootAsEnclosingBlock = previousUseStatementTreeRoot
+            }
             let block = BoundBlockStatement(syntax, statements.ToImmutable())
             if binderCtx.LoopStack.Count > 0 {
                 boundStatementEntries[block] = (blockFrameIndex, blockAliasesAtEntry)
@@ -400,14 +410,19 @@ internal partial class StatementBinder {
         statementSyntaxes ImmutableArray[StatementSyntax],
         beforeBind((StatementSyntax) -> void)? = nil,
         trailingStatement(() -> BoundStatement)? = nil,
-        trailingSyntax SyntaxNode? = nil
+        trailingSyntax SyntaxNode? = nil,
+        isTopLevelOrStaticInitializer bool = false,
+        enclosingBlock SyntaxNode? = nil,
+        useStatementTreeRootAsEnclosingBlock bool = false
     ) ImmutableArray[BoundStatement] {
         let previousTopLevelStatements = topLevelStatementList
-        if statementSyntaxes.Length > 0 &&
-            statementSyntaxes[0].Parent is GlobalStatementSyntax or
-            StaticInitializerBlockSyntax {
+        let previousEnclosingBlock = currentEnclosingBlock
+        let previousUseStatementTreeRoot = this.useStatementTreeRootAsEnclosingBlock
+        if statementSyntaxes.Length > 0 && isTopLevelOrStaticInitializer {
             topLevelStatementList = statementSyntaxes
         }
+        currentEnclosingBlock = enclosingBlock
+        this.useStatementTreeRootAsEnclosingBlock = useStatementTreeRootAsEnclosingBlock
         let reachableOnEntry = currentStatementListFallsThrough
         try {
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -424,6 +439,8 @@ internal partial class StatementBinder {
             }
             return statements.ToImmutable()
         } finally {
+            currentEnclosingBlock = previousEnclosingBlock
+            this.useStatementTreeRootAsEnclosingBlock = previousUseStatementTreeRoot
             topLevelStatementList = previousTopLevelStatements
         }
     }

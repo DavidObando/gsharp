@@ -1030,10 +1030,14 @@ internal class PatternBinder {
         return false
     }
 
-    private func BindRelationalPattern(
-        syntax RelationalPatternSyntax,
-        discriminantType TypeSymbol
-    ) BoundPattern -> BindRelationalPatternCore(syntax, discriminantType, allowUnionUnwrap: true)
+    private func BindRelationalPattern(syntax RelationalPatternSyntax, discriminantType TypeSymbol) BoundPattern {
+        let tracked = binderCtx.TrackCompoundRhsEntrySnapshot(syntax.Expression)
+        try {
+            return BindRelationalPatternCore(syntax, discriminantType, allowUnionUnwrap: true)
+        } finally {
+            binderCtx.UntrackCompoundRhsEntrySnapshot(syntax.Expression, tracked)
+        }
+    }
 
     private func BindRelationalPatternCore(
         syntax RelationalPatternSyntax,

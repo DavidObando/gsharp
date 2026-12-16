@@ -317,6 +317,7 @@ internal partial class ExpressionBinder {
     private func BindNullCoalescingAssignmentExpression(
         syntax NullCoalescingAssignmentExpressionSyntax
     ) BoundExpression {
+        binderCtx.NullCoalescingAssignmentBindCount++
         let (
             operandRead,
             operandRhs,

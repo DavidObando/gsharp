@@ -132,11 +132,11 @@ internal partial class ExpressionBinder {
             // Qualified source construction uses the same receiver-aware path
             // whether the enclosing type is generic or nongeneric (#4803).
             if enclosingAliasType is StructSymbol enclosingStruct && IsNestedTypeOf(headIdentifier, enclosingStruct) {
-                return BindUserTypeStaticAccessorStep(enclosingStruct, syntax.RightPart)
+                return BindUserTypeStaticAccessorStep(enclosingStruct, syntax.RightPart, syntax.LeftPart)
             }
             if enclosingAliasType is InterfaceSymbol enclosingInterface &&
                 IsNestedTypeOf(headIdentifier, enclosingInterface) {
-                return BindInterfaceStaticAccessorStep(enclosingInterface, syntax.RightPart)
+                return BindInterfaceStaticAccessorStep(enclosingInterface, syntax.RightPart, syntax.LeftPart)
             }
             // No collision (the nested type still holds its simple key): peel off
             // the redundant enclosing-type qualifier and bind the remainder by
@@ -805,13 +805,13 @@ internal partial class ExpressionBinder {
             }
         }
         if enumSymbol != nil {
-            return BindEnumAccessorStep(enumSymbol, rightPart)
+            return BindEnumAccessorStep(enumSymbol, rightPart, leftPart)
         }
         if userStructSymbol != nil {
-            return BindUserTypeStaticAccessorStep(userStructSymbol, rightPart)
+            return BindUserTypeStaticAccessorStep(userStructSymbol, rightPart, leftPart)
         }
         if userInterfaceSymbol != nil {
-            return BindInterfaceStaticAccessorStep(userInterfaceSymbol, rightPart)
+            return BindInterfaceStaticAccessorStep(userInterfaceSymbol, rightPart, leftPart)
         }
         return BindAccessorStep(receiver, classSymbol, rightPart, leftPart)
     }
@@ -824,10 +824,10 @@ internal partial class ExpressionBinder {
         leftPart ExpressionSyntax
     ) BoundExpression {
         if constructedInterface != nil {
-            return BindInterfaceStaticAccessorStep(constructedInterface, rightPart)
+            return BindInterfaceStaticAccessorStep(constructedInterface, rightPart, leftPart)
         }
         if constructedStruct != nil {
-            return BindUserTypeStaticAccessorStep(constructedStruct, rightPart)
+            return BindUserTypeStaticAccessorStep(constructedStruct, rightPart, leftPart)
         }
         if constructedImported != nil {
             return BindAccessorStep(nil, constructedImported, rightPart, leftPart)
@@ -2707,7 +2707,7 @@ internal partial class ExpressionBinder {
             // Static overload selected: bind as a static member call on the type
             // (re-resolves the static group, applying optional/variadic/generic
             // fidelity through the shared static-call finalizer).
-            result = BindUserTypeStaticCall(structSym, ce)
+            result = BindUserTypeStaticCall(structSym, ce, qualifierSyntax: leftName)
             return true
         }
         // Instance overload selected: materialize the value (property / field /
@@ -2840,10 +2840,14 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    private func BindEnumAccessorStep(enumSymbol EnumSymbol, rightPart ExpressionSyntax) BoundExpression {
+    private func BindEnumAccessorStep(
+        enumSymbol EnumSymbol,
+        rightPart ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
+    ) BoundExpression {
         switch rightPart {
             case nested is AccessorExpressionSyntax {
-                let head = BindEnumAccessorStep(enumSymbol, nested.LeftPart)
+                let head = BindEnumAccessorStep(enumSymbol, nested.LeftPart, qualifierSyntax)
                 if head is BoundErrorExpression {
                     return head
                 }
@@ -2857,7 +2861,7 @@ internal partial class ExpressionBinder {
                     // location (e.g. `Color.Red`).
                     reportObsoleteUseIfApplicable(ne.Location, member, "${enumSymbol.Name}.${member.Name}")
                     let literal = BoundLiteralExpression(nil, member.Value, enumSymbol)
-                    literal.RecordStaticEnumQualifier(enumSymbol, ne, member)
+                    literal.RecordStaticEnumQualifier(enumSymbol, ne, member, qualifierSyntax)
                     return literal
                 }
                 Diagnostics.ReportUndefinedEnumMember(ne.Location, memberName, enumSymbol.Name)
@@ -2871,9 +2875,13 @@ internal partial class ExpressionBinder {
 
     /// Resolves user struct/class static members (ADR-0053) and nested
     /// construction under the actual enclosing receiver.
-    private func BindUserTypeStaticAccessorStep(structSym StructSymbol, rightPart ExpressionSyntax) BoundExpression {
-        let result = BindUserTypeStaticAccessorStepCore(structSym, rightPart)
-        RecordStaticTypeQualifier(result, structSym, rightPart)
+    private func BindUserTypeStaticAccessorStep(
+        structSym StructSymbol,
+        rightPart ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
+    ) BoundExpression {
+        let result = BindUserTypeStaticAccessorStepCore(structSym, rightPart, qualifierSyntax)
+        RecordStaticTypeQualifier(result, structSym, rightPart, qualifierSyntax)
         return result
     }
 
@@ -2884,7 +2892,8 @@ internal partial class ExpressionBinder {
 
     private func BindUserTypeStaticAccessorStepCore(
         structSym StructSymbol,
-        rightPart ExpressionSyntax
+        rightPart ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
     ) BoundExpression {
         switch rightPart {
             case nested is AccessorExpressionSyntax {
@@ -2901,13 +2910,13 @@ internal partial class ExpressionBinder {
                     exactArityOnly: hasImportedBase
                 ) {
                     if innerEnum != nil {
-                        return BindEnumAccessorStep(innerEnum, nested.RightPart)
+                        return BindEnumAccessorStep(innerEnum, nested.RightPart, nested.LeftPart)
                     }
                     if innerInterface != nil {
-                        return BindInterfaceStaticAccessorStep(innerInterface, nested.RightPart)
+                        return BindInterfaceStaticAccessorStep(innerInterface, nested.RightPart, nested.LeftPart)
                     }
                     return if innerStruct != nil {
-                        BindUserTypeStaticAccessorStep(innerStruct, nested.RightPart)
+                        BindUserTypeStaticAccessorStep(innerStruct, nested.RightPart, nested.LeftPart)
                     } else {
                         cast[BoundExpression](BoundErrorExpression(nil))
                     }
@@ -2937,7 +2946,7 @@ internal partial class ExpressionBinder {
                                 importedBaseSymbol.SymbolicReceiver,
                                 importedBaseSymbol.ConstructedReceiver
                             )
-                            return BindAccessorStep(receiver: nil, importedNested, nested.RightPart)
+                            return BindAccessorStep(receiver: nil, importedNested, nested.RightPart, nested.LeftPart)
                         }
                         if importedNestedFailureHandled {
                             return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
@@ -2954,13 +2963,13 @@ internal partial class ExpressionBinder {
                         out var fallbackFailureHandled
                     ) {
                         if fallbackEnum != nil {
-                            return BindEnumAccessorStep(fallbackEnum, nested.RightPart)
+                            return BindEnumAccessorStep(fallbackEnum, nested.RightPart, nested.LeftPart)
                         }
                         if fallbackInterface != nil {
-                            return BindInterfaceStaticAccessorStep(fallbackInterface, nested.RightPart)
+                            return BindInterfaceStaticAccessorStep(fallbackInterface, nested.RightPart, nested.LeftPart)
                         }
                         return if fallbackStruct != nil {
-                            BindUserTypeStaticAccessorStep(fallbackStruct, nested.RightPart)
+                            BindUserTypeStaticAccessorStep(fallbackStruct, nested.RightPart, nested.LeftPart)
                         } else {
                             cast[BoundExpression](BoundErrorExpression(nil))
                         }
@@ -2969,7 +2978,7 @@ internal partial class ExpressionBinder {
                         return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                     }
                 }
-                let head = BindUserTypeStaticAccessorStep(structSym, nested.LeftPart)
+                let head = BindUserTypeStaticAccessorStep(structSym, nested.LeftPart, qualifierSyntax)
                 if head is BoundErrorExpression {
                     return head
                 }
@@ -3119,13 +3128,19 @@ internal partial class ExpressionBinder {
                         return overloads.BindCallExpression(ce, nestedConversionType)
                     }
                 }
-                return BindUserTypeStaticCall(structSym, ce)
+                return BindUserTypeStaticCall(structSym, ce, qualifierSyntax: qualifierSyntax)
             }
             case ObjectCreationExpressionSyntax{Target: {} target} creation {
-                return BindObjectInitializerSuffix(creation, BindUserTypeStaticAccessorStep(structSym, target))
+                return BindObjectInitializerSuffix(
+                    creation,
+                    BindUserTypeStaticAccessorStep(structSym, target, qualifierSyntax)
+                )
             }
             case CollectionInitializerExpressionSyntax{Target: {} target} collection {
-                return BindCollectionInitializerSuffix(collection, BindUserTypeStaticAccessorStep(structSym, target))
+                return BindCollectionInitializerSuffix(
+                    collection,
+                    BindUserTypeStaticAccessorStep(structSym, target, qualifierSyntax)
+                )
             }
             case structLiteral is StructLiteralExpressionSyntax {
                 return BindQualifiedNestedStructLiteral(structSym, structLiteral)
@@ -3134,7 +3149,7 @@ internal partial class ExpressionBinder {
                 return BindUserTypeStaticMemberAccess(structSym, ne)
             }
             case ix is IndexExpressionSyntax {
-                let indexTarget = BindUserTypeStaticAccessorStep(structSym, ix.Target)
+                let indexTarget = BindUserTypeStaticAccessorStep(structSym, ix.Target, qualifierSyntax)
                 if indexTarget is BoundErrorExpression {
                     return indexTarget
                 }
@@ -3144,7 +3159,7 @@ internal partial class ExpressionBinder {
                 return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
                     BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
                 } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location)
+                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location, targetSyntax: ix.Target)
                 }
             }
             default {
@@ -3586,16 +3601,18 @@ internal partial class ExpressionBinder {
     /// @returns The bound access, or a bound error expression.
     private func BindInterfaceStaticAccessorStep(
         interfaceSym InterfaceSymbol,
-        rightPart ExpressionSyntax
+        rightPart ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
     ) BoundExpression {
-        let result = BindInterfaceStaticAccessorStepCore(interfaceSym, rightPart)
-        RecordStaticTypeQualifier(result, interfaceSym, rightPart)
+        let result = BindInterfaceStaticAccessorStepCore(interfaceSym, rightPart, qualifierSyntax)
+        RecordStaticTypeQualifier(result, interfaceSym, rightPart, qualifierSyntax)
         return result
     }
 
     private func BindInterfaceStaticAccessorStepCore(
         interfaceSym InterfaceSymbol,
-        rightPart ExpressionSyntax
+        rightPart ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
     ) BoundExpression {
         // Issue #1030: a constructed generic interface (`IBox[int32]`) does not
         // re-declare its static fields — they live on the open definition. Look
@@ -3644,7 +3661,7 @@ internal partial class ExpressionBinder {
                         return overloads.BindCallExpression(ce, nestedConversionType)
                     }
                 }
-                return BindUserTypeStaticCall(interfaceSym, ce)
+                return BindUserTypeStaticCall(interfaceSym, ce, qualifierSyntax: qualifierSyntax)
             }
             case structLiteral is StructLiteralExpressionSyntax {
                 return BindQualifiedNestedStructLiteral(interfaceSym, structLiteral)
@@ -3662,13 +3679,13 @@ internal partial class ExpressionBinder {
                     out var nestedFailureHandled
                 ) {
                     if innerEnum != nil {
-                        return BindEnumAccessorStep(innerEnum, nested.RightPart)
+                        return BindEnumAccessorStep(innerEnum, nested.RightPart, nested.LeftPart)
                     }
                     if innerInterface != nil {
-                        return BindInterfaceStaticAccessorStep(innerInterface, nested.RightPart)
+                        return BindInterfaceStaticAccessorStep(innerInterface, nested.RightPart, nested.LeftPart)
                     }
                     return if innerStruct != nil {
-                        BindUserTypeStaticAccessorStep(innerStruct, nested.RightPart)
+                        BindUserTypeStaticAccessorStep(innerStruct, nested.RightPart, nested.LeftPart)
                     } else {
                         cast[BoundExpression](BoundErrorExpression(nil))
                     }
@@ -3676,7 +3693,7 @@ internal partial class ExpressionBinder {
                 if nestedFailureHandled {
                     return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
                 }
-                let head = BindInterfaceStaticAccessorStep(interfaceSym, nested.LeftPart)
+                let head = BindInterfaceStaticAccessorStep(interfaceSym, nested.LeftPart, qualifierSyntax)
                 if head is BoundErrorExpression {
                     return head
                 }
@@ -5292,12 +5309,16 @@ internal partial class ExpressionBinder {
         structSym StructSymbol,
         ce CallExpressionSyntax,
         preboundArguments ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression]),
-        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot)
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot),
+        qualifierSyntax ExpressionSyntax? = nil,
+        hasStaticQualifier bool = true
     ) BoundExpression -> BindUserTypeStaticCall(
         cast[TypeSymbol](structSym),
         ce,
         preboundArguments,
-        preArgumentsNarrowing
+        preArgumentsNarrowing,
+        qualifierSyntax,
+        hasStaticQualifier
     )
 
     /// Issue #1433: resolves `TypeName.method(args)` for a static
@@ -5316,19 +5337,34 @@ internal partial class ExpressionBinder {
         ownerType TypeSymbol,
         ce CallExpressionSyntax,
         preboundArguments ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression]),
-        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot)
+        preArgumentsNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot),
+        qualifierSyntax ExpressionSyntax? = nil,
+        hasStaticQualifier bool = true
     ) BoundExpression {
         let frame = CallCandidateRecorder.Begin(ce, ownerType)
+        binderCtx.ExpectCallArguments(ce.Arguments)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics
         let callFramePushed = callDiagnostics.PushCallFrame(ce, PrefixCallKind.Member)
         try {
-            var bound = BindUserTypeStaticCallCore(ownerType, ce, preboundArguments, preArgumentsNarrowing)
+            var bound = BindUserTypeStaticCallCore(
+                ownerType,
+                ce,
+                preboundArguments,
+                preArgumentsNarrowing,
+                qualifierSyntax,
+                hasStaticQualifier
+            )
             if verifyCallArgumentsAfterConversions != nil {
                 bound = verifyCallArgumentsAfterConversions(
                     ce.Arguments,
                     bound,
-                    () -> BindUserTypeStaticCallCore(ownerType, ce)
+                    () -> BindUserTypeStaticCallCore(
+                        ownerType,
+                        ce,
+                        qualifierSyntax: qualifierSyntax,
+                        hasStaticQualifier: hasStaticQualifier
+                    )
                 ) ??
                     bound
             }
@@ -5347,7 +5383,9 @@ internal partial class ExpressionBinder {
         ownerType TypeSymbol,
         ce CallExpressionSyntax,
         preboundArguments ImmutableArray[BoundExpression] = default(ImmutableArray[BoundExpression]),
-        preboundNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot)
+        preboundNarrowing StatementBinder.NarrowingBindSnapshot = default(StatementBinder.NarrowingBindSnapshot),
+        qualifierSyntax ExpressionSyntax? = nil,
+        hasStaticQualifier bool = true
     ) BoundExpression {
         let structSym StructSymbol? = ownerType as StructSymbol
         let ifaceSym = ownerType as InterfaceSymbol
@@ -5437,7 +5475,9 @@ internal partial class ExpressionBinder {
                     ce,
                     argumentNames,
                     initialArguments,
-                    deferredStaticLambdaIndices
+                    deferredStaticLambdaIndices,
+                    qualifierSyntax,
+                    hasStaticQualifier
                 )
                 if layoutOk && conversions.TryRefreshReboundArguments(initialArguments, out var refreshedArguments) {
                     Diagnostics.TruncateNonReboundSince(overloadDiagMark)
@@ -5449,7 +5489,9 @@ internal partial class ExpressionBinder {
                         ce,
                         argumentNames,
                         refreshedArguments,
-                        deferredStaticLambdaIndices
+                        deferredStaticLambdaIndices,
+                        qualifierSyntax,
+                        hasStaticQualifier
                     )
                 }
                 return bound
@@ -5504,7 +5546,9 @@ internal partial class ExpressionBinder {
         ce CallExpressionSyntax,
         argumentNames ImmutableArray[string],
         arguments ImmutableArray[BoundExpression],
-        deferredStaticLambdaIndices List[int32]?
+        deferredStaticLambdaIndices List[int32]?,
+        qualifierSyntax ExpressionSyntax? = nil,
+        hasStaticQualifier bool = true
     ) BoundExpression {
         var arguments = arguments
         // Issue #940: resolve static (shared) method overloads against the FULL
@@ -5862,7 +5906,7 @@ internal partial class ExpressionBinder {
                     callSpan: ce.Location.Span,
                     calleeName: method.Name,
                     calleeFunction: method,
-                    receiverSpan: DiagnosticPayloads.ResolveReceiverSpan(ce, diagnosticText: ce.Location.Text),
+                    receiverMemberNode: ce,
                     receiverType: ownerType,
                     sourceTypeSubstitution: substitution
                 )
@@ -6136,7 +6180,9 @@ internal partial class ExpressionBinder {
                     StaticGenericOwnerType = staticGenericOwner,
                     StaticGenericInterfaceOwnerType = staticGenericInterfaceOwner
                 }
-                RecordStaticTypeQualifier(result, ownerType, ce)
+                if hasStaticQualifier {
+                    RecordStaticTypeQualifier(result, ownerType, ce, qualifierSyntax)
+                }
                 return result
             }
             if substitution != nil {

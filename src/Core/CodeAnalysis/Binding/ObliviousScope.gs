@@ -274,7 +274,7 @@ internal shared class ObliviousScope {
     /// @param bound The type resolved for it, before this rule.
     /// @returns The type the clause denotes.
     internal func ApplyToClause(clause TypeClauseSyntax, bound TypeSymbol) TypeSymbol {
-        if !IsValuePosition(clause) || !IsInObliviousScope(clause) || IsExempt(clause) {
+        if !IsInObliviousScope(clause) || !IsValuePosition(clause) || IsExempt(clause) {
             return bound
         }
         return Wrap(bound)

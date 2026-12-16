@@ -6,7 +6,12 @@ import System.Reflection
 
 internal partial class ExpressionBinder {
     // Keep the resolved type qualifier when member selection fails, so tools can complete an unfinished access.
-    private func RecordStaticTypeQualifier(result BoundExpression, owner TypeSymbol, member ExpressionSyntax) {
+    private func RecordStaticTypeQualifier(
+        result BoundExpression,
+        owner TypeSymbol,
+        member ExpressionSyntax,
+        qualifierSyntax ExpressionSyntax? = nil
+    ) {
         if member is not(NameExpressionSyntax or CallExpressionSyntax) {
             return
         }
@@ -16,7 +21,7 @@ internal partial class ExpressionBinder {
         }
         let isStatic = IsStaticQualifiedResult(read, member)
         if isStatic || read is BoundErrorExpression {
-            read.RecordStaticQualifier(owner, member)
+            read.RecordStaticQualifier(owner, member, qualifierSyntax)
         }
     }
 

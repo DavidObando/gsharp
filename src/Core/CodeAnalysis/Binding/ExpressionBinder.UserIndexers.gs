@@ -759,7 +759,7 @@ internal partial class ExpressionBinder {
         // so instance indexers keep precedence over imported extension indexers (#6335).
         var target = PlatformCoercion.InsertCheck(target, location, "an indexer receiver")
         // #6229: a later indexer of an incomplete type in the target's hierarchy can be better.
-        if indexSyntaxes.Count > 0 && indexSyntaxes[0].Parent is {} indexNode {
+        if PrefixBindingContext.Current != nil && indexSyntaxes.Count > 0 && indexSyntaxes[0].Parent is {} indexNode {
             PrefixRetarget.NoteIndexTarget(indexNode, target.Type)
         }
         if (

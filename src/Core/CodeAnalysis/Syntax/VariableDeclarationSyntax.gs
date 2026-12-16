@@ -110,6 +110,9 @@ partial class VariableDeclarationSyntax : StatementSyntax {
         get -> scopedModifier
         set {
             scopedModifier = value
+            if value != nil {
+                SyntaxTree.RecordScopedDeclaration()
+            }
             InvalidateCachedSpan()
         }
     }

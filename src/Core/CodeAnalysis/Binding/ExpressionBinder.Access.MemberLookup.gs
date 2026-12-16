@@ -491,7 +491,7 @@ internal partial class ExpressionBinder {
             let owner = classSymbol.ConstructedReceiver ??
                 classSymbol.SymbolicReceiver ??
                 ImportedTypeSymbol.GetWithoutNullability(classSymbol.ClassType, NullabilityFreeReason.ResolvedTypeName)
-            RecordStaticTypeQualifier(result, owner, rightPart)
+            RecordStaticTypeQualifier(result, owner, rightPart, receiverSyntax)
         }
         return result
     }
@@ -729,7 +729,7 @@ internal partial class ExpressionBinder {
                             // Null-conditional on a type is semantically meaningless.
                             return BoundErrorExpression(nil)
                         }
-                        return BindAccessorStep(nil, nestedClassSymbol, nested.RightPart)
+                        return BindAccessorStep(nil, nestedClassSymbol, nested.RightPart, nested.LeftPart)
                     }
                     if nestedFailureHandled {
                         return BindFailedReceiverAccessRecovery(nested, nested.RightPart)
@@ -883,7 +883,7 @@ internal partial class ExpressionBinder {
                 return if ix.Indices.Count > 1 || IsRectangularArrayType(indexTarget.Type) {
                     BindRectangularIndexAgainstTarget(indexTarget, ix.Indices, ix.Target.Location)
                 } else {
-                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location)
+                    BindIndexAgainstTarget(indexTarget, ix.Index, ix.Target.Location, targetSyntax: ix.Target)
                 }
             }
             case ne is NameExpressionSyntax {
@@ -2488,7 +2488,7 @@ internal partial class ExpressionBinder {
             if syntax.Indices.Count > 1 || IsRectangularArrayType(target.Type) {
                 return BindRectangularIndexAgainstTarget(target, syntax.Indices, syntax.Target.Location)
             }
-            return BindIndexAgainstTarget(target, syntax.Index, syntax.Target.Location)
+            return BindIndexAgainstTarget(target, syntax.Index, syntax.Target.Location, targetSyntax: syntax.Target)
         } finally {
             Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
         }
@@ -2844,7 +2844,12 @@ internal partial class ExpressionBinder {
                 let whenNotNull = if syntax.Indices.Count > 1 || IsRectangularArrayType(captureRef.Type) {
                     BindRectangularIndexAgainstTarget(captureRef, syntax.Indices, syntax.Target.Location)
                 } else {
-                    BindIndexAgainstTarget(captureRef, syntax.Index, syntax.Target.Location)
+                    BindIndexAgainstTarget(
+                        captureRef,
+                        syntax.Index,
+                        syntax.Target.Location,
+                        targetSyntax: syntax.Target
+                    )
                 }
                 $scope = $scope.Pop()
                 if whenNotNull is BoundErrorExpression || whenNotNull.Type == TypeSymbol.Error {
@@ -2876,7 +2881,8 @@ internal partial class ExpressionBinder {
         indexSyntax ExpressionSyntax,
         targetLocation TextLocation,
         boundIndexOverride BoundExpression? = nil,
-        capturedReceiverAddress BoundExpression? = nil
+        capturedReceiverAddress BoundExpression? = nil,
+        targetSyntax ExpressionSyntax? = nil
     ) BoundExpression {
         var target = target
         // ADR-0186 §4/§5: an indexer receiver is a receiver. Checked and
@@ -2887,6 +2893,7 @@ internal partial class ExpressionBinder {
         // receiver's platform-ness changed what member lookup found.
         target = PlatformCoercion.InsertCheck(target, targetLocation, "an indexer receiver")
         let targetAnchor SyntaxNode = target.Syntax ??
+            targetSyntax ??
             (indexSyntax.Parent as IndexExpressionSyntax)?.Target ??
             indexSyntax
         ApplySubExpressionNarrowingEffects(targetAnchor, target)
@@ -4295,7 +4302,9 @@ internal partial class ExpressionBinder {
         target = PlatformCoercion.InsertCheck(target, diagnosticLocation, "an indexer receiver")
         let targetType = target.Type
         // #6229: a later indexer of an incomplete type in the target's hierarchy can be better.
-        PrefixRetarget.NoteIndexTarget(indexSyntax.Parent ?? indexSyntax, targetType)
+        if PrefixBindingContext.Current != nil {
+            PrefixRetarget.NoteIndexTarget(indexSyntax.Parent ?? indexSyntax, targetType)
+        }
         let permissionReceiver = receiverCapabilitySource ?? target
         let isReadOnlyReceiver = RefCapabilities.IsReadOnlyValueReference(permissionReceiver)
         let hasNarrowedTarget = target is not BoundVariableExpression targetVariable ||
@@ -12616,13 +12625,14 @@ internal partial class ExpressionBinder {
         rightPart ExpressionSyntax
     ) BoundExpression {
         let frame = if rightPart is CallExpressionSyntax ce {
+            binderCtx.ExpectCallArguments(ce.Arguments)
             CallCandidateRecorder.Begin(ce, tpSym.ClrInterfaceConstraint ?? tpSym.InterfaceConstraint)
         } else {
             default(CallCandidateRecorder.Frame?)
         }
         try {
             let result = BindTypeParameterStaticAccessorStepCore(tpSym, leftName, rightPart)
-            RecordStaticTypeQualifier(result, tpSym, rightPart)
+            RecordStaticTypeQualifier(result, tpSym, rightPart, leftName)
             if rightPart is CallExpressionSyntax call {
                 binderCtx.CompleteCall(result, call.Arguments, call: call)
             }

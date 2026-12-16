@@ -68,7 +68,8 @@ internal partial class StatementBinder {
                 () -> {
                     return BindStatementWithNarrowing(syntax.ThenStatement, thenNarrow)
                 },
-                syntax.ThenStatement
+                syntax.ThenStatement,
+                syntax
             )
             AddBranchExits(joinExits, thenStatement)
             let callableThenExit = CaptureExternalCallableAliases()
@@ -84,7 +85,8 @@ internal partial class StatementBinder {
                     () -> {
                         return BindStatementWithNarrowing(syntax.ElseClause!!.ElseStatement, elseNarrow)
                     },
-                    syntax.ElseClause.ElseStatement
+                    syntax.ElseClause.ElseStatement,
+                    syntax.ElseClause
                 )
             }
             if elseStatement == nil {
@@ -151,7 +153,8 @@ internal partial class StatementBinder {
             () -> {
                 return BindStatementWithNarrowing(syntax.ThenStatement, initThenNarrow)
             },
-            syntax.ThenStatement
+            syntax.ThenStatement,
+            syntax
         )
         AddBranchExits(initJoinExits, initThen)
         let initCallableThenExit = CaptureExternalCallableAliases()
@@ -167,7 +170,8 @@ internal partial class StatementBinder {
                 () -> {
                     return BindStatementWithNarrowing(syntax.ElseClause!!.ElseStatement, initElseNarrow)
                 },
-                syntax.ElseClause.ElseStatement
+                syntax.ElseClause.ElseStatement,
+                syntax.ElseClause
             )
         }
         if initElse == nil {
@@ -871,8 +875,9 @@ internal partial class StatementBinder {
     private func BindWithPatternVariables(
         variables ImmutableArray[LocalVariableSymbol],
         bind() -> BoundStatement,
-        regionSyntax SyntaxNode? = nil
-    ) BoundStatement -> PatternVariables.BindInScope(binderCtx, variables, bind, regionSyntax)
+        regionSyntax SyntaxNode? = nil,
+        regionOwner SyntaxNode? = nil
+    ) BoundStatement -> PatternVariables.BindInScope(binderCtx, variables, bind, regionSyntax, regionOwner)
 
     /// ADR-0166: parks the pattern variables that [`ifStatement`](paramref)
     /// leaks into the statements following it: the condition's when-false
@@ -934,13 +939,21 @@ internal partial class StatementBinder {
                 }
                 continue
             }
-            if variable is PatternVariableSymbol patternVariable &&
-                ifStatement.Syntax is {} ifSyntax &&
-                EnclosingBlockSyntax(ifSyntax) is {} block {
-                patternVariable.AddRegion(block, ifSyntax.Span.End, block.Span.End)
+            if variable is PatternVariableSymbol patternVariable && ifStatement.Syntax is {} ifSyntax {
+                let resolvedBlock SyntaxNode? = if useStatementTreeRootAsEnclosingBlock {
+                    ifSyntax.SyntaxTree.Root
+                } else {
+                    currentEnclosingBlock ?? EnclosingBlockSyntax(ifSyntax)
+                }
+                if resolvedBlock is {} block {
+                    patternVariable.AddRegion(block, ifSyntax.Span.End, block.Span.End)
+                }
             }
         }
     }
+
+    private var currentEnclosingBlock SyntaxNode?
+    private var useStatementTreeRootAsEnclosingBlock bool
 
     private func EnclosingBlockSyntax(node SyntaxNode) SyntaxNode? {
         var current SyntaxNode? = node.Parent
