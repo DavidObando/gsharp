@@ -27,25 +27,27 @@ partial class CSharpToGSharpTranslator {
             if local == nil {
                 return false
             }
-            if this.state.FreshLocalArrayPromotedToNullableElement.TryGetValue(local, out var cached) {
+            if this.effectiveTypes.TryGetFreshLocalArrayPromotedToNullableElement(local, out var cached) {
                 return cached
             }
             let result = this.ComputeFreshLocalArrayPromotedToNullableElement(local)
-            this.state.FreshLocalArrayPromotedToNullableElement[local] = result
+            this.effectiveTypes.SetFreshLocalArrayPromotedToNullableElement(local, result)
             return result
         }
 
         private func ComputeFreshLocalArrayPromotedToNullableElement(local ILocalSymbol) bool {
             if local.RefKind != RefKind.None ||
                 !IsImplicitlyTypedLocal(local) ||
-                local.Type is not IArrayTypeSymbol arrayType ||
+                TranslationContext.GetRawCSharpLocalType(
+                local,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not IArrayTypeSymbol arrayType ||
                 arrayType.Rank != 1 ||
                 !arrayType.ElementType.IsReferenceType ||
                 arrayType.ElementType.TypeKind == TypeKind.Error ||
                 NullabilityImportAdapter.IsElementDeclaredNullable(arrayType) ||
                 !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(arrayType.ElementType) ||
-                this.StoresObliviousContainerElements(local) ||
-                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.ContainsKey(local) {
+                this.StoresObliviousContainerElements(local) || this.effectiveTypes.ContainsProjectedLocalType(local) {
                 return false
             }
             let declarator = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as VariableDeclaratorSyntax
@@ -102,7 +104,10 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             if expr is ArrayCreationExpressionSyntax arrayCreation {
-                if this.context.GetTypeInfo(arrayCreation).Type is IArrayTypeSymbol created &&
+                if this.context.GetRawCSharpExpressionType(
+                    arrayCreation,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is IArrayTypeSymbol created &&
                     created.Rank == 1 &&
                     SymbolEqualityComparer.Default.Equals(created.ElementType, elementType) {
                     hasFreshCreation = true
@@ -111,7 +116,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if expr is ImplicitArrayCreationExpressionSyntax implicitCreation {
-                if this.context.GetTypeInfo(implicitCreation).Type is IArrayTypeSymbol created &&
+                if this.context.GetRawCSharpExpressionType(
+                    implicitCreation,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is IArrayTypeSymbol created &&
                     created.Rank == 1 &&
                     SymbolEqualityComparer.Default.Equals(created.ElementType, elementType) {
                     hasFreshCreation = true
@@ -120,8 +128,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if expr is CollectionExpressionSyntax collection {
-                let targetType = this.context.GetTypeInfo(collection).ConvertedType ??
-                    this.context.GetTypeInfo(collection).Type
+                let targetType = this.context.GetRawCSharpConvertedType(
+                    collection,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) ??
+                    this.context.GetRawCSharpExpressionType(collection, RawRoslynTypeReason.PrePassAnalysis)
                 if targetType is IArrayTypeSymbol created && created.Rank == 1 && SymbolEqualityComparer.Default.Equals(
                     created.ElementType,
                     elementType
@@ -223,17 +234,31 @@ partial class CSharpToGSharpTranslator {
                     out var paramsElementType,
                     out _
                 ) {
-                    if ContainsTypeParameter(param.OriginalDefinition.Type) {
+                    if ContainsTypeParameter(
+                        TranslationContext.GetRawCSharpParameterType(
+                            param.OriginalDefinition,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    ) {
                         return false
                     }
                     return CheckFreshArraySinkType(paramsElementType, elementType, ref sawNullableArraySink)
                 }
                 // Reject calls where a generic type parameter is inferred from this array,
                 // because changing `T[]` to `T?[]` would alter the inferred type argument.
-                if ContainsTypeParameter(param.OriginalDefinition.Type) {
+                if ContainsTypeParameter(
+                    TranslationContext.GetRawCSharpParameterType(
+                        param.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                ) {
                     return false
                 }
-                return CheckFreshArraySinkType(param.Type, elementType, ref sawNullableArraySink)
+                return CheckFreshArraySinkType(
+                    TranslationContext.GetRawCSharpParameterType(param, RawRoslynTypeReason.PrePassAnalysis),
+                    elementType,
+                    ref sawNullableArraySink
+                )
             }
             if whole.Parent is AssignmentExpressionSyntax assign && assign.IsKind(
                 SyntaxKind.SimpleAssignmentExpression
@@ -241,7 +266,7 @@ partial class CSharpToGSharpTranslator {
                 assign.Right == whole {
                 let targetSymbol = this.context.GetSymbolInfo(assign.Left).Symbol
                 let targetType = this.GetAssignmentTargetType(assign.Left, targetSymbol) ??
-                    this.context.GetTypeInfo(assign.Left).Type
+                    this.context.GetRawCSharpExpressionType(assign.Left, RawRoslynTypeReason.PrePassAnalysis)
                 return CheckFreshArraySinkType(targetType, elementType, ref sawNullableArraySink)
             }
             if whole.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax targetDecl} {
@@ -249,17 +274,29 @@ partial class CSharpToGSharpTranslator {
                 if targetLocal == nil || IsImplicitlyTypedLocal(targetLocal) {
                     return false
                 }
-                return CheckFreshArraySinkType(targetLocal.Type, elementType, ref sawNullableArraySink)
+                return CheckFreshArraySinkType(
+                    TranslationContext.GetRawCSharpLocalType(targetLocal, RawRoslynTypeReason.PrePassAnalysis),
+                    elementType,
+                    ref sawNullableArraySink
+                )
             }
             if whole.Parent is ReturnStatementSyntax || whole.Parent is ArrowExpressionClauseSyntax {
                 let enclosing = this.context.SemanticModel.GetEnclosingSymbol(whole.SpanStart) as IMethodSymbol
                 if enclosing == nil || enclosing.MethodKind == MethodKind.AnonymousFunction {
                     return false
                 }
-                let returnType ITypeSymbol? = if enclosing.IsAsync && IsGenericTaskLike(enclosing.ReturnType) {
-                    (enclosing.ReturnType as INamedTypeSymbol)!!.TypeArguments[0]
+                let returnType ITypeSymbol? = if enclosing.IsAsync &&
+                    IsGenericTaskLike(
+                    TranslationContext.GetRawCSharpReturnType(enclosing, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
+                    (
+                        TranslationContext.GetRawCSharpReturnType(
+                            enclosing,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ) as INamedTypeSymbol
+                    )!!.TypeArguments[0]
                 } else {
-                    enclosing.ReturnType
+                    TranslationContext.GetRawCSharpReturnType(enclosing, RawRoslynTypeReason.PrePassAnalysis)
                 }
                 return CheckFreshArraySinkType(returnType, elementType, ref sawNullableArraySink)
             }
@@ -306,17 +343,20 @@ partial class CSharpToGSharpTranslator {
             if local == nil {
                 return false
             }
-            if this.state.EnumerateOnlyNullableElementArrayLocal.TryGetValue(local, out var cached) {
+            if this.effectiveTypes.TryGetEnumerateOnlyNullableElementArrayLocal(local, out var cached) {
                 return cached
             }
             let result = this.ComputeEnumerateOnlyNullableElementArrayLocal(local)
-            this.state.EnumerateOnlyNullableElementArrayLocal[local] = result
+            this.effectiveTypes.SetEnumerateOnlyNullableElementArrayLocal(local, result)
             return result
         }
 
         private func GetEnumerateOnlyNullableElementArrayTargetType(local ILocalSymbol?) ITypeSymbol? {
             if local == nil || !this.IsEnumerateOnlyNullableElementArrayLocal(local) ||
-                local.Type is not IArrayTypeSymbol enumerateArray ||
+                TranslationContext.GetRawCSharpLocalType(
+                local,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not IArrayTypeSymbol enumerateArray ||
                 this
                 .context
                 .Compilation
@@ -333,11 +373,14 @@ partial class CSharpToGSharpTranslator {
         private func ComputeEnumerateOnlyNullableElementArrayLocal(local ILocalSymbol) bool {
             if local.RefKind != RefKind.None ||
                 IsImplicitlyTypedLocal(local) ||
-                local.Type is not IArrayTypeSymbol arrayType ||
+                TranslationContext.GetRawCSharpLocalType(
+                local,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not IArrayTypeSymbol arrayType ||
                 arrayType.Rank != 1 ||
                 !arrayType.ElementType.IsReferenceType ||
                 arrayType.ElementType.TypeKind == TypeKind.Error ||
-                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.ContainsKey(local) ||
+                this.effectiveTypes.ContainsProjectedLocalType(local) ||
                 this.context.Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") == nil {
                 return false
             }
@@ -429,7 +472,7 @@ partial class CSharpToGSharpTranslator {
             if IsNullOrDefaultLiteral(unwrapped) {
                 return true
             }
-            let rhsType = this.context.GetTypeInfo(rhs).Type
+            let rhsType = this.context.GetRawCSharpExpressionType(rhs, RawRoslynTypeReason.PrePassAnalysis)
             if rhsType is not IArrayTypeSymbol rhsArray || rhsArray.Rank != 1 || !rhsArray.ElementType.IsReferenceType {
                 return false
             }
@@ -510,7 +553,10 @@ partial class CSharpToGSharpTranslator {
             if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) {
                 return false
             }
-            let sourceType = this.context.GetTypeInfo(argument.Expression).Type
+            let sourceType = this.context.GetRawCSharpExpressionType(
+                argument.Expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             if sourceType is not IArrayTypeSymbol sourceArray ||
                 sourceArray.Rank != 1 ||
                 !sourceArray.ElementType.IsReferenceType ||
@@ -692,8 +738,14 @@ partial class CSharpToGSharpTranslator {
             if expr is IdentifierNameSyntax {
                 let symbol = this.context.GetSymbolInfo(expr).Symbol
                 let symbolType ITypeSymbol? = switch symbol {
-                    case local is ILocalSymbol: local.Type
-                    case param is IParameterSymbol: param.Type
+                    case local is ILocalSymbol: TranslationContext.GetRawCSharpLocalType(
+                        local,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    case param is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
+                        param,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
                     default: default(ITypeSymbol?)
                 }
                 return symbolType != nil && IsAllowedPurePrimitiveType(symbolType)
@@ -716,7 +768,7 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 let opSymbol = this.context.GetSymbolInfo(unary).Symbol as IMethodSymbol
-                let resultType = this.context.GetTypeInfo(unary).Type
+                let resultType = this.context.GetRawCSharpExpressionType(unary, RawRoslynTypeReason.PrePassAnalysis)
                 return opSymbol?.MethodKind == MethodKind.BuiltinOperator &&
                     resultType != nil &&
                     IsBuiltInIntegralType(resultType) &&
@@ -738,9 +790,12 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 let opSymbol = this.context.GetSymbolInfo(binary).Symbol as IMethodSymbol
-                let resultType = this.context.GetTypeInfo(binary).Type
-                let leftType = this.context.GetTypeInfo(binary.Left).Type
-                let rightType = this.context.GetTypeInfo(binary.Right).Type
+                let resultType = this.context.GetRawCSharpExpressionType(binary, RawRoslynTypeReason.PrePassAnalysis)
+                let leftType = this.context.GetRawCSharpExpressionType(binary.Left, RawRoslynTypeReason.PrePassAnalysis)
+                let rightType = this.context.GetRawCSharpExpressionType(
+                    binary.Right,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 return opSymbol?.MethodKind == MethodKind.BuiltinOperator &&
                     resultType != nil &&
                     leftType != nil &&
@@ -751,7 +806,7 @@ partial class CSharpToGSharpTranslator {
                     this.IsPureStringJoinLaterArgument(binary.Left) && this.IsPureStringJoinLaterArgument(binary.Right)
             }
             if expr is CastExpressionSyntax castExpr {
-                let targetType = this.context.GetTypeInfo(castExpr).Type
+                let targetType = this.context.GetRawCSharpExpressionType(castExpr, RawRoslynTypeReason.PrePassAnalysis)
                 let conversion = this.context.SemanticModel.GetConversion(castExpr.Expression)
                 return targetType != nil &&
                     IsBuiltInIntegralType(targetType) &&
@@ -786,7 +841,10 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let param = argument.Parameter!!
-                let openParamType = param.OriginalDefinition.Type
+                let openParamType = TranslationContext.GetRawCSharpParameterType(
+                    param.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 if !MentionsUnabsorbedTypeParameter(openParamType, tp, promotedPos) {
                     continue
                 }
@@ -894,7 +952,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let sourceArg = operation.Arguments[0]
-            if sourceArg.Value.Type is not INamedTypeSymbol sourceImmutableArray ||
+            if TranslationContext.GetRawCSharpOpType(
+                sourceArg.Value,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not INamedTypeSymbol sourceImmutableArray ||
                 !SymbolEqualityComparer.Default.Equals(sourceImmutableArray.OriginalDefinition, immutableArrayDef) ||
                 sourceImmutableArray.TypeArguments.Length != 1 {
                 return false
@@ -942,7 +1003,11 @@ partial class CSharpToGSharpTranslator {
             method IMethodSymbol,
             sourceElement ITypeSymbol
         ) bool {
-            if this.SinkNullablePositions(invocation, method.ReturnType).Contains("0") {
+            if this.SinkNullablePositions(
+                invocation,
+                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+            )
+                .Contains("0") {
                 return true
             }
             var current ExpressionSyntax = invocation
@@ -951,7 +1016,10 @@ partial class CSharpToGSharpTranslator {
             }
             if current.Parent is ConditionalExpressionSyntax conditional &&
                 (conditional.WhenTrue == current || conditional.WhenFalse == current) &&
-                this.context.GetTypeInfo(conditional).Type is IArrayTypeSymbol condArray &&
+                this.context.GetRawCSharpExpressionType(
+                conditional,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is IArrayTypeSymbol condArray &&
                 condArray.Rank == 1 &&
                 SymbolEqualityComparer.Default.Equals(condArray.ElementType, sourceElement) &&
                 NullabilityImportAdapter.IsElementDeclaredNullable(condArray) {
@@ -960,7 +1028,10 @@ partial class CSharpToGSharpTranslator {
             if current.Parent is SwitchExpressionArmSyntax arm &&
                 arm.Expression == current &&
                 arm.Parent is SwitchExpressionSyntax switchExpr &&
-                this.context.GetTypeInfo(switchExpr).Type is IArrayTypeSymbol switchArray &&
+                this.context.GetRawCSharpExpressionType(
+                switchExpr,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is IArrayTypeSymbol switchArray &&
                 switchArray.Rank == 1 &&
                 SymbolEqualityComparer.Default.Equals(switchArray.ElementType, sourceElement) &&
                 NullabilityImportAdapter.IsElementDeclaredNullable(switchArray) {
@@ -1001,7 +1072,10 @@ partial class CSharpToGSharpTranslator {
             }
             if translated is InvocationExpression translatedInv &&
                 this.context.SemanticModel.GetOperation(unwrapped) is IInvocationOperation invOp &&
-                invOp.TargetMethod.OriginalDefinition.ReturnType is INamedTypeSymbol openRet &&
+                TranslationContext.GetRawCSharpReturnType(
+                invOp.TargetMethod.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is INamedTypeSymbol openRet &&
                 SymbolEqualityComparer.Default.Equals(openRet.OriginalDefinition, immutableArrayDef) &&
                 openRet.TypeArguments.Length == 1 &&
                 openRet.TypeArguments[0] is ITypeParameterSymbol retTp {
@@ -1038,7 +1112,10 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
             }
-            if this.context.GetTypeInfo(expression).Type is not INamedTypeSymbol sourceNamed ||
+            if this.context.GetRawCSharpExpressionType(
+                expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not INamedTypeSymbol sourceNamed ||
                 !SymbolEqualityComparer.Default.Equals(sourceNamed.OriginalDefinition, immutableArrayDef) ||
                 sourceNamed.TypeArguments.Length != 1 {
                 return false
@@ -1077,7 +1154,16 @@ partial class CSharpToGSharpTranslator {
                 expression.Parent is ArgumentSyntax arg &&
                     arg.Parent?.Parent is ExpressionSyntax call &&
                     targetSymbol is IParameterSymbol param &&
-                    this.CallSlotPositions(call, param.OriginalDefinition.Type)?.Nullable.Contains("0") == true
+                    this
+                    .CallSlotPositions(
+                    call,
+                    TranslationContext.GetRawCSharpParameterType(
+                        param.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                )
+                    ?.Nullable
+                    .Contains("0") == true
             )
             if !targetElementIsNullable {
                 return false
@@ -1201,11 +1287,17 @@ partial class CSharpToGSharpTranslator {
             // reference-type `default(T?)` or nullable-targeted bare `default` yields
             // `ImmutableArray[T?]` without needing `CastUp`.
             if unwrapped is DefaultExpressionSyntax defaultExpr {
-                let defaultType ITypeSymbol? = this.context.GetTypeInfo(defaultExpr).Type
+                let defaultType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    defaultExpr,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 return defaultExpr.Type is NullableTypeSyntax && defaultType?.IsReferenceType == true
             }
             if unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression) {
-                let convertedType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).ConvertedType
+                let convertedType ITypeSymbol? = this.context.GetRawCSharpConvertedType(
+                    unwrapped,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 return convertedType != nil &&
                     convertedType.IsReferenceType &&
                     NullabilityImportAdapter.IsDeclaredNullable(convertedType)
@@ -1263,7 +1355,10 @@ partial class CSharpToGSharpTranslator {
             if unsafeType == nil {
                 return false
             }
-            let argType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
+            let argType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                unwrapped,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let directClrRefConv = this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
                 argument.Expression,
                 argType,
@@ -1280,7 +1375,11 @@ partial class CSharpToGSharpTranslator {
             if userConvOp == nil && IsNullOrDefaultLiteral(unwrapped) {
                 return false
             }
-            let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
+            let effectiveSourceType ITypeSymbol? = TranslationContext.GetRawCSharpSymbolType(
+                userConvOp,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) ??
+                argType
             if this.SourceProjectedElementAlreadyNullableOrPlatform(
                 unwrapped,
                 effectiveSourceType,
@@ -1472,7 +1571,10 @@ partial class CSharpToGSharpTranslator {
             if unsafeType == nil {
                 return false
             }
-            let argType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
+            let argType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                unwrapped,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let directClrRefConv = this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
                 argument.Expression,
                 argType,
@@ -1489,7 +1591,11 @@ partial class CSharpToGSharpTranslator {
             if userConvOp == nil && IsNullOrDefaultLiteral(unwrapped) {
                 return false
             }
-            let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
+            let effectiveSourceType ITypeSymbol? = TranslationContext.GetRawCSharpSymbolType(
+                userConvOp,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) ??
+                argType
             if effectiveSourceType is not INamedTypeSymbol{IsReferenceType: true} sourceNamed ||
                 !this.TryProjectNamedTypeToTargetDefinition(
                 sourceNamed,
@@ -1635,7 +1741,10 @@ partial class CSharpToGSharpTranslator {
             if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) {
                 return false
             }
-            let sourceType = this.context.GetTypeInfo(argument.Expression).Type
+            let sourceType = this.context.GetRawCSharpExpressionType(
+                argument.Expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             if sourceType is not IArrayTypeSymbol sourceArray ||
                 sourceArray.Rank != 1 ||
                 !sourceArray.ElementType.IsReferenceType ||
@@ -1697,7 +1806,10 @@ partial class CSharpToGSharpTranslator {
         ) bool {
             bridged = nil
             if targetParameter == nil || this.IsWithinExpressionTreeLambda(argument) ||
-                targetParameter.OriginalDefinition.Type is not INamedTypeSymbol openNamed ||
+                TranslationContext.GetRawCSharpParameterType(
+                targetParameter.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not INamedTypeSymbol openNamed ||
                 openNamed.TypeArguments.Length != 1 ||
                 openNamed.OriginalDefinition.ToDisplayString() != "System.Collections.Generic.IEnumerable<T>" ||
                 openNamed.TypeArguments[0] is not ITypeParameterSymbol tp ||
@@ -1934,11 +2046,15 @@ partial class CSharpToGSharpTranslator {
                     }
                     if openNamed.IsTupleType {
                         for element in openNamed.TupleElements {
-                            if !MentionsUnabsorbedTypeParameter(element.Type, tp, promotedPos) {
+                            if !MentionsUnabsorbedTypeParameter(
+                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.PrePassAnalysis),
+                                tp,
+                                promotedPos
+                            ) {
                                 continue
                             }
                             if !TypeParameterPromotionIsStrictlyCovariantInType(
-                                element.Type,
+                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.PrePassAnalysis),
                                 tp,
                                 promotedPos,
                                 boundTypeArg

@@ -957,13 +957,18 @@ internal class EmittedNameAllocator {
             }
             for creation in TranslationContext.GetEffectiveNodes(root, this.compilation)
                 .OfType[ImplicitObjectCreationExpressionSyntax]() {
-                if model.GetTypeInfo(creation).Type is INamedTypeSymbol type && GSharpSyntaxFacts.IsReservedIdentifier(
+                let createdType = TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    creation,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                if createdType is INamedTypeSymbol type && GSharpSyntaxFacts.IsReservedIdentifier(
                     type.Name,
                     GSharpIdentifierNameContext.Invocation
                 ) {
                     this.invocationSensitive.Add(Canonical(type)!!)
                 }
-                if model.GetTypeInfo(creation).Type is INamedTypeSymbol{IsGenericType: true} genericType &&
+                if createdType is INamedTypeSymbol{IsGenericType: true} genericType &&
                     GSharpSyntaxFacts.IsReservedIdentifier(genericType.Name, GSharpIdentifierNameContext.Index) {
                     this.AddPrecomputedContext(genericType, GSharpIdentifierNameContext.Index)
                 }

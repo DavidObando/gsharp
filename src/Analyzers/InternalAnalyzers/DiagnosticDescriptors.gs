@@ -84,4 +84,17 @@ shared class DiagnosticDescriptors {
         isEnabledByDefault: true,
         description: "Cs2Gs.Translator must route every Roslyn NullableAnnotation read, comparison, or mutation and every ClrNullabilityState reference through NullabilityImportAdapter (which delegates import decisions to NullabilityImportRule) so cs2gs and gsc cannot disagree about imported nullability (ADR-0193 Phase 5, issue #4363)."
     )
+
+    /// ADR-0233 Phase 3: reports direct unprojected Roslyn type reads or raw
+    /// projection-table accesses in `Cs2Gs.Translator` outside
+    /// `[EffectiveTypeFunnel]` members.
+    let TranslatorEffectiveTypeFunnelBypass DiagnosticDescriptor = DiagnosticDescriptor(
+        "GSA0010",
+        "Route translator type reads through EffectiveTypeResolver or audited raw-type escape hatches",
+        "{0}",
+        "GSharp.InternalAnalyzers",
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Cs2Gs.Translator projects C# types onto distinct G# storage and expression types across seven projection families. Outside [EffectiveTypeFunnel] members, read effective G# types through EffectiveTypeResolver (GetExpressionType, GetConvertedType, GetDeclarationType, GetArgumentType, GetProjectedCallable) or explicitly request pre-translation C# semantics via TranslationContext.GetRawCSharp*Type with a RawRoslynTypeReason (ADR-0233, issue #4570)."
+    )
 }

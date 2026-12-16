@@ -154,7 +154,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GExpression?)
             }
-            let stringReturn = symbol!!.ReturnType.SpecialType == SpecialType.System_String
+            let stringReturn = TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.InteropMetadata)
+                .SpecialType == SpecialType.System_String
             let result = List[AttributeUse](mapped.Count)
             for var index = 0; index < mapped.Count; index++ {
                 let attribute = mapped[index]
@@ -253,11 +254,17 @@ partial class CSharpToGSharpTranslator {
             }
             for parameter in symbol.Parameters {
                 let subject = "parameter '${parameter.Name}' of [LibraryImport] method '$name'"
-                this.ReportCustomMarshaller(node, subject, parameter.GetAttributes(), parameter.Type)
+                this.ReportCustomMarshaller(
+                    node,
+                    subject,
+                    parameter.GetAttributes(),
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                )
             }
             let returnSubject = "the return value of [LibraryImport] method '$name'"
             let returnAttributes = symbol.GetReturnTypeAttributes().ToList()
-            this.ReportCustomMarshaller(node, returnSubject, returnAttributes, symbol.ReturnType)
+            let returnType = TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.InteropMetadata)
+            this.ReportCustomMarshaller(node, returnSubject, returnAttributes, returnType)
             let returnMarshalAs AttributeData? = returnAttributes.FirstOrDefault(
                 (attribute AttributeData) -> CSharpToGSharpTranslator.IsAttributeOfType(
                     attribute,
@@ -265,7 +272,7 @@ partial class CSharpToGSharpTranslator {
                 )
             )
             if returnMarshalAs != nil &&
-                symbol.ReturnType.SpecialType != SpecialType.System_String &&
+                returnType.SpecialType != SpecialType.System_String &&
                 !(
                 returnMarshalAs.ConstructorArguments.Length == 1 &&
                     returnMarshalAs.ConstructorArguments[0].Value is int32 unmanagedType &&
@@ -276,7 +283,7 @@ partial class CSharpToGSharpTranslator {
                     "BOOL), so the translated import would read the native return differently."
                 this.context.ReportUnsupported(node, message)
             }
-            if symbol.ReturnType.SpecialType == SpecialType.System_String {
+            if returnType.SpecialType == SpecialType.System_String {
                 let message = "[LibraryImport] method '$name' returns 'string'. The C# generator frees the returned " +
                     "native buffer with Marshal.FreeCoTaskMem; gsc's @LibraryImport treats it as non-owning and " +
                     "never frees it (ADR-0092). Check who owns the buffer: a caller-frees API now leaks."
@@ -548,12 +555,16 @@ partial class CSharpToGSharpTranslator {
             let stringAttributes = List[IEnumerable[AttributeData]]()
             let stringPositions = List[string]()
             for parameter in method!!.Parameters {
-                if parameter.Type.SpecialType == SpecialType.System_String {
+                if TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                    .SpecialType == SpecialType
+                    .System_String {
                     stringAttributes.Add(parameter.GetAttributes())
                     stringPositions.Add("parameter '${parameter.Name}'")
                 }
             }
-            if method!!.ReturnType.SpecialType == SpecialType.System_String {
+            if TranslationContext.GetRawCSharpReturnType(method!!, RawRoslynTypeReason.InteropMetadata)
+                .SpecialType == SpecialType
+                .System_String {
                 stringAttributes.Add(method!!.GetReturnTypeAttributes())
                 stringPositions.Add("the return value")
             }

@@ -35,7 +35,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         func GetManagedReferenceArrayProjectionMetrics()(CacheCount int32, QueryCount int32) -> (
-            this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Count,
+            this.effectiveTypes.GetProjectedMethodByCallCount(),
             this.state.ManagedReferenceArrayNullable.ProjectedMethodQueryCount
         )
 
@@ -781,7 +781,7 @@ partial class CSharpToGSharpTranslator {
                         this.ForgiveNullableReferenceValue(
                             prop.Initializer!!.Value,
                             this.TranslateNullSeamExpression(prop.Initializer!!.Value),
-                            symbol?.Type,
+                            this.context.GetRawCSharpDeclarationType(symbol, RawRoslynTypeReason.SyntaxDispatch),
                             symbol
                         )
                     )
@@ -853,7 +853,7 @@ partial class CSharpToGSharpTranslator {
         ) GExpression? -> this
             .MapConstantValue(
             symbol.ExplicitDefaultValue,
-            symbol.Type,
+            TranslationContext.GetRawCSharpParameterType(symbol, RawRoslynTypeReason.SyntaxDispatch),
             spellingNode ?? symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() ?? fallbackNode,
             "parameter '${symbol.Name}''s default value"
         )
@@ -1673,9 +1673,16 @@ partial class CSharpToGSharpTranslator {
                 this.ShouldAttachOwnedExtensions(node, symbol) {
                 if kind == TypeDeclarationKind.Class {
                     for inheritedContract in this.GetInheritedImportedDeconstructContractMethods(symbol) {
-                        if this.TypeContainsPointerOrFunctionPointer(inheritedContract.ReturnType) ||
+                        if this.TypeContainsPointerOrFunctionPointer(
+                            TranslationContext.GetRawCSharpReturnType(
+                                inheritedContract,
+                                RawRoslynTypeReason.InteropMetadata
+                            )
+                        ) ||
                             inheritedContract.Parameters.Any(
-                            (p IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(p.Type)
+                            (p IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                                TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata)
+                            )
                         ) {
                             isUnsafe = true
                         }
@@ -1707,11 +1714,21 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 for (slot, impl) in this.GetInheritedRenamedDeconstructInterfaceContracts(symbol) {
-                    if this.TypeContainsPointerOrFunctionPointer(slot.ReturnType) || slot.Parameters.Any(
-                        (p IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(p.Type)
+                    if this.TypeContainsPointerOrFunctionPointer(
+                        TranslationContext.GetRawCSharpReturnType(slot, RawRoslynTypeReason.InteropMetadata)
                     ) ||
-                        this.TypeContainsPointerOrFunctionPointer(impl.ReturnType) || impl.Parameters.Any(
-                        (p IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(p.Type)
+                        slot.Parameters.Any(
+                        (p IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                            TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata)
+                        )
+                    ) ||
+                        this.TypeContainsPointerOrFunctionPointer(
+                        TranslationContext.GetRawCSharpReturnType(impl, RawRoslynTypeReason.InteropMetadata)
+                    ) ||
+                        impl.Parameters.Any(
+                        (p IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                            TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata)
+                        )
                     ) {
                         isUnsafe = true
                     }
@@ -1908,7 +1925,10 @@ partial class CSharpToGSharpTranslator {
                     if ifaceProp.IsStatic {
                         continue
                     }
-                    let origType = ifaceProp.OriginalDefinition.Type
+                    let origType = TranslationContext.GetRawCSharpPropertyType(
+                        ifaceProp.OriginalDefinition,
+                        RawRoslynTypeReason.OverloadResolution
+                    )
                     let nonNullSlotSymbol = this.TryGetSubstitutedNonNullGenericTypeArgument(ifaceProp, origType)
                     if nonNullSlotSymbol == nil {
                         continue
@@ -1921,9 +1941,13 @@ partial class CSharpToGSharpTranslator {
                         !impl.ExplicitInterfaceImplementations.IsDefaultOrEmpty {
                         continue
                     }
+                    let implType = TranslationContext.GetRawCSharpPropertyType(
+                        impl,
+                        RawRoslynTypeReason.OverloadResolution
+                    )
                     let implEmitsNullable = (
-                        NullabilityImportAdapter.IsDeclaredNullable(impl.Type) &&
-                            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(impl.Type)
+                        NullabilityImportAdapter.IsDeclaredNullable(implType) &&
+                            CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(implType)
                     ) ||
                         this.ShouldPromoteToNullableReference(impl)
                     if !implEmitsNullable {
@@ -2086,7 +2110,7 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let type GTypeReference? = this.typeMapper.Map(
-                    propSymbol.Type,
+                    TranslationContext.GetRawCSharpPropertyType(propSymbol, RawRoslynTypeReason.SyntaxDispatch),
                     this.context,
                     prop.Identifier.GetLocation()
                 )
@@ -2304,13 +2328,19 @@ partial class CSharpToGSharpTranslator {
                         !fieldSymbol.IsStatic &&
                         SymbolEqualityComparer.Default.Equals(fieldSymbol.ContainingType, symbol) {
                         targetName = fieldSymbol.Name
-                        targetType = fieldSymbol.Type
+                        targetType = TranslationContext.GetRawCSharpFieldType(
+                            fieldSymbol,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
                         targetProperty = nil
                     } else if leftSymbol is IPropertySymbol propertySymbol &&
                         !propertySymbol.IsStatic &&
                         SymbolEqualityComparer.Default.Equals(propertySymbol.ContainingType, symbol) {
                         targetName = propertySymbol.Name
-                        targetType = propertySymbol.Type
+                        targetType = TranslationContext.GetRawCSharpPropertyType(
+                            propertySymbol,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
                         targetProperty = propertySymbol
                         // Value types still lift because G# `struct`/`data struct`
                         // cannot carry an in-body `init` (ADR-0115 §B.3 / B.6 / T2).

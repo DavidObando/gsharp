@@ -1,6 +1,6 @@
 # ADR-0233: `cs2gs` effective-type funnel and `GSA0010` enforcement
 
-- **Status**: Proposed
+- **Status**: Implemented
 - **Date**: 2026-12-10
 - **Phase**: `cs2gs` translator architecture
 - **Issue**: [#4570](https://github.com/DavidObando/gsharp/issues/4570)
@@ -133,7 +133,7 @@ In reality, the contract is broken in **five verified places**:
 > **Progress note (#4570):**
 > - Strict delta fixes (PR #6471): all five false-claim arms were fixed ahead of Phase 1 (`Issue4570ProjectedTypeStrictDeltaTests`).
 > - Phases 1 & 2: `EffectiveType`, `EffectiveTypeProjectionKind`, `DeclarationTypeView`, `RawRoslynTypeReason`, `ProjectedCallable`, `[EffectiveTypeFunnel]`, audited `TranslationContext.GetRawCSharp*Type` escape hatches, pure inspection-only `CSharpTypeMapper.MapForInspection` / `RunForInspection`, overlay-epoch-versioned `EffectiveTypeResolver` memoization (`SymbolEqualityComparer.IncludeNullability` declaration keys + body-scoped expression caches), migration of all Layer 2 `GetManagedReferenceArrayProjected*` / `GetEffectiveArgumentType` consumer call sites across all 9 translator files, and unification of `ComputeSharedCaptureCellElementType`, `LocalArrayRepairs` element-nullability checks, and `MapInferredLocalDeclarationType` are implemented (covered by `Adr0233EffectiveTypeFunnelTests`).
-> - Phase 3 (`GSA0010` live analyzer + atomic burn-down of remaining raw `GetTypeInfo` / `IOperation.Type` / declaration `.Type`/`.ReturnType` / direct table reads across `Cs2Gs.Translator`) remains to close `#4570`.
+> - Phase 3 (`GSA0010` live analyzer + atomic burn-down): `EffectiveTypeFunnelAnalyzer.gs` (`GSA0010`, `TranslatorEffectiveTypeFunnelBypass`) is live on `Cs2Gs.Translator.gsproj` with unit tests in `test/InternalAnalyzers.Tests/EffectiveTypeFunnelAnalyzerTests.gs`. All **3,295** raw `GetTypeInfo` / `TypeInfo.Type` / `TypeInfo.ConvertedType` / `IOperation.Type` / raw declaration `.Type`/`.ReturnType` / direct projection-table sites across all **30** files in `tools/cs2gs/Cs2Gs.Translator/` are burned down to **0 `GSA0010` warnings** with zero allowlists and zero suppressions, guarded by `Adr0233EffectiveTypeFunnelMembersTests` (107 pinned `[EffectiveTypeFunnel]` members strictly on `EffectiveTypeResolver`, `DeclarationVisitor`, `ObliviousContainerFlow`, and `TranslationContext`). Closes `#4570`.
 
 #### Layer 3 — The seven distinct projection families and cross-family disagreements
 

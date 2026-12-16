@@ -1446,8 +1446,10 @@ partial class CSharpToGSharpTranslator {
             }
             return this.WritesThroughStorage(stripped, isArgument: true) &&
                 !(
-                stripped is ElementAccessExpressionSyntax element &&
-                    this.context.GetTypeInfo(element.Expression).Type is IArrayTypeSymbol
+                stripped is ElementAccessExpressionSyntax element && this.context.GetRawCSharpExpressionType(
+                    element.Expression,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is IArrayTypeSymbol
             ) &&
                 !this.IsSameStableAccessPath(stripped, stripped)
         }
@@ -1653,7 +1655,10 @@ partial class CSharpToGSharpTranslator {
                     (operand ExpressionSyntax) -> this.GSharpValueHasRuntimeNonNullProof(operand)
                 )
             }
-            if this.context.GetTypeInfo(unwrapped).Type is {IsValueType: true} type && IsNonNullableValueType(type) {
+            if this.context.GetRawCSharpExpressionType(unwrapped, RawRoslynTypeReason.SyntaxDispatch) is {
+                IsValueType: true
+            } type &&
+                IsNonNullableValueType(type) {
                 return true
             }
             // A non-null contract or checked reference cast can still return nil. Conditional indexing must test it.

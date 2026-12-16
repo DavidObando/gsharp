@@ -55,6 +55,7 @@ partial class CSharpToGSharpTranslator {
             return this.ComputeMemberDeclarationType(symbol, raw, resolver)
         }
 
+        @EffectiveTypeFunnel("Computes canonical parameter declaration effective type")
         private func ComputeParameterDeclarationType(
             parameter IParameterSymbol,
             view DeclarationTypeView,
@@ -150,6 +151,7 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        @EffectiveTypeFunnel("Computes canonical local declaration effective type")
         private func ComputeLocalDeclarationType(local ILocalSymbol, resolver EffectiveTypeResolver) EffectiveType {
             let raw = local.Type
             let baseline = raw
@@ -273,6 +275,7 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        @EffectiveTypeFunnel("Computes canonical range-variable declaration effective type")
         private func ComputeRangeVariableDeclarationType(
             rangeVariable IRangeVariableSymbol,
             resolver EffectiveTypeResolver
@@ -316,6 +319,7 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        @EffectiveTypeFunnel("Computes canonical method return declaration effective type")
         private func ComputeMethodReturnDeclarationType(
             method IMethodSymbol,
             resolver EffectiveTypeResolver
@@ -517,6 +521,7 @@ partial class CSharpToGSharpTranslator {
             return this.ComputeDeclarationStorageGSharpTypeCore(symbol, location)
         }
 
+        @EffectiveTypeFunnel("Computes canonical declaration storage G# type")
         private func ComputeDeclarationStorageGSharpTypeCore(symbol ISymbol, location Location?) GTypeReference? {
             if symbol is IParameterSymbol parameter {
                 if this.state.EmittedParameterTypes.TryGetValue(parameter, out var emittedParamType) {
@@ -602,6 +607,7 @@ partial class CSharpToGSharpTranslator {
             return nil
         }
 
+        @EffectiveTypeFunnel("Resolves managed-reference projected local declaration type")
         private func ResolveManagedReferenceProjectedLocalType(
             local ILocalSymbol,
             referenceType ITypeSymbol? = nil
@@ -906,6 +912,7 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        @EffectiveTypeFunnel("Computes canonical identifier expression effective type")
         private func ComputeIdentifierExpressionType(
             identifier IdentifierNameSyntax,
             symbol ISymbol,
@@ -1234,8 +1241,8 @@ partial class CSharpToGSharpTranslator {
             if wasProjected && original != nil {
                 return this.ComposeProjectedCallableSlotType(
                     original,
-                    original.ReturnType,
-                    effectiveMethod.ReturnType,
+                    TranslationContext.GetRawCSharpReturnType(original, RawRoslynTypeReason.SyntaxDispatch),
+                    TranslationContext.GetRawCSharpReturnType(effectiveMethod, RawRoslynTypeReason.SyntaxDispatch),
                     resolver
                 )
             }
@@ -1268,8 +1275,14 @@ partial class CSharpToGSharpTranslator {
                     paramBuilder.Add(
                         this.ComposeProjectedCallableSlotType(
                             originalParam,
-                            originalParam.Type,
-                            effectiveParam.Type,
+                            TranslationContext.GetRawCSharpParameterType(
+                                originalParam,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ),
+                            TranslationContext.GetRawCSharpParameterType(
+                                effectiveParam,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ),
                             resolver
                         )
                     )

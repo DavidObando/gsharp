@@ -27,7 +27,10 @@ partial class CSharpToGSharpTranslator {
         /// @param node The method declaration.
         /// @returns `true` when the method renders as `suspend func`.
         private func IsSuspendingCandidate(symbol IMethodSymbol?, node MethodDeclarationSyntax) bool {
-            if !symbol!!.IsAsync || !IsValueTaskEnvelope(symbol!!.ReturnType) {
+            if !symbol!!.IsAsync ||
+                !IsValueTaskEnvelope(
+                TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.InteropMetadata)
+            ) {
                 return false
             }
             if symbol!!.GetAttributes().Any(
@@ -78,7 +81,10 @@ partial class CSharpToGSharpTranslator {
         ) bool -> !this.IsSuspendingCandidate(symbol, node) || symbol!!.Parameters.Any(
             (parameter IParameterSymbol) -> parameter.IsParams ||
                 (
-                parameter.Type is INamedTypeSymbol{Name: "Context"} contextType &&
+                TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is INamedTypeSymbol{Name: "Context"} contextType &&
                     IsConcurrencyRuntimeNamespace(contextType.ContainingNamespace)
             )
         )
@@ -107,10 +113,14 @@ partial class CSharpToGSharpTranslator {
                         return symbol!!.ContainingType?.ContainingNamespace
                     }
                     case local is ILocalSymbol {
-                        return NamespaceOf(local.Type)
+                        return NamespaceOf(
+                            TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                        )
                     }
                     case parameter is IParameterSymbol {
-                        return NamespaceOf(parameter.Type)
+                        return NamespaceOf(
+                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                        )
                     }
                     default {
                         return nil

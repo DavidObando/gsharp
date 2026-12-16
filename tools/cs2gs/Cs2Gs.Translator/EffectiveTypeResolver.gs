@@ -284,11 +284,46 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper, IProjectedCallable
         .ManagedReferenceArrayProjectedLocalType
         .TryGetValue(local, out projectedType)
 
+    /// Reports whether a projected local type overlay is recorded through the funnel.
+    @EffectiveTypeFunnel("Projected local overlay check")
+    internal func ContainsProjectedLocalType(local ILocalSymbol) bool ->
+    this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.ContainsKey(local)
+
+    /// Gets the number of recorded projected local type overlays through the funnel.
+    @EffectiveTypeFunnel("Projected local overlay count")
+    internal prop ProjectedLocalTypeCount int32 ->
+    this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.Count
+
+    /// Enumerates recorded projected local overlay keys through the funnel.
+    @EffectiveTypeFunnel("Projected local overlay key enumeration")
+    internal func GetProjectedLocalTypeKeys() IEnumerable[ILocalSymbol] ->
+    this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.Keys
+
     /// Records a projected query range-variable overlay through the funnel.
     @EffectiveTypeFunnel("Projected query binding overlay mutation")
     internal func SetProjectedQueryBindingType(symbol ISymbol, projectedType ITypeSymbol) {
         this.host.State.ProjectedQueryBindingType[symbol] = projectedType
     }
+
+    /// Reads a recorded projected query range-variable overlay through the funnel.
+    @EffectiveTypeFunnel("Projected query binding overlay read")
+    internal func TryGetProjectedQueryBindingType(symbol ISymbol, out projectedType ITypeSymbol) bool ->
+    this.host.State.ProjectedQueryBindingType.TryGetValue(symbol, out projectedType)
+
+    /// Reports whether a projected query range-variable overlay is recorded through the funnel.
+    @EffectiveTypeFunnel("Projected query binding overlay check")
+    internal func ContainsProjectedQueryBindingType(symbol ISymbol) bool ->
+    this.host.State.ProjectedQueryBindingType.ContainsKey(symbol)
+
+    /// Gets the number of recorded projected query binding overlays through the funnel.
+    @EffectiveTypeFunnel("Projected query binding overlay count")
+    internal prop ProjectedQueryBindingTypeCount int32 ->
+    this.host.State.ProjectedQueryBindingType.Count
+
+    /// Enumerates recorded projected query binding overlay keys through the funnel.
+    @EffectiveTypeFunnel("Projected query binding overlay key enumeration")
+    internal func GetProjectedQueryBindingKeys() IEnumerable[ISymbol] ->
+    this.host.State.ProjectedQueryBindingType.Keys
 
     /// Records a projected lambda-parameter overlay through the funnel.
     @EffectiveTypeFunnel("Projected callable parameter overlay mutation")
@@ -296,10 +331,270 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper, IProjectedCallable
         this.host.State.ProjectedCallableParameterType[parameter] = projectedType
     }
 
+    /// Reads a recorded projected lambda-parameter overlay through the funnel.
+    @EffectiveTypeFunnel("Projected callable parameter overlay read")
+    internal func TryGetProjectedCallableParameterType(
+        parameter IParameterSymbol,
+        out projectedType ITypeSymbol
+    ) bool ->
+    this.host.State.ProjectedCallableParameterType.TryGetValue(parameter, out projectedType)
+
     /// Removes a projected lambda-parameter overlay through the funnel.
     @EffectiveTypeFunnel("Projected callable parameter overlay removal")
     internal func RemoveProjectedCallableParameterType(parameter IParameterSymbol) bool ->
     this.host.State.ProjectedCallableParameterType.Remove(parameter)
+
+    /// Records a parameter's emitted G# storage type through the funnel.
+    @EffectiveTypeFunnel("Emitted parameter storage type mutation")
+    internal func SetEmittedParameterType(parameter IParameterSymbol, storageType GTypeReference) {
+        this.host.State.EmittedParameterTypes[parameter] = storageType
+    }
+
+    /// Reads a parameter's emitted G# storage type through the funnel.
+    @EffectiveTypeFunnel("Emitted parameter storage type read")
+    internal func TryGetEmittedParameterType(parameter IParameterSymbol, out storageType GTypeReference) bool ->
+    this.host.State.EmittedParameterTypes.TryGetValue(parameter, out storageType)
+
+    /// Records whether an emitted local storage slot accepts nil through the funnel.
+    @EffectiveTypeFunnel("Emitted local nil-acceptance overlay mutation")
+    internal func SetEmittedLocalStorageAcceptsNil(local ILocalSymbol, acceptsNil bool) {
+        this.host.State.EmittedLocalStorageAcceptsNil[local] = acceptsNil
+    }
+
+    /// Reads whether an emitted local storage slot accepts nil through the funnel.
+    @EffectiveTypeFunnel("Emitted local nil-acceptance overlay read")
+    internal func TryGetEmittedLocalStorageAcceptsNil(local ILocalSymbol, out acceptsNil bool) bool ->
+    this.host.State.EmittedLocalStorageAcceptsNil.TryGetValue(local, out acceptsNil)
+
+    /// Records whether an emitted local is G#-nullable under analyzer API mode through the funnel.
+    @EffectiveTypeFunnel("Emitted local analyzer-API nullability overlay mutation")
+    internal func SetEmittedLocalGSharpNullability(local ILocalSymbol, isNullable bool) {
+        this.host.State.EmittedLocalGSharpNullability[local] = isNullable
+    }
+
+    /// Reads whether an emitted local is G#-nullable under analyzer API mode through the funnel.
+    @EffectiveTypeFunnel("Emitted local analyzer-API nullability overlay read")
+    internal func TryGetEmittedLocalGSharpNullability(local ILocalSymbol, out isNullable bool) bool ->
+    this.host.State.EmittedLocalGSharpNullability.TryGetValue(local, out isNullable)
+
+    /// Reads cached nilable-only-in-emitted-G# local state through the funnel.
+    @EffectiveTypeFunnel("Emitted nilable-only local cache read")
+    internal func TryGetNilableOnlyInEmittedGSharpLocal(local ILocalSymbol, out value bool) bool ->
+    this.host.State.NilableOnlyInEmittedGSharpLocals.TryGetValue(local, out value)
+
+    /// Records cached nilable-only-in-emitted-G# local state through the funnel.
+    @EffectiveTypeFunnel("Emitted nilable-only local cache mutation")
+    internal func SetNilableOnlyInEmittedGSharpLocal(local ILocalSymbol, value bool) {
+        this.host.State.NilableOnlyInEmittedGSharpLocals[local] = value
+    }
+
+    /// Reads cached nilable-only-in-emitted-G# node state through the funnel.
+    @EffectiveTypeFunnel("Emitted nilable-only node cache read")
+    internal func TryGetNilableOnlyInEmittedGSharpNode(node SyntaxNode, out value bool) bool ->
+    this.host.State.NilableOnlyInEmittedGSharpNodes.TryGetValue(node, out value)
+
+    /// Records cached nilable-only-in-emitted-G# node state through the funnel.
+    @EffectiveTypeFunnel("Emitted nilable-only node cache mutation")
+    internal func SetNilableOnlyInEmittedGSharpNode(node SyntaxNode, value bool) {
+        this.host.State.NilableOnlyInEmittedGSharpNodes[node] = value
+    }
+
+    /// Reads cached Rule (a) fresh-local-array promotion state through the funnel.
+    @EffectiveTypeFunnel("Local array repair Rule (a) cache read")
+    internal func TryGetFreshLocalArrayPromotedToNullableElement(local ILocalSymbol, out value bool) bool ->
+    this.host.State.FreshLocalArrayPromotedToNullableElement.TryGetValue(local, out value)
+
+    /// Records cached Rule (a) fresh-local-array promotion state through the funnel.
+    @EffectiveTypeFunnel("Local array repair Rule (a) cache mutation")
+    internal func SetFreshLocalArrayPromotedToNullableElement(local ILocalSymbol, value bool) {
+        this.host.State.FreshLocalArrayPromotedToNullableElement[local] = value
+    }
+
+    /// Reads cached Rule (b) enumerate-only local array state through the funnel.
+    @EffectiveTypeFunnel("Local array repair Rule (b) cache read")
+    internal func TryGetEnumerateOnlyNullableElementArrayLocal(local ILocalSymbol, out value bool) bool ->
+    this.host.State.EnumerateOnlyNullableElementArrayLocal.TryGetValue(local, out value)
+
+    /// Records cached Rule (b) enumerate-only local array state through the funnel.
+    @EffectiveTypeFunnel("Local array repair Rule (b) cache mutation")
+    internal func SetEnumerateOnlyNullableElementArrayLocal(local ILocalSymbol, value bool) {
+        this.host.State.EnumerateOnlyNullableElementArrayLocal[local] = value
+    }
+
+    /// Reads cached mapped array element shape through the funnel.
+    @EffectiveTypeFunnel("Mapped array element cache read")
+    internal func TryGetMappedArrayElement(elementType ITypeSymbol, out mapped GTypeReference?) bool ->
+    this.host.State.ManagedReferenceArrayNullable.MappedArrayElementByElementType.TryGetValue(elementType, out mapped)
+
+    /// Records cached mapped array element shape through the funnel.
+    @EffectiveTypeFunnel("Mapped array element cache mutation")
+    internal func SetMappedArrayElement(elementType ITypeSymbol, mapped GTypeReference?) {
+        this.host.State.ManagedReferenceArrayNullable.MappedArrayElementByElementType[elementType] = mapped
+    }
+
+    /// Reads cached projected composite expression type through the funnel.
+    @EffectiveTypeFunnel("Projected composite type cache read")
+    internal func TryGetProjectedCompositeType(expression ExpressionSyntax, out projected ITypeSymbol?) bool ->
+    this
+        .host
+        .State
+        .ManagedReferenceArrayNullable
+        .ManagedReferenceArrayProjectedCompositeType
+        .TryGetValue(expression, out projected)
+
+    /// Records cached projected composite expression type through the funnel.
+    @EffectiveTypeFunnel("Projected composite type cache mutation")
+    internal func SetProjectedCompositeType(expression ExpressionSyntax, projected ITypeSymbol?) {
+        this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedCompositeType[expression] =
+        projected
+    }
+
+    /// Reads cached projected method by call expression through the funnel.
+    @EffectiveTypeFunnel("Projected method-by-call cache read")
+    internal func TryGetProjectedMethodByCall(call ExpressionSyntax, out method IMethodSymbol?) bool ->
+    this
+        .host
+        .State
+        .ManagedReferenceArrayNullable
+        .ManagedReferenceArrayProjectedMethodByCall
+        .TryGetValue(call, out method)
+
+    /// Reads cached projected method ignoring overlay epoch during speculative recursion.
+    @EffectiveTypeFunnel("Projected method-by-call unversioned cache read")
+    internal func TryGetProjectedMethodByCallUnversioned(call ExpressionSyntax, out method IMethodSymbol?) bool ->
+    this
+        .host
+        .State
+        .ManagedReferenceArrayNullable
+        .ManagedReferenceArrayProjectedMethodByCall
+        .TryGetUnversionedValue(call, out method)
+
+    /// Adds a new projected method-by-call cache entry through the funnel.
+    @EffectiveTypeFunnel("Projected method-by-call cache add")
+    internal func AddProjectedMethodByCall(call ExpressionSyntax, method IMethodSymbol?) {
+        this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Add(call, method)
+    }
+
+    /// Records cached projected method by call expression through the funnel.
+    @EffectiveTypeFunnel("Projected method-by-call cache mutation")
+    internal func SetProjectedMethodByCall(call ExpressionSyntax, method IMethodSymbol?) {
+        this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[call] = method
+    }
+
+    /// Removes cached projected method by call expression through the funnel.
+    @EffectiveTypeFunnel("Projected method-by-call cache removal")
+    internal func RemoveProjectedMethodByCall(call ExpressionSyntax) bool ->
+    this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+
+    /// Gets the current count of cached projected methods by call through the funnel.
+    @EffectiveTypeFunnel("Projected method-by-call cache count")
+    internal func GetProjectedMethodByCallCount() int32 ->
+    this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Count
+
+    /// Reads cached method projection eligibility through the funnel.
+    @EffectiveTypeFunnel("Method projection eligibility cache read")
+    internal func TryGetMethodProjectionEligibility(method IMethodSymbol, out eligible bool) bool ->
+    this.host.State.ManagedReferenceArrayNullable.MethodProjectionEligibility.TryGetValue(method, out eligible)
+
+    /// Records cached method projection eligibility through the funnel.
+    @EffectiveTypeFunnel("Method projection eligibility cache mutation")
+    internal func SetMethodProjectionEligibility(method IMethodSymbol, eligible bool) {
+        this.host.State.ManagedReferenceArrayNullable.MethodProjectionEligibility[method] = eligible
+    }
+
+    /// Gets the number of projected base-type calculations currently in progress through the funnel.
+    @EffectiveTypeFunnel("Projected base-type in-progress count")
+    internal prop ProjectedBaseTypesInProgressCount int32 ->
+    this.host.State.ManagedReferenceArrayNullable.ProjectedBaseTypesInProgress.Count
+
+    /// Begins tracking an in-progress projected base-type calculation through the funnel.
+    @EffectiveTypeFunnel("Projected base-type in-progress add")
+    internal func AddProjectedBaseTypeInProgress(type INamedTypeSymbol) bool ->
+    this.host.State.ManagedReferenceArrayNullable.ProjectedBaseTypesInProgress.Add(type)
+
+    /// Ends tracking an in-progress projected base-type calculation through the funnel.
+    @EffectiveTypeFunnel("Projected base-type in-progress remove")
+    internal func RemoveProjectedBaseTypeInProgress(type INamedTypeSymbol) bool ->
+    this.host.State.ManagedReferenceArrayNullable.ProjectedBaseTypesInProgress.Remove(type)
+
+    /// Reports whether a projected base-type calculation is in progress for [`type`](paramref).
+    @EffectiveTypeFunnel("Projected base-type in-progress check")
+    internal func ContainsProjectedBaseTypeInProgress(type INamedTypeSymbol) bool ->
+    this.host.State.ManagedReferenceArrayNullable.ProjectedBaseTypesInProgress.Contains(type)
+
+    /// Captures the current speculative projection keys before a base-type trial (ADR-0233 D3).
+    @EffectiveTypeFunnel("Transactional speculative projection snapshot")
+    internal func CaptureSpeculativeProjectionSnapshot() SpeculativeProjectionSnapshot -> SpeculativeProjectionSnapshot(
+        HashSet[ExpressionSyntax](
+            this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Keys,
+            ReferenceEqualityComparer.Instance
+        ),
+        HashSet[ExpressionSyntax](
+            this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedCompositeType.Keys,
+            ReferenceEqualityComparer.Instance
+        ),
+        HashSet[ILocalSymbol](
+            this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.Keys,
+            SymbolEqualityComparer.Default
+        )
+    )
+
+    /// Rolls back speculative projection entries added since [`snapshot`](paramref) (ADR-0233 D3).
+    @EffectiveTypeFunnel("Transactional speculative projection rollback")
+    internal func RollbackSpeculativeProjections(snapshot SpeculativeProjectionSnapshot) {
+        let methodByCall = this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall
+        for key in System.Linq.Enumerable.ToArray(methodByCall.Keys) {
+            if !snapshot.PreExistingCalls.Contains(key) {
+                methodByCall.Remove(key)
+            }
+        }
+        let composite = this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedCompositeType
+        for key in System.Linq.Enumerable.ToArray(composite.Keys) {
+            if !snapshot.PreExistingComposites.Contains(key) {
+                composite.Remove(key)
+            }
+        }
+        let localTypes = this.host.State.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType
+        for key in System.Linq.Enumerable.ToArray(localTypes.Keys) {
+            if !snapshot.PreExistingLocals.Contains(key) {
+                localTypes.Remove(key)
+            }
+        }
+        this.ClearBodyCaches()
+    }
+
+    internal struct SpeculativeProjectionSnapshot {
+        init(
+            preExistingCalls HashSet[ExpressionSyntax],
+            preExistingComposites HashSet[ExpressionSyntax],
+            preExistingLocals HashSet[ILocalSymbol]
+        ) {
+            this.PreExistingCalls = preExistingCalls
+            this.PreExistingComposites = preExistingComposites
+            this.PreExistingLocals = preExistingLocals
+        }
+
+        prop PreExistingCalls HashSet[ExpressionSyntax] {
+            get;
+        }
+        prop PreExistingComposites HashSet[ExpressionSyntax] {
+            get;
+        }
+        prop PreExistingLocals HashSet[ILocalSymbol] {
+            get;
+        }
+    }
+
+    /// Gets the compilation-wide projected base-type index through the funnel.
+    @EffectiveTypeFunnel("Projected base-type index read")
+    internal func GetProjectedBaseIndex() ProjectedBaseCompilationIndex? ->
+    this.host.State.ManagedReferenceArrayNullable.ProjectedBaseIndex
+
+    /// Sets the compilation-wide projected base-type index through the funnel.
+    @EffectiveTypeFunnel("Projected base-type index mutation")
+    internal func SetProjectedBaseIndex(index ProjectedBaseCompilationIndex?) {
+        this.host.State.ManagedReferenceArrayNullable.ProjectedBaseIndex = index
+    }
 
     /// Clears body-scoped expression caches explicitly.
     internal func ClearBodyCaches() {

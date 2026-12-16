@@ -1317,23 +1317,35 @@ internal shared class ObliviousNullabilityAnalyzer {
                             let origIface = ifaceMethod.OriginalDefinition
                             openSignatureType = if parameterOrdinal >= 0 {
                                 if parameterOrdinal < origIface.Parameters.Length {
-                                    origIface.Parameters[parameterOrdinal].Type
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        origIface.Parameters[parameterOrdinal],
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    )
                                 } else {
                                     nil
                                 }
                             } else {
-                                origIface.ReturnType
+                                TranslationContext.GetRawCSharpReturnType(
+                                    origIface,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
                             }
                         } else if ifaceMember is IPropertySymbol ifaceProp {
                             let origProp = ifaceProp.OriginalDefinition
                             openSignatureType = if parameterOrdinal >= 0 {
                                 if parameterOrdinal < origProp.Parameters.Length {
-                                    origProp.Parameters[parameterOrdinal].Type
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        origProp.Parameters[parameterOrdinal],
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    )
                                 } else {
                                     nil
                                 }
                             } else {
-                                origProp.Type
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    origProp,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
                             }
                         }
                         if openSignatureType != nil {
@@ -1458,7 +1470,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                 } else {
                     prefix + "." + elemPath
                 }
-                CollectTypeParameterPositionPaths(tuple.TupleElements[i].Type, promotedTypeParams, nextPrefix, result)
+                CollectTypeParameterPositionPaths(
+                    TranslationContext.GetRawCSharpFieldType(
+                        tuple.TupleElements[i],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ),
+                    promotedTypeParams,
+                    nextPrefix,
+                    result
+                )
             }
             return
         }
@@ -1515,7 +1535,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 let nullableTypeParams = HashSet[ITypeParameterSymbol](SymbolEqualityComparer.Default)
                 for argOp in arguments {
-                    if argOp.Parameter?.OriginalDefinition.Type is not ITypeParameterSymbol tm ||
+                    if TranslationContext.GetRawCSharpSymbolType(
+                        argOp.Parameter?.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is not ITypeParameterSymbol tm ||
                         tm.TypeParameterKind != TypeParameterKind.Method ||
                         !SymbolEqualityComparer.Default.Equals(tm.DeclaringMethod, originalMethod) {
                         continue
@@ -1540,10 +1563,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                     continue
                 }
                 for argOp in arguments {
-                    if argOp
-                        .Parameter
-                        ?.OriginalDefinition
-                        .Type is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface {
+                    if TranslationContext.GetRawCSharpSymbolType(
+                        argOp.Parameter?.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface {
                         continue
                     }
                     let paramIfaceDef = paramIface.OriginalDefinition
@@ -1563,7 +1586,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                     while rawOp is IConversionOperation conv && conv.IsImplicit {
                         rawOp = conv.Operand
                     }
-                    for var cur INamedTypeSymbol? = rawOp?.Type as INamedTypeSymbol; cur != nil; cur = cur!!.BaseType {
+                    for var cur INamedTypeSymbol? = TranslationContext.GetRawCSharpOpType(
+                        rawOp,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) as INamedTypeSymbol;
+                        cur != nil;
+                        cur = cur!!
+                        .BaseType {
                         let ownerDef = cur.OriginalDefinition
                         if ownerDef.TypeKind != TypeKind.Class && ownerDef.TypeKind != TypeKind.Struct {
                             continue
@@ -1985,8 +2014,12 @@ internal shared class ObliviousNullabilityAnalyzer {
     /// @param symbol The declaration symbol to test.
     /// @returns `true` when the element slot is promotable.
     func HasPromotableArrayElement(symbol ISymbol?) bool -> switch symbol {
-        case field is IFieldSymbol: IsPromotableArrayElement(field.Type)
-        case property is IPropertySymbol: IsPromotableArrayElement(property.Type)
+        case field is IFieldSymbol: IsPromotableArrayElement(
+            TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.PrePassAnalysis)
+        )
+        case property is IPropertySymbol: IsPromotableArrayElement(
+            TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.PrePassAnalysis)
+        )
         default: false
     }
 
@@ -2200,11 +2233,16 @@ internal shared class ObliviousNullabilityAnalyzer {
         if TryGetSourceMember(compilation, method, out var owner, out var source) {
             return ReturnContracts.GetValue(owner!!, ComputeReturnContracts).Nullable.Contains(source!!)
         }
-        return method.ReturnType.IsReferenceType && IsImportedStatedNullablePosition(method, compilation)
+        return TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis).IsReferenceType &&
+            IsImportedStatedNullablePosition(method, compilation)
     }
 
     private func HasDeclaredNullableReferenceReturn(method IMethodSymbol) bool ->
-    !method.IsAsync && method.ReturnType.IsReferenceType && IsDeclaredNullablePosition(method.ReturnType)
+    !method.IsAsync && TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+        .IsReferenceType &&
+        IsDeclaredNullablePosition(
+        TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+    )
 
     internal func ReturnContractIsPromoted(compilation Compilation, method IMethodSymbol) bool ->
     ValueContractIsPromoted(compilation, method)
@@ -2246,7 +2284,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         siblings IReadOnlyList[CSharpCompilation]?
     ) bool {
         let unwrapped = UnwrapConfigureAwait(value, model)
-        let type = model.GetTypeInfo(unwrapped).Type
+        let type = TranslationContext.GetRawCSharpExpressionType(model, unwrapped, RawRoslynTypeReason.PrePassAnalysis)
         if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} || !IsTaskLike(type) {
             return false
         }
@@ -2284,18 +2322,28 @@ internal shared class ObliviousNullabilityAnalyzer {
         )
     }
 
-    internal func IsReferenceReturnEnvelope(method IMethodSymbol) bool -> method.ReturnType.IsReferenceType &&
+    internal func IsReferenceReturnEnvelope(method IMethodSymbol) bool -> TranslationContext.GetRawCSharpReturnType(
+        method,
+        RawRoslynTypeReason.PrePassAnalysis
+    )
+        .IsReferenceType &&
         HasProjectedReturnResult(method)
 
     private func HasProjectedReturnResult(method IMethodSymbol) bool ->
-    !SymbolEqualityComparer.Default.Equals(method.ReturnType, SymbolValueType(method))
+    !SymbolEqualityComparer.Default.Equals(
+        TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis),
+        SymbolValueType(method)
+    )
 
     // A C# iterator method (`yield return`) always returns a non-null state-machine
     // `IEnumerable<T>`; its taint in this analyzer represents its yielded element `T`,
     // never a nullable outer `IEnumerable<T>?` envelope.
     private func IsSourceIteratorEnvelope(owner Compilation, method IMethodSymbol) bool {
         let original = method.OriginalDefinition
-        if original.ReturnType is not INamedTypeSymbol enumerable ||
+        if TranslationContext.GetRawCSharpReturnType(
+            original,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is not INamedTypeSymbol enumerable ||
             !enumerable.IsGenericType ||
             enumerable.Name != "IEnumerable" {
             return false
@@ -3333,7 +3381,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if IsCallableValueExpression(expression, model) {
             return
         }
-        let flowNotNull = NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(expression))
+        let flowNotNull = TranslationContext.IsFlowNonNull(model, expression)
         let guarded = IsNullGuardDominatedRead(expression, model) || IsNullGuardDominatedExpression(expression, model)
         if node.TuplePath.Length == 0 &&
             node.Symbol is IMethodSymbol{IsAsync: true} method &&
@@ -3841,9 +3889,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         // translated to G# and self-hosted; see `CSharpToGSharpTranslator
         // .Constructors.cs`'s own explicit decomposition for the identical
         // hazard. Decomposed into a plain cast plus an ordinary `!=` check.
-        if parameter.Type is not IArrayTypeSymbol elementArrayType || !NullabilityImportAdapter.IsDeclaredOblivious(
-            elementArrayType.ElementType
-        ) {
+        if TranslationContext.GetRawCSharpParameterType(
+            parameter,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is not IArrayTypeSymbol elementArrayType ||
+            !NullabilityImportAdapter.IsDeclaredOblivious(elementArrayType.ElementType) {
             return false
         }
         let parameterId string? = ParamsElementId(parameter)
@@ -3932,7 +3982,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 current = if current is INamedTypeSymbol{IsTupleType: true} tuple &&
                     index >= 0 &&
                     index < tuple.TupleElements.Length {
-                    tuple.TupleElements[index].Type
+                    TranslationContext.GetRawCSharpFieldType(
+                        tuple.TupleElements[index],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
                 } else {
                     default(ITypeSymbol?)
                 }
@@ -4004,7 +4057,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             let model = TranslationContext.GetEffectiveSemanticModel(compilation, tree)
             for property in TranslationContext.GetEffectiveNodes(root, compilation)
                 .OfType[PropertyDeclarationSyntax]() {
-                let dbSet INamedTypeSymbol? = model.GetDeclaredSymbol(property)?.Type as INamedTypeSymbol
+                let dbSet INamedTypeSymbol? = TranslationContext.GetRawCSharpSymbolType(
+                    model.GetDeclaredSymbol(property),
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) as INamedTypeSymbol
                 if dbSet?.Name != "DbSet" ||
                     dbSet!!.Arity != 1 ||
                     dbSet!!.ContainingNamespace?.ToDisplayString() != "Microsoft.EntityFrameworkCore" ||
@@ -4024,7 +4080,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         out tuplePath IReadOnlyList[int32]?
     ) bool -> TryGetGenericReceiverTuplePath(
         receiverType,
-        parameter?.OriginalDefinition.Type,
+        TranslationContext.GetRawCSharpSymbolType(parameter?.OriginalDefinition, RawRoslynTypeReason.PrePassAnalysis),
         out tupleType,
         out tuplePath
     )
@@ -4063,18 +4119,27 @@ internal shared class ObliviousNullabilityAnalyzer {
     /// @param symbol The candidate declaration symbol.
     /// @returns The denoted value type, or `null`.
     internal func SymbolValueType(symbol ISymbol?) ITypeSymbol? -> if symbol is IMethodSymbol method {
-        UnwrapAwaitedType(method.ReturnType)
+        UnwrapAwaitedType(TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis))
     } else {
         SymbolDeclaredType(symbol)
     }
 
     /// Reads a declaration's type without projecting a method's awaited result.
     internal func SymbolDeclaredType(symbol ISymbol?) ITypeSymbol? -> switch symbol {
-        case method is IMethodSymbol: method.ReturnType
-        case property is IPropertySymbol: property.Type
-        case field is IFieldSymbol: field.Type
-        case local is ILocalSymbol: local.Type
-        case parameter is IParameterSymbol: parameter.Type
+        case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+            method,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
+        case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+            property,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
+        case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.PrePassAnalysis)
+        case local is ILocalSymbol: TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+        case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
+            parameter,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
         default: default(ITypeSymbol?)
     }
 
@@ -4261,7 +4326,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         let operandType ITypeSymbol? = if expression == nil {
             default(ITypeSymbol?)
         } else {
-            model.GetTypeInfo(expression).Type
+            TranslationContext.GetRawCSharpExpressionType(model, expression, RawRoslynTypeReason.PrePassAnalysis)
         }
         if operandType == nil || resultType == nil {
             return nil
@@ -4286,8 +4351,15 @@ internal shared class ObliviousNullabilityAnalyzer {
             ) ||
                 (
                 conversion.OperatorMethod != nil &&
-                    !IsNonNullableValueType(conversion.Type) &&
-                    IsDeclaredNullablePosition(conversion.OperatorMethod!!.ReturnType)
+                    !IsNonNullableValueType(
+                    TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+                ) &&
+                    IsDeclaredNullablePosition(
+                    TranslationContext.GetRawCSharpReturnType(
+                        conversion.OperatorMethod!!,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                )
             )
         }
         return value?.Syntax is ExpressionSyntax expression &&
@@ -4295,8 +4367,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     internal func IsSemanticallyNullableInitializer(expression ExpressionSyntax?, model SemanticModel) bool {
-        if NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(expression!!)) ||
-            IsNullGuardDominatedRead(expression, model) {
+        if TranslationContext.IsFlowNonNull(model, expression!!) || IsNullGuardDominatedRead(expression, model) {
             return false
         }
         let symbol ISymbol? = model.GetSymbolInfo(expression!!).Symbol
@@ -4356,18 +4427,36 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private func EffectiveImportedPositionType(symbol ISymbol?) ITypeSymbol? {
         let type ITypeSymbol? = switch symbol {
-            case method is IMethodSymbol: method.ReturnType
-            case property is IPropertySymbol: property.Type
-            case field is IFieldSymbol: field.Type
+            case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                method,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                property,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                field,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             default: default(ITypeSymbol?)
         }
         if IsDeclaredNullablePosition(type) {
             return type
         }
         let originalType ITypeSymbol? = switch symbol {
-            case method is IMethodSymbol: method.OriginalDefinition.ReturnType
-            case property is IPropertySymbol: property.OriginalDefinition.Type
-            case field is IFieldSymbol: field.OriginalDefinition.Type
+            case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                method.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                property.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                field.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             default: default(ITypeSymbol?)
         }
         if originalType is not ITypeParameterSymbol parameter {
@@ -5402,7 +5491,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             } else {
                 // Do not rely on unchecked invariant C[T] -> C[T?] conversions.
                 let element = if value != nil {
-                    ParamsArgumentElementType(model.GetTypeInfo(value).Type, parameter.Type)
+                    ParamsArgumentElementType(
+                        TranslationContext.GetRawCSharpExpressionType(
+                            model,
+                            value,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ),
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+                    )
                 } else {
                     nil
                 }
@@ -5689,7 +5785,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         if target == nil {
             return
         }
-        if IsDeclaredNullablePosition(conversion.ReturnType) {
+        if IsDeclaredNullablePosition(
+            TranslationContext.GetRawCSharpReturnType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+        ) {
             tainted.Add(target)
         }
         edges.Add((target, CanonicalNonNull(conversion)))
@@ -6018,7 +6116,12 @@ internal shared class ObliviousNullabilityAnalyzer {
             IsParams: true
         } parameter ||
             arguments.Arguments.IndexOf(argument) < parameter.Ordinal ||
-            MentionsTypeParameter(parameter.OriginalDefinition.Type) {
+            MentionsTypeParameter(
+            TranslationContext.GetRawCSharpParameterType(
+                parameter.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+        ) {
             return nil
         }
         if model.GetOperation(argument) is IArgumentOperation{ArgumentKind: ArgumentKind.Explicit} {
@@ -6031,7 +6134,9 @@ internal shared class ObliviousNullabilityAnalyzer {
     /// @param parameter The params parameter.
     /// @returns Its element type, or nil for another parameter shape.
     func ParamsElementType(parameter IParameterSymbol?) ITypeSymbol? -> if parameter?.IsParams == true {
-        ParamsCollectionElementType(parameter.Type)
+        ParamsCollectionElementType(
+            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+        )
     } else {
         nil
     }
@@ -6102,10 +6207,18 @@ internal shared class ObliviousNullabilityAnalyzer {
             if member is IPropertySymbol property &&
                 !property.IsIndexer &&
                 property.Parameters.Length == 0 &&
-                !MentionsTypeParameter(property.OriginalDefinition.Type) &&
+                !MentionsTypeParameter(
+                TranslationContext.GetRawCSharpPropertyType(
+                    property.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+            ) &&
                 !IsEmittedByRun(property, run.Members) &&
                 (
-                parameter.Type is IArrayTypeSymbol &&
+                TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is IArrayTypeSymbol &&
                     (property.Name is "Length" or "LongLength") ||
                     ParamsElementType(parameter) != nil &&
                     (property.Name is "Count" or "Length") &&
@@ -6117,9 +6230,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                     (
                     SymbolEqualityComparer.Default.Equals(
                         property.ContainingType.OriginalDefinition,
-                        parameter.Type.OriginalDefinition
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+                            .OriginalDefinition
                     ) ||
-                        parameter.Type is INamedTypeSymbol named &&
+                        TranslationContext.GetRawCSharpParameterType(
+                        parameter,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is INamedTypeSymbol named &&
                         named.AllInterfaces.Any(
                         (view INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(view, property.ContainingType)
                     )
@@ -6180,10 +6297,18 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func IsNullArgumentParamsCandidate(parameter IParameterSymbol) bool -> parameter.IsParams &&
         ParamsElementType(parameter) is {} element &&
         IsRepaintableReference(element) &&
-        !MentionsTypeParameter(parameter.Type) &&
+        !MentionsTypeParameter(
+        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+    ) &&
         (
-        parameter.Type is IArrayTypeSymbol ||
-            parameter.Type is INamedTypeSymbol named &&
+        TranslationContext.GetRawCSharpParameterType(
+            parameter,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is IArrayTypeSymbol ||
+            TranslationContext.GetRawCSharpParameterType(
+            parameter,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is INamedTypeSymbol named &&
             (
             named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
                 named.Name is "List" or
@@ -6294,9 +6419,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         return true
     }
 
-    private func IsExplicitlyNullableReferenceLocal(local ILocalSymbol) bool -> local.Type.IsReferenceType &&
-        NullabilityImportAdapter.IsDeclaredNullable(local.Type) &&
-        !MentionsTypeParameter(local.Type) &&
+    private func IsExplicitlyNullableReferenceLocal(local ILocalSymbol) bool -> TranslationContext
+        .GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis).IsReferenceType &&
+        NullabilityImportAdapter.IsDeclaredNullable(
+        TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+    ) &&
+        !MentionsTypeParameter(TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)) &&
         local.DeclaringSyntaxReferences.Any(
         (r SyntaxReference) -> r.GetSyntax() is VariableDeclaratorSyntax{
             Parent: VariableDeclarationSyntax{Type: NullableTypeSyntax}
@@ -6327,18 +6455,33 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         let type ITypeSymbol? = switch slot {
-            case parameter is IParameterSymbol: parameter.Type
-            case field is IFieldSymbol: field.Type
-            case property is IPropertySymbol: property.Type
+            case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                field,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                property,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             case method is IMethodSymbol when method.IsAsync ||
-                IsTaskLike(method.ReturnType): if method.ReturnType is INamedTypeSymbol{
-                TypeArguments: {Length: 1} arguments
-            } {
+                IsTaskLike(
+                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+            ): if TranslationContext.GetRawCSharpReturnType(
+                method,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is INamedTypeSymbol{TypeArguments: {Length: 1} arguments} {
                 arguments[0]
             } else {
                 default(ITypeSymbol?)
             }
-            case method is IMethodSymbol: method.ReturnType
+            case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                method,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             default: default(ITypeSymbol?)
         }
         if type is not{IsReferenceType: true} reference || NullabilityImportAdapter.IsDeclaredNullable(reference) {
@@ -6444,9 +6587,18 @@ internal shared class ObliviousNullabilityAnalyzer {
             symbol
         }
         let declared ITypeSymbol? = switch slot?.OriginalDefinition {
-            case parameter is IParameterSymbol when !parameter.IsParams: parameter.Type
-            case field is IFieldSymbol: field.Type
-            case property is IPropertySymbol: property.Type
+            case parameter is IParameterSymbol when !parameter.IsParams: TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                field,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                property,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             default: default(ITypeSymbol?)
         }
         if declared?.IsReferenceType != true {
@@ -6559,7 +6711,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         switch symbol {
             case parameter is IParameterSymbol {
                 if parameter.Ordinal < 0 ||
-                    !(IsRepaintableReference(parameter.Type) || IsNullArgumentParamsCandidate(parameter)) ||
+                    !(
+                    IsRepaintableReference(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+                    ) ||
+                        IsNullArgumentParamsCandidate(parameter)
+                ) ||
                     parameter.RefKind != RefKind.None ||
                     (parameter.IsParams && !IsNullArgumentParamsCandidate(parameter)) ||
                     parameter.ContainingSymbol is not IMethodSymbol{
@@ -6582,17 +6739,23 @@ internal shared class ObliviousNullabilityAnalyzer {
                     !method.IsVirtual &&
                     !method.IsAbstract &&
                     !method.ReturnsByRef &&
-                    IsRepaintableReference(method.ReturnType) &&
+                    IsRepaintableReference(
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                ) &&
                     !IsSignatureFixedByAnotherDeclaration(method)
             }
             case property is IPropertySymbol {
-                return IsRepaintableReference(property.Type) &&
+                return IsRepaintableReference(
+                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.PrePassAnalysis)
+                ) &&
                     !property.IsVirtual &&
                     !property.IsAbstract &&
                     !IsSignatureFixedByAnotherDeclaration(property)
             }
             case field is IFieldSymbol {
-                return IsRepaintableReference(field.Type)
+                return IsRepaintableReference(
+                    TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.PrePassAnalysis)
+                )
             }
             default {
                 return false
@@ -6644,8 +6807,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             // the parameter ineligible).
             for member in method.ContainingType.GetMembers(parameter.Name) {
                 if member is IPropertySymbol metadataProperty && SymbolEqualityComparer.Default.Equals(
-                    metadataProperty.Type,
-                    parameter.Type
+                    TranslationContext.GetRawCSharpPropertyType(metadataProperty, RawRoslynTypeReason.PrePassAnalysis),
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
                 ) {
                     return metadataProperty
                 }
@@ -6836,8 +6999,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         let candidate = UnwrapConfigureAwait(getAwaiterAccess.Expression, model)
-        if model.GetTypeInfo(candidate)
-            .Type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} taskType ||
+        if TranslationContext.GetRawCSharpExpressionType(
+            model,
+            candidate,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} taskType ||
             !IsTaskLike(taskType) {
             return false
         }
@@ -6894,10 +7060,20 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ArgumentWritesNullValue(model, conditional.WhenFalse)
             }
             case literal is LiteralExpressionSyntax when literal.IsKind(SyntaxKind.DefaultLiteralExpression) {
-                return model.GetTypeInfo(literal).Type?.IsValueType != true
+                return TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    literal,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+                    ?.IsValueType != true
             }
             case defaultExpression is DefaultExpressionSyntax {
-                return model.GetTypeInfo(defaultExpression).Type?.IsValueType != true
+                return TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    defaultExpression,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+                    ?.IsValueType != true
             }
             default {
                 return ArgumentWritesNull(expression)
@@ -7392,8 +7568,12 @@ internal shared class ObliviousNullabilityAnalyzer {
             symbol.ReturnsByRef ||
             symbol.ReturnsByRefReadonly ||
             symbol.IsAsync ||
-            symbol.ReturnType is not{IsReferenceType: true} ||
-            NullabilityImportAdapter.IsDeclaredNullable(symbol.ReturnType) ||
+            TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.PrePassAnalysis) is not{
+            IsReferenceType: true
+        } ||
+            NullabilityImportAdapter.IsDeclaredNullable(
+            TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.PrePassAnalysis)
+        ) ||
             IsSignatureFixedByAnotherDeclaration(symbol) ||
             symbol.OriginalDefinition.GetDocumentationCommentId() is not{} id {
             return
@@ -7487,7 +7667,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // nullable-oblivious compilation Roslyn reports `FlowState.None`, so this
     // adds nothing there and #2113's analysis stays in charge.
     private func WritesNull(model SemanticModel, expression ExpressionSyntax?) bool -> WritesNull(expression) ||
-        (expression != nil && NullabilityImportAdapter.IsFlowMaybeNull(model.GetTypeInfo(expression)))
+        (expression != nil && TranslationContext.IsFlowMaybeNull(model, expression))
 
     // `null`, `default`, or either reachable through parentheses or a branch of
     // a conditional / switch expression — all of which make null one of the
@@ -7742,8 +7922,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             let tree = root.SyntaxTree
             let model = TranslationContext.GetEffectiveSemanticModel(compilation, tree)
             for node in TranslationContext.GetEffectiveNodes(root, compilation) {
-                if node is GenericNameSyntax generic && model.GetTypeInfo(generic)
-                    .Type is INamedTypeSymbol constructed {
+                if node is GenericNameSyntax generic && TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    generic,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol constructed {
                     constructedTypes.Add(constructed)
                 }
                 SeedDirectTaint(node, model, tainted)
@@ -8077,7 +8260,11 @@ internal shared class ObliviousNullabilityAnalyzer {
     internal func IsRangeElementAccess(access ElementAccessExpressionSyntax, model SemanticModel) bool {
         let rangeType ITypeSymbol? = model.Compilation.GetTypeByMetadataName("System.Range")
         return rangeType != nil && access.ArgumentList.Arguments.Count == 1 && SymbolEqualityComparer.Default.Equals(
-            model.GetTypeInfo(access.ArgumentList.Arguments[0].Expression).Type,
+            TranslationContext.GetRawCSharpExpressionType(
+                model,
+                access.ArgumentList.Arguments[0].Expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            ),
             rangeType
         )
     }
@@ -8096,8 +8283,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         // A slice consumes syntax, but not an element position. Return the receiver from this same walk.
         receiver = Unwrap(expression, unwrapSuppressions: true)
         var depth = 0
-        while receiver is ElementAccessExpressionSyntax access && model.GetTypeInfo(access.Expression)
-            .Type is IArrayTypeSymbol {
+        while receiver is ElementAccessExpressionSyntax access && TranslationContext.GetRawCSharpExpressionType(
+            model,
+            access.Expression,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is IArrayTypeSymbol {
             if !IsRangeElementAccess(access, model) {
                 depth++
             }
@@ -8297,8 +8487,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 NullableContext.AnnotationsEnabled
                             ) &&
                                 SymbolEqualityComparer.Default.Equals(
-                                local.Type,
-                                declarationModel.GetTypeInfo(value).Type
+                                TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis),
+                                TranslationContext.GetRawCSharpExpressionType(
+                                    declarationModel,
+                                    value,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
                             )
                         )
                     ) &&
@@ -8543,7 +8737,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 let addParameters = addInvocation.TargetMethod.Parameters
                 if addParameters.IsDefaultOrEmpty ||
-                    !(addParameters[^1] is {IsParams: true, Type: IArrayTypeSymbol addArray} addParamsParameter) ||
+                    !(
+                    addParameters[^1] is {IsParams: true} addParamsParameter &&
+                        TranslationContext.GetRawCSharpParameterType(
+                        addParamsParameter,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is IArrayTypeSymbol addArray
+                ) ||
                     addArray.ElementType is not{IsReferenceType: true} ||
                     NullabilityImportAdapter.IsDeclaredNullable(addArray.ElementType) {
                     continue
@@ -8585,7 +8785,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if argumentList == nil ||
             parameters.IsDefaultOrEmpty ||
-            !(parameters[^1] is {IsParams: true, Type: IArrayTypeSymbol array} parameter) ||
+            !(
+            parameters[^1] is {IsParams: true} parameter && TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is IArrayTypeSymbol array
+        ) ||
             array.ElementType is not{IsReferenceType: true} ||
             NullabilityImportAdapter.IsDeclaredNullable(array.ElementType) {
             return
@@ -8600,8 +8805,15 @@ internal shared class ObliviousNullabilityAnalyzer {
             if argument.NameColon != nil {
                 continue
             }
-            let convertedType ITypeSymbol? = model.GetTypeInfo(argument.Expression).ConvertedType
-            if convertedType != nil && SymbolEqualityComparer.Default.Equals(convertedType, parameter.Type) {
+            let convertedType ITypeSymbol? = TranslationContext.GetRawCSharpConvertedType(
+                model,
+                argument.Expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            if convertedType != nil && SymbolEqualityComparer.Default.Equals(
+                convertedType,
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+            ) {
                 continue
             }
             RecordParamsElement(target, argument.Expression)
@@ -8685,9 +8897,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             // end of a pass-through chain widen every upstream declaration even
             // when the original null-producing caller lives in another project.
             for source in ResolveSources(value, model) {
-                if source is IParameterSymbol sourceParameter &&
-                    sourceParameter.Type.TypeKind == TypeKind.Delegate &&
-                    parameter.Type.TypeKind == TypeKind.Delegate {
+                if source is IParameterSymbol sourceParameter && TranslationContext.GetRawCSharpParameterType(
+                    sourceParameter,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+                    .TypeKind == TypeKind.Delegate &&
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+                    .TypeKind == TypeKind.Delegate {
                     edges.Add((CanonicalNonNull(source), parameterSymbol))
                 }
             }
@@ -8782,7 +8998,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                     (IsNullGuardDominatedRead(value, model) || IsUnreassignedNonNullLocal(value, model))
             ) ||
                 (
-                parameter.Type is {IsReferenceType: true} and
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis) is {
+                    IsReferenceType: true
+                } and
                     not ITypeParameterSymbol &&
                     (IsNullGuardDominatedRead(value, model) || IsNullGuardDominatedExpression(value, model))
             )
@@ -8907,7 +9125,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                         if property.Initializer?.Value is ExpressionSyntax initializer {
                             CollectDeclarationTupleFlow(
                                 Canonical(propertySymbol),
-                                propertySymbol.Type,
+                                TranslationContext.GetRawCSharpPropertyType(
+                                    propertySymbol,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
                                 initializer,
                                 model,
                                 tupleTainted,
@@ -9053,7 +9274,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             model.GetSymbolInfo(elementAccess).Symbol is not IPropertySymbol indexer ||
             !TryGetGenericReceiverTuplePath(
             receiverType,
-            indexer.OriginalDefinition.Type,
+            TranslationContext.GetRawCSharpPropertyType(
+                indexer.OriginalDefinition,
+                RawRoslynTypeReason.PrePassAnalysis
+            ),
             out var tupleType,
             out var tuplePath
         ) {
@@ -9207,7 +9431,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                         scalarTupleEdges
                     )
                     let paramPaths = List[(Parameter ITypeParameterSymbol, Path string)]()
-                    CollectMethodTypeParameterPaths(refParameter.OriginalDefinition.Type, string.Empty, paramPaths)
+                    CollectMethodTypeParameterPaths(
+                        TranslationContext.GetRawCSharpParameterType(
+                            refParameter.OriginalDefinition,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ),
+                        string.Empty,
+                        paramPaths
+                    )
                     if paramPaths.Count > 0 {
                         let resolvedSources = EnumerateTupleContainerSources(
                             refExpression,
@@ -9250,7 +9481,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             if argument.Parameter is IParameterSymbol parameter &&
                 parameter.RefKind != RefKind.Out &&
                 argument.Value?.Syntax is ExpressionSyntax value &&
-                parameter.Type is ITypeSymbol parameterType {
+                TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is ITypeSymbol parameterType {
                 CollectDeclarationTupleFlow(
                     Canonical(parameter),
                     parameterType,
@@ -9367,7 +9601,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             case tuple is INamedTypeSymbol{IsTupleType: true} {
                 for var i = 0; i < tuple.TupleElements.Length; i++ {
-                    CollectMethodTypeParameterPaths(tuple.TupleElements[i].Type, AppendTuplePath(prefix, i), paths)
+                    CollectMethodTypeParameterPaths(
+                        TranslationContext.GetRawCSharpFieldType(
+                            tuple.TupleElements[i],
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ),
+                        AppendTuplePath(prefix, i),
+                        paths
+                    )
                 }
             }
             case named is INamedTypeSymbol {
@@ -9398,7 +9639,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if call is BaseObjectCreationExpressionSyntax creation {
             let sink ISymbol? = ResolveCreationTupleSink(creation, model)
-            if model.GetTypeInfo(creation).Type is not INamedTypeSymbol createdType ||
+            if TranslationContext.GetRawCSharpExpressionType(
+                model,
+                creation,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not INamedTypeSymbol createdType ||
                 argument.Parameter is not IParameterSymbol creationParameter ||
                 creationParameter.RefKind == RefKind.Out ||
                 creationParameter.RefKind == RefKind.Ref ||
@@ -9808,14 +10053,21 @@ internal shared class ObliviousNullabilityAnalyzer {
             case bare is InitializerExpressionSyntax: bare
             default: default(InitializerExpressionSyntax?)
         }
-        let valueType = model.GetTypeInfo(value!!).Type
+        let valueType = TranslationContext.GetRawCSharpExpressionType(
+            model,
+            value!!,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
         if value is ArrayCreationExpressionSyntax &&
             initializer == nil &&
             targetType is IArrayTypeSymbol &&
             target != nil {
             for slot in targetSlots {
                 for var i = 0; i < slot.Tuple.TupleElements.Length; i++ {
-                    let elementType = slot.Tuple.TupleElements[i].Type
+                    let elementType = TranslationContext.GetRawCSharpFieldType(
+                        slot.Tuple.TupleElements[i],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
                     if CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(elementType, model.Compilation) {
                         tupleTainted.Add(TupleElementKey(target, AppendTuplePath(slot.Path, i)))
                     }
@@ -9894,8 +10146,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             return
         }
-        if initializer != nil && value is BaseObjectCreationExpressionSyntax creation && model.GetTypeInfo(creation)
-            .Type is INamedTypeSymbol createdType {
+        if initializer != nil &&
+            value is BaseObjectCreationExpressionSyntax creation &&
+            TranslationContext.GetRawCSharpExpressionType(
+            model,
+            creation,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is INamedTypeSymbol createdType {
             let CollectWrite = func (contractType ITypeSymbol, element ExpressionSyntax) {
                 if TryGetGenericReceiverTuplePath(createdType, contractType, out _, out var path) {
                     let encodedPath = EncodeTuplePath(path)
@@ -9956,10 +10213,22 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if element is AssignmentExpressionSyntax assignment &&
                     assignment.Left is ImplicitElementAccessSyntax &&
                     model.GetSymbolInfo(assignment.Left).Symbol is IPropertySymbol indexer {
-                    CollectWrite(indexer.OriginalDefinition.Type, assignment.Right)
+                    CollectWrite(
+                        TranslationContext.GetRawCSharpPropertyType(
+                            indexer.OriginalDefinition,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ),
+                        assignment.Right
+                    )
                     for argument in GetCallArguments(assignment.Left, model) {
                         if argument.Parameter is {} parameter && argument.Value.Syntax is ExpressionSyntax key {
-                            CollectWrite(parameter.OriginalDefinition.Type, key)
+                            CollectWrite(
+                                TranslationContext.GetRawCSharpParameterType(
+                                    parameter.OriginalDefinition,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
+                                key
+                            )
                         }
                     }
                 } else if initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
@@ -9971,7 +10240,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                         List[ExpressionSyntax]{element}
                     }
                     for var i = 0; i < values.Count && i < add.OriginalDefinition.Parameters.Length; i++ {
-                        CollectWrite(add.OriginalDefinition.Parameters[i].Type, values[i])
+                        CollectWrite(
+                            TranslationContext.GetRawCSharpParameterType(
+                                add.OriginalDefinition.Parameters[i],
+                                RawRoslynTypeReason.PrePassAnalysis
+                            ),
+                            values[i]
+                        )
                     }
                 }
             }
@@ -10060,14 +10335,21 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
-        if creationParameter
-            .OriginalDefinition
-            .Type is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface ||
-            model.GetTypeInfo(creationValue).Type is not INamedTypeSymbol argType ||
+        if TranslationContext.GetRawCSharpParameterType(
+            creationParameter.OriginalDefinition,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is not INamedTypeSymbol{TypeKind: TypeKind.Interface, IsGenericType: true} paramIface ||
+            TranslationContext.GetRawCSharpExpressionType(
+            model,
+            creationValue,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is not INamedTypeSymbol argType ||
             !IsSourceAssembly(model.Compilation, argType.ContainingAssembly) {
             return
         }
-        let expectedIface = NormalizeContractTupleNames(creationParameter.Type)
+        let expectedIface = NormalizeContractTupleNames(
+            TranslationContext.GetRawCSharpParameterType(creationParameter, RawRoslynTypeReason.PrePassAnalysis)
+        )
         var implementedIface INamedTypeSymbol? = nil
         for candidate in argType.AllInterfaces {
             if SymbolEqualityComparer.Default.Equals(NormalizeContractTupleNames(candidate), expectedIface) {
@@ -10099,8 +10381,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                 let (cTuple, cPath, iTuple, iPath, relPath) = stack.Pop()
                 let count = Math.Min(cTuple.TupleElements.Length, iTuple.TupleElements.Length)
                 for var e = 0; e < count; e++ {
-                    let cElem = cTuple.TupleElements[e].Type
-                    let iElem = iTuple.TupleElements[e].Type
+                    let cElem = TranslationContext.GetRawCSharpFieldType(
+                        cTuple.TupleElements[e],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    let iElem = TranslationContext.GetRawCSharpFieldType(
+                        iTuple.TupleElements[e],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
                     let nextCPath = AppendTuplePath(cPath, e)
                     let nextIPath = AppendTuplePath(iPath, e)
                     let nextRelPath = AppendTuplePath(relPath, e)
@@ -10132,7 +10420,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                             for var mIdx = 0; mIdx < origMethod.Parameters.Length &&
                                 mIdx < implMethod.Parameters.Length; mIdx++ {
                                 if SymbolEqualityComparer.Default.Equals(
-                                    origMethod.Parameters[mIdx].Type,
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        origMethod.Parameters[mIdx],
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    ),
                                     ifaceTypeParam
                                 ) {
                                     let implKey = TupleElementKey(implMethod.Parameters[mIdx], nextRelPath)
@@ -10141,7 +10432,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 }
                             }
                             if !origMethod.ReturnsVoid && SymbolEqualityComparer.Default.Equals(
-                                origMethod.ReturnType,
+                                TranslationContext.GetRawCSharpReturnType(
+                                    origMethod,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
                                 ifaceTypeParam
                             ) {
                                 let implRetKey = TupleElementKey(implMethod, nextRelPath)
@@ -10195,8 +10489,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) {
         let count = Math.Min(targetTuple!!.TupleElements.Length, sourceTuple!!.TupleElements.Length)
         for var i = 0; i < count; i++ {
-            let targetType = targetTuple!!.TupleElements[i].Type
-            let sourceType = sourceTuple!!.TupleElements[i].Type
+            let targetType = TranslationContext.GetRawCSharpFieldType(
+                targetTuple!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            let sourceType = TranslationContext.GetRawCSharpFieldType(
+                sourceTuple!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let targetPath = AppendTuplePath(targetPrefix, i)
             let sourcePath = AppendTuplePath(sourcePrefix, i)
             if targetType is INamedTypeSymbol nestedTarget &&
@@ -10325,7 +10625,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             case tuple is TupleExpressionSyntax when tuple.Arguments.Count == targetTuple!!.TupleElements.Length {
                 for var i = 0; i < targetTuple!!.TupleElements.Length; i++ {
-                    let targetType = targetTuple!!.TupleElements[i].Type
+                    let targetType = TranslationContext.GetRawCSharpFieldType(
+                        targetTuple!!.TupleElements[i],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
                     let elementValue = tuple.Arguments[i].Expression
                     let path = AppendTuplePath(prefix, i)
                     if targetType is INamedTypeSymbol nestedTarget && nestedTarget.IsTupleType {
@@ -10367,7 +10670,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                         let canForwardElement = contextualOperator == nil ||
                             CanForwardConversionOperandNullability(
                             targetType,
-                            model.GetTypeInfo(elementValue).Type,
+                            TranslationContext.GetRawCSharpExpressionType(
+                                model,
+                                elementValue,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            ),
                             contextualOperator
                         )
                         if IsNullOrSuppressedNull(elementValue) ||
@@ -10469,8 +10776,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) {
         let count = Math.Min(targetTuple!!.TupleElements.Length, sourceTuple!!.TupleElements.Length)
         for var i = 0; i < count; i++ {
-            let targetType = targetTuple!!.TupleElements[i].Type
-            let sourceType = sourceTuple!!.TupleElements[i].Type
+            let targetType = TranslationContext.GetRawCSharpFieldType(
+                targetTuple!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            let sourceType = TranslationContext.GetRawCSharpFieldType(
+                sourceTuple!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let targetPath = AppendTuplePath(targetPrefix, i)
             let sourcePath = AppendTuplePath(sourcePrefix, i)
             if targetType is INamedTypeSymbol nestedTarget &&
@@ -10597,7 +10910,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         isCallBoundary bool = false
     ) {
         for var i = 0; i < tupleType!!.TupleElements.Length; i++ {
-            let elementType = tupleType!!.TupleElements[i].Type
+            let elementType = TranslationContext.GetRawCSharpFieldType(
+                tupleType!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let path = AppendTuplePath(prefix, i)
             if elementType is INamedTypeSymbol nested && nested.IsTupleType {
                 TaintAllTupleLeaves(target, nested, path, tupleTainted, isCallBoundary)
@@ -10773,7 +11089,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let count = Math.Min(targets!!.Count, sourceTuple!!.TupleElements.Length)
         for var i = 0; i < count; i++ {
-            let sourceType = sourceTuple!!.TupleElements[i].Type
+            let sourceType = TranslationContext.GetRawCSharpFieldType(
+                sourceTuple!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let path = AppendTuplePath(prefix, i)
             if sourceType is INamedTypeSymbol nested && nested.IsTupleType {
                 CollectPatternFromTupleSource(targets!![i], source, nested, path, model, scalarTupleEdges)
@@ -10794,7 +11113,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         let count = Math.Min(pattern.Variables.Count, sourceTuple!!.TupleElements.Length)
         for var i = 0; i < count; i++ {
             let target = pattern.Variables[i]
-            let sourceType = sourceTuple!!.TupleElements[i].Type
+            let sourceType = TranslationContext.GetRawCSharpFieldType(
+                sourceTuple!!.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let path = AppendTuplePath(prefix, i)
             if target is ParenthesizedVariableDesignationSyntax nestedPattern &&
                 sourceType is INamedTypeSymbol nestedTuple &&
@@ -11141,7 +11463,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             } else {
                 member.Expression
             }
-            if model.GetTypeInfo(receiver).Type is INamedTypeSymbol{IsTupleType: true} receiverTuple {
+            if TranslationContext.GetRawCSharpExpressionType(
+                model,
+                receiver,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is INamedTypeSymbol{IsTupleType: true} receiverTuple {
                 let index = TupleElementIndex(receiverTuple, field)
                 if index >= 0 {
                     for parent in EnumerateTupleContainerSources(receiver, model, unwrapSuppressions, visited) {
@@ -11149,7 +11475,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                             index < parentTuple.TupleElements.Length {
                             yield (
                                 parent.Symbol,
-                                parentTuple.TupleElements[index].Type,
+                                TranslationContext.GetRawCSharpFieldType(
+                                    parentTuple.TupleElements[index],
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
                                 AppendTuplePath(parent.Prefix, index)
                             )
                         }
@@ -11158,8 +11487,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
-        if current is ElementAccessExpressionSyntax access && model.GetTypeInfo(access.Expression)
-            .Type is IArrayTypeSymbol {
+        if current is ElementAccessExpressionSyntax access && TranslationContext.GetRawCSharpExpressionType(
+            model,
+            access.Expression,
+            RawRoslynTypeReason.PrePassAnalysis
+        ) is IArrayTypeSymbol {
             let (storageOwner, depth) = RefArrayStorage(access, model, out var receiver, preserveSubstitution: true)
             var resolvedReceiver = false
             for parent in EnumerateTupleContainerSources(receiver, model, unwrapSuppressions, visited) {
@@ -11200,7 +11532,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if parent.StorageType is INamedTypeSymbol receiverType &&
                     TryGetGenericReceiverTuplePath(
                     receiverType,
-                    indexer.OriginalDefinition.Type,
+                    TranslationContext.GetRawCSharpPropertyType(
+                        indexer.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ),
                     out var tupleType,
                     out var tuplePath
                 ) {
@@ -11383,7 +11718,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                         parameter.RefKind == RefKind.In ||
                         parameter.RefKind == RefKind.RefReadOnlyParameter
                 ) &&
-                    SymbolEqualityComparer.Default.Equals(parameter.Type, implementation.ReturnType) {
+                    SymbolEqualityComparer.Default.Equals(
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis),
+                    TranslationContext.GetRawCSharpReturnType(implementation, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                     parameterReturns.Add((parameter.Ordinal, string.Empty))
                 }
             }
@@ -11647,7 +11985,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             // Parent shape edges cover direct tuples, but containers own separate tuple slots.
             for var i = 0; i < named.TupleElements.Length; i++ {
                 CollectNestedTupleSlots(
-                    named.TupleElements[i].Type,
+                    TranslationContext.GetRawCSharpFieldType(
+                        named.TupleElements[i],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ),
                     AppendTuplePath(prefix, i),
                     slots,
                     includeTuple: false
@@ -11739,7 +12080,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         leaves List[(Path string, Type ITypeSymbol)]
     ) {
         for var i = 0; i < tuple.TupleElements.Length; i++ {
-            let elementType = tuple.TupleElements[i].Type
+            let elementType = TranslationContext.GetRawCSharpFieldType(
+                tuple.TupleElements[i],
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             let path = AppendTuplePath(prefix, i)
             if elementType is INamedTypeSymbol{IsTupleType: true} nested {
                 CollectTupleLeaves(nested, path, leaves)
@@ -11885,7 +12229,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return false
             }
             if named.IsTupleType && index < named.TupleElements.Length {
-                type = named.TupleElements[index].Type
+                type = TranslationContext.GetRawCSharpFieldType(
+                    named.TupleElements[index],
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
             } else if !named.IsTupleType && index < named.TypeArguments.Length {
                 type = named.TypeArguments[index]
             } else {
@@ -12039,7 +12386,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             if named.IsTupleType && index < named.TupleElements.Length {
                 crossesTuple = true
-                type = named.TupleElements[index].Type
+                type = TranslationContext.GetRawCSharpFieldType(
+                    named.TupleElements[index],
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
             } else if !named.IsTupleType {
                 let typeArguments = EffectiveTypeArguments(named)
                 if index >= typeArguments.Count {
@@ -12078,10 +12428,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 for reference in partial.DeclaringSyntaxReferences {
                     if reference.GetSyntax() is AnonymousFunctionExpressionSyntax lambda &&
                         compilation!!.ContainsSyntaxTree(lambda.SyntaxTree) &&
-                        TranslationContext
-                        .GetEffectiveSemanticModel(compilation!!, lambda.SyntaxTree)
-                        .GetTypeInfo(lambda)
-                        .ConvertedType is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} {
+                        TranslationContext.GetRawCSharpConvertedType(
+                        TranslationContext.GetEffectiveSemanticModel(compilation!!, lambda.SyntaxTree),
+                        lambda,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is INamedTypeSymbol{DelegateInvokeMethod: {} invoke} {
                         yield invoke
                     }
                 }
@@ -12116,11 +12467,25 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private func IsDefaultTupleValue(expression ExpressionSyntax?, model SemanticModel) bool -> (
         expression is DefaultExpressionSyntax defaultExpression &&
-            (model.GetTypeInfo(defaultExpression).Type is INamedTypeSymbol and {IsTupleType: true})
+            (
+            TranslationContext.GetRawCSharpExpressionType(
+                model,
+                defaultExpression,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is INamedTypeSymbol and
+                {IsTupleType: true}
+        )
     ) ||
         (
         expression is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.DefaultLiteralExpression) &&
-            (model.GetTypeInfo(literal).ConvertedType is INamedTypeSymbol and {IsTupleType: true})
+            (
+            TranslationContext.GetRawCSharpConvertedType(
+                model,
+                literal,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is INamedTypeSymbol and
+                {IsTupleType: true}
+        )
     )
 
     private func UnwrapTupleValue(expression ExpressionSyntax?, model SemanticModel? = nil) ExpressionSyntax? {
@@ -12131,9 +12496,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                     conversion != nil;
                     conversion = conversion!!.Operand as IConversionOperation {
                     // Tuple envelopes preserve leaf flow, not scalar nulls.
-                    if conversion.Type is not(INamedTypeSymbol and {IsTupleType: true}) &&
+                    if TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis) is not(
+                        INamedTypeSymbol and {IsTupleType: true}
+                    ) &&
                         !(
-                        conversion.Type is INamedTypeSymbol{
+                        TranslationContext.GetRawCSharpOpType(
+                            conversion,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ) is INamedTypeSymbol{
                             OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
                             TypeArguments: {Length: 1}
                         } nullableTuple &&
@@ -12317,8 +12687,16 @@ internal shared class ObliviousNullabilityAnalyzer {
         // Only reference-typed, not-already-nullable property/indexer types are
         // governed by this analysis; value types and `T?` declarations are left
         // untouched.
-        if !(propertySymbol != nil && propertySymbol.Type.IsReferenceType == true) ||
-            NullabilityImportAdapter.IsDeclaredNullable(propertySymbol.Type) {
+        if !(
+            propertySymbol != nil && TranslationContext.GetRawCSharpPropertyType(
+                propertySymbol,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+                .IsReferenceType == true
+        ) ||
+            NullabilityImportAdapter.IsDeclaredNullable(
+            TranslationContext.GetRawCSharpPropertyType(propertySymbol, RawRoslynTypeReason.PrePassAnalysis)
+        ) {
             return
         }
         let canonicalReturn ISymbol? = Canonical(propertySymbol)
@@ -12571,7 +12949,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         position ScalarFlowPosition
     ) {
         let effectiveReturnType = if position == ScalarFlowPosition.Value {
-            first.ReturnType
+            TranslationContext.GetRawCSharpReturnType(first, RawRoslynTypeReason.PrePassAnalysis)
         } else {
             SymbolValueType(first)
         }
@@ -12597,11 +12975,21 @@ internal shared class ObliviousNullabilityAnalyzer {
         for var i = 0; i < count; i++ {
             if !(
                 IsEligibleScalarTarget(first[i]) ||
-                    (includeNullableStorage && IsDeclaredNullablePosition(first[i].Type))
+                    (
+                    includeNullableStorage &&
+                        IsDeclaredNullablePosition(
+                        TranslationContext.GetRawCSharpParameterType(first[i], RawRoslynTypeReason.PrePassAnalysis)
+                    )
+                )
             ) ||
                 !(
                 IsEligibleScalarTarget(second[i]) ||
-                    (includeNullableStorage && IsDeclaredNullablePosition(second[i].Type))
+                    (
+                    includeNullableStorage &&
+                        IsDeclaredNullablePosition(
+                        TranslationContext.GetRawCSharpParameterType(second[i], RawRoslynTypeReason.PrePassAnalysis)
+                    )
+                )
             ) {
                 continue
             }
@@ -12905,7 +13293,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if index >= named.TupleElements.Length {
                     return false
                 }
-                current = named.TupleElements[index].Type
+                current = TranslationContext.GetRawCSharpFieldType(
+                    named.TupleElements[index],
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 continue
             }
             if named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
@@ -13085,8 +13476,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                 tupleIndex < sourceNamed.TupleElements.Length {
                 for projected in ProjectContractPathsToSource(
                     derivedSymbol,
-                    sourceNamed.TupleElements[tupleIndex].Type,
-                    targetNamed.TupleElements[tupleIndex].Type,
+                    TranslationContext.GetRawCSharpFieldType(
+                        sourceNamed.TupleElements[tupleIndex],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ),
+                    TranslationContext.GetRawCSharpFieldType(
+                        targetNamed.TupleElements[tupleIndex],
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ),
                     tupleRemainder,
                     variance
                 ) {
@@ -13385,7 +13782,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             edges.Add((sourceCanonical, invokeCanonical))
             delegateReturnEdges.Add((invokeCanonical, sourceCanonical))
             delegateReturnEdges.Add((sourceCanonical, invokeCanonical))
-            if NullabilityImportAdapter.IsDeclaredNullable(UnwrapAwaitedType(source.ReturnType)) {
+            if NullabilityImportAdapter.IsDeclaredNullable(
+                UnwrapAwaitedType(
+                    TranslationContext.GetRawCSharpReturnType(source, RawRoslynTypeReason.PrePassAnalysis)
+                )
+            ) {
                 tainted.Add(invokeCanonical)
             }
         }
@@ -13399,7 +13800,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 .IsDefaultOrEmpty {
                 continue
             }
-            if model.GetTypeInfo(expression).ConvertedType is not INamedTypeSymbol delegateType ||
+            if TranslationContext.GetRawCSharpConvertedType(
+                model,
+                expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            ) is not INamedTypeSymbol delegateType ||
                 delegateType.TypeKind != TypeKind.Delegate ||
                 delegateType.DelegateInvokeMethod is not IMethodSymbol invoke ||
                 model.GetSymbolInfo(expression).Symbol is not IMethodSymbol source {
@@ -14021,7 +14426,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                     visitedArrayWrites
                 )
             }
-            if conversion.OperatorMethod != nil && !IsNonNullableValueType(conversion.Type) {
+            if conversion.OperatorMethod != nil &&
+                !IsNonNullableValueType(
+                TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+            ) {
                 CollectConversionResultFlow(target, conversion.OperatorMethod!!, tainted, edges)
             }
         } else if value?.Syntax is ExpressionSyntax expression {
@@ -14073,7 +14481,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if GetContextualOperator(expression, model, resultType) is IMethodSymbol contextualOperator {
             if CanForwardConversionOperandNullability(
                 resultType,
-                model.GetTypeInfo(expression!!).Type,
+                TranslationContext.GetRawCSharpExpressionType(model, expression!!, RawRoslynTypeReason.PrePassAnalysis),
                 contextualOperator
             ) {
                 for source in ResolveSourceFlows(expression, model, $scope, respectNullGuards, readConversion: false) {
@@ -14225,7 +14633,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                     yield source
                 }
             }
-            if conversion.OperatorMethod is {} method && !IsNonNullableValueType(conversion.Type) {
+            if conversion.OperatorMethod is {} method &&
+                !IsNonNullableValueType(
+                TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+            ) {
                 yield (method, 0, false, false)
             }
         } else if value?.Syntax is ExpressionSyntax expression {
@@ -14599,10 +15010,9 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     private func IsBuiltInBooleanOperation(expression BinaryExpressionSyntax, model SemanticModel) bool ->
-    model.GetOperation(expression) is IBinaryOperation{
-        OperatorMethod: nil,
-        Type: {SpecialType: SpecialType.System_Boolean}
-    }
+    model.GetOperation(expression) is IBinaryOperation{OperatorMethod: nil} binaryOp &&
+        TranslationContext.GetRawCSharpOpType(binaryOp, RawRoslynTypeReason.PrePassAnalysis)?.SpecialType ==
+    SpecialType.System_Boolean
 
     internal func IsPossibleStringNullGuard(invocation InvocationExpressionSyntax) bool {
         if invocation.ArgumentList.Arguments.Count != 1 {
@@ -14627,7 +15037,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             operation.TargetMethod.ContainingType.SpecialType != SpecialType.System_String ||
             operation.Arguments.Length != 1 ||
             operation.Arguments[0].Value.Syntax is not ExpressionSyntax value ||
-            model.GetTypeInfo(value).Type?.SpecialType != SpecialType.System_String {
+            TranslationContext.GetRawCSharpExpressionType(model, value, RawRoslynTypeReason.PrePassAnalysis)
+            ?.SpecialType != SpecialType.System_String {
             return nil
         }
         return value
@@ -14715,7 +15126,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             if !IsSymbolConditionalAccess(expression, symbol) {
                 return false
             }
-            var accessType = model.GetTypeInfo(expression).Type
+            var accessType = TranslationContext.GetRawCSharpExpressionType(
+                model,
+                expression,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             if accessType is INamedTypeSymbol nullable &&
                 nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
                 accessType = nullable.TypeArguments[0]
@@ -14857,12 +15272,21 @@ internal shared class ObliviousNullabilityAnalyzer {
             return (
                 CanForwardConversionOperandNullability(
                     resultType,
-                    model.GetTypeInfo(expression!!).Type,
+                    TranslationContext.GetRawCSharpExpressionType(
+                        model,
+                        expression!!,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ),
                     contextualOperator
                 ) &&
                     IsDirectlyNullable(expression, model, respectNullGuards, readConversion: false)
             ) ||
-                (!IsNonNullableValueType(resultType) && IsDeclaredNullablePosition(contextualOperator.ReturnType))
+                (
+                !IsNonNullableValueType(resultType) &&
+                    IsDeclaredNullablePosition(
+                    TranslationContext.GetRawCSharpReturnType(contextualOperator, RawRoslynTypeReason.PrePassAnalysis)
+                )
+            )
         }
         if readConversion && GetResultConversion(expression, model) is IConversionOperation conversion {
             return IsDirectlyNullable(conversion, model, respectNullGuards)
@@ -14881,7 +15305,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return IsDirectlyNullable(checkedExpression.Expression, model, respectNullGuards)
             }
             case awaitExpression is AwaitExpressionSyntax {
-                let awaited = model.GetTypeInfo(UnwrapConfigureAwait(awaitExpression.Expression, model)).Type
+                let awaited = TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    UnwrapConfigureAwait(awaitExpression.Expression, model),
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 return awaited != nil && IsDeclaredNullablePosition(UnwrapAwaitedType(awaited))
             }
             case invocation is InvocationExpressionSyntax when TryGetSynchronousAwaiterTarget(
@@ -14889,7 +15317,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 model,
                 out var awaitedTask
             ) {
-                let awaited = model.GetTypeInfo(awaitedTask!!).Type
+                let awaited = TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    awaitedTask!!,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
                 return awaited != nil && IsDeclaredNullablePosition(UnwrapAwaitedType(awaited))
             }
             case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
@@ -14902,14 +15334,38 @@ internal shared class ObliviousNullabilityAnalyzer {
                     (
                     literal.IsKind(SyntaxKind.DefaultLiteralExpression) &&
                         (
-                        IsReferenceLike(model.GetTypeInfo(literal).ConvertedType) ||
-                            IsNullableValueType(model.GetTypeInfo(literal).ConvertedType)
+                        IsReferenceLike(
+                            TranslationContext.GetRawCSharpConvertedType(
+                                model,
+                                literal,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                        ) ||
+                            IsNullableValueType(
+                            TranslationContext.GetRawCSharpConvertedType(
+                                model,
+                                literal,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                        )
                     )
                 )
             }
             case defaultExpression is DefaultExpressionSyntax {
-                return IsReferenceLike(model.GetTypeInfo(defaultExpression).Type) ||
-                    IsNullableValueType(model.GetTypeInfo(defaultExpression).Type)
+                return IsReferenceLike(
+                    TranslationContext.GetRawCSharpExpressionType(
+                        model,
+                        defaultExpression,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                ) ||
+                    IsNullableValueType(
+                    TranslationContext.GetRawCSharpExpressionType(
+                        model,
+                        defaultExpression,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                )
             }
             case ConditionalAccessExpressionSyntax {
                 return true
@@ -14935,8 +15391,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         // Flow nullability when the context happens to be enabled (inert in a
         // truly oblivious compilation, but harmless).
-        let info = model.GetTypeInfo(expression)
-        if NullabilityImportAdapter.IsFlowNullable(info) {
+        let infoType = TranslationContext.GetRawCSharpExpressionType(
+            model,
+            expression,
+            RawRoslynTypeReason.PrePassAnalysis
+        )
+        if TranslationContext.IsFlowNullable(model, expression) {
             return true
         }
         // Issue #3802: `[return: NotNullIfNotNull(nameof(p))]` makes that
@@ -14963,15 +15423,21 @@ internal shared class ObliviousNullabilityAnalyzer {
         // are declared `string?`).
         let symbol ISymbol? = model.GetSymbolInfo(expression).Symbol
         let symbolType ITypeSymbol? = switch symbol {
-            case m is IMethodSymbol: m.ReturnType
-            case p is IPropertySymbol: p.Type
-            case f is IFieldSymbol: f.Type
-            case l is ILocalSymbol: l.Type
-            case pr is IParameterSymbol: pr.Type
+            case m is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(m, RawRoslynTypeReason.PrePassAnalysis)
+            case p is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                p,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case f is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(f, RawRoslynTypeReason.PrePassAnalysis)
+            case l is ILocalSymbol: TranslationContext.GetRawCSharpLocalType(l, RawRoslynTypeReason.PrePassAnalysis)
+            case pr is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
+                pr,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
             default: default(ITypeSymbol?)
         }
         return IsImportedStatedNullablePosition(symbol, model.Compilation) ||
-            IsDeclaredNullablePosition(symbolType ?? info.Type)
+            IsDeclaredNullablePosition(symbolType ?? infoType)
     }
 
     internal func IsDeclaredNullablePosition(type ITypeSymbol?) bool -> IsNullableValueType(type) ||
@@ -14991,8 +15457,8 @@ internal shared class ObliviousNullabilityAnalyzer {
     internal func CanForwardCastOperandNullability(
         conversion IConversionOperation
     ) bool -> CanForwardConversionOperandNullability(
-        conversion.Type,
-        conversion.Operand.Type,
+        TranslationContext.GetRawCSharpOpType(conversion, RawRoslynTypeReason.PrePassAnalysis),
+        TranslationContext.GetRawCSharpOpType(conversion.Operand, RawRoslynTypeReason.PrePassAnalysis),
         conversion.OperatorMethod
     )
 
@@ -15007,7 +15473,12 @@ internal shared class ObliviousNullabilityAnalyzer {
             (
             IsNullableValueType(operandType) &&
                 operatorMethod.Parameters.Length == 1 &&
-                IsNonNullableValueType(operatorMethod.Parameters[0].Type)
+                IsNonNullableValueType(
+                TranslationContext.GetRawCSharpParameterType(
+                    operatorMethod.Parameters[0],
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+            )
         )
     )
 
@@ -15130,7 +15601,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 break
             }
             if named.IsTupleType && index < named.TupleElements.Length {
-                template = named.TupleElements[index].Type
+                template = TranslationContext.GetRawCSharpFieldType(
+                    named.TupleElements[index],
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
             } else if !named.IsTupleType {
                 let typeArguments = EffectiveTypeArguments(named)
                 if index >= typeArguments.Count {

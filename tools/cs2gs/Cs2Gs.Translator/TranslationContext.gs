@@ -515,7 +515,28 @@ class TranslationContext {
     /// Resolves type information for an expression via the active model.
     /// @param node The expression node.
     /// @returns The resolved type info.
+    @EffectiveTypeFunnel("Internal Roslyn TypeInfo forwarding wrapper for EffectiveTypeFunnel members")
     func GetTypeInfo(node SyntaxNode?) TypeInfo -> this.SemanticModel.GetTypeInfo(node!!)
+
+    /// Returns whether Roslyn flow analysis proves [`node`](paramref) is not null (ADR-0233 Open Question 2).
+    @EffectiveTypeFunnel("Flow-nullability query delegating to NullabilityImportAdapter")
+    internal func IsFlowNonNull(node SyntaxNode?) bool ->
+    node != nil && NullabilityImportAdapter.IsFlowNonNull(this.SemanticModel.GetTypeInfo(node))
+
+    /// Returns whether Roslyn flow analysis annotates [`node`](paramref) as nullable (ADR-0233 Open Question 2).
+    @EffectiveTypeFunnel("Flow-nullability query delegating to NullabilityImportAdapter")
+    internal func IsFlowNullable(node SyntaxNode?) bool ->
+    node != nil && NullabilityImportAdapter.IsFlowNullable(this.SemanticModel.GetTypeInfo(node))
+
+    /// Returns whether Roslyn flow analysis marks [`node`](paramref) as maybe-null (ADR-0233 Open Question 2).
+    @EffectiveTypeFunnel("Flow-nullability query delegating to NullabilityImportAdapter")
+    internal func IsFlowMaybeNull(node SyntaxNode?) bool ->
+    node != nil && NullabilityImportAdapter.IsFlowMaybeNull(this.SemanticModel.GetTypeInfo(node))
+
+    /// Returns whether Roslyn flow analysis carries any flow state for [`node`](paramref) (ADR-0233 Open Question 2).
+    @EffectiveTypeFunnel("Flow-nullability query delegating to NullabilityImportAdapter")
+    internal func HasFlowState(node SyntaxNode?) bool ->
+    node != nil && NullabilityImportAdapter.HasFlowState(this.SemanticModel.GetTypeInfo(node))
 
     /// Returns Roslyn's unprojected natural C# type for [`node`](paramref) when a
     /// pass explicitly requires pre-translation C# semantics (ADR-0233 D5).
@@ -834,6 +855,101 @@ class TranslationContext {
         private let SourceOwnershipByCompilation ConditionalWeakTable[CSharpCompilation, SourceOwnershipPublication] =
         ConditionalWeakTable[CSharpCompilation, SourceOwnershipPublication]()
         private let NoCatalog object = System.Object()
+
+        /// Returns Roslyn's unprojected natural C# type for [`node`](paramref) from [`model`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited static raw C# expression type escape hatch")
+        internal func GetRawCSharpExpressionType(
+            model SemanticModel?,
+            node SyntaxNode?,
+            reason RawRoslynTypeReason
+        ) ITypeSymbol? ->
+        if model == nil || node == nil {
+            default(ITypeSymbol?)
+        } else {
+            model.GetTypeInfo(node).Type
+        }
+
+        /// Returns Roslyn's unprojected converted C# type for [`node`](paramref) from [`model`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited static raw C# converted type escape hatch")
+        internal func GetRawCSharpConvertedType(
+            model SemanticModel?,
+            node SyntaxNode?,
+            reason RawRoslynTypeReason
+        ) ITypeSymbol? ->
+        if model == nil || node == nil {
+            default(ITypeSymbol?)
+        } else {
+            model.GetTypeInfo(node).ConvertedType
+        }
+
+        /// Returns Roslyn's unprojected declared type for [`local`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited raw C# local type escape hatch")
+        internal func GetRawCSharpLocalType(local ILocalSymbol, reason RawRoslynTypeReason) ITypeSymbol -> local.Type
+
+        /// Returns Roslyn's unprojected declared type for [`parameter`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited raw C# parameter type escape hatch")
+        internal func GetRawCSharpParameterType(
+            parameter IParameterSymbol,
+            reason RawRoslynTypeReason
+        ) ITypeSymbol -> parameter.Type
+
+        /// Returns Roslyn's unprojected declared type for [`field`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited raw C# field type escape hatch")
+        internal func GetRawCSharpFieldType(field IFieldSymbol, reason RawRoslynTypeReason) ITypeSymbol -> field.Type
+
+        /// Returns Roslyn's unprojected declared type for [`property`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited raw C# property type escape hatch")
+        internal func GetRawCSharpPropertyType(
+            property IPropertySymbol,
+            reason RawRoslynTypeReason
+        ) ITypeSymbol -> property.Type
+
+        /// Returns Roslyn's unprojected declared type for [`evt`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited raw C# event type escape hatch")
+        internal func GetRawCSharpEventType(evt IEventSymbol, reason RawRoslynTypeReason) ITypeSymbol -> evt.Type
+
+        /// Returns Roslyn's unprojected declared return type for [`method`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited raw C# method return type escape hatch")
+        internal func GetRawCSharpReturnType(method IMethodSymbol, reason RawRoslynTypeReason) ITypeSymbol ->
+        method.ReturnType
+
+        /// Returns Roslyn's unprojected declared type for [`symbol`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited static raw C# declaration type escape hatch")
+        internal func GetRawCSharpSymbolType(symbol ISymbol?, reason RawRoslynTypeReason) ITypeSymbol? ->
+        switch symbol {
+            case local is ILocalSymbol: local.Type
+            case parameter is IParameterSymbol: parameter.Type
+            case field is IFieldSymbol: field.Type
+            case property is IPropertySymbol: property.Type
+            case evt is IEventSymbol: evt.Type
+            case method is IMethodSymbol: method.ReturnType
+            default: default(ITypeSymbol?)
+        }
+
+        /// Returns Roslyn's unprojected C# operation type for [`operation`](paramref) (ADR-0233 D5).
+        @EffectiveTypeFunnel("Audited static raw C# operation type escape hatch")
+        internal func GetRawCSharpOpType(operation IOperation?, reason RawRoslynTypeReason) ITypeSymbol? ->
+        operation?.Type
+
+        /// Returns whether Roslyn flow analysis proves [`node`](paramref) is not null in [`model`](paramref).
+        @EffectiveTypeFunnel("Static flow-nullability query delegating to NullabilityImportAdapter")
+        internal func IsFlowNonNull(model SemanticModel?, node SyntaxNode?) bool ->
+        model != nil && node != nil && NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(node))
+
+        /// Returns whether Roslyn flow analysis annotates [`node`](paramref) as nullable in [`model`](paramref).
+        @EffectiveTypeFunnel("Static flow-nullability query delegating to NullabilityImportAdapter")
+        internal func IsFlowNullable(model SemanticModel?, node SyntaxNode?) bool ->
+        model != nil && node != nil && NullabilityImportAdapter.IsFlowNullable(model.GetTypeInfo(node))
+
+        /// Returns whether Roslyn flow analysis marks [`node`](paramref) as maybe-null in [`model`](paramref).
+        @EffectiveTypeFunnel("Static flow-nullability query delegating to NullabilityImportAdapter")
+        internal func IsFlowMaybeNull(model SemanticModel?, node SyntaxNode?) bool ->
+        model != nil && node != nil && NullabilityImportAdapter.IsFlowMaybeNull(model.GetTypeInfo(node))
+
+        /// Returns whether Roslyn flow analysis carries any flow state for [`node`](paramref) in [`model`](paramref).
+        @EffectiveTypeFunnel("Static flow-nullability query delegating to NullabilityImportAdapter")
+        internal func HasFlowState(model SemanticModel?, node SyntaxNode?) bool ->
+        model != nil && node != nil && NullabilityImportAdapter.HasFlowState(model.GetTypeInfo(node))
 
         private func CaptureSourceCatalog(
             root CSharpCompilation,
