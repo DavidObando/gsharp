@@ -1188,6 +1188,43 @@ open class CompilerWorkerTests : IDisposable {
         Assert.Equal(firstPid, messages.Last().Split(',')[0])
     }
 
+    @Theory
+    @InlineData("synccontext")
+    @InlineData("suppressflow")
+    func ExecutionAndSynchronizationContextDoNotLeakAcrossWorkerRequests(mode string) {
+        let mutatingAnalyzer = CreateDiagnosticProbeAnalyzer("ctx-mutator-${mode}.dll", "m1", leakMode: mode)
+        let probeMode = if mode == "synccontext" {
+            "checksynchronizationcontext"
+        } else {
+            "checkexecutionflow"
+        }
+        let probeAnalyzer = CreateDiagnosticProbeAnalyzer("ctx-probe-${mode}.dll", "p1", leakMode: probeMode)
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let probeArgs = []string{"/out:result2.dll", "/target:library", "/gsanalyzer:" + probeAnalyzer, "input.gs"}
+        let (expectedExit, expectedDiagnostics) = Standalone(directory, probeArgs)
+        Assert.Equal(0, expectedExit)
+
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result1.dll", "/target:library", "/gsanalyzer:" + mutatingAnalyzer, "input.gs"},
+                List[string](),
+                List[string](),
+                out var firstExit
+            )
+        )
+        Assert.Equal(0, firstExit)
+        Assert.Contains("retire=False", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+
+        let out2 = List[string]()
+        let err2 = List[string]()
+        Assert.True(Run(directory, probeArgs, out2, err2, out var secondExit))
+        Assert.Equal(expectedExit, secondExit)
+        Assert.Equal(expectedDiagnostics, string.Join("\n", out2.Concat(err2)))
+        Assert.Equal(firstPid, messages.Last().Split(',')[0])
+    }
+
     @Fact
     func AnalyzerWithPendingNamedPipeAcceptRetiresWorker() {
         let analyzer = CreateDiagnosticProbeAnalyzer("pending-pipe.dll", "p2", leakMode: "pendingpipe")
@@ -2253,6 +2290,10 @@ open class CompilerWorkerTests : IDisposable {
             let targetCulture = EscapeSource(extraPath ?? "de-DE")
             "CultureInfo.CurrentCulture = CultureInfo(\"$targetCulture\")\n" +
                 "CultureInfo.CurrentUICulture = CultureInfo(\"$targetCulture\")\n"
+        } else if leakMode == "synccontext" {
+            "SynchronizationContext.SetSynchronizationContext(SynchronizationContext())\n"
+        } else if leakMode == "suppressflow" {
+            "let _ = ExecutionContext.SuppressFlow()\n"
         } else if leakMode == "gchandle" {
             "let _ = GCHandle.Alloc(this)\n"
         } else if leakMode == "throw" {
@@ -2262,6 +2303,10 @@ open class CompilerWorkerTests : IDisposable {
         }
         let reportExpr = if leakMode == "numeric" {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), string.Format(\"{0}|{1}\", 1234.5, CultureInfo.CurrentUICulture.Name))"
+        } else if leakMode == "checksynchronizationcontext" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), if SynchronizationContext.Current == nil { \"sync:nil\" } else { \"sync:set\" })"
+        } else if leakMode == "checkexecutionflow" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), ObserveAsyncLocalFlow())"
         } else if leakMode == "loadfrom" || leakMode == "loadfile" {
             let escapedHelper = EscapeSource(extraPath ?? "")
             let loadMethod = if leakMode == "loadfrom" {
@@ -2284,6 +2329,14 @@ open class CompilerWorkerTests : IDisposable {
         } else {
             ""
         }
+        let helperMember = if leakMode == "checkexecutionflow" {
+            "private func ObserveAsyncLocalFlow() string {\n" +
+                "let local = AsyncLocal[string]()\nlocal.Value = \"flow-ok\"\n" +
+                "let observed = Task.Run(() -> local.Value ?? \"lost\").GetAwaiter().GetResult()\n" +
+                "return ExecutionContext.IsFlowSuppressed().ToString() + \"|\" + observed\n}\n"
+        } else {
+            ""
+        }
         let sourceName = Path.GetFileNameWithoutExtension(fileName) + ".gs"
         File.WriteAllText(
             Path.Combine(directory, sourceName),
@@ -2299,7 +2352,7 @@ open class CompilerWorkerTests : IDisposable {
                 "$markerCode$leakCode" +
                 "context.RegisterSyntaxTreeAction((ctx SyntaxTreeAnalysisContext) -> {\n" +
                 "ctx.ReportDiagnostic($reportExpr)\n" +
-                "})\n}\n" +
+                "})\n}\n$helperMember" +
                 "shared { let Rule DiagnosticDescriptor = DiagnosticDescriptor(\"WRK5138\", \"Probe\", \"probe:{0}\", \"Test\", DiagnosticSeverity.Warning, true) }\n}"
         )
         let analyzer = Path.Combine(directory, fileName)

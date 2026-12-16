@@ -273,7 +273,7 @@ internal shared class WorkerServer {
             }
             Environment.SetEnvironmentVariable("GSHARP_WORKER_GRANT", grant.ToString())
             Environment.CurrentDirectory = directory
-            let exitCode = compile(arguments)
+            let exitCode = InvokeCompileIsolated(compile, arguments)
             GC.Collect()
             GC.WaitForPendingFinalizers()
             var retained = GC.GetTotalMemory(forceFullCollection: true)
@@ -348,6 +348,32 @@ internal shared class WorkerServer {
                 }
             }
         }
+    }
+
+    private func InvokeCompileIsolated(compile([]string) -> int32, arguments[]string) int32 {
+        let savedSyncContext = SynchronizationContext.Current
+        let wasFlowSuppressed = ExecutionContext.IsFlowSuppressed()
+        var exitCode = 0
+        try {
+            let savedExecutionContext = ExecutionContext.Capture()
+            if savedExecutionContext != nil {
+                ExecutionContext.Run(
+                    savedExecutionContext,
+                    (_ object?) -> {
+                        exitCode = compile(arguments)
+                    },
+                    nil
+                )
+            } else {
+                exitCode = compile(arguments)
+            }
+        } finally {
+            SynchronizationContext.SetSynchronizationContext(savedSyncContext)
+            if !wasFlowSuppressed && ExecutionContext.IsFlowSuppressed() {
+                ExecutionContext.RestoreFlow()
+            }
+        }
+        return exitCode
     }
 
     private func HasActiveThreadPoolWork() bool {
