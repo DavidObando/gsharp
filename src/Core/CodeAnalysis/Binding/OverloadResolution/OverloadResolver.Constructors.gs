@@ -45,6 +45,7 @@ internal partial class OverloadResolver {
     }
 
     func BindConstructorCallExpression(syntax CallExpressionSyntax, classType StructSymbol) BoundExpression {
+        binderCtx.ExpectCallArguments(syntax.Arguments)
         let bound = BindConstructorCallExpressionCore(syntax, classType)
         // Issue #2263: an imported `data class` is a reference type whose CLR
         // type (and real parameterless + primary constructors) are already

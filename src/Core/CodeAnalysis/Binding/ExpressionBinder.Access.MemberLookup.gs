@@ -12625,6 +12625,7 @@ internal partial class ExpressionBinder {
         rightPart ExpressionSyntax
     ) BoundExpression {
         let frame = if rightPart is CallExpressionSyntax ce {
+            binderCtx.ExpectCallArguments(ce.Arguments)
             CallCandidateRecorder.Begin(ce, tpSym.ClrInterfaceConstraint ?? tpSym.InterfaceConstraint)
         } else {
             default(CallCandidateRecorder.Frame?)

@@ -65,6 +65,7 @@ internal partial class ExpressionBinder {
     private let bindStatementList(
         ImmutableArray[StatementSyntax],
         (() -> BoundStatement)?,
+        SyntaxNode?,
         SyntaxNode?
     ) -> ImmutableArray[BoundStatement]
     private let bindRichAnonymousObject(AnonymousClassExpressionSyntax, StructSymbol) -> BoundExpression
@@ -316,9 +317,12 @@ internal partial class ExpressionBinder {
         reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void,
         isAsyncIteratorReturnType(TypeSymbol) -> bool,
         getCurrentFunction() -> FunctionSymbol?,
-        bindStatementList(ImmutableArray[StatementSyntax], (() -> BoundStatement)?, SyntaxNode?) -> ImmutableArray[
-            BoundStatement
-        ],
+        bindStatementList(
+            ImmutableArray[StatementSyntax],
+            (() -> BoundStatement)?,
+            SyntaxNode?,
+            SyntaxNode?
+        ) -> ImmutableArray[BoundStatement],
         bindLocalVariable(SyntaxToken, bool, TypeSymbol) -> VariableSymbol,
         bindRichAnonymousObject(AnonymousClassExpressionSyntax, StructSymbol) -> BoundExpression,
         bindStructuralAdaptation(CallExpressionSyntax) -> BoundExpression,

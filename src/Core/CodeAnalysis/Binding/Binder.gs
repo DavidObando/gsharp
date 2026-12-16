@@ -616,8 +616,15 @@ partial class Binder {
             bindStatementList: (
                 syntax ImmutableArray[StatementSyntax],
                 trailing(() -> BoundStatement)?,
-                trailingSyntax SyntaxNode?
-            ) -> Statements.BindStatementList(syntax, trailingStatement: trailing, trailingSyntax: trailingSyntax),
+                trailingSyntax SyntaxNode?,
+                enclosingBlock SyntaxNode?
+            ) -> Statements
+                .BindStatementList(
+                syntax,
+                trailingStatement: trailing,
+                trailingSyntax: trailingSyntax,
+                enclosingBlock: enclosingBlock
+            ),
             bindLocalVariable: (
                 identifier SyntaxToken,
                 isReadOnly bool,
@@ -8377,7 +8384,8 @@ partial class Binder {
                                 }
                                 return
                             },
-                            isTopLevelOrStaticInitializer: true
+                            isTopLevelOrStaticInitializer: true,
+                            useStatementTreeRootAsEnclosingBlock: true
                         )
                     )
                 } finally {

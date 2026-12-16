@@ -1520,7 +1520,8 @@ internal partial class ExpressionBinder {
         statements ImmutableArray[StatementSyntax],
         expression ExpressionSyntax,
         canBeVoid bool,
-        targetType TypeSymbol? = nil
+        targetType TypeSymbol? = nil,
+        enclosingBlock SyntaxNode? = nil
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
         // Issue #6480: prefix statements (such as `let n = if b { 1 } else { 2 }`)
         // must not consume the outer targetless-conditional deferral flag before
@@ -1539,7 +1540,7 @@ internal partial class ExpressionBinder {
                 this.binderCtx.DeferTargetlessConditional = prevDefer
             }
         }
-        return BindStatementsBeforeValue(statements, expression, BindTrailingExpression)
+        return BindStatementsBeforeValue(statements, expression, BindTrailingExpression, enclosingBlock)
     }
 
     /// Binds [`statements`](paramref) in order and then, with their
@@ -1554,7 +1555,8 @@ internal partial class ExpressionBinder {
     private func BindStatementsBeforeValue(
         statements ImmutableArray[StatementSyntax],
         valueSyntax ExpressionSyntax,
-        bindValue() -> BoundExpression
+        bindValue() -> BoundExpression,
+        enclosingBlock SyntaxNode? = nil
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
         if !statements.Any(
             (statement StatementSyntax) -> statement is UsingStatementSyntax ||
@@ -1570,7 +1572,8 @@ internal partial class ExpressionBinder {
                     sentinel = BoundExpressionStatement(nil, BoundLiteralExpression(nil, value: 0, TypeSymbol.Void))
                     return sentinel
                 },
-                valueSyntax
+                valueSyntax,
+                enclosingBlock
             )
             if sentinel != nil && fastBoundStatements.Length > 0 && object.ReferenceEquals(
                 fastBoundStatements[^1],
@@ -1625,7 +1628,7 @@ internal partial class ExpressionBinder {
             $scope.TryDeclareVariable(resultVariable)
             return BoundVariableDeclaration(valueSyntax, resultVariable, value)
         }
-        let boundStatements = bindStatementList(statements, bindTrailingStatement, valueSyntax)
+        let boundStatements = bindStatementList(statements, bindTrailingStatement, valueSyntax, enclosingBlock)
         let resultExpression = if result != nil {
             cast[BoundExpression](BoundVariableExpression(valueSyntax, result))
         } else {
@@ -1681,7 +1684,8 @@ internal partial class ExpressionBinder {
                 expression: "syntax.Expression"
             ),
             canBeVoid,
-            targetType
+            targetType,
+            enclosingBlock: syntax
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
             return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})
@@ -1716,7 +1720,7 @@ internal partial class ExpressionBinder {
         let statements = if syntax.Statements.IsDefaultOrEmpty {
             ImmutableArray[BoundStatement].Empty
         } else {
-            bindStatementList(syntax.Statements, nil, nil)
+            bindStatementList(syntax.Statements, nil, nil, syntax)
         }
         if StatementBinder.BlockEndIsUnreachable(statements) {
             let unreachableValue = BoundThrowExpression(nil, BoundLiteralExpression(nil, value: nil))
@@ -1802,7 +1806,7 @@ internal partial class ExpressionBinder {
             let voidStatements = if block.Statements.IsDefaultOrEmpty {
                 ImmutableArray[BoundStatement].Empty
             } else {
-                bindStatementList(block.Statements, nil, nil)
+                bindStatementList(block.Statements, nil, nil, block)
             }
             if voidStatements.Length == 0 {
                 return BoundLiteralExpression(block, value: 0, TypeSymbol.Void)
@@ -1817,7 +1821,8 @@ internal partial class ExpressionBinder {
                 expression: "block.Expression"
             ),
             canBeVoid: true,
-            targetType
+            targetType,
+            enclosingBlock: block
         )
         if boundStatements.Length == 0 {
             return trailing

@@ -4513,6 +4513,7 @@ internal partial class ExpressionBinder {
         syntaxOverride SyntaxNode? = nil
     ) BoundExpression {
         let callSyntax SyntaxNode = syntaxOverride ?? ce
+        binderCtx.ExpectCallArguments(ce.Arguments)
         let frame = CallCandidateRecorder.Begin(callSyntax)
         // ADR-0225 D6.5: the overload and argument reports of this call depend on its candidate set.
         let callDiagnostics = Diagnostics

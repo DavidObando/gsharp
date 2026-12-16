@@ -249,6 +249,137 @@ func Test(x int32, y int32) {
         Assert.All(boxNames, (n NameExpressionSyntax) -> Assert.IsType[StructSymbol](model.GetSymbolInfo(n).Symbol))
     }
 
+    @Fact
+    func FailedBaseClassCall_PreservesArgumentSymbolsAndTypesInSemanticModel() {
+        let source = `package P
+
+open class Base {
+    open func M(a int32) int32 -> a
+}
+
+class Derived : Base {
+    override func M(a int32) int32 {
+        let _ = base.M(a, a)
+        return a
+    }
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "base_call.gs"))
+        let compilation = Compilation(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.NotEmpty(errors)
+
+        let model = compilation.GetSemanticModel(tree)
+        let baseCall = tree.Root.DescendantNodes().OfType[BaseClassCallExpressionSyntax]().Single()
+        let argNames = baseCall.Call.Arguments.OfType[NameExpressionSyntax]().ToArray()
+        Assert.Equal(2, argNames.Length)
+        for arg in argNames {
+            let param = Assert.IsType[ParameterSymbol](model.GetSymbolInfo(arg).Symbol)
+            Assert.Equal("a", param.Name)
+            Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(arg).Type)
+        }
+    }
+
+    @Fact
+    func FailedStaticCallFollowedByMemberAccess_PreservesArgumentSymbolsAndTypesInSemanticModel() {
+        let source = `package P
+
+class Box {
+    shared {
+        func Make(a int32) string -> ""
+    }
+}
+
+func Run(x int32) {
+    let _ = Box.Make(x, x).Length
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "static_chain.gs"))
+        let compilation = Compilation(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.NotEmpty(errors)
+
+        let model = compilation.GetSemanticModel(tree)
+        let xArgs = tree
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .Where((n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "x")
+            .ToArray()
+        Assert.Equal(2, xArgs.Length)
+        for arg in xArgs {
+            let param = Assert.IsType[ParameterSymbol](model.GetSymbolInfo(arg).Symbol)
+            Assert.Equal("x", param.Name)
+            Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(arg).Type)
+        }
+    }
+
+    @Fact
+    func EarlyExitPatternVariable_InBlockExpression_DoesNotLeakAfterBlockEnds() {
+        let source = `package P
+
+func Run(input object?) int32 {
+    let inner = {
+        if !(input is string s) {
+            return 0
+        }
+        s.Length
+    }
+    let after = inner
+    return after
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "block_expr_pattern.gs"))
+        let compilation = Compilation(tree)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Empty(errors)
+
+        let model = compilation.GetSemanticModel(tree)
+        let insidePos = source.IndexOf("s.Length", StringComparison.Ordinal)
+        Assert.True(insidePos > 0)
+        Assert.Contains(model.LookupSymbols(insidePos), (sym Symbol) -> sym.Name == "s")
+
+        let afterPos = source.IndexOf("let after = inner", StringComparison.Ordinal)
+        Assert.True(afterPos > insidePos)
+        Assert.DoesNotContain(model.LookupSymbols(afterPos), (sym Symbol) -> sym.Name == "s")
+    }
+
+    @Fact
+    func EarlyExitPatternVariable_InMergedTopLevelFiles_IsVisibleAfterGuardInSecondFile() {
+        let source1 = "let first = 1\n"
+        let source2 = `let x object? = "hi"
+if !(x is string s) {
+    return
+}
+let n = s.Length
+`
+        let tree1 = SyntaxTree.Parse(SourceText.From(source1, "first.gs"))
+        let tree2 = SyntaxTree.Parse(SourceText.From(source2, "second.gs"))
+
+        using let measurements = CompilationMeasurements.Start("issue5289-merged-tls")
+        let compilation = Compilation(tree1, tree2)
+        let errors = compilation
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            .ToArray()
+        Assert.Empty(errors)
+
+        let model2 = compilation.GetSemanticModel(tree2)
+        Assert.Equal(0L, measurements.GetCounter("syntax.parent-index-builds"))
+        let pos = source2.IndexOf("s.Length", StringComparison.Ordinal)
+        Assert.True(pos > 0)
+        Assert.Contains(model2.LookupSymbols(pos), (sym Symbol) -> sym.Name == "s")
+    }
+
     private func BuildExpectedParents(root SyntaxNode) Dictionary[SyntaxNode, SyntaxNode] {
         let expected = Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
         let pending = Stack[SyntaxNode]()

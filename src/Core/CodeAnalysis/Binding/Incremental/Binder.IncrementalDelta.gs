@@ -1428,7 +1428,8 @@ partial class Binder {
                         parentScope.SetCurrentReferencingSyntaxTree(st)
                         return
                     },
-                    isTopLevelOrStaticInitializer: true
+                    isTopLevelOrStaticInitializer: true,
+                    useStatementTreeRootAsEnclosingBlock: true
                 )
                 tlsBinder.statements.FinalizeUserLabels()
                 return Lowerer.Lower(BoundBlockStatement(nil, boundStatements), references)

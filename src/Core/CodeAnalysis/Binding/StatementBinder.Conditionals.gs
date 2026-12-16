@@ -939,15 +939,21 @@ internal partial class StatementBinder {
                 }
                 continue
             }
-            if variable is PatternVariableSymbol patternVariable &&
-                ifStatement.Syntax is {} ifSyntax &&
-                (currentEnclosingBlock ?? EnclosingBlockSyntax(ifSyntax)) is {} block {
-                patternVariable.AddRegion(block, ifSyntax.Span.End, block.Span.End)
+            if variable is PatternVariableSymbol patternVariable && ifStatement.Syntax is {} ifSyntax {
+                let resolvedBlock SyntaxNode? = if useStatementTreeRootAsEnclosingBlock {
+                    ifSyntax.SyntaxTree.Root
+                } else {
+                    currentEnclosingBlock ?? EnclosingBlockSyntax(ifSyntax)
+                }
+                if resolvedBlock is {} block {
+                    patternVariable.AddRegion(block, ifSyntax.Span.End, block.Span.End)
+                }
             }
         }
     }
 
     private var currentEnclosingBlock SyntaxNode?
+    private var useStatementTreeRootAsEnclosingBlock bool
 
     private func EnclosingBlockSyntax(node SyntaxNode) SyntaxNode? {
         var current SyntaxNode? = node.Parent

@@ -194,6 +194,8 @@ internal class BinderContext {
         }
         if terminal is CallExpressionSyntax call {
             ExpectCallArguments(call.Arguments)
+        } else if terminal is BaseClassCallExpressionSyntax baseClassCall {
+            ExpectCallArguments(baseClassCall.Call.Arguments)
         } else if terminal is BaseInterfaceCallExpressionSyntax baseCall {
             ExpectCallArguments(baseCall.Arguments)
         }
@@ -235,6 +237,8 @@ internal class BinderContext {
         }
         if terminal is CallExpressionSyntax call {
             CompleteCall(bound, call.Arguments, call: call)
+        } else if terminal is BaseClassCallExpressionSyntax baseClassCall {
+            CompleteCall(bound, baseClassCall.Call.Arguments, call: baseClassCall.Call)
         } else if terminal is BaseInterfaceCallExpressionSyntax baseCall {
             CompleteCall(bound, baseCall.Arguments)
         }

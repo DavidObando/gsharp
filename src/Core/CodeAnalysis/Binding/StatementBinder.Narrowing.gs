@@ -4194,7 +4194,12 @@ internal partial class StatementBinder {
             $scope = BoundScope($scope)
             try {
                 if !block.Statements.IsDefaultOrEmpty {
-                    let _ = BindStatementList(block.Statements, trailingStatement: nil, trailingSyntax: nil)
+                    let _ = BindStatementList(
+                        block.Statements,
+                        trailingStatement: nil,
+                        trailingSyntax: nil,
+                        enclosingBlock: block
+                    )
                 }
                 if block.Expression != nil {
                     ApplyDeferredBlockArgumentNarrowingEffects(block.Expression)
