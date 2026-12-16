@@ -1990,6 +1990,43 @@ def _freeze_and_verify_dotnet_archive(
     return frozen_archive
 
 
+def _write_extracted_dotnet_file(
+    destination: Path,
+    rel: Path,
+    payload: bytes,
+    mode: int,
+    *,
+    allow_identical_existing: bool,
+) -> None:
+    current = destination
+    for part in rel.parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise CertificationError(
+                f"dotnet archive path traverses a symbolic link: {rel.as_posix()!r}")
+        if current.exists() and not current.is_dir():
+            raise CertificationError(
+                f"dotnet archive parent collides with existing file: {rel.as_posix()!r}")
+    target = destination / rel
+    if target.is_symlink():
+        raise CertificationError(
+            f"supplementary dotnet archive collides with symbolic link: {rel.as_posix()!r}")
+    if target.exists():
+        if not allow_identical_existing:
+            raise CertificationError(
+                f"dotnet archive collides with existing entry: {rel.as_posix()!r}")
+        if not target.is_file() or target.lstat().st_nlink != 1:
+            raise CertificationError(
+                f"supplementary dotnet archive collides with existing file: {rel.as_posix()!r}")
+        if target.read_bytes() != payload:
+            raise CertificationError(
+                f"supplementary dotnet archive collides with differing existing file: {rel.as_posix()!r}")
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(payload)
+    os.chmod(target, mode)
+
+
 def _extract_dotnet_members(
     archive_path: Path,
     frozen_archive: Path,
@@ -1997,7 +2034,7 @@ def _extract_dotnet_members(
     allowed_roots: set[str],
     *,
     create_destination: bool,
-    reject_existing_files: bool,
+    allow_identical_existing: bool,
 ) -> None:
     is_zip = archive_path.name.lower().endswith(".zip")
     with archive_read_errors(archive_path, "dotnet archive"):
@@ -2016,14 +2053,13 @@ def _extract_dotnet_members(
                                 f"dotnet archive directory collides with existing entry: {rel.as_posix()!r}")
                         target.mkdir(parents=True, exist_ok=True)
                         continue
-                    if reject_existing_files and (target.exists() or target.is_symlink()):
-                        raise CertificationError(
-                            f"supplementary dotnet archive collides with existing file: {rel.as_posix()!r}")
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(archive.read(member))
                     unix_mode = member.external_attr >> 16
                     executable_bit = bool(unix_mode & 0o111) or rel.as_posix() in {"dotnet", "dotnet.exe"}
-                    os.chmod(target, 0o755 if executable_bit else 0o644)
+                    _write_extracted_dotnet_file(
+                        destination, rel, archive.read(member),
+                        0o755 if executable_bit else 0o644,
+                        allow_identical_existing=allow_identical_existing,
+                    )
         else:
             with tarfile.open(frozen_archive, "r:*") as archive:
                 members = validated_archive_members(archive)
@@ -2039,15 +2075,14 @@ def _extract_dotnet_members(
                                 f"dotnet archive directory collides with existing entry: {rel.as_posix()!r}")
                         target.mkdir(parents=True, exist_ok=True)
                         continue
-                    if reject_existing_files and (target.exists() or target.is_symlink()):
-                        raise CertificationError(
-                            f"supplementary dotnet archive collides with existing file: {rel.as_posix()!r}")
                     extracted = archive.extractfile(member)
                     if extracted is None:
                         raise CertificationError(f"cannot read dotnet archive entry: {member.name!r}")
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(extracted.read())
-                    os.chmod(target, 0o755 if (member.mode & 0o111) else 0o644)
+                    _write_extracted_dotnet_file(
+                        destination, rel, extracted.read(),
+                        0o755 if (member.mode & 0o111) else 0o644,
+                        allow_identical_existing=allow_identical_existing,
+                    )
 
 
 def overlay_verified_dotnet_archive(
@@ -2074,7 +2109,7 @@ def overlay_verified_dotnet_archive(
     )
     _extract_dotnet_members(
         archive_path, frozen_archive, destination, roots,
-        create_destination=False, reject_existing_files=True,
+        create_destination=False, allow_identical_existing=True,
     )
     for rel_text in required_paths:
         rel = Path(rel_text)
@@ -2106,7 +2141,7 @@ def extract_verified_dotnet_archive(
     try:
         _extract_dotnet_members(
             archive_path, frozen_archive, destination, allowed_roots,
-            create_destination=True, reject_existing_files=False,
+            create_destination=True, allow_identical_existing=False,
         )
         for item in supplementary_archives or []:
             overlay_verified_dotnet_archive(

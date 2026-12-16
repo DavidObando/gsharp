@@ -105,6 +105,72 @@ def verify_contained_regular_file(
     return file_path
 
 
+def _load_manifest_for_verification(manifest_path: Path | None) -> tuple[Path, dict[str, Any]]:
+    resolved_manifest_path = manifest_path or DEFAULT_DOTNET_SDK_MANIFEST
+    try:
+        manifest = json.loads(resolved_manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ReportError(
+            f"cannot read dotnet SDK manifest {resolved_manifest_path}: {error}") from error
+    if not isinstance(manifest, dict) or manifest.get("schema") != 1:
+        raise ReportError(f"unsupported dotnet SDK manifest: {resolved_manifest_path}")
+    return resolved_manifest_path, manifest
+
+
+def _verify_pinned_supplementary_item(
+    item: dict[str, Any],
+    manifest: dict[str, Any],
+    expected_rid: str | None,
+    work_root: str | None,
+) -> tuple[str, str, str]:
+    declared_supplementary = manifest.get("supplementary") or {}
+    if not isinstance(declared_supplementary, dict):
+        raise ReportError("malformed supplementary section in pinned manifest")
+    label = item.get("label")
+    if not isinstance(label, str) or label not in declared_supplementary:
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} is not declared in pinned manifest")
+    spec = declared_supplementary[label]
+    rid = item.get("rid")
+    if not isinstance(rid, str) or (expected_rid is not None and rid != expected_rid):
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} RID {rid!r} does not match {expected_rid!r}")
+    sub_archives = spec.get("archives") if isinstance(spec, dict) else None
+    if not isinstance(sub_archives, dict) or rid not in sub_archives:
+        raise ReportError(
+            f"pinned manifest supplementary {label!r} lacks RID {rid!r}")
+    sub_entry = sub_archives[rid]
+    if not isinstance(sub_entry, dict) or not digest512(sub_entry.get("sha512")):
+        raise ReportError(
+            f"malformed pinned manifest supplementary entry {label!r}/{rid!r}")
+    if item.get("trustAnchor") != "pinned-manifest":
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} must use trustAnchor='pinned-manifest'")
+    if item.get("sdkVersion") != spec.get("sdkVersion"):
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} sdkVersion differs from manifest")
+    if item.get("runtimeVersion") != spec.get("runtimeVersion"):
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} runtimeVersion differs from manifest")
+    sub_path = verify_contained_regular_file(
+        item.get("path"), work_root, f"supplementaryArchives[{label}]")
+    if not digest(item.get("sha256")) or not digest512(item.get("sha512")):
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} lacks valid digests")
+    sub_actual_sha256 = file_sha256(sub_path)
+    sub_actual_sha512 = file_sha512(sub_path)
+    if sub_actual_sha256 != item["sha256"] or sub_actual_sha512 != item["sha512"]:
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} snapshot digest does not match report")
+    if sub_actual_sha512 != sub_entry["sha512"]:
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} SHA-512 does not match pinned manifest")
+    if "sha256" in sub_entry and sub_actual_sha256 != sub_entry["sha256"]:
+        raise ReportError(
+            f"supplementaryArchives entry {label!r} SHA-256 does not match pinned manifest")
+    return label, sub_actual_sha256, sub_actual_sha512
+
+
 def verify_dotnet_archive(
     report: dict[str, Any],
     work_root: str | None,
@@ -112,11 +178,22 @@ def verify_dotnet_archive(
     require_dotnet_archive: bool = False,
     expected_sha256: str | None = None,
     expected_sha512: str | None = None,
+    expected_extra_sha256: list[str] | None = None,
+    expected_extra_sha512: list[str] | None = None,
     manifest_path: Path | None = None,
 ) -> None:
+    extra_sha256_expected = list(expected_extra_sha256 or [])
+    extra_sha512_expected = list(expected_extra_sha512 or [])
+    if (len(extra_sha256_expected) != len(set(extra_sha256_expected))
+            or any(not digest(value) for value in extra_sha256_expected)):
+        raise ReportError("--dotnet-extra-archive-sha256 values must be unique lowercase SHA-256 hashes")
+    if (len(extra_sha512_expected) != len(set(extra_sha512_expected))
+            or any(not digest512(value) for value in extra_sha512_expected)):
+        raise ReportError("--dotnet-extra-archive-sha512 values must be unique lowercase SHA-512 hashes")
     archive = report.get("dotnetArchive")
     if archive is None:
-        if require_dotnet_archive or expected_sha256 is not None or expected_sha512 is not None:
+        if (require_dotnet_archive or expected_sha256 is not None or expected_sha512 is not None
+                or extra_sha256_expected or extra_sha512_expected):
             raise ReportError("report lacks dotnetArchive trust-anchor evidence")
         return
     if not isinstance(archive, dict):
@@ -149,15 +226,10 @@ def verify_dotnet_archive(
         actual_sha512 = file_sha512(archive_path)
         if actual_sha512 != recorded_sha512:
             raise ReportError("dotnetArchive snapshot SHA-512 does not match the report")
+    verified_extra_sha256: list[str] = []
+    verified_extra_sha512: list[str] = []
     if trust_anchor == "pinned-manifest":
-        resolved_manifest_path = manifest_path or DEFAULT_DOTNET_SDK_MANIFEST
-        try:
-            manifest = json.loads(resolved_manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise ReportError(
-                f"cannot read dotnet SDK manifest {resolved_manifest_path}: {error}") from error
-        if not isinstance(manifest, dict) or manifest.get("schema") != 1:
-            raise ReportError(f"unsupported dotnet SDK manifest: {resolved_manifest_path}")
+        resolved_manifest_path, manifest = _load_manifest_for_verification(manifest_path)
         rid = archive.get("rid")
         archives = manifest.get("archives")
         if not isinstance(rid, str) or not isinstance(archives, dict) or rid not in archives:
@@ -192,50 +264,13 @@ def verify_dotnet_archive(
             for item in recorded_supplementary:
                 if not isinstance(item, dict):
                     raise ReportError("malformed supplementaryArchives entry")
-                label = item.get("label")
-                if not isinstance(label, str) or label not in declared_supplementary:
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} is not declared in pinned manifest")
+                label, sub_sha256, sub_sha512 = _verify_pinned_supplementary_item(
+                    item, manifest, rid, work_root)
                 if label in seen_labels:
                     raise ReportError(f"duplicate supplementaryArchives entry: {label!r}")
                 seen_labels.add(label)
-                spec = declared_supplementary[label]
-                sub_archives = spec.get("archives") if isinstance(spec, dict) else None
-                if not isinstance(sub_archives, dict) or rid not in sub_archives:
-                    raise ReportError(
-                        f"pinned manifest supplementary {label!r} lacks RID {rid!r}")
-                sub_entry = sub_archives[rid]
-                if not isinstance(sub_entry, dict) or not digest512(sub_entry.get("sha512")):
-                    raise ReportError(
-                        f"malformed pinned manifest supplementary entry {label!r}/{rid!r}")
-                if item.get("trustAnchor") != "pinned-manifest":
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} must use trustAnchor='pinned-manifest'")
-                if item.get("rid") != rid:
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} RID {item.get('rid')!r} != {rid!r}")
-                if item.get("sdkVersion") != spec.get("sdkVersion"):
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} sdkVersion differs from manifest")
-                if item.get("runtimeVersion") != spec.get("runtimeVersion"):
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} runtimeVersion differs from manifest")
-                sub_path = verify_contained_regular_file(
-                    item.get("path"), work_root, f"supplementaryArchives[{label}]")
-                if not digest(item.get("sha256")) or not digest512(item.get("sha512")):
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} lacks valid digests")
-                sub_actual_sha256 = file_sha256(sub_path)
-                sub_actual_sha512 = file_sha512(sub_path)
-                if sub_actual_sha256 != item["sha256"] or sub_actual_sha512 != item["sha512"]:
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} snapshot digest does not match report")
-                if sub_actual_sha512 != sub_entry["sha512"]:
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} SHA-512 does not match pinned manifest")
-                if "sha256" in sub_entry and sub_actual_sha256 != sub_entry["sha256"]:
-                    raise ReportError(
-                        f"supplementaryArchives entry {label!r} SHA-256 does not match pinned manifest")
+                verified_extra_sha256.append(sub_sha256)
+                verified_extra_sha512.append(sub_sha512)
             missing = set(declared_supplementary) - seen_labels
             if missing:
                 raise ReportError(
@@ -243,29 +278,79 @@ def verify_dotnet_archive(
         elif recorded_supplementary:
             raise ReportError(
                 "dotnetArchive records supplementaryArchives not declared in pinned manifest")
-    elif "supplementaryArchives" in archive:
+    elif "supplementaryArchives" in archive or extra_sha256_expected or extra_sha512_expected:
         recorded_supplementary = archive.get("supplementaryArchives")
         if not isinstance(recorded_supplementary, list):
             raise ReportError("dotnetArchive supplementaryArchives field is not a list")
+        must_authenticate_extras = (
+            require_dotnet_archive
+            or expected_sha256 is not None
+            or expected_sha512 is not None
+            or bool(extra_sha256_expected)
+            or bool(extra_sha512_expected)
+        )
+        manifest_cache: dict[str, Any] | None = None
+        seen_pinned_labels: set[str] = set()
         for index, item in enumerate(recorded_supplementary):
             if not isinstance(item, dict):
                 raise ReportError(f"malformed supplementaryArchives entry at index {index}")
-            sub_path = verify_contained_regular_file(
-                item.get("path"), work_root, f"supplementaryArchives[{index}]")
-            if not digest(item.get("sha256")):
-                raise ReportError(f"supplementaryArchives[{index}] lacks valid SHA-256 digest")
-            if file_sha256(sub_path) != item["sha256"]:
-                raise ReportError(f"supplementaryArchives[{index}] snapshot SHA-256 differs from report")
-            if "sha512" in item:
-                if not digest512(item["sha512"]) or file_sha512(sub_path) != item["sha512"]:
+            item_anchor = item.get("trustAnchor")
+            if item_anchor is not None and item_anchor not in {"pinned-manifest", "explicit-hash"}:
+                raise ReportError(
+                    f"unsupported supplementaryArchives[{index}] trustAnchor: {item_anchor!r}")
+            if item_anchor == "pinned-manifest":
+                if manifest_cache is None:
+                    _, manifest_cache = _load_manifest_for_verification(manifest_path)
+                label, sub_actual_sha256, sub_actual_sha512 = _verify_pinned_supplementary_item(
+                    item, manifest_cache, None, work_root)
+                if label in seen_pinned_labels:
+                    raise ReportError(f"duplicate supplementaryArchives entry: {label!r}")
+                seen_pinned_labels.add(label)
+                verified_extra_sha256.append(sub_actual_sha256)
+                verified_extra_sha512.append(sub_actual_sha512)
+            else:
+                sub_path = verify_contained_regular_file(
+                    item.get("path"), work_root, f"supplementaryArchives[{index}]")
+                if not digest(item.get("sha256")):
+                    raise ReportError(f"supplementaryArchives[{index}] lacks valid SHA-256 digest")
+                sub_actual_sha256 = file_sha256(sub_path)
+                if sub_actual_sha256 != item["sha256"]:
                     raise ReportError(
-                        f"supplementaryArchives[{index}] snapshot SHA-512 differs from report")
+                        f"supplementaryArchives[{index}] snapshot SHA-256 differs from report")
+                sub_actual_sha512 = file_sha512(sub_path)
+                if "sha512" in item:
+                    if not digest512(item["sha512"]) or sub_actual_sha512 != item["sha512"]:
+                        raise ReportError(
+                            f"supplementaryArchives[{index}] snapshot SHA-512 differs from report")
+                if must_authenticate_extras and not (extra_sha256_expected or extra_sha512_expected):
+                    raise ReportError(
+                        f"supplementaryArchives[{index}] is not authenticated: verify via "
+                        "trustAnchor='pinned-manifest' or supply --dotnet-extra-archive-sha256 / "
+                        "--dotnet-extra-archive-sha512")
+                if extra_sha256_expected and sub_actual_sha256 not in extra_sha256_expected:
+                    raise ReportError(
+                        f"supplementaryArchives[{index}] SHA-256 is not in --dotnet-extra-archive-sha256")
+                if extra_sha512_expected and sub_actual_sha512 not in extra_sha512_expected:
+                    raise ReportError(
+                        f"supplementaryArchives[{index}] SHA-512 is not in --dotnet-extra-archive-sha512")
+                verified_extra_sha256.append(sub_actual_sha256)
+                verified_extra_sha512.append(sub_actual_sha512)
     if expected_sha256 is not None:
         if not digest(expected_sha256) or actual_sha256 != expected_sha256:
             raise ReportError("dotnetArchive SHA-256 does not match --dotnet-archive-sha256")
     if expected_sha512 is not None:
         if not digest512(expected_sha512) or actual_sha512 != expected_sha512:
             raise ReportError("dotnetArchive SHA-512 does not match --dotnet-archive-sha512")
+    if extra_sha256_expected and (
+            len(verified_extra_sha256) != len(extra_sha256_expected)
+            or set(verified_extra_sha256) != set(extra_sha256_expected)):
+        raise ReportError(
+            "dotnetArchive supplementaryArchives SHA-256 set does not match --dotnet-extra-archive-sha256")
+    if extra_sha512_expected and (
+            len(verified_extra_sha512) != len(extra_sha512_expected)
+            or set(verified_extra_sha512) != set(extra_sha512_expected)):
+        raise ReportError(
+            "dotnetArchive supplementaryArchives SHA-512 set does not match --dotnet-extra-archive-sha512")
 
 
 def verify_evidence(report: dict[str, Any], row: dict[str, Any], key: str) -> None:
@@ -348,6 +433,8 @@ def verify(
     require_dotnet_archive: bool = False,
     expected_archive_sha256: str | None = None,
     expected_archive_sha512: str | None = None,
+    expected_extra_sha256: list[str] | None = None,
+    expected_extra_sha512: list[str] | None = None,
     manifest_path: Path | None = None,
 ) -> None:
     if not assemblies or not tests:
@@ -419,6 +506,8 @@ def verify(
         require_dotnet_archive=require_dotnet_archive,
         expected_sha256=expected_archive_sha256,
         expected_sha512=expected_archive_sha512,
+        expected_extra_sha256=expected_extra_sha256,
+        expected_extra_sha512=expected_extra_sha512,
         manifest_path=manifest_path,
     )
     ran = report.get("tests")
@@ -481,6 +570,12 @@ def main(argv: list[str]) -> int:
         "--dotnet-archive-sha512", metavar="SHA512",
         help="require dotnetArchive snapshot to match this exact SHA-512 digest")
     parser.add_argument(
+        "--dotnet-extra-archive-sha256", action="append", default=[], metavar="SHA256",
+        help="require supplementaryArchives snapshots to match this exact SHA-256 digest set")
+    parser.add_argument(
+        "--dotnet-extra-archive-sha512", action="append", default=[], metavar="SHA512",
+        help="require supplementaryArchives snapshots to match this exact SHA-512 digest set")
+    parser.add_argument(
         "--dotnet-sdk-manifest", type=Path,
         help="path to dotnet-sdk-manifest.json for pinned-manifest verification")
     args = parser.parse_args(argv)
@@ -497,6 +592,8 @@ def main(argv: list[str]) -> int:
             require_dotnet_archive=args.require_dotnet_archive,
             expected_archive_sha256=args.dotnet_archive_sha256,
             expected_archive_sha512=args.dotnet_archive_sha512,
+            expected_extra_sha256=args.dotnet_extra_archive_sha256,
+            expected_extra_sha512=args.dotnet_extra_archive_sha512,
             manifest_path=args.dotnet_sdk_manifest,
         )
     except (OSError, ValueError, ReportError) as error:

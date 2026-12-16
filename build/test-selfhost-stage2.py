@@ -925,10 +925,50 @@ class ReportVerifierTests(unittest.TestCase):
         forged_explicit["dotnetArchive"]["trustAnchor"] = "explicit-hash"
         self.assertIsNotNone(self.check(
             forged_explicit, require_dotnet_archive=True, manifest_path=manifest_path))
-        # When the caller supplies an independent expected digest, explicit-hash is accepted.
+        # When the caller supplies an independent expected primary digest AND the supplementary
+        # archive remains verified against the pinned manifest, explicit-hash primary passes.
         self.assertIsNone(self.check(
             forged_explicit, require_dotnet_archive=True,
             expected_archive_sha256=sha256, manifest_path=manifest_path))
+
+        # Finding 2 (PRRT_kwDOCzQNb87FSFQC): supplying a valid primary hash MUST NOT authenticate
+        # a replaced explicit-hash supplementary overlay whose reported hashes match itself.
+        replaced_extra = extra.parent / "evil-extra.tar.gz"
+        replaced_bytes = b"replaced-untrusted-net10-overlay"
+        replaced_extra.write_bytes(replaced_bytes)
+        replaced_sha256 = hashlib.sha256(replaced_bytes).hexdigest()
+        replaced_sha512 = hashlib.sha512(replaced_bytes).hexdigest()
+        forged_overlay = pinned_report()
+        forged_overlay["dotnetArchive"]["trustAnchor"] = "explicit-hash"
+        forged_overlay["dotnetArchive"]["supplementaryArchives"] = [{
+            "label": "extra-0",
+            "source": str(replaced_extra),
+            "path": str(replaced_extra),
+            "sha256": replaced_sha256,
+            "sha512": replaced_sha512,
+            "extractRoots": ["shared", "packs"],
+            "trustAnchor": "explicit-hash",
+        }]
+        self.assertIsNotNone(self.check(
+            forged_overlay, require_dotnet_archive=True,
+            expected_archive_sha512=sha512, manifest_path=manifest_path))
+        self.assertIsNotNone(self.check(
+            forged_overlay, require_dotnet_archive=True,
+            expected_archive_sha512=sha512,
+            expected_extra_sha512=[extra_sha512], manifest_path=manifest_path))
+        # Only when the caller explicitly pins the supplementary digest does explicit-hash overlay pass.
+        self.assertIsNone(self.check(
+            forged_overlay, require_dotnet_archive=True,
+            expected_archive_sha512=sha512,
+            expected_extra_sha512=[replaced_sha512], manifest_path=manifest_path))
+        # Missing expected supplementary archive must also fail.
+        missing_expected_overlay = pinned_report()
+        missing_expected_overlay["dotnetArchive"]["trustAnchor"] = "explicit-hash"
+        missing_expected_overlay["dotnetArchive"].pop("supplementaryArchives")
+        self.assertIsNotNone(self.check(
+            missing_expected_overlay, require_dotnet_archive=True,
+            expected_archive_sha512=sha512,
+            expected_extra_sha512=[extra_sha512], manifest_path=manifest_path))
 
         outside = self.root / "outside.tar.gz"
         outside.write_bytes(archive_bytes)
@@ -1038,6 +1078,42 @@ class ReportVerifierTests(unittest.TestCase):
         )
         self.assertEqual(1, cli_forged.returncode, cli_forged.stdout + cli_forged.stderr)
         self.assertIn("pinned-manifest", cli_forged.stderr)
+
+        report_file.write_text(json.dumps(forged_overlay), encoding="utf-8")
+        cli_forged_overlay = subprocess.run(
+            [
+                sys.executable, str(REPO / "build" / "verify-stage2-report.py"),
+                str(report_file),
+                "--assembly", "Core/GSharp.Core.dll",
+                "--assembly", "Compiler/gsc.dll",
+                "--test", "a::f",
+                "--test", "b::g",
+                "--require-dotnet-archive",
+                "--dotnet-archive-sha512", sha512,
+                "--dotnet-sdk-manifest", str(manifest_path),
+            ],
+            cwd=REPO, text=True, capture_output=True,
+        )
+        self.assertEqual(1, cli_forged_overlay.returncode, cli_forged_overlay.stdout + cli_forged_overlay.stderr)
+        self.assertIn("not authenticated", cli_forged_overlay.stderr)
+
+        cli_explicit_overlay_ok = subprocess.run(
+            [
+                sys.executable, str(REPO / "build" / "verify-stage2-report.py"),
+                str(report_file),
+                "--assembly", "Core/GSharp.Core.dll",
+                "--assembly", "Compiler/gsc.dll",
+                "--test", "a::f",
+                "--test", "b::g",
+                "--require-dotnet-archive",
+                "--dotnet-archive-sha512", sha512,
+                "--dotnet-extra-archive-sha512", replaced_sha512,
+                "--dotnet-sdk-manifest", str(manifest_path),
+            ],
+            cwd=REPO, text=True, capture_output=True,
+        )
+        self.assertEqual(0, cli_explicit_overlay_ok.returncode,
+                         cli_explicit_overlay_ok.stdout + cli_explicit_overlay_ok.stderr)
 
         report_file.write_text(json.dumps(self.good()), encoding="utf-8")
         cli_missing = subprocess.run(
@@ -3204,6 +3280,9 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
     def tearDown(self) -> None:
         remove_tree(self.root)
 
+    SHARED_NETSTANDARD_PATH = "packs/NETStandard.Library.Ref/2.1.0/ref/netstandard2.1/netstandard.dll"
+    SHARED_NETSTANDARD_BYTES = b"identical-netstandard-2.1-ref"
+
     def _build_tar_archive(
         self, path: Path, *, setuid: bool = False, extra_members: list[tuple[tarfile.TarInfo, bytes | None]] | None = None,
     ) -> bytes:
@@ -3223,6 +3302,10 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
                 else:
                     member.mode = 0o644
                 archive.addfile(member, io.BytesIO(data))
+            shared = tarfile.TarInfo(self.SHARED_NETSTANDARD_PATH)
+            shared.size = len(self.SHARED_NETSTANDARD_BYTES)
+            shared.mode = 0o644
+            archive.addfile(shared, io.BytesIO(self.SHARED_NETSTANDARD_BYTES))
             for member, payload in extra_members or []:
                 archive.addfile(member, io.BytesIO(payload) if payload is not None else None)
         return path.read_bytes()
@@ -3244,6 +3327,9 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
                 else:
                     info.external_attr = 0o100644 << 16
                 archive.writestr(info, b"pinned-" + arcname.encode())
+            shared_info = zipfile.ZipInfo(self.SHARED_NETSTANDARD_PATH)
+            shared_info.external_attr = 0o100644 << 16
+            archive.writestr(shared_info, self.SHARED_NETSTANDARD_BYTES)
         return path.read_bytes()
 
     def _build_supplementary_tar(
@@ -3255,6 +3341,7 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
             "sdk/10.0.405/Sdks/ignored.txt": b"should-not-be-extracted",
             "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll": b"net10-runtime",
             "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll": b"net10-ref",
+            self.SHARED_NETSTANDARD_PATH: self.SHARED_NETSTANDARD_BYTES,
         }
         with tarfile.open(path, "w:gz") as archive:
             for name, data in sorted(entries.items()):
@@ -3262,6 +3349,24 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
                 member.size = len(data)
                 member.mode = 0o755 if name == "dotnet" else 0o644
                 archive.addfile(member, io.BytesIO(data))
+        return path.read_bytes()
+
+    def _build_supplementary_zip(
+        self, path: Path, *,
+        files: dict[str, bytes] | None = None,
+    ) -> bytes:
+        entries = files if files is not None else {
+            "dotnet.exe": b"should-not-overwrite-primary-dotnet",
+            "sdk/10.0.405/Sdks/ignored.txt": b"should-not-be-extracted",
+            "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll": b"net10-runtime",
+            "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll": b"net10-ref",
+            self.SHARED_NETSTANDARD_PATH: self.SHARED_NETSTANDARD_BYTES,
+        }
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in sorted(entries.items()):
+                info = zipfile.ZipInfo(name)
+                info.external_attr = (0o100755 if name == "dotnet.exe" else 0o100644) << 16
+                archive.writestr(info, data)
         return path.read_bytes()
 
     def test_checked_in_dotnet_sdk_manifest_matches_global_json_and_rids(self) -> None:
@@ -3491,29 +3596,91 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         extra_bytes = self._build_supplementary_tar(extra_path)
         extra_sha512 = hashlib.sha512(extra_bytes).hexdigest()
 
-        # Valid overlay adds shared/10.0.16 and packs/10.0.16 without touching dotnet or sdk/.
-        dest = self.root / "combined-root"
-        exe = stage2.extract_verified_dotnet_archive(
-            primary_path, dest, allowed_sha512={primary_sha512},
-            supplementary_archives=[{
-                "archive": extra_path,
-                "allowed_sha512": {extra_sha512},
-                "extract_roots": ("shared", "packs"),
-                "required_paths": (
-                    "shared/Microsoft.NETCore.App/10.0.16",
-                    "packs/Microsoft.NETCore.App.Ref/10.0.16",
-                ),
-            }],
-        )
-        self.assertEqual(b"pinned-dotnet", exe.read_bytes())
-        self.assertFalse((dest / "sdk" / "10.0.405").exists())
-        self.assertTrue((dest / "sdk" / stage2.TRUSTED_DOTNET_SDK_VERSION / "Sdks" / "marker.txt").is_file())
-        self.assertEqual(
-            b"net10-runtime",
-            (dest / "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll").read_bytes())
-        self.assertEqual(
-            b"net10-ref",
-            (dest / "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll").read_bytes())
+        # Valid overlay adds shared/10.0.16 and packs/10.0.16, accepts byte-identical
+        # shared packs/NETStandard.Library.Ref/2.1.0 without overwriting, and preserves dotnet/sdk.
+        for fmt in ("tar", "zip"):
+            with self.subTest(format=fmt):
+                if fmt == "tar":
+                    p_path = primary_path
+                    p_sha512 = primary_sha512
+                    e_path = extra_path
+                    e_sha512 = extra_sha512
+                    expected_host = b"pinned-dotnet"
+                else:
+                    p_path = self.root / "dotnet-sdk-11.0.100-win-x64.zip"
+                    p_sha512 = hashlib.sha512(self._build_zip_archive(p_path)).hexdigest()
+                    e_path = self.root / "dotnet-sdk-10.0.405-win-x64.zip"
+                    e_sha512 = hashlib.sha512(self._build_supplementary_zip(e_path)).hexdigest()
+                    expected_host = b"pinned-dotnet.exe"
+                dest = self.root / f"combined-root-{fmt}"
+                exe = stage2.extract_verified_dotnet_archive(
+                    p_path, dest, allowed_sha512={p_sha512},
+                    supplementary_archives=[{
+                        "archive": e_path,
+                        "allowed_sha512": {e_sha512},
+                        "extract_roots": ("shared", "packs"),
+                        "required_paths": (
+                            "shared/Microsoft.NETCore.App/10.0.16",
+                            "packs/Microsoft.NETCore.App.Ref/10.0.16",
+                        ),
+                    }],
+                )
+                self.assertEqual(expected_host, exe.read_bytes())
+                self.assertFalse((dest / "sdk" / "10.0.405").exists())
+                self.assertTrue((dest / "sdk" / stage2.TRUSTED_DOTNET_SDK_VERSION / "Sdks" / "marker.txt").is_file())
+                self.assertEqual(
+                    self.SHARED_NETSTANDARD_BYTES,
+                    (dest / self.SHARED_NETSTANDARD_PATH).read_bytes())
+                self.assertEqual(
+                    b"net10-runtime",
+                    (dest / "shared/Microsoft.NETCore.App/10.0.16/System.Private.CoreLib.dll").read_bytes())
+                self.assertEqual(
+                    b"net10-ref",
+                    (dest / "packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0/System.Runtime.dll").read_bytes())
+
+                # Verify byte-identical file is NOT overwritten (inode preserved) and symlinks are rejected.
+                symlink_dest = self.root / f"symlink-overlay-{fmt}"
+                stage2.extract_verified_dotnet_archive(p_path, symlink_dest, allowed_sha512={p_sha512})
+                shared_file = symlink_dest / self.SHARED_NETSTANDARD_PATH
+                original_ino = shared_file.stat().st_ino
+                stage2.overlay_verified_dotnet_archive(
+                    e_path, symlink_dest, allowed_sha512={e_sha512},
+                    extract_roots=("shared", "packs"),
+                )
+                self.assertEqual(original_ino, shared_file.stat().st_ino)
+
+                # Symlink at colliding path MUST be rejected even when target bytes are identical.
+                real_target = self.root / f"real-netstandard-{fmt}.dll"
+                real_target.write_bytes(self.SHARED_NETSTANDARD_BYTES)
+                shared_file.unlink()
+                shared_file.symlink_to(real_target)
+                with self.assertRaisesRegex(stage2.CertificationError, "symbolic link"):
+                    stage2.overlay_verified_dotnet_archive(
+                        e_path, symlink_dest, allowed_sha512={e_sha512},
+                        snapshot_path=self.root / f"snap-symlink-{fmt}.archive",
+                        extract_roots=("shared", "packs"),
+                    )
+
+                # Differing content at shared path MUST be rejected in both tar and zip.
+                diff_path = self.root / f"diff-extra-{fmt}.{'zip' if fmt == 'zip' else 'tar.gz'}"
+                diff_files = {self.SHARED_NETSTANDARD_PATH: b"tampered-netstandard-bytes"}
+                diff_bytes = (
+                    self._build_supplementary_zip(diff_path, files=diff_files)
+                    if fmt == "zip"
+                    else self._build_supplementary_tar(diff_path, files=diff_files)
+                )
+                diff_sha512 = hashlib.sha512(diff_bytes).hexdigest()
+                diff_dest = self.root / f"diff-dest-{fmt}"
+                with self.assertRaisesRegex(stage2.CertificationError, "collides with differing existing file"):
+                    stage2.extract_verified_dotnet_archive(
+                        p_path, diff_dest, allowed_sha512={p_sha512},
+                        supplementary_archives=[{
+                            "archive": diff_path,
+                            "allowed_sha512": {diff_sha512},
+                            "extract_roots": ("shared", "packs"),
+                        }],
+                    )
+                self.assertFalse(diff_dest.exists())
 
         # Tampered supplementary archive hash fails closed and cleans up destination.
         bad_hash_dest = self.root / "bad-extra-hash"
@@ -3534,7 +3701,7 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
             colliding_path, files={"shared/marker.txt": b"overwrites-primary"})
         colliding_sha512 = hashlib.sha512(colliding_bytes).hexdigest()
         collide_dest = self.root / "colliding-dest"
-        with self.assertRaisesRegex(stage2.CertificationError, "collides with existing file"):
+        with self.assertRaisesRegex(stage2.CertificationError, "collides with differing existing file"):
             stage2.extract_verified_dotnet_archive(
                 primary_path, collide_dest, allowed_sha512={primary_sha512},
                 supplementary_archives=[{

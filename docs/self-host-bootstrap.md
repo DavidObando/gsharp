@@ -176,7 +176,11 @@ isolated sandbox).
   and supplementary-archive snapshots rehashed against the pinned manifest.
   When `--require-dotnet-archive` is passed without `--dotnet-archive-sha256`
   or `--dotnet-archive-sha512`, self-asserted `explicit-hash` reports are
-  rejected and `pinned-manifest` verification is mandatory.
+  rejected and `pinned-manifest` verification is mandatory. When verifying an
+  `explicit-hash` report that records `supplementaryArchives`, each overlay
+  must also be independently authenticated against `dotnet-sdk-manifest.json`
+  or caller-supplied `--dotnet-extra-archive-sha256` /
+  `--dotnet-extra-archive-sha512` digests.
 
 Recorded runs on the 0.4.13xx line certified with
 both assemblies byte-identical (the MVID slot happened to match too), with 11229
