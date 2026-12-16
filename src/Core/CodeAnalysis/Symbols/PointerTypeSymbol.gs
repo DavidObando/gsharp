@@ -23,7 +23,7 @@ class PointerTypeSymbol : TypeSymbol {
         pointeeType.ClrType?.MakePointerType(),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         PointeeType = pointeeType
     }
@@ -43,8 +43,8 @@ class PointerTypeSymbol : TypeSymbol {
             if pointeeType == nil {
                 throw ArgumentNullException("pointeeType")
             }
-            if pointeeType.IsPermanentForOwnerSet {
-                return pointeeType.OwnerImageSet!!.GetPointer(pointeeType)
+            if pointeeType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetPointer(pointeeType)
             }
             return Cache.GetOrAdd(
                 pointeeType,

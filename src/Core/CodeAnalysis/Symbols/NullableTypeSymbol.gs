@@ -19,7 +19,7 @@ class NullableTypeSymbol : TypeSymbol {
         underlyingType.ClrType,
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         UnderlyingType = underlyingType
     }
@@ -57,8 +57,8 @@ class NullableTypeSymbol : TypeSymbol {
             if underlyingType is PlatformTypeSymbol platform {
                 underlyingType = platform.UnderlyingType
             }
-            if underlyingType.IsPermanentForOwnerSet {
-                return underlyingType.OwnerImageSet!!.GetNullable(underlyingType)
+            if underlyingType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetNullable(underlyingType)
             }
             let key = underlyingType
             return Cache.GetOrAdd(

@@ -21,7 +21,7 @@ class RectangularArrayTypeSymbol : TypeSymbol {
         elementType.ClrType?.MakeArrayType(rank),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         ElementType = elementType
         Rank = rank
@@ -51,8 +51,8 @@ class RectangularArrayTypeSymbol : TypeSymbol {
             if rank < 2 || rank > 32 {
                 throw ArgumentOutOfRangeException("rank", "Rectangular arrays require rank 2 through 32.")
             }
-            if elementType.IsPermanentForOwnerSet {
-                return elementType.OwnerImageSet!!.GetRectangularArray(elementType, rank)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetRectangularArray(elementType, rank)
             }
             return Cache.GetOrAddInt(
                 elementType,

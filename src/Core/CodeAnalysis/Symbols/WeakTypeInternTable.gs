@@ -16,40 +16,64 @@ import SystemObject = System.Object
 /// (cref:WeakReference{T}). Live symbols keep their canonical identity while unreachable compilations
 /// and reference resolvers release their cached symbols on garbage collection.
 internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
+    private sealed class ChildSlot {
+        internal var Ref WeakReference[Node]?
+    }
+
     private sealed class Node {
-        private var children ConditionalWeakTable[object, Node]?
+        private var children ConditionalWeakTable[object, ChildSlot]?
+        internal let Parent Node?
         internal var DirectValue WeakReference[TValue]?
         internal var NamedValues Dictionary[string, WeakReference[TValue]]?
         internal var NamedWrites int32
+        internal var NamedNextPrune int32 = 64
         internal var IntValues Dictionary[int32, WeakReference[TValue]]?
         internal var IntWrites int32
+        internal var IntNextPrune int32 = 64
+        internal var IntPruneVisits int64
 
-        internal func GetChild(key object) Node {
+        internal init(parent Node?) {
+            Parent = parent
+        }
+
+        internal func GetOrCreateChildren() ConditionalWeakTable[object, ChildSlot] {
             var table = Volatile.Read(&children)
             if table == nil {
-                let created = ConditionalWeakTable[object, Node]()
+                let created = ConditionalWeakTable[object, ChildSlot]()
                 table = Interlocked.CompareExchange(&children, created, nil) ?? created
             }
-            return table.GetValue(key, CreateNodeCallback)
+            return table
         }
     }
 
-    private var roots ConditionalWeakTable[object, Node] = ConditionalWeakTable[object, Node]()
+    private sealed class TableState {
+        internal let Roots ConditionalWeakTable[object, ChildSlot] = ConditionalWeakTable[object, ChildSlot]()
+        internal let Anchors ConditionalWeakTable[TValue, Node] = ConditionalWeakTable[TValue, Node]()
+    }
+
+    private var state TableState = TableState()
 
     /// Gets or creates the interned symbol for one key object.
     internal func GetOrAdd(key1 object, factory() -> TValue) TValue {
-        let node = Volatile.Read(&roots).GetValue(key1, CreateNodeCallback)
-        return GetOrAddDirect(node, factory)
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, nil, key1)
+        return GetOrAddDirect(s, node, factory)
     }
 
     /// Gets or creates the interned symbol for one key object and an integer discriminator.
     internal func GetOrAddInt(key1 object, key2 int32, factory() -> TValue) TValue {
-        let node = Volatile.Read(&roots).GetValue(key1, CreateNodeCallback)
-        return GetOrAddIntCore(node, key2, factory)
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, nil, key1)
+        return GetOrAddIntCore(s, node, key2, factory)
     }
 
     internal func GetIntBucketCountForTest(key1 object) int32 {
-        if !Volatile.Read(&roots).TryGetValue(key1, out var node) {
+        let s = Volatile.Read(&state)
+        if !s.Roots.TryGetValue(key1, out var slot) {
+            return 0
+        }
+        let nodeRef = Volatile.Read(&slot.Ref)
+        if nodeRef == nil || !nodeRef.TryGetTarget(out var node) {
             return 0
         }
         lock node {
@@ -57,21 +81,51 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         }
     }
 
+    internal func GetIntPruneVisitsForTest(key1 object) int64 {
+        let s = Volatile.Read(&state)
+        if !s.Roots.TryGetValue(key1, out var slot) {
+            return 0
+        }
+        let nodeRef = Volatile.Read(&slot.Ref)
+        if nodeRef == nil || !nodeRef.TryGetTarget(out var node) {
+            return 0
+        }
+        lock node {
+            return node.IntPruneVisits
+        }
+    }
+
+    internal func GetBranchNodeWeakRefsForTest(value TValue) List[WeakReference] {
+        let result = List[WeakReference]()
+        let s = Volatile.Read(&state)
+        if !s.Anchors.TryGetValue(value, out var node) {
+            return result
+        }
+        var current Node? = node
+        while current != nil {
+            result.Add(WeakReference(current))
+            current = current.Parent
+        }
+        return result
+    }
+
     /// Gets or creates the interned symbol for two key objects.
     internal func GetOrAdd(key1 object, key2 object, factory() -> TValue) TValue {
-        let node = Volatile.Read(&roots).GetValue(key1, CreateNodeCallback).GetChild(key2)
-        return GetOrAddDirect(node, factory)
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, StepKey(s, nil, key1), key2)
+        return GetOrAddDirect(s, node, factory)
     }
 
     /// Gets or creates the interned symbol for a root object and a sequence of type keys.
     internal func GetOrAdd(root object, keys ImmutableArray[TypeSymbol], factory() -> TValue) TValue {
-        var node = Volatile.Read(&roots).GetValue(root, CreateNodeCallback)
+        let s = Volatile.Read(&state)
+        var node = StepKey(s, nil, root)
         if !keys.IsDefaultOrEmpty {
             for key in keys {
-                node = node.GetChild(key ?? NullKeySentinel)
+                node = StepKey(s, node, key ?? NullKeySentinel)
             }
         }
-        return GetOrAddDirect(node, factory)
+        return GetOrAddDirect(s, node, factory)
     }
 
     /// Gets or creates the interned symbol for a root object and two separated sequences of type keys.
@@ -82,28 +136,30 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         secondKeys ImmutableArray[TypeSymbol],
         factory() -> TValue
     ) TValue {
-        var node = Volatile.Read(&roots).GetValue(root, CreateNodeCallback)
+        let s = Volatile.Read(&state)
+        var node = StepKey(s, nil, root)
         if !firstKeys.IsDefaultOrEmpty {
             for key in firstKeys {
-                node = node.GetChild(key ?? NullKeySentinel)
+                node = StepKey(s, node, key ?? NullKeySentinel)
             }
         }
-        node = node.GetChild(separator)
+        node = StepKey(s, node, separator)
         if !secondKeys.IsDefaultOrEmpty {
             for key in secondKeys {
-                node = node.GetChild(key ?? NullKeySentinel)
+                node = StepKey(s, node, key ?? NullKeySentinel)
             }
         }
-        return GetOrAddDirect(node, factory)
+        return GetOrAddDirect(s, node, factory)
     }
 
     /// Gets or creates the interned symbol for a non-empty sequence of type keys and an optional suffix.
     internal func GetOrAddWithSuffix(keys ImmutableArray[TypeSymbol], suffix string?, factory() -> TValue) TValue {
+        let s = Volatile.Read(&state)
         var node Node? = nil
         for var i = 0; i < keys.Length; i++ {
-            node = StepType(node, keys[i])
+            node = StepType(s, node, keys[i])
         }
-        return ResolveLeaf(node!!, suffix, factory)
+        return ResolveLeaf(s, node!!, suffix, factory)
     }
 
     /// Gets or creates the interned symbol for a root object, type keys, and an optional suffix discriminator.
@@ -113,17 +169,18 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         suffix string?,
         factory() -> TValue
     ) TValue {
+        let s = Volatile.Read(&state)
         var node = if root is TypeSymbol rootType {
-            StepType(nil, rootType)
+            StepType(s, nil, rootType)
         } else {
-            StepKey(nil, root)
+            StepKey(s, nil, root)
         }
         if !keys.IsDefaultOrEmpty {
             for key in keys {
-                node = StepType(node, key)
+                node = StepType(s, node, key)
             }
         }
-        return ResolveLeaf(node, suffix, factory)
+        return ResolveLeaf(s, node, suffix, factory)
     }
 
     /// Gets or creates the interned symbol for a root object, type keys, CLR type keys, and an optional suffix.
@@ -134,22 +191,50 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         suffix string?,
         factory() -> TValue
     ) TValue {
+        let s = Volatile.Read(&state)
         var node = if root is TypeSymbol rootType {
-            StepType(nil, rootType)
+            StepType(s, nil, rootType)
         } else {
-            StepKey(nil, root)
+            StepKey(s, nil, root)
         }
         if !keys.IsDefaultOrEmpty {
             for key in keys {
-                node = StepType(node, key)
+                node = StepType(s, node, key)
             }
         }
         if !extraKeys.IsDefaultOrEmpty {
             for extra in extraKeys {
-                node = StepKey(node, extra ?? NullKeySentinel)
+                node = StepKey(s, node, extra ?? NullKeySentinel)
             }
         }
-        return ResolveLeaf(node, suffix, factory)
+        return ResolveLeaf(s, node, suffix, factory)
+    }
+
+    /// Gets or creates the interned symbol for a non-empty sequence of exact type keys and an optional suffix.
+    internal func GetOrAddExact(keys ImmutableArray[TypeSymbol], suffix string?, factory() -> TValue) TValue {
+        let s = Volatile.Read(&state)
+        var node Node? = nil
+        for var i = 0; i < keys.Length; i++ {
+            node = StepKey(s, node, keys[i] ?? NullKeySentinel)
+        }
+        return ResolveLeaf(s, node!!, suffix, factory)
+    }
+
+    /// Gets or creates the interned symbol for a root object, exact type keys, and an optional suffix.
+    internal func GetOrAddExact(
+        root object,
+        keys ImmutableArray[TypeSymbol],
+        suffix string?,
+        factory() -> TValue
+    ) TValue {
+        let s = Volatile.Read(&state)
+        var node = StepKey(s, nil, root)
+        if !keys.IsDefaultOrEmpty {
+            for key in keys {
+                node = StepKey(s, node, key ?? NullKeySentinel)
+            }
+        }
+        return ResolveLeaf(s, node, suffix, factory)
     }
 
     /// Gets or creates the interned symbol for a root object, exact type keys, and a suffix discriminator.
@@ -159,172 +244,188 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         suffix string,
         factory() -> TValue
     ) TValue {
-        var node = Volatile.Read(&roots).GetValue(root, CreateNodeCallback)
+        let s = Volatile.Read(&state)
+        var node = StepKey(s, nil, root)
         if !keys.IsDefaultOrEmpty {
             for key in keys {
-                node = node.GetChild(key ?? NullKeySentinel)
+                node = StepKey(s, node, key ?? NullKeySentinel)
             }
         }
-        return GetOrAddNamed(node, suffix, factory)
+        return GetOrAddNamed(s, node, suffix, factory)
     }
 
     /// Replaces the root table so every cached entry is evicted immediately.
     internal func Clear() {
-        Volatile.Write(&roots, ConditionalWeakTable[object, Node]())
+        Volatile.Write(&state, TableState())
     }
 
-    private func ResolveLeaf(node Node, suffix string?, factory() -> TValue) TValue {
+    private func ResolveLeaf(s TableState, node Node, suffix string?, factory() -> TValue) TValue {
         return if suffix == nil {
-            GetOrAddDirect(node, factory)
+            GetOrAddDirect(s, node, factory)
         } else {
-            GetOrAddNamed(node, suffix, factory)
+            GetOrAddNamed(s, node, suffix, factory)
         }
     }
 
-    private func StepKey(current Node?, key object) Node {
-        return if current == nil {
-            Volatile.Read(&roots).GetValue(key, CreateNodeCallback)
+    private func StepKey(s TableState, current Node?, key object) Node {
+        let table = if current == nil {
+            s.Roots
         } else {
-            current.GetChild(key)
+            current.GetOrCreateChildren()
+        }
+        let slot = table.GetValue(key, CreateChildSlotCallback)
+        let currentRef = Volatile.Read(&slot.Ref)
+        if currentRef != nil && currentRef.TryGetTarget(out var existing) {
+            return existing
+        }
+        lock slot {
+            let lockedRef = slot.Ref
+            if lockedRef != nil && lockedRef.TryGetTarget(out var existing) {
+                return existing
+            }
+            let created = Node(current)
+            Volatile.Write(&slot.Ref, WeakReference[Node](created))
+            return created
         }
     }
 
     // Walks existing leaf lifetime-anchor symbols when a type contains uninterned wrappers
     // (NullabilityAnnotatedTypeSymbol or PinnedTypeSymbol) at any depth, so structurally equal
     // nested annotations land on one trie node while remaining weakly rooted to live symbols.
-    private func StepType(current Node?, type TypeSymbol?) Node {
+    private func StepType(s TableState, current Node?, type TypeSymbol?) Node {
         if type == nil {
-            return StepKey(current, NullKeySentinel)
+            return StepKey(s, current, NullKeySentinel)
         }
         if !NeedsStructuralSuffix(type) {
-            return StepKey(current, type)
+            return StepKey(s, current, type)
         }
         if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return StepType(current, annotatedBase)
+            return StepType(s, current, annotatedBase)
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return StepType(current, nullableUnderlying)
+            return StepType(s, current, nullableUnderlying)
         }
         if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return StepType(current, platformUnderlying)
+            return StepType(s, current, platformUnderlying)
         }
         switch type {
             case pinned is PinnedTypeSymbol {
-                return StepType(current, pinned.UnderlyingType)
+                return StepType(s, current, pinned.UnderlyingType)
             }
             case byRef is ByRefTypeSymbol {
-                return StepType(current, byRef.PointeeType)
+                return StepType(s, current, byRef.PointeeType)
             }
             case pointer is PointerTypeSymbol {
-                return StepType(current, pointer.PointeeType)
+                return StepType(s, current, pointer.PointeeType)
             }
             case slice is SliceTypeSymbol {
-                return StepType(current, slice.ElementType)
+                return StepType(s, current, slice.ElementType)
             }
             case array is ArrayTypeSymbol {
-                return StepType(current, array.ElementType)
+                return StepType(s, current, array.ElementType)
             }
             case rectangular is RectangularArrayTypeSymbol {
-                return StepType(current, rectangular.ElementType)
+                return StepType(s, current, rectangular.ElementType)
             }
             case sequence_ is SequenceTypeSymbol {
-                return StepType(current, sequence_.ElementType)
+                return StepType(s, current, sequence_.ElementType)
             }
             case asyncSequence is AsyncSequenceTypeSymbol {
-                return StepType(current, asyncSequence.ElementType)
+                return StepType(s, current, asyncSequence.ElementType)
             }
             case channel is ChannelTypeSymbol {
-                return StepType(current, channel.ElementType)
+                return StepType(s, current, channel.ElementType)
             }
             case map_ is MapTypeSymbol {
-                return StepType(StepType(current, map_.KeyType), map_.ValueType)
+                return StepType(s, StepType(s, current, map_.KeyType), map_.ValueType)
             }
             case tuple is TupleTypeSymbol {
                 var next = current
                 for elem in tuple.ElementTypes {
-                    next = StepType(next, elem)
+                    next = StepType(s, next, elem)
                 }
-                return next ?? StepKey(current, NullKeySentinel)
+                return next ?? StepKey(s, current, NullKeySentinel)
             }
             case fn is FunctionTypeSymbol {
                 if !fn.Parameters.IsDefaultOrEmpty {
-                    return StepKey(current, fn)
+                    return StepKey(s, current, fn)
                 }
-                var next = StepType(current, fn.ReturnType)
+                var next = StepType(s, current, fn.ReturnType)
                 for paramType in fn.ParameterTypes {
-                    next = StepType(next, paramType)
+                    next = StepType(s, next, paramType)
                 }
                 return next
             }
             case fp is FunctionPointerTypeSymbol {
-                var next = StepType(current, fp.ReturnType)
+                var next = StepType(s, current, fp.ReturnType)
                 for paramType in fp.ParameterTypes {
-                    next = StepType(next, paramType)
+                    next = StepType(s, next, paramType)
                 }
                 for conv in fp.UnmanagedConventionClrTypes {
-                    next = StepKey(next, conv ?? NullKeySentinel)
+                    next = StepKey(s, next, conv ?? NullKeySentinel)
                 }
                 return next
             }
             case imported is ImportedTypeSymbol {
-                var next = StepKey(current, imported.OpenDefinition ?? imported.Type)
+                var next = StepKey(s, current, imported.OpenDefinition ?? imported.Type)
                 for arg in imported.TypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 return next
             }
             case structure is StructSymbol {
-                var next = StepKey(current, structure.Definition ?? structure)
+                var next = StepKey(s, current, structure.Definition ?? structure)
                 for arg in structure.EnclosingTypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 for arg in structure.TypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 return next
             }
             case iface is InterfaceSymbol {
-                var next = StepKey(current, iface.Definition ?? iface)
+                var next = StepKey(s, current, iface.Definition ?? iface)
                 for arg in iface.EnclosingTypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 for arg in iface.TypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 return next
             }
             case enumeration is EnumSymbol {
-                var next = StepKey(current, enumeration.Definition ?? enumeration)
+                var next = StepKey(s, current, enumeration.Definition ?? enumeration)
                 for arg in enumeration.EnclosingTypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 return next
             }
             case del is DelegateTypeSymbol {
-                var next = StepKey(current, del.Definition ?? del)
+                var next = StepKey(s, current, del.Definition ?? del)
                 for arg in del.TypeArguments {
-                    next = StepType(next, arg)
+                    next = StepType(s, next, arg)
                 }
                 return next
             }
             default {
-                return StepKey(current, type)
+                return StepKey(s, current, type)
             }
         }
     }
 
-    private func GetOrAddDirect(node Node, factory() -> TValue) TValue {
+    private func GetOrAddDirect(s TableState, node Node, factory() -> TValue) TValue {
         lock node {
             if node.DirectValue is {} existingRef && existingRef.TryGetTarget(out var existing) {
                 return existing
             }
             let created = factory()
+            s.Anchors.AddOrUpdate(created, node)
             node.DirectValue = WeakReference[TValue](created)
             return created
         }
     }
 
-    private func GetOrAddIntCore(node Node, key2 int32, factory() -> TValue) TValue {
+    private func GetOrAddIntCore(s TableState, node Node, key2 int32, factory() -> TValue) TValue {
         lock node {
             let intMap = node.IntValues ?? {
                 let created = Dictionary[int32, WeakReference[TValue]]()
@@ -334,10 +435,11 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
             if intMap.TryGetValue(key2, out var existingRef) && existingRef.TryGetTarget(out var existing) {
                 return existing
             }
-            node.IntWrites = (node.IntWrites + 1) % 64
-            if node.IntWrites == 0 && intMap.Count > 16 {
+            node.IntWrites++
+            if node.IntWrites >= node.IntNextPrune {
                 let stale = List[int32]()
                 for pair in intMap {
+                    node.IntPruneVisits++
                     if !pair.Value.TryGetTarget(out _) {
                         stale.Add(pair.Key)
                     }
@@ -345,14 +447,21 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 for key in stale {
                     intMap.Remove(key)
                 }
+                node.IntWrites = 0
+                node.IntNextPrune = if intMap.Count > 64 {
+                    intMap.Count
+                } else {
+                    64
+                }
             }
             let created = factory()
+            s.Anchors.AddOrUpdate(created, node)
             intMap[key2] = WeakReference[TValue](created)
             return created
         }
     }
 
-    private func GetOrAddNamed(node Node, suffix string, factory() -> TValue) TValue {
+    private func GetOrAddNamed(s TableState, node Node, suffix string, factory() -> TValue) TValue {
         lock node {
             let namedMap = node.NamedValues ?? {
                 let created = Dictionary[string, WeakReference[TValue]](StringComparer.Ordinal)
@@ -362,8 +471,8 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
             if namedMap.TryGetValue(suffix, out var existingRef) && existingRef.TryGetTarget(out var existing) {
                 return existing
             }
-            node.NamedWrites = (node.NamedWrites + 1) % 64
-            if node.NamedWrites == 0 && namedMap.Count > 16 {
+            node.NamedWrites++
+            if node.NamedWrites >= node.NamedNextPrune {
                 let stale = List[string]()
                 for pair in namedMap {
                     if !pair.Value.TryGetTarget(out _) {
@@ -373,15 +482,23 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 for key in stale {
                     namedMap.Remove(key)
                 }
+                node.NamedWrites = 0
+                node.NamedNextPrune = if namedMap.Count > 64 {
+                    namedMap.Count
+                } else {
+                    64
+                }
             }
             let created = factory()
+            s.Anchors.AddOrUpdate(created, node)
             namedMap[suffix] = WeakReference[TValue](created)
             return created
         }
     }
 
     shared {
-        private let CreateNodeCallback ConditionalWeakTable[object, Node].CreateValueCallback = (_ object) -> Node()
+        private let CreateChildSlotCallback ConditionalWeakTable[object, ChildSlot].CreateValueCallback =
+        (_ object) -> ChildSlot()
         private let NullKeySentinel object = SystemObject()
 
         internal func NeedsStructuralSuffix(type TypeSymbol?) bool {

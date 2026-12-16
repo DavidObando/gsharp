@@ -16,7 +16,7 @@ class ByRefTypeSymbol : TypeSymbol {
         pointeeType.ClrType?.MakeByRefType(),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         PointeeType = pointeeType
     }
@@ -36,8 +36,8 @@ class ByRefTypeSymbol : TypeSymbol {
             if pointeeType == nil {
                 throw ArgumentNullException("pointeeType")
             }
-            if pointeeType.IsPermanentForOwnerSet {
-                return pointeeType.OwnerImageSet!!.GetByRef(pointeeType)
+            if pointeeType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetByRef(pointeeType)
             }
             return Cache.GetOrAdd(
                 pointeeType,

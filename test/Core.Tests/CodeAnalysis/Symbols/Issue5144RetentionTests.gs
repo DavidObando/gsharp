@@ -216,8 +216,10 @@ open class Issue5144RetentionTests {
             TypeSymbol.Void
         )
         let listOfNullableA = setA.GetConstructed(listDefA, ImmutableArray.Create[TypeSymbol](nullableA))
+        let listOfSbA = setA.GetConstructed(listDefA, ImmutableArray.Create[TypeSymbol](sbA))
 
-        // Every set-owned wrapper records setA as its permanent owner.
+        // Every set-owned wrapper records setA as its owner and propagates non-permanent ownership to composites
+        // so unreachable generated shapes can be reclaimed on cached host sets while definitions remain permanent.
         Assert.Same(setA, ptrA.OwnerImageSet)
         Assert.Same(setA, byRefA.OwnerImageSet)
         Assert.Same(setA, rectA.OwnerImageSet)
@@ -234,7 +236,9 @@ open class Issue5144RetentionTests {
         Assert.Same(setA, fnPtrManagedA.OwnerImageSet)
         Assert.Same(setA, fnPtrCdeclA.OwnerImageSet)
         Assert.Same(setA, fnPtrExtA.OwnerImageSet)
-        Assert.True(listOfNullableA.IsPermanentForSet)
+        Assert.Same(setA, listOfNullableA.OwnerImageSet)
+        Assert.False(listOfNullableA.IsPermanentForSet)
+        Assert.True(listOfSbA.IsPermanentForSet)
 
         // 2. Built-in-only, source-owned, and cross-set wrappers remain canonical too.
         let builtInNullable = NullableTypeSymbol.Get(TypeSymbol.String)
@@ -351,7 +355,7 @@ open class Issue5144RetentionTests {
             Assert.Same(setA, wrapped.OwnerImageSet)
             let next = setA.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](wrapped, wrapped))
             Assert.Same(setA, next.OwnerImageSet)
-            Assert.True(next.IsPermanentForSet)
+            Assert.False(next.IsPermanentForSet)
             Assert.True(setA.IsConsumerIndependent(next))
             dag = next
         }
@@ -406,13 +410,13 @@ open class Issue5144RetentionTests {
         for wr in secondWave {
             Assert.False(wr.IsAlive, "Second wave of [N]int32 fallback entries was retained")
         }
-        // One more wave triggers the periodic pruning pass once secondWave entries are dead.
-        let thirdWave = CreateVaryingBuiltInArraysAndWrappers(baseLength: 40000, count: 70)
+        // One more wave (> 128 writes) crosses the geometric prune threshold once secondWave entries are dead.
+        let thirdWave = CreateVaryingBuiltInArraysAndWrappers(baseLength: 40000, count: 130)
         Assert.NotEmpty(thirdWave)
         let bucketCount = ArrayTypeSymbol.GetFallbackBucketCountForTest(TypeSymbol.Int32)
         Assert.True(
             bucketCount < 160,
-            "Expected dead [N]int32 fallback dictionary entries to be pruned; observed $bucketCount entries after 326 distinct lengths."
+            "Expected dead [N]int32 fallback dictionary entries to be pruned; observed $bucketCount entries after 386 distinct lengths."
         )
         GC.KeepAlive(liveAnchor)
     }
@@ -449,6 +453,125 @@ open class Issue5144RetentionTests {
             afterTable.TryGetValue(typeof(object), out _),
             "Default resolver disposal must clear MemberLookup's reflection method cache so unresolved probes on typeof(object) do not accumulate."
         )
+    }
+
+    @Fact
+    func CachedHostImageSet_VaryingLengthArraysAndNestedComposites_CollectWithoutExplicitClear() {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        var hostSet ReferenceImageSet
+        var sb MetadataTypeSymbol
+        var listDef MetadataTypeSymbol
+        {
+            using let prime = ReferenceResolver.Default()
+            hostSet = prime.ImageSet!!
+            let coreLib = hostSet.FindModule("System.Private.CoreLib")!!
+            Assert.True(coreLib.TryGetDefinition("System.Text.StringBuilder", out var sbHandle))
+            Assert.True(coreLib.TryGetDefinition("System.Collections.Generic.List`1", out var listHandle))
+            sb = coreLib.GetTypeSymbol(sbHandle)
+            listDef = coreLib.GetTypeSymbol(listHandle)
+        }
+
+        // Keep one live anchor on the cached host set to verify canonical identity while dropped shapes collect.
+        let liveAnchor = ArrayTypeSymbol.Get(sb, 77777)
+        Assert.Same(hostSet, liveAnchor.OwnerImageSet)
+        Assert.False(liveAnchor.IsPermanentForOwnerSet)
+
+        let firstWave = CreateVaryingHostSetArraysAndComposites(hostSet, sb, listDef, baseLength: 21000, count: 128)
+        Assert.NotEmpty(firstWave)
+        CollectUntilDead(firstWave.ToArray(), maxAttempts: 20)
+        for wr in firstWave {
+            Assert.False(
+                wr.IsAlive,
+                "Cached host ReferenceImageSet retained a dropped [N]StringBuilder, nested wrapper, or List[[N]StringBuilder] composite."
+            )
+        }
+        Assert.Same(liveAnchor, ArrayTypeSymbol.Get(sb, 77777))
+
+        // Trigger amortized dead-entry pruning on hostSet.fixedArrays without calling any ClearCache().
+        let secondWave = CreateVaryingHostSetArraysAndComposites(hostSet, sb, listDef, baseLength: 31000, count: 128)
+        Assert.NotEmpty(secondWave)
+        CollectUntilDead(secondWave.ToArray(), maxAttempts: 20)
+        let thirdWave = CreateVaryingHostSetArraysAndComposites(hostSet, sb, listDef, baseLength: 41000, count: 130)
+        Assert.NotEmpty(thirdWave)
+        let bucketCount = hostSet.GetFixedArrayBucketCountForTest(sb)
+        Assert.True(
+            bucketCount < 160,
+            "Expected dead [N]StringBuilder slots on cached host ReferenceImageSet to be pruned; observed $bucketCount entries after 386 distinct lengths."
+        )
+        GC.KeepAlive(hostSet)
+        GC.KeepAlive(liveAnchor)
+    }
+
+    @Fact
+    func BuiltInOnlyVaryingSignatures_ReclaimUnusedTrieBranches_WithoutExplicitClear() {
+        // Live anchors use Int32 / Bool roots so canonical identity is verified simultaneously.
+        let liveTuple = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String))
+        let liveFunc = FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32), TypeSymbol.Bool)
+        let liveFnPtr = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+            TypeSymbol.Bool
+        )
+
+        // Dropped varying signatures use UInt8 roots so every trie node on their branches has no live anchor.
+        let (trackedSymbols, trackedNodes) = CreateVaryingBuiltInSignaturesAndNodes(count: 64)
+        Assert.NotEmpty(trackedSymbols)
+        Assert.NotEmpty(trackedNodes)
+
+        CollectUntilDead(trackedSymbols.ToArray(), maxAttempts: 20)
+        CollectUntilDead(trackedNodes.ToArray(), maxAttempts: 20)
+
+        for wr in trackedSymbols {
+            Assert.False(wr.IsAlive, "Built-in-only varying signature symbol was retained without ClearCache()")
+        }
+        for wr in trackedNodes {
+            Assert.False(wr.IsAlive, "Unused WeakTypeInternTable trie Node under immortal built-in key was retained")
+        }
+
+        // Live anchors retain canonical identity across GC without any cache clear.
+        Assert.Same(
+            liveTuple,
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String))
+        )
+        Assert.Same(
+            liveFunc,
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32), TypeSymbol.Bool)
+        )
+        Assert.Same(
+            liveFnPtr,
+            FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32), TypeSymbol.Bool)
+        )
+    }
+
+    @Fact
+    func InterningManyDistinctLiveFixedArrayLengths_ScalesLinearly() {
+        // Use an isolated fallback-keyed element symbol so this test never races with parallel tests
+        // while exercising the exact WeakTypeInternTable.GetOrAddInt fallback path for 8,192 live lengths.
+        let element = TypeParameterSymbol(
+            "LinearScaleAnchor5228",
+            0,
+            TypeParameterConstraint.Any,
+            TypeParameterVariance.None
+        )
+        const count = 8192
+        let live = List[ArrayTypeSymbol](count)
+        let sw = Stopwatch.StartNew()
+        for var i = 1; i <= count; i++ {
+            live.Add(ArrayTypeSymbol.Get(element, i))
+        }
+        sw.Stop()
+        let pruneVisits = ArrayTypeSymbol.GetFallbackPruneVisitsForTest(element)
+        // Geometric prune threshold scaling visits <= 2 * count entries total (vs 528,256 for fixed-64 scans).
+        Assert.True(
+            pruneVisits <= int64(count * 2),
+            "Expected amortized linear O(N) pruning visits for $count live [N]T shapes, observed $pruneVisits."
+        )
+        Assert.True(
+            sw.ElapsedMilliseconds < 5000,
+            "Interning $count distinct live [N]T shapes took ${sw.ElapsedMilliseconds}ms."
+        )
+        Assert.Same(live[0], ArrayTypeSymbol.Get(element, 1))
+        Assert.Same(live[count - 1], ArrayTypeSymbol.Get(element, count))
+        GC.KeepAlive(live)
     }
 
     shared {
@@ -645,6 +768,73 @@ open class Issue5144RetentionTests {
                 tracked.Add(WeakReference(sliceArr))
             }
             return tracked
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func CreateVaryingHostSetArraysAndComposites(
+            hostSet ReferenceImageSet,
+            sb MetadataTypeSymbol,
+            listDef MetadataTypeSymbol,
+            baseLength int32,
+            count int32
+        ) List[WeakReference] {
+            let tracked = List[WeakReference](count * 6)
+            using let resolver = ReferenceResolver.Default()
+            Assert.Same(hostSet, resolver.ImageSet)
+            for var i = 0; i < count; i++ {
+                let arr = ArrayTypeSymbol.Get(sb, baseLength + i)
+                Assert.Same(hostSet, arr.OwnerImageSet)
+                let nullableArr = NullableTypeSymbol.Get(arr)
+                let ptrArr = PointerTypeSymbol.Get(arr)
+                let byRefArr = ByRefTypeSymbol.Get(arr)
+                let sliceArr = SliceTypeSymbol.Get(arr)
+                let listOfArr = hostSet.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](arr))
+                Assert.Same(hostSet, nullableArr.OwnerImageSet)
+                Assert.Same(hostSet, listOfArr.OwnerImageSet)
+                Assert.False(listOfArr.IsPermanentForSet)
+                tracked.Add(WeakReference(arr))
+                tracked.Add(WeakReference(nullableArr))
+                tracked.Add(WeakReference(ptrArr))
+                tracked.Add(WeakReference(byRefArr))
+                tracked.Add(WeakReference(sliceArr))
+                tracked.Add(WeakReference(listOfArr))
+            }
+            return tracked
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func CreateVaryingBuiltInSignaturesAndNodes(count int32)(
+            Symbols List[WeakReference],
+            Nodes List[WeakReference]
+        ) {
+            let alphabet = []TypeSymbol{
+                TypeSymbol.Int32,
+                TypeSymbol.String,
+                TypeSymbol.Bool,
+                TypeSymbol.Float64,
+                TypeSymbol.Int64,
+                TypeSymbol.Char
+            }
+            let symbols = List[WeakReference](count * 3)
+            let nodes = List[WeakReference](count * 12)
+            for var i = 0; i < count; i++ {
+                let b1 = alphabet[i % alphabet.Length]
+                let b2 = alphabet[(i / alphabet.Length) % alphabet.Length]
+                let b3 = alphabet[(i / (alphabet.Length * alphabet.Length)) % alphabet.Length]
+                let tupleElems = ImmutableArray.Create[TypeSymbol](TypeSymbol.UInt8, b1, b2, b3)
+                let tupleSym = TupleTypeSymbol.Get(tupleElems)
+                let fnParams = ImmutableArray.Create[TypeSymbol](b1, b2, b3)
+                let fnSym = FunctionTypeSymbol.Get(fnParams, TypeSymbol.UInt8)
+                let fpSym = FunctionPointerTypeSymbol.GetManaged(fnParams, TypeSymbol.UInt8)
+
+                symbols.Add(WeakReference(tupleSym))
+                symbols.Add(WeakReference(fnSym))
+                symbols.Add(WeakReference(fpSym))
+                nodes.AddRange(TupleTypeSymbol.GetFallbackBranchNodeWeakRefsForTest(tupleSym))
+                nodes.AddRange(FunctionTypeSymbol.GetFallbackBranchNodeWeakRefsForTest(fnSym))
+                nodes.AddRange(FunctionPointerTypeSymbol.GetFallbackBranchNodeWeakRefsForTest(fpSym))
+            }
+            return (symbols, nodes)
         }
 
         private func CollectUntilDead(references[]WeakReference, maxAttempts int32) {

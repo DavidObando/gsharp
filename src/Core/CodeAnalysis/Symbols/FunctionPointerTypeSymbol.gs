@@ -55,7 +55,7 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         unmanagedConventionClrTypes ImmutableArray[Type],
         ownerImageSet ReferenceImageSet? = nil,
         isBuiltInOnly bool = false
-    ) : base(name, typeof(nint), ownerImageSet, isBuiltInOnly, ownerImageSet != nil) {
+    ) : base(name, typeof(nint), ownerImageSet, isBuiltInOnly, false) {
         IsManaged = isManaged
         CallingConvention = callingConvention
         ParameterTypes = parameterTypes
@@ -451,6 +451,11 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
         internal func ClearCache() -> Cache.Clear()
+
+        internal func GetFallbackBranchNodeWeakRefsForTest(value FunctionPointerTypeSymbol) System
+            .Collections
+            .Generic
+            .List[WeakReference] -> Cache.GetBranchNodeWeakRefsForTest(value)
 
         private func BuildCacheSuffix(
             kindTag string,

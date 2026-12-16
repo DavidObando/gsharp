@@ -24,7 +24,7 @@ class FunctionTypeSymbol : TypeSymbol {
         parameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol]),
         ownerImageSet ReferenceImageSet? = nil,
         isBuiltInOnly bool = false
-    ) : base(name, BuildClrType(parameterTypes, returnType), ownerImageSet, isBuiltInOnly, ownerImageSet != nil) {
+    ) : base(name, BuildClrType(parameterTypes, returnType), ownerImageSet, isBuiltInOnly, false) {
         ParameterTypes = parameterTypes
         IsVariadic = isVariadic
         ReturnType = returnType
@@ -356,6 +356,11 @@ class FunctionTypeSymbol : TypeSymbol {
         /// (cref:ImportedTypeSymbol.ClearCache) so each compilation rebuilds
         /// function types against its own live reflection context.
         internal func ClearCache() -> Cache.Clear()
+
+        internal func GetFallbackBranchNodeWeakRefsForTest(value FunctionTypeSymbol) System
+            .Collections
+            .Generic
+            .List[WeakReference] -> Cache.GetBranchNodeWeakRefsForTest(value)
 
         /// Issue #1049: returns whether a function-type return slot denotes "no
         /// value" for the purpose of selecting `System.Action<...>` over

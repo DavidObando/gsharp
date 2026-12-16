@@ -25,7 +25,7 @@ class ArrayTypeSymbol : TypeSymbol {
         NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType(),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         ElementType = elementType
         Length = length
@@ -52,8 +52,8 @@ class ArrayTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            if elementType.IsPermanentForOwnerSet {
-                return elementType.OwnerImageSet!!.GetFixedArray(elementType, length)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetFixedArray(elementType, length)
             }
             return Cache.GetOrAddInt(
                 elementType,
@@ -74,6 +74,10 @@ class ArrayTypeSymbol : TypeSymbol {
         ) ArrayTypeSymbol -> ArrayTypeSymbol(elementType, length, ownerImageSet, isBuiltInOnly: false)
 
         internal func GetFallbackBucketCountForTest(elementType TypeSymbol) int32 -> Cache.GetIntBucketCountForTest(
+            elementType
+        )
+
+        internal func GetFallbackPruneVisitsForTest(elementType TypeSymbol) int64 -> Cache.GetIntPruneVisitsForTest(
             elementType
         )
 

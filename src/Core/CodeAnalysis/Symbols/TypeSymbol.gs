@@ -224,20 +224,17 @@ open partial class TypeSymbol : Symbol {
             OwnerSet ReferenceImageSet?,
             IsBuiltInOnly bool
         ) {
-            if first.IsBuiltInSingleton && second.IsBuiltInSingleton {
-                return (nil, true)
-            }
-            if first.IsPermanentForOwnerSet {
-                let set = first.OwnerImageSet
-                if second.IsBuiltInSingleton ||
-                    (second.IsPermanentForOwnerSet && object.ReferenceEquals(second.OwnerImageSet, set)) {
-                    return (set, false)
+            let firstOwner = first.OwnerImageSet
+            let secondOwner = second.OwnerImageSet
+            if firstOwner != nil {
+                if second.IsBuiltInOnlyOwnership || object.ReferenceEquals(secondOwner, firstOwner) {
+                    return (firstOwner, false)
                 }
                 return (nil, false)
             }
-            if second.IsPermanentForOwnerSet {
-                if first.IsBuiltInSingleton {
-                    return (second.OwnerImageSet, false)
+            if secondOwner != nil {
+                if first.IsBuiltInOnlyOwnership {
+                    return (secondOwner, false)
                 }
                 return (nil, false)
             }
@@ -245,51 +242,39 @@ open partial class TypeSymbol : Symbol {
         }
 
         /// Combines immediate ownership of child types in O(parts.Length) without recursion (ADR-0209 §7c, #5228).
-        /// Returns a non-null owner set only when at least one part is permanently owned by that single set and
-        /// every other part is either permanently owned by the same set or a permanent built-in singleton.
+        /// Returns a non-null owner set when at least one part belongs to that single set and every other
+        /// part belongs to the same set or is built-in-only.
         internal func CombineOwnership(parts ImmutableArray[TypeSymbol], extraPart TypeSymbol? = nil)(
             OwnerSet ReferenceImageSet?,
             IsBuiltInOnly bool
         ) {
             var owner ReferenceImageSet? = nil
             var allBuiltInOnly = true
-            var allPermanentOrSingleton = true
+            var singleSetEligible = true
             if extraPart != nil {
-                if extraPart.IsPermanentForOwnerSet {
-                    owner = extraPart.OwnerImageSet
+                if extraPart.OwnerImageSet is {} extraOwner {
+                    owner = extraOwner
                     allBuiltInOnly = false
-                } else if !extraPart.IsBuiltInSingleton {
-                    allPermanentOrSingleton = false
-                    if !extraPart.IsBuiltInOnlyOwnership {
-                        allBuiltInOnly = false
-                    }
+                } else if !extraPart.IsBuiltInOnlyOwnership {
+                    return (nil, false)
                 }
             }
             if !parts.IsDefaultOrEmpty {
                 for part in parts {
-                    if part.IsPermanentForOwnerSet {
+                    if part.OwnerImageSet is {} partOwner {
                         allBuiltInOnly = false
-                        if allPermanentOrSingleton {
-                            if owner == nil {
-                                owner = part.OwnerImageSet
-                            } else if !object.ReferenceEquals(owner, part.OwnerImageSet) {
-                                allPermanentOrSingleton = false
-                                owner = nil
-                            }
+                        if owner == nil {
+                            owner = partOwner
+                        } else if !object.ReferenceEquals(owner, partOwner) {
+                            singleSetEligible = false
+                            break
                         }
-                    } else if !part.IsBuiltInSingleton {
-                        allPermanentOrSingleton = false
-                        owner = nil
-                        if !part.IsBuiltInOnlyOwnership {
-                            allBuiltInOnly = false
-                        }
-                    }
-                    if !allBuiltInOnly && !allPermanentOrSingleton {
+                    } else if !part.IsBuiltInOnlyOwnership {
                         return (nil, false)
                     }
                 }
             }
-            return if allPermanentOrSingleton && owner != nil {
+            return if singleSetEligible && owner != nil {
                 (owner, false)
             } else {
                 (nil, allBuiltInOnly)

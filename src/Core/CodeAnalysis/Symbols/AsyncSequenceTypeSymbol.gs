@@ -21,7 +21,7 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
         MakeClrType(elementType),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         ElementType = elementType
     }
@@ -41,8 +41,8 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            if elementType.IsPermanentForOwnerSet {
-                return elementType.OwnerImageSet!!.GetAsyncSequence(elementType)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetAsyncSequence(elementType)
             }
             return Cache.GetOrAdd(
                 elementType,

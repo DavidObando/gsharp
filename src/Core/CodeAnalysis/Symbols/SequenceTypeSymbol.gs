@@ -18,7 +18,7 @@ class SequenceTypeSymbol : TypeSymbol {
         MakeClrType(elementType),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         ElementType = elementType
     }
@@ -38,8 +38,8 @@ class SequenceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            if elementType.IsPermanentForOwnerSet {
-                return elementType.OwnerImageSet!!.GetSequence(elementType)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetSequence(elementType)
             }
             return Cache.GetOrAdd(
                 elementType,

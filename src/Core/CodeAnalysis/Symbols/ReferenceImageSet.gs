@@ -84,58 +84,29 @@ internal class ReferenceImageSet {
         MissingTypeSymbol
     ]()
     // Set-owned wrapper symbol intern tables (ADR-0209 sections 5 and 7c, #5228).
-    private let pointers ConcurrentDictionary[TypeSymbol, PointerTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
-        PointerTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let byRefs ConcurrentDictionary[TypeSymbol, ByRefTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
-        ByRefTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let nullables ConcurrentDictionary[TypeSymbol, NullableTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
-        NullableTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let platforms ConcurrentDictionary[TypeSymbol, PlatformTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
-        PlatformTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let slices ConcurrentDictionary[TypeSymbol, SliceTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
-        SliceTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let sequences ConcurrentDictionary[TypeSymbol, SequenceTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
-        SequenceTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let asyncSequences ConcurrentDictionary[TypeSymbol, AsyncSequenceTypeSymbol] = ConcurrentDictionary[
-        TypeSymbol,
+    // All wrapper tables use WeakTypeInternTable so unreachable generated shapes
+    // (such as varying `[N]StringBuilder` lengths, nested unary wrappers, or tuples/functions)
+    // are reclaimed on GC even when this ReferenceImageSet stays cached in PureHostImageSetCache.
+    private let pointers WeakTypeInternTable[PointerTypeSymbol] = WeakTypeInternTable[PointerTypeSymbol]()
+    private let byRefs WeakTypeInternTable[ByRefTypeSymbol] = WeakTypeInternTable[ByRefTypeSymbol]()
+    private let nullables WeakTypeInternTable[NullableTypeSymbol] = WeakTypeInternTable[NullableTypeSymbol]()
+    private let platforms WeakTypeInternTable[PlatformTypeSymbol] = WeakTypeInternTable[PlatformTypeSymbol]()
+    private let slices WeakTypeInternTable[SliceTypeSymbol] = WeakTypeInternTable[SliceTypeSymbol]()
+    private let sequences WeakTypeInternTable[SequenceTypeSymbol] = WeakTypeInternTable[SequenceTypeSymbol]()
+    private let asyncSequences WeakTypeInternTable[AsyncSequenceTypeSymbol] = WeakTypeInternTable[
         AsyncSequenceTypeSymbol
-    ](ReferenceEqualityComparer.Instance)
-    private let rectangularArrays ConcurrentDictionary[(TypeSymbol, int32), RectangularArrayTypeSymbol] =
-    ConcurrentDictionary[(TypeSymbol, int32), RectangularArrayTypeSymbol]()
-    private let fixedArrays ConcurrentDictionary[(TypeSymbol, int32), ArrayTypeSymbol] = ConcurrentDictionary[
-        (TypeSymbol, int32),
-        ArrayTypeSymbol
     ]()
-    private let channels ConcurrentDictionary[(TypeSymbol, ChannelDirection), ChannelTypeSymbol] = ConcurrentDictionary[
-        (TypeSymbol, ChannelDirection),
-        ChannelTypeSymbol
+    private let rectangularArrays WeakTypeInternTable[RectangularArrayTypeSymbol] = WeakTypeInternTable[
+        RectangularArrayTypeSymbol
     ]()
-    private let maps ConcurrentDictionary[(TypeSymbol, TypeSymbol), MapTypeSymbol] = ConcurrentDictionary[
-        (TypeSymbol, TypeSymbol),
-        MapTypeSymbol
-    ]()
-    private let tuples ConcurrentDictionary[(TypeArgsKey, NullableStringArrayKey), TupleTypeSymbol] =
-    ConcurrentDictionary[(TypeArgsKey, NullableStringArrayKey), TupleTypeSymbol]()
-    private let functions ConcurrentDictionary[(TypeArgsKey, string), FunctionTypeSymbol] = ConcurrentDictionary[
-        (TypeArgsKey, string),
-        FunctionTypeSymbol
-    ]()
-    private let sourceFunctionPointers ConcurrentDictionary[
-        (uint8, int32, StringArrayKey, TypeArgsKey),
+    private let fixedArrays WeakTypeInternTable[ArrayTypeSymbol] = WeakTypeInternTable[ArrayTypeSymbol]()
+    private let channels WeakTypeInternTable[ChannelTypeSymbol] = WeakTypeInternTable[ChannelTypeSymbol]()
+    private let maps WeakTypeInternTable[MapTypeSymbol] = WeakTypeInternTable[MapTypeSymbol]()
+    private let tuples WeakTypeInternTable[TupleTypeSymbol] = WeakTypeInternTable[TupleTypeSymbol]()
+    private let functions WeakTypeInternTable[FunctionTypeSymbol] = WeakTypeInternTable[FunctionTypeSymbol]()
+    private let sourceFunctionPointers WeakTypeInternTable[FunctionPointerTypeSymbol] = WeakTypeInternTable[
         FunctionPointerTypeSymbol
-    ] = ConcurrentDictionary[(uint8, int32, StringArrayKey, TypeArgsKey), FunctionPointerTypeSymbol]()
+    ]()
     private let extensionBlockMembers ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers] =
     ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers](ReferenceEqualityComparer.Instance)
     private var extensionHolders MetadataExtensionHolderIndex?
@@ -753,72 +724,89 @@ internal class ReferenceImageSet {
 
     internal func GetPointer(pointeeType TypeSymbol) PointerTypeSymbol -> pointers.GetOrAdd(
         pointeeType,
-        (key TypeSymbol) -> PointerTypeSymbol.CreateForSet(key, this)
+        () -> PointerTypeSymbol.CreateForSet(pointeeType, this)
     )
 
     internal func GetByRef(pointeeType TypeSymbol) ByRefTypeSymbol -> byRefs.GetOrAdd(
         pointeeType,
-        (key TypeSymbol) -> ByRefTypeSymbol.CreateForSet(key, this)
+        () -> ByRefTypeSymbol.CreateForSet(pointeeType, this)
     )
 
     internal func GetNullable(underlyingType TypeSymbol) NullableTypeSymbol -> nullables.GetOrAdd(
         underlyingType,
-        (key TypeSymbol) -> NullableTypeSymbol.CreateForSet(key, this)
+        () -> NullableTypeSymbol.CreateForSet(underlyingType, this)
     )
 
     internal func GetPlatform(underlyingType TypeSymbol) PlatformTypeSymbol -> platforms.GetOrAdd(
         underlyingType,
-        (key TypeSymbol) -> PlatformTypeSymbol.CreateForSet(key, this)
+        () -> PlatformTypeSymbol.CreateForSet(underlyingType, this)
     )
 
     internal func GetSlice(elementType TypeSymbol) SliceTypeSymbol -> slices.GetOrAdd(
         elementType,
-        (key TypeSymbol) -> SliceTypeSymbol.CreateForSet(key, this)
+        () -> SliceTypeSymbol.CreateForSet(elementType, this)
     )
 
     internal func GetSequence(elementType TypeSymbol) SequenceTypeSymbol -> sequences.GetOrAdd(
         elementType,
-        (key TypeSymbol) -> SequenceTypeSymbol.CreateForSet(key, this)
+        () -> SequenceTypeSymbol.CreateForSet(elementType, this)
     )
 
     internal func GetAsyncSequence(elementType TypeSymbol) AsyncSequenceTypeSymbol -> asyncSequences.GetOrAdd(
         elementType,
-        (key TypeSymbol) -> AsyncSequenceTypeSymbol.CreateForSet(key, this)
+        () -> AsyncSequenceTypeSymbol.CreateForSet(elementType, this)
     )
 
     internal func GetRectangularArray(elementType TypeSymbol, rank int32) RectangularArrayTypeSymbol ->
-    rectangularArrays.GetOrAdd(
-        (elementType, rank),
-        (key(TypeSymbol, int32)) -> RectangularArrayTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    rectangularArrays.GetOrAddInt(
+        elementType,
+        rank,
+        () -> RectangularArrayTypeSymbol.CreateForSet(elementType, rank, this)
     )
 
-    internal func GetFixedArray(elementType TypeSymbol, length int32) ArrayTypeSymbol -> fixedArrays.GetOrAdd(
-        (elementType, length),
-        (key(TypeSymbol, int32)) -> ArrayTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    internal func GetFixedArray(elementType TypeSymbol, length int32) ArrayTypeSymbol -> fixedArrays.GetOrAddInt(
+        elementType,
+        length,
+        () -> ArrayTypeSymbol.CreateForSet(elementType, length, this)
     )
 
-    internal func GetChannel(elementType TypeSymbol, direction ChannelDirection) ChannelTypeSymbol -> channels.GetOrAdd(
-        (elementType, direction),
-        (key(TypeSymbol, ChannelDirection)) -> ChannelTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+    internal func GetFixedArrayBucketCountForTest(elementType TypeSymbol) int32 -> fixedArrays.GetIntBucketCountForTest(
+        elementType
+    )
+
+    internal func GetChannel(elementType TypeSymbol, direction ChannelDirection) ChannelTypeSymbol ->
+    channels.GetOrAddInt(
+        elementType,
+        int32(direction),
+        () -> ChannelTypeSymbol.CreateForSet(elementType, direction, this)
     )
 
     internal func GetMap(keyType TypeSymbol, valueType TypeSymbol) MapTypeSymbol -> maps.GetOrAdd(
-        (keyType, valueType),
-        (key(TypeSymbol, TypeSymbol)) -> MapTypeSymbol.CreateForSet(key.Item1, key.Item2, this)
+        keyType,
+        valueType,
+        () -> MapTypeSymbol.CreateForSet(keyType, valueType, this)
     )
 
     internal func GetTuple(
         elementTypes ImmutableArray[TypeSymbol],
         elementNames ImmutableArray[string?]
     ) TupleTypeSymbol {
-        let namesKey = if elementNames.IsDefaultOrEmpty {
-            NullableStringArrayKey.Empty
-        } else {
-            NullableStringArrayKey(elementNames)
+        var namesSuffix string? = nil
+        if !elementNames.IsDefaultOrEmpty {
+            let sb = StringBuilder()
+            for name in elementNames {
+                if name == nil {
+                    sb.Append("-;")
+                } else {
+                    sb.Append(name.Length).Append(':').Append(name).Append(';')
+                }
+            }
+            namesSuffix = sb.ToString()
         }
-        return tuples.GetOrAdd(
-            (TypeArgsKey(elementTypes), namesKey),
-            (_(TypeArgsKey, NullableStringArrayKey)) -> TupleTypeSymbol.CreateForSet(elementTypes, elementNames, this)
+        return tuples.GetOrAddExact(
+            elementTypes,
+            namesSuffix,
+            () -> TupleTypeSymbol.CreateForSet(elementTypes, elementNames, this)
         )
     }
 
@@ -828,10 +816,7 @@ internal class ReferenceImageSet {
         returnType TypeSymbol,
         hasAnyVariadic bool
     ) FunctionTypeSymbol {
-        let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
-        parts.Add(returnType)
-        parts.AddRange(parameterTypes)
-        var variadicTag = string.Empty
+        var variadicSuffix string? = nil
         if hasAnyVariadic {
             let sb = StringBuilder(normalizedFlags.Length)
             for flag in normalizedFlags {
@@ -843,17 +828,13 @@ internal class ReferenceImageSet {
                     }
                 )
             }
-            variadicTag = sb.ToString()
+            variadicSuffix = sb.ToString()
         }
-        return functions.GetOrAdd(
-            (TypeArgsKey(parts.MoveToImmutable()), variadicTag),
-            (_(TypeArgsKey, string)) -> FunctionTypeSymbol.CreateForSet(
-                parameterTypes,
-                normalizedFlags,
-                returnType,
-                hasAnyVariadic,
-                this
-            )
+        return functions.GetOrAddExact(
+            returnType,
+            parameterTypes,
+            variadicSuffix,
+            () -> FunctionTypeSymbol.CreateForSet(parameterTypes, normalizedFlags, returnType, hasAnyVariadic, this)
         )
     }
 
@@ -865,24 +846,24 @@ internal class ReferenceImageSet {
         parameterTypes ImmutableArray[TypeSymbol],
         returnType TypeSymbol
     ) FunctionPointerTypeSymbol {
-        let kindByte uint8 = if isManaged {
-            uint8(0)
+        let abiSuffix = if isManaged {
+            "m"
         } else if isUnmanagedExtended {
-            uint8(2)
+            {
+                let sb = StringBuilder("ux:")
+                for conv in unmanagedConventions {
+                    sb.Append(conv.Length).Append(':').Append(conv).Append(';')
+                }
+                sb.ToString()
+            }
         } else {
-            uint8(1)
+            "u:${int32(callingConvention)}"
         }
-        let conventionsKey = if unmanagedConventions.IsDefaultOrEmpty {
-            StringArrayKey.Empty
-        } else {
-            StringArrayKey(unmanagedConventions)
-        }
-        let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
-        parts.Add(returnType)
-        parts.AddRange(parameterTypes)
-        return sourceFunctionPointers.GetOrAdd(
-            (kindByte, int32(callingConvention), conventionsKey, TypeArgsKey(parts.MoveToImmutable())),
-            (_(uint8, int32, StringArrayKey, TypeArgsKey)) -> FunctionPointerTypeSymbol.CreateForSet(
+        return sourceFunctionPointers.GetOrAddExactWithSuffix(
+            returnType,
+            parameterTypes,
+            abiSuffix,
+            () -> FunctionPointerTypeSymbol.CreateForSet(
                 isManaged,
                 callingConvention,
                 isUnmanagedExtended,
@@ -1080,88 +1061,4 @@ internal class MissingTypeKey : IEquatable[MissingTypeKey] {
         StringComparer.Ordinal.GetHashCode(FullName),
         Identity?.GetHashCode() ?? 0
     )
-}
-
-/// Ordinal-equality key for nullable string arrays such as tuple element names.
-internal class NullableStringArrayKey : IEquatable[NullableStringArrayKey] {
-    private let values ImmutableArray[string?]
-
-    internal init(values ImmutableArray[string?]) {
-        this.values = if values.IsDefault {
-            ImmutableArray[string?].Empty
-        } else {
-            values
-        }
-    }
-
-    func Equals(other NullableStringArrayKey?) bool {
-        if other == nil || values.Length != other.values.Length {
-            return false
-        }
-        for var i = 0; i < values.Length; i++ {
-            if !string.Equals(values[i], other.values[i], StringComparison.Ordinal) {
-                return false
-            }
-        }
-        return true
-    }
-
-    override func Equals(obj object?) bool -> obj is NullableStringArrayKey other && Equals(other)
-
-    override func GetHashCode() int32 {
-        var hash = 17
-        for var i = 0; i < values.Length; i++ {
-            let item = values[i]
-            let part = if item == nil {
-                0
-            } else {
-                StringComparer.Ordinal.GetHashCode(item)
-            }
-            hash = unchecked((hash * 31) + part)
-        }
-        return hash
-    }
-
-    shared {
-        internal let Empty NullableStringArrayKey = NullableStringArrayKey(ImmutableArray[string?].Empty)
-    }
-}
-
-/// Ordinal-equality key for string arrays such as extended unmanaged calling convention lists.
-internal class StringArrayKey : IEquatable[StringArrayKey] {
-    private let values ImmutableArray[string]
-
-    internal init(values ImmutableArray[string]) {
-        this.values = if values.IsDefault {
-            ImmutableArray[string].Empty
-        } else {
-            values
-        }
-    }
-
-    func Equals(other StringArrayKey?) bool {
-        if other == nil || values.Length != other.values.Length {
-            return false
-        }
-        for var i = 0; i < values.Length; i++ {
-            if !string.Equals(values[i], other.values[i], StringComparison.Ordinal) {
-                return false
-            }
-        }
-        return true
-    }
-
-    override func Equals(obj object?) bool -> obj is StringArrayKey other && Equals(other)
-
-    override func GetHashCode() int32 {
-        var hash = 17
-        for var i = 0; i < values.Length; i++ {
-            hash = unchecked((hash * 31) + StringComparer.Ordinal.GetHashCode(values[i]))
-        }
-        return hash
-    }
-
-    shared {
-        internal let Empty StringArrayKey = StringArrayKey(ImmutableArray[string].Empty)
-    }
 }

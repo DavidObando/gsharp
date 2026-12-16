@@ -38,7 +38,7 @@ class ChannelTypeSymbol : TypeSymbol {
         MakeClrType(elementType, direction),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         ElementType = elementType
         Direction = direction
@@ -82,8 +82,8 @@ class ChannelTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            if elementType.IsPermanentForOwnerSet {
-                return elementType.OwnerImageSet!!.GetChannel(elementType, direction)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetChannel(elementType, direction)
             }
             return Cache.GetOrAddInt(
                 elementType,

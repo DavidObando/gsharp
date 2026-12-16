@@ -23,7 +23,7 @@ class SliceTypeSymbol : TypeSymbol {
         NullableLifting.GetEffectiveClrType(elementType)?.MakeArrayType(),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         ElementType = elementType
     }
@@ -43,8 +43,8 @@ class SliceTypeSymbol : TypeSymbol {
             if elementType == nil {
                 throw ArgumentNullException("elementType")
             }
-            if elementType.IsPermanentForOwnerSet {
-                return elementType.OwnerImageSet!!.GetSlice(elementType)
+            if elementType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetSlice(elementType)
             }
             return Cache.GetOrAdd(
                 elementType,

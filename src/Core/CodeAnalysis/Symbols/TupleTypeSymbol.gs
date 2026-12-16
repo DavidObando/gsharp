@@ -27,13 +27,7 @@ class TupleTypeSymbol : TypeSymbol {
         elementNames ImmutableArray[string?],
         ownerImageSet ReferenceImageSet? = nil,
         isBuiltInOnly bool = false
-    ) : base(
-        BuildName(elementTypes, elementNames),
-        BuildClrType(elementTypes),
-        ownerImageSet,
-        isBuiltInOnly,
-        ownerImageSet != nil
-    ) {
+    ) : base(BuildName(elementTypes, elementNames), BuildClrType(elementTypes), ownerImageSet, isBuiltInOnly, false) {
         ElementTypes = elementTypes
         ElementNames = elementNames
         var hasNil = false
@@ -231,6 +225,9 @@ class TupleTypeSymbol : TypeSymbol {
             elementNames ImmutableArray[string?],
             ownerImageSet ReferenceImageSet
         ) TupleTypeSymbol -> TupleTypeSymbol(elementTypes, elementNames, ownerImageSet, isBuiltInOnly: false)
+
+        internal func GetFallbackBranchNodeWeakRefsForTest(value TupleTypeSymbol) List[WeakReference] ->
+        Cache.GetBranchNodeWeakRefsForTest(value)
 
         /// Issue #4316: replaces any unresolved `nil` element (`TypeSymbol.Null`) in [`type`](paramref)
         /// with the corresponding element of [`targetType`](paramref) when `nil` implicitly converts to it,

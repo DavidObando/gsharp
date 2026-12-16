@@ -52,7 +52,7 @@ class PlatformTypeSymbol : TypeSymbol {
         underlyingType.ClrType,
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         UnderlyingType = underlyingType
     }
@@ -94,8 +94,8 @@ class PlatformTypeSymbol : TypeSymbol {
                 NullabilityImportRule.ClassifyArgument(underlyingType) == TypeArgumentKind.Value {
                 return underlyingType
             }
-            if underlyingType.IsPermanentForOwnerSet {
-                return underlyingType.OwnerImageSet!!.GetPlatform(underlyingType)
+            if underlyingType.OwnerImageSet is {} ownerSet {
+                return ownerSet.GetPlatform(underlyingType)
             }
             return Cache.GetOrAdd(
                 underlyingType,

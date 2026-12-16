@@ -32,7 +32,7 @@ class MapTypeSymbol : TypeSymbol {
         MakeClrType(keyType, valueType),
         ownerImageSet,
         isBuiltInOnly,
-        ownerImageSet != nil
+        false
     ) {
         KeyType = keyType
         ValueType = valueType
