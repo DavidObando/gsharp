@@ -342,12 +342,27 @@ public func MeasureLength(text string) nint -> NativeStrLen(text)`
             let psi = ProcessStartInfo("dotnet", "exec \"" + outPath + "\""){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false
+                UseShellExecute = false,
+                CreateNoWindow = true
             }
             using let proc = Process.Start(psi)!!
-            let stdout = proc.StandardOutput.ReadToEnd()
-            let stderr = proc.StandardError.ReadToEnd()
-            proc.WaitForExit()
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            if !proc.WaitForExit(30_000) {
+                try {
+                    proc.Kill(entireProcessTree: true)
+                } catch { }
+                proc.WaitForExit()
+                let timedOutStdout = stdoutTask.GetAwaiter().GetResult()
+                let timedOutStderr = stderrTask.GetAwaiter().GetResult()
+                throw XunitException("dotnet child timed out after 30s" + `
+stdout:
+` + timedOutStdout + `
+stderr:
+` + timedOutStderr)
+            }
+            let stdout = stdoutTask.GetAwaiter().GetResult()
+            let stderr = stderrTask.GetAwaiter().GetResult()
             if proc.ExitCode != 0 {
                 throw XunitException("exited " + proc.ExitCode.ToString() + `
 stdout:
