@@ -32,12 +32,7 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, AsyncSequenceTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            AsyncSequenceTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, AsyncSequenceTypeSymbol].CreateValueCallback =
-        (et TypeSymbol) -> AsyncSequenceTypeSymbol(et, ownerImageSet: nil, isBuiltInOnly: et.IsBuiltInOnlyOwnership)
+        private let Cache WeakTypeInternTable[AsyncSequenceTypeSymbol] = WeakTypeInternTable[AsyncSequenceTypeSymbol]()
 
         /// Gets or creates the async-sequence type symbol for the given element type.
         /// @param elementType The element type.
@@ -49,17 +44,21 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
             if elementType.IsPermanentForOwnerSet {
                 return elementType.OwnerImageSet!!.GetAsyncSequence(elementType)
             }
-            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
+            return Cache.GetOrAdd(
+                elementType,
+                () -> AsyncSequenceTypeSymbol(
+                    elementType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
         internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) AsyncSequenceTypeSymbol ->
         AsyncSequenceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
 
         /// Removes all entries from the fallback process-wide cache.
-        internal func ClearCache() -> Volatile.Write(
-            &cache,
-            ConditionalWeakTable[TypeSymbol, AsyncSequenceTypeSymbol]()
-        )
+        internal func ClearCache() -> Cache.Clear()
 
         private func MakeClrType(elementType TypeSymbol) Type? {
             if TypeSymbol.ContainsTypeParameter(elementType) || !MetadataTypeSymbolQueries.HasLegacyClrType(

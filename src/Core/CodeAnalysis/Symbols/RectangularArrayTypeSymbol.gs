@@ -38,14 +38,9 @@ class RectangularArrayTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[int32, RectangularArrayTypeSymbol]
-        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, RectangularArrayTypeSymbol]]()
-        private let CreateBucketCallback ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[int32, RectangularArrayTypeSymbol]
-        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[int32, RectangularArrayTypeSymbol]()
+        private let Cache WeakTypeInternTable[RectangularArrayTypeSymbol] = WeakTypeInternTable[
+            RectangularArrayTypeSymbol
+        ]()
 
         /// Gets cached rectangular array symbol.
         /// @param elementType Element type.
@@ -59,16 +54,15 @@ class RectangularArrayTypeSymbol : TypeSymbol {
             if elementType.IsPermanentForOwnerSet {
                 return elementType.OwnerImageSet!!.GetRectangularArray(elementType, rank)
             }
-            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
-            return bucket.GetOrAdd(
+            return Cache.GetOrAddInt(
+                elementType,
                 rank,
-                (r int32, elem TypeSymbol) -> RectangularArrayTypeSymbol(
-                    elem,
-                    r,
+                () -> RectangularArrayTypeSymbol(
+                    elementType,
+                    rank,
                     ownerImageSet: nil,
-                    isBuiltInOnly: elem.IsBuiltInOnlyOwnership
-                ),
-                elementType
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
             )
         }
 
@@ -83,9 +77,6 @@ class RectangularArrayTypeSymbol : TypeSymbol {
             isBuiltInOnly: false
         )
 
-        internal func ClearCache() -> Volatile.Write(
-            &cache,
-            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, RectangularArrayTypeSymbol]]()
-        )
+        internal func ClearCache() -> Cache.Clear()
     }
 }

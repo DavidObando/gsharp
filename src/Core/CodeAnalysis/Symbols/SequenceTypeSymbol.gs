@@ -29,12 +29,7 @@ class SequenceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            SequenceTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol].CreateValueCallback =
-        (et TypeSymbol) -> SequenceTypeSymbol(et, ownerImageSet: nil, isBuiltInOnly: et.IsBuiltInOnlyOwnership)
+        private let Cache WeakTypeInternTable[SequenceTypeSymbol] = WeakTypeInternTable[SequenceTypeSymbol]()
 
         /// Gets or creates the sequence type symbol for the given element type.
         /// @param elementType The element type.
@@ -46,14 +41,21 @@ class SequenceTypeSymbol : TypeSymbol {
             if elementType.IsPermanentForOwnerSet {
                 return elementType.OwnerImageSet!!.GetSequence(elementType)
             }
-            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
+            return Cache.GetOrAdd(
+                elementType,
+                () -> SequenceTypeSymbol(
+                    elementType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
         internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) SequenceTypeSymbol ->
         SequenceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
 
         /// Removes all entries from the fallback process-wide cache.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SequenceTypeSymbol]())
+        internal func ClearCache() -> Cache.Clear()
 
         /// Issue #3093: projects the G# sequence aliases and their CLR interface
         /// spellings onto one common generic-interface shape.

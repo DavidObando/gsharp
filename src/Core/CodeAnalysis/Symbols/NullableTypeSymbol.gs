@@ -30,12 +30,7 @@ class NullableTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, NullableTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            NullableTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, NullableTypeSymbol].CreateValueCallback =
-        (t TypeSymbol) -> NullableTypeSymbol(t, ownerImageSet: nil, isBuiltInOnly: t.IsBuiltInOnlyOwnership)
+        private let Cache WeakTypeInternTable[NullableTypeSymbol] = WeakTypeInternTable[NullableTypeSymbol]()
 
         /// Returns the cached (cref:NullableTypeSymbol) wrapping the given underlying type.
         /// @param underlyingType The non-nullable underlying type.
@@ -65,7 +60,11 @@ class NullableTypeSymbol : TypeSymbol {
             if underlyingType.IsPermanentForOwnerSet {
                 return underlyingType.OwnerImageSet!!.GetNullable(underlyingType)
             }
-            return Volatile.Read(&cache).GetValue(underlyingType, CreateCallback)
+            let key = underlyingType
+            return Cache.GetOrAdd(
+                key,
+                () -> NullableTypeSymbol(key, ownerImageSet: nil, isBuiltInOnly: key.IsBuiltInOnlyOwnership)
+            )
         }
 
         internal func CreateForSet(underlyingType TypeSymbol, ownerImageSet ReferenceImageSet) NullableTypeSymbol ->
@@ -83,11 +82,8 @@ class NullableTypeSymbol : TypeSymbol {
         /// is `null`.
         func GetEffectiveClrType(typeSymbol TypeSymbol?) Type? -> NullableLifting.GetEffectiveClrType(typeSymbol)
 
-        /// Removes all entries from the static type cache. Called by
-        /// (cref:ReferenceResolver.Dispose) to release stale
-        /// (cref:Type) objects backed by a disposed metadata load context
-        /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, NullableTypeSymbol]())
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
 
         /// Issue #1212: a nullable array/slice must render with the `?` bound to
         /// the array itself (`[]?T` / `[N]?T`) so its display name is distinct

@@ -4,15 +4,18 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
+import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
 import System.Linq
+import System.Reflection
 import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
 import Xunit
@@ -378,6 +381,76 @@ open class Issue5144RetentionTests {
         }
     }
 
+    @Fact
+    func VaryingLengthBuiltInArraysAndNestedWrappers_CollectWithoutExplicitClear_AndPruneDeadSlots() {
+        // Keep one live built-in fixed array anchored to confirm canonical identity stays intact
+        // while unreachable varying-length shapes and their nested unary wrappers are collected.
+        let liveAnchor = ArrayTypeSymbol.Get(TypeSymbol.Int32, 77777)
+        let tracked = CreateVaryingBuiltInArraysAndWrappers(baseLength: 20000, count: 128)
+        Assert.NotEmpty(tracked)
+
+        CollectUntilDead(tracked.ToArray(), maxAttempts: 20)
+
+        for wr in tracked {
+            Assert.False(
+                wr.IsAlive,
+                "Built-in fallback wrapper cache retained a dropped [N]int32 or nested unary wrapper without ClearCache()"
+            )
+        }
+        Assert.Same(liveAnchor, ArrayTypeSymbol.Get(TypeSymbol.Int32, 77777))
+
+        // Trigger dead-entry pruning in WeakTypeInternTable.IntValues across another wave of misses.
+        let secondWave = CreateVaryingBuiltInArraysAndWrappers(baseLength: 30000, count: 128)
+        Assert.NotEmpty(secondWave)
+        CollectUntilDead(secondWave.ToArray(), maxAttempts: 20)
+        for wr in secondWave {
+            Assert.False(wr.IsAlive, "Second wave of [N]int32 fallback entries was retained")
+        }
+        // One more wave triggers the periodic pruning pass once secondWave entries are dead.
+        let thirdWave = CreateVaryingBuiltInArraysAndWrappers(baseLength: 40000, count: 70)
+        Assert.NotEmpty(thirdWave)
+        let bucketCount = ArrayTypeSymbol.GetFallbackBucketCountForTest(TypeSymbol.Int32)
+        Assert.True(
+            bucketCount < 160,
+            "Expected dead [N]int32 fallback dictionary entries to be pruned; observed $bucketCount entries after 326 distinct lengths."
+        )
+        GC.KeepAlive(liveAnchor)
+    }
+
+    @Fact
+    func DefaultResolverDispose_ClearsMemberLookupNegativeProbesOnPermanentHostTypes() {
+        let cacheField = typeof(MemberLookup).GetField(
+            "methodsIncludingSelfAndInterfacesCache",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )
+        Assert.NotNull(cacheField)
+
+        {
+            using let resolver = ReferenceResolver.Default()
+            for var i = 0; i < 64; i++ {
+                let missing = MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(
+                    typeof(object),
+                    "UnresolvedProbe_5228_$i"
+                )
+                Assert.Empty(missing)
+            }
+            let liveTable = cast[ConditionalWeakTable[Type, ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]]](
+                cacheField!!.GetValue(nil)!!
+            )
+            Assert.True(liveTable.TryGetValue(typeof(object), out var liveBucket))
+            Assert.True(liveBucket.Count >= 64)
+            GC.KeepAlive(resolver)
+        }
+
+        let afterTable = cast[ConditionalWeakTable[Type, ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]]](
+            cacheField!!.GetValue(nil)!!
+        )
+        Assert.False(
+            afterTable.TryGetValue(typeof(object), out _),
+            "Default resolver disposal must clear MemberLookup's reflection method cache so unresolved probes on typeof(object) do not accumulate."
+        )
+    }
+
     shared {
         @MethodImpl(MethodImplOptions.NoInlining)
         private func RunFirstCompilation(resolver ReferenceResolver, listDef MetadataTypeSymbol)(
@@ -554,6 +627,24 @@ open class Issue5144RetentionTests {
                 WeakReference(sb2),
                 WeakReference(crossMap)
             }
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func CreateVaryingBuiltInArraysAndWrappers(baseLength int32, count int32) List[WeakReference] {
+            let tracked = List[WeakReference](count * 5)
+            for var i = 0; i < count; i++ {
+                let arr = ArrayTypeSymbol.Get(TypeSymbol.Int32, baseLength + i)
+                let nullableArr = NullableTypeSymbol.Get(arr)
+                let ptrArr = PointerTypeSymbol.Get(arr)
+                let byRefArr = ByRefTypeSymbol.Get(arr)
+                let sliceArr = SliceTypeSymbol.Get(arr)
+                tracked.Add(WeakReference(arr))
+                tracked.Add(WeakReference(nullableArr))
+                tracked.Add(WeakReference(ptrArr))
+                tracked.Add(WeakReference(byRefArr))
+                tracked.Add(WeakReference(sliceArr))
+            }
+            return tracked
         }
 
         private func CollectUntilDead(references[]WeakReference, maxAttempts int32) {

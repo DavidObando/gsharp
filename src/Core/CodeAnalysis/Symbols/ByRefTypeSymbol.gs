@@ -27,12 +27,7 @@ class ByRefTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            ByRefTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol].CreateValueCallback =
-        (pt TypeSymbol) -> ByRefTypeSymbol(pt, ownerImageSet: nil, isBuiltInOnly: pt.IsBuiltInOnlyOwnership)
+        private let Cache WeakTypeInternTable[ByRefTypeSymbol] = WeakTypeInternTable[ByRefTypeSymbol]()
 
         /// Gets or creates the interned (cref:ByRefTypeSymbol) for the given pointee type.
         /// @param pointeeType The type being pointed to.
@@ -44,13 +39,20 @@ class ByRefTypeSymbol : TypeSymbol {
             if pointeeType.IsPermanentForOwnerSet {
                 return pointeeType.OwnerImageSet!!.GetByRef(pointeeType)
             }
-            return Volatile.Read(&cache).GetValue(pointeeType, CreateCallback)
+            return Cache.GetOrAdd(
+                pointeeType,
+                () -> ByRefTypeSymbol(
+                    pointeeType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: pointeeType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
         internal func CreateForSet(pointeeType TypeSymbol, ownerImageSet ReferenceImageSet) ByRefTypeSymbol ->
         ByRefTypeSymbol(pointeeType, ownerImageSet, isBuiltInOnly: false)
 
         /// Removes all entries from the fallback process-wide cache.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, ByRefTypeSymbol]())
+        internal func ClearCache() -> Cache.Clear()
     }
 }

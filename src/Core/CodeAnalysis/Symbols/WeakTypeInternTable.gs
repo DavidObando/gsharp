@@ -21,6 +21,8 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         internal var DirectValue WeakReference[TValue]?
         internal var NamedValues Dictionary[string, WeakReference[TValue]]?
         internal var NamedWrites int32
+        internal var IntValues Dictionary[int32, WeakReference[TValue]]?
+        internal var IntWrites int32
 
         internal func GetChild(key object) Node {
             var table = Volatile.Read(&children)
@@ -38,6 +40,21 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
     internal func GetOrAdd(key1 object, factory() -> TValue) TValue {
         let node = Volatile.Read(&roots).GetValue(key1, CreateNodeCallback)
         return GetOrAddDirect(node, factory)
+    }
+
+    /// Gets or creates the interned symbol for one key object and an integer discriminator.
+    internal func GetOrAddInt(key1 object, key2 int32, factory() -> TValue) TValue {
+        let node = Volatile.Read(&roots).GetValue(key1, CreateNodeCallback)
+        return GetOrAddIntCore(node, key2, factory)
+    }
+
+    internal func GetIntBucketCountForTest(key1 object) int32 {
+        if !Volatile.Read(&roots).TryGetValue(key1, out var node) {
+            return 0
+        }
+        lock node {
+            return node.IntValues?.Count ?? 0
+        }
     }
 
     /// Gets or creates the interned symbol for two key objects.
@@ -303,6 +320,34 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
             }
             let created = factory()
             node.DirectValue = WeakReference[TValue](created)
+            return created
+        }
+    }
+
+    private func GetOrAddIntCore(node Node, key2 int32, factory() -> TValue) TValue {
+        lock node {
+            let intMap = node.IntValues ?? {
+                let created = Dictionary[int32, WeakReference[TValue]]()
+                node.IntValues = created
+                created
+            }
+            if intMap.TryGetValue(key2, out var existingRef) && existingRef.TryGetTarget(out var existing) {
+                return existing
+            }
+            node.IntWrites = (node.IntWrites + 1) % 64
+            if node.IntWrites == 0 && intMap.Count > 16 {
+                let stale = List[int32]()
+                for pair in intMap {
+                    if !pair.Value.TryGetTarget(out _) {
+                        stale.Add(pair.Key)
+                    }
+                }
+                for key in stale {
+                    intMap.Remove(key)
+                }
+            }
+            let created = factory()
+            intMap[key2] = WeakReference[TValue](created)
             return created
         }
     }

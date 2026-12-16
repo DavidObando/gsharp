@@ -34,12 +34,7 @@ class SliceTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, SliceTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            SliceTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, SliceTypeSymbol].CreateValueCallback =
-        (e TypeSymbol) -> SliceTypeSymbol(e, ownerImageSet: nil, isBuiltInOnly: e.IsBuiltInOnlyOwnership)
+        private let Cache WeakTypeInternTable[SliceTypeSymbol] = WeakTypeInternTable[SliceTypeSymbol]()
 
         /// Gets or creates the slice type symbol for the given element type.
         /// @param elementType The element type.
@@ -51,13 +46,20 @@ class SliceTypeSymbol : TypeSymbol {
             if elementType.IsPermanentForOwnerSet {
                 return elementType.OwnerImageSet!!.GetSlice(elementType)
             }
-            return Volatile.Read(&cache).GetValue(elementType, CreateCallback)
+            return Cache.GetOrAdd(
+                elementType,
+                () -> SliceTypeSymbol(
+                    elementType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
         internal func CreateForSet(elementType TypeSymbol, ownerImageSet ReferenceImageSet) SliceTypeSymbol ->
         SliceTypeSymbol(elementType, ownerImageSet, isBuiltInOnly: false)
 
         /// Removes all entries from the fallback process-wide cache.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, SliceTypeSymbol]())
+        internal func ClearCache() -> Cache.Clear()
     }
 }

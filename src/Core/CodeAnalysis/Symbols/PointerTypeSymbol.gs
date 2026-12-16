@@ -34,12 +34,7 @@ class PointerTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[TypeSymbol, PointerTypeSymbol] = ConditionalWeakTable[
-            TypeSymbol,
-            PointerTypeSymbol
-        ]()
-        private let CreateCallback ConditionalWeakTable[TypeSymbol, PointerTypeSymbol].CreateValueCallback =
-        (pt TypeSymbol) -> PointerTypeSymbol(pt, ownerImageSet: nil, isBuiltInOnly: pt.IsBuiltInOnlyOwnership)
+        private let Cache WeakTypeInternTable[PointerTypeSymbol] = WeakTypeInternTable[PointerTypeSymbol]()
 
         /// Gets or creates the interned (cref:PointerTypeSymbol) for the given pointee type.
         /// @param pointeeType The type being pointed to.
@@ -51,13 +46,20 @@ class PointerTypeSymbol : TypeSymbol {
             if pointeeType.IsPermanentForOwnerSet {
                 return pointeeType.OwnerImageSet!!.GetPointer(pointeeType)
             }
-            return Volatile.Read(&cache).GetValue(pointeeType, CreateCallback)
+            return Cache.GetOrAdd(
+                pointeeType,
+                () -> PointerTypeSymbol(
+                    pointeeType,
+                    ownerImageSet: nil,
+                    isBuiltInOnly: pointeeType.IsBuiltInOnlyOwnership
+                )
+            )
         }
 
         internal func CreateForSet(pointeeType TypeSymbol, ownerImageSet ReferenceImageSet) PointerTypeSymbol ->
         PointerTypeSymbol(pointeeType, ownerImageSet, isBuiltInOnly: false)
 
         /// Removes all entries from the fallback process-wide cache.
-        internal func ClearCache() -> Volatile.Write(&cache, ConditionalWeakTable[TypeSymbol, PointerTypeSymbol]())
+        internal func ClearCache() -> Cache.Clear()
     }
 }

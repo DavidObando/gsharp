@@ -42,14 +42,7 @@ class ArrayTypeSymbol : TypeSymbol {
     }
 
     shared {
-        private var cache ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[int32, ArrayTypeSymbol]
-        ] = ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, ArrayTypeSymbol]]()
-        private let CreateBucketCallback ConditionalWeakTable[
-            TypeSymbol,
-            ConcurrentDictionary[int32, ArrayTypeSymbol]
-        ].CreateValueCallback = (_ TypeSymbol) -> ConcurrentDictionary[int32, ArrayTypeSymbol]()
+        private let Cache WeakTypeInternTable[ArrayTypeSymbol] = WeakTypeInternTable[ArrayTypeSymbol]()
 
         /// Gets or creates the array type symbol for the given element type and length.
         /// @param elementType The element type.
@@ -62,16 +55,15 @@ class ArrayTypeSymbol : TypeSymbol {
             if elementType.IsPermanentForOwnerSet {
                 return elementType.OwnerImageSet!!.GetFixedArray(elementType, length)
             }
-            let bucket = Volatile.Read(&cache).GetValue(elementType, CreateBucketCallback)
-            return bucket.GetOrAdd(
+            return Cache.GetOrAddInt(
+                elementType,
                 length,
-                (len int32, elem TypeSymbol) -> ArrayTypeSymbol(
-                    elem,
-                    len,
+                () -> ArrayTypeSymbol(
+                    elementType,
+                    length,
                     ownerImageSet: nil,
-                    isBuiltInOnly: elem.IsBuiltInOnlyOwnership
-                ),
-                elementType
+                    isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                )
             )
         }
 
@@ -81,10 +73,11 @@ class ArrayTypeSymbol : TypeSymbol {
             ownerImageSet ReferenceImageSet
         ) ArrayTypeSymbol -> ArrayTypeSymbol(elementType, length, ownerImageSet, isBuiltInOnly: false)
 
-        /// Removes all entries from the fallback process-wide cache.
-        internal func ClearCache() -> Volatile.Write(
-            &cache,
-            ConditionalWeakTable[TypeSymbol, ConcurrentDictionary[int32, ArrayTypeSymbol]]()
+        internal func GetFallbackBucketCountForTest(elementType TypeSymbol) int32 -> Cache.GetIntBucketCountForTest(
+            elementType
         )
+
+        /// Removes all entries from the fallback process-wide cache.
+        internal func ClearCache() -> Cache.Clear()
     }
 }
