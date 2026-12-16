@@ -876,6 +876,44 @@ open class CompilerWorkerTests : IDisposable {
     }
 
     @Fact
+    func OverwrittenWarmToolPayloadRestoringOldTimestampStartsANewWorker() {
+        let toolDirectory = Path.Combine(directory, "tool-overwrite-warm")
+        Directory.CreateDirectory(toolDirectory)
+        let oldTimestamp = DateTime.UtcNow.AddSeconds(-10.0)
+        for path in Directory.GetFiles(Path.GetDirectoryName(CompilerPath()) ?? ".") {
+            let dest = Path.Combine(toolDirectory, Path.GetFileName(path))
+            File.Copy(path, dest)
+            File.SetCreationTimeUtc(dest, oldTimestamp)
+            File.SetLastWriteTimeUtc(dest, oldTimestamp)
+        }
+        let tool = Path.Combine(toolDirectory, "gsc.dll")
+        let marker = Path.Combine(toolDirectory, "version-marker.json")
+        File.WriteAllText(marker, "{\"v\":1}")
+        File.SetCreationTimeUtc(marker, oldTimestamp)
+        File.SetLastWriteTimeUtc(marker, oldTimestamp)
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let arguments = []string{"/out:result.dll", "/target:library", "input.gs"}
+
+        // Wait past the two-second racily-clean guard so kernel ctime/ChangeTime settles and warms the cache.
+        Thread.Sleep(2200)
+        Assert.True(Run(directory, arguments, List[string](), List[string](), out var first, tool))
+        Assert.Equal(0, first)
+        Assert.True(Run(directory, arguments, List[string](), List[string](), out var second, tool))
+        Assert.Equal(0, second)
+
+        // Equal-length overwrite restoring old creation and modification timestamps must still start a new worker.
+        File.WriteAllText(marker, "{\"v\":2}")
+        File.SetCreationTimeUtc(marker, oldTimestamp)
+        File.SetLastWriteTimeUtc(marker, oldTimestamp)
+        Assert.True(Run(directory, arguments, List[string](), List[string](), out var third, tool))
+        Assert.Equal(0, third)
+        let completed = messages.Where((m string) -> m.Contains("worker completed:")).ToArray()
+        Assert.Equal(3, completed.Length)
+        Assert.Equal(completed[0].Split(',')[0], completed[1].Split(',')[0])
+        Assert.NotEqual(completed[1].Split(',')[0], completed[2].Split(',')[0])
+    }
+
+    @Fact
     func RealBuildTaskUsesEachLeaseInsteadOfAStaleReusableGrant() {
         let source = "package LeaseRequests\nimport System\nfunc Main() { Console.WriteLine(Value0(0)) }\n" +
             string.Concat(
