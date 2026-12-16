@@ -4,7 +4,16 @@
 
 package GSharp.InternalAnalyzers.Tests
 
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.InternalAnalyzers
+import System
+import System.Collections.Immutable
+import System.IO
+import System.Linq
 import System.Threading.Tasks
 import Xunit
 
@@ -525,5 +534,243 @@ internal class ObliviousContainerFlow {
 }
 `
         return AnalyzerTestHelper.AssertDiagnosticsAsync(EffectiveTypeFunnelAnalyzer(), source, "GSA0010", "GSA0010")
+    }
+
+    @Fact
+    func ReportsImportedClrCallsMethodGroupsPropertiesAndPropertyPatternsAndRespectsExemption() {
+        // Emit a real referenced assembly exposing Microsoft.CodeAnalysis stand-ins so the consumer
+        // binds genuine ImportedFunctionSymbol, BoundClrPropertyAccessExpression, and CLR
+        // BoundPropertyPatternField nodes rather than same-compilation symbols.
+        let dir = Path.Combine(AppContext.BaseDirectory, "gsa0010-imported-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let libPath = Path.Combine(dir, "FakeRoslynGsa0010.dll")
+            const coreLibSource = `package Microsoft.CodeAnalysis
+
+public class SyntaxNode { }
+
+public class SemanticModel {
+    public func GetTypeInfo(node SyntaxNode) TypeInfo -> default(TypeInfo)
+}
+
+public shared class ModelExtensions {
+    public func GetTypeInfo(model SemanticModel, node SyntaxNode) TypeInfo -> default(TypeInfo)
+}
+
+public open class ITypeSymbol { }
+
+public struct TypeInfo {
+    public prop Type ITypeSymbol? -> nil
+    public prop ConvertedType ITypeSymbol? -> nil
+}
+
+public interface IOperation {
+    prop Type ITypeSymbol? { get; }
+}
+
+public interface IConversionOperation : IOperation { }
+
+public interface ISymbol { }
+public interface ILocalSymbol : ISymbol {
+    prop Type ITypeSymbol { get; }
+}
+public interface IParameterSymbol : ISymbol {
+    prop Type ITypeSymbol { get; }
+}
+public interface IFieldSymbol : ISymbol {
+    prop Type ITypeSymbol { get; }
+}
+public interface IPropertySymbol : ISymbol {
+    prop Type ITypeSymbol { get; }
+}
+public interface IEventSymbol : ISymbol {
+    prop Type ITypeSymbol { get; }
+}
+public interface IMethodSymbol : ISymbol {
+    prop ReturnType ITypeSymbol { get; }
+}
+`
+            const csharpLibSource = `package Microsoft.CodeAnalysis.CSharp
+
+import Microsoft.CodeAnalysis
+
+public shared class CSharpExtensions {
+    public func GetTypeInfo(model SemanticModel, node SyntaxNode) TypeInfo -> default(TypeInfo)
+}
+`
+            let libTrees = []SyntaxTree{SyntaxTree.Parse(coreLibSource), SyntaxTree.Parse(csharpLibSource)}
+            let libComp = Compilation(libTrees){IsLibrary = true, AssemblyName = "FakeRoslynGsa0010"}
+            {
+                using let peStream = File.Create(libPath)
+                let emitResult = libComp.Emit(peStream)
+                Assert.True(
+                    emitResult.Success,
+                    string.Join("\n", emitResult.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+                )
+            }
+
+            const consumerSource = `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+
+@AttributeUsage(AttributeTargets.Property | AttributeTargets.Method | AttributeTargets.Constructor, Inherited: false)
+internal class EffectiveTypeFunnelAttribute : Attribute {
+    init(reason string) {
+        Reason = reason
+    }
+    prop Reason string { get; }
+}
+
+internal class ImportedRoslynConsumer {
+    internal func UnmarkedBypass(
+        model SemanticModel,
+        node SyntaxNode,
+        op IOperation,
+        conv IConversionOperation,
+        local ILocalSymbol,
+        param IParameterSymbol,
+        field IFieldSymbol,
+        propSym IPropertySymbol,
+        evt IEventSymbol,
+        method IMethodSymbol
+    ) bool {
+        let infoA = ModelExtensions.GetTypeInfo(model, node)
+        let infoB = CSharpExtensions.GetTypeInfo(model, node)
+        let infoC = model.GetTypeInfo(node)
+        let fn Func[SemanticModel, SyntaxNode, TypeInfo] = ModelExtensions.GetTypeInfo
+        let t1 = infoA.Type
+        let t2 = infoB.ConvertedType
+        let t3 = op.Type
+        let t4 = conv.Type
+        let t5 = local.Type
+        let t6 = param.Type
+        let t7 = field.Type
+        let t8 = propSym.Type
+        let t9 = evt.Type
+        let t10 = method.ReturnType
+        let p1 = infoC is { Type: var _ }
+        let p2 = conv is { Type: var _ }
+        let p3 = param is { Type: var _ }
+        let p4 = method is { ReturnType: var _ }
+        return fn != nil || t1 != nil || t2 != nil || t3 != nil || t4 != nil || t5 != nil || t6 != nil ||
+            t7 != nil || t8 != nil || t9 != nil || t10 != nil || p1 || p2 || p3 || p4
+    }
+
+    @EffectiveTypeFunnel("Exempt imported funnel member")
+    internal func ExemptFunnel(
+        model SemanticModel,
+        node SyntaxNode,
+        op IOperation,
+        conv IConversionOperation,
+        local ILocalSymbol,
+        param IParameterSymbol,
+        field IFieldSymbol,
+        propSym IPropertySymbol,
+        evt IEventSymbol,
+        method IMethodSymbol
+    ) bool {
+        let infoA = ModelExtensions.GetTypeInfo(model, node)
+        let infoB = CSharpExtensions.GetTypeInfo(model, node)
+        let infoC = model.GetTypeInfo(node)
+        let fn Func[SemanticModel, SyntaxNode, TypeInfo] = ModelExtensions.GetTypeInfo
+        let t1 = infoA.Type
+        let t2 = infoB.ConvertedType
+        let t3 = op.Type
+        let t4 = conv.Type
+        let t5 = local.Type
+        let t6 = param.Type
+        let t7 = field.Type
+        let t8 = propSym.Type
+        let t9 = evt.Type
+        let t10 = method.ReturnType
+        let p1 = infoC is { Type: var _ }
+        let p2 = conv is { Type: var _ }
+        let p3 = param is { Type: var _ }
+        let p4 = method is { ReturnType: var _ }
+        return fn != nil || t1 != nil || t2 != nil || t3 != nil || t4 != nil || t5 != nil || t6 != nil ||
+            t7 != nil || t8 != nil || t9 != nil || t10 != nil || p1 || p2 || p3 || p4
+    }
+}
+`
+            using let refs = ReferenceResolver.WithRuntimeReferences([]string{libPath})
+            let consumerTree = SyntaxTree.Parse(consumerSource)
+            let consumerComp = Compilation(refs, consumerTree){IsLibrary = true}
+            let compileErrors = consumerComp
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+                .ToList()
+            Assert.Empty(compileErrors)
+
+            let analyzerDiags = GSharpAnalyzerDriver.Run(
+                consumerComp,
+                ImmutableArray.Create[GSharpDiagnosticAnalyzer](EffectiveTypeFunnelAnalyzer())
+            )
+            let gsa0010 = analyzerDiags.Where((d Diagnostic) -> d.Id == "GSA0010").ToList()
+            // Exactly 18 diagnostics from UnmarkedBypass (lines 28-45) and 0 from ExemptFunnel:
+            // 4 GetTypeInfo calls/method-group + 10 CLR property reads + 4 CLR property patterns.
+            Assert.Equal(18, gsa0010.Count)
+            Assert.All(
+                gsa0010,
+                (d Diagnostic) -> {
+                    let line = d.Location.StartLine + 1
+                    Assert.InRange(line, 28, 45)
+                }
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("ModelExtensions.GetTypeInfo", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("CSharpExtensions.GetTypeInfo", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("SemanticModel.GetTypeInfo", StringComparison.Ordinal)
+            )
+            Assert.Contains(gsa0010, (d Diagnostic) -> d.Message.Contains("TypeInfo.Type", StringComparison.Ordinal))
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("TypeInfo.ConvertedType", StringComparison.Ordinal)
+            )
+            Assert.Contains(gsa0010, (d Diagnostic) -> d.Message.Contains("IOperation.Type", StringComparison.Ordinal))
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("ILocalSymbol.Type", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("IParameterSymbol.Type", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("IFieldSymbol.Type", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("IPropertySymbol.Type", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("IEventSymbol.Type", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                gsa0010,
+                (d Diagnostic) -> d.Message.Contains("IMethodSymbol.ReturnType", StringComparison.Ordinal)
+            )
+            let lines = gsa0010.Select((d Diagnostic) -> d.Location.StartLine + 1).OrderBy((n int32) -> n).ToArray()
+            Assert.Equal([]int32{28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45}, lines)
+        } finally {
+            try {
+                if Directory.Exists(dir) {
+                    Directory.Delete(dir, recursive: true)
+                }
+            } catch (Exception) {
+                // Best-effort cleanup of test fixture directory.
+
+            }
+        }
     }
 }
