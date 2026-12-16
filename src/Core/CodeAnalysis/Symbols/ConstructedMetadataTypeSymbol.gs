@@ -18,13 +18,15 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
         typeArguments ImmutableArray[TypeSymbol],
         ownerImageSet ReferenceImageSet? = nil,
         isCompilationOwned bool = false,
-        ownerCompilationContext CompilationImportContext? = nil
+        ownerCompilationContext CompilationImportContext? = nil,
+        isPermanentForSet bool = false
     ) : base(definition.Name) {
         Definition = definition
         TypeArguments = typeArguments
         OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
         OwnerCompilationContext = ownerCompilationContext
+        IsPermanentForSet = isPermanentForSet
         decodedBase = Lazy[TypeSymbol?](DecodeBase, LazyThreadSafetyMode.ExecutionAndPublication)
     }
 
@@ -42,6 +44,9 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
 
     /// Gets the originating (cref:CompilationImportContext) for compilation-owned constructions, when available.
     internal prop OwnerCompilationContext CompilationImportContext?
+
+    /// Gets whether all components of this set-owned construction are permanent (no cleared process-wide wrappers).
+    internal prop IsPermanentForSet bool
 
     /// Reads the value-type kind from the generic definition.
     override prop IsValueType bool -> Definition.Kinds.IsValueType

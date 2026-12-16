@@ -20,7 +20,8 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
         returnType TypeSymbol,
         parameterTypes ImmutableArray[TypeSymbol],
         ownerImageSet ReferenceImageSet? = nil,
-        isCompilationOwned bool = false
+        isCompilationOwned bool = false,
+        isPermanentForSet bool = false
     ) : base("fnptr") {
         Header = header
         RequiredParameterCount = requiredParameterCount
@@ -28,6 +29,7 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
         ParameterTypes = parameterTypes
         OwnerImageSet = ownerImageSet
         IsCompilationOwned = isCompilationOwned
+        IsPermanentForSet = isPermanentForSet
     }
 
     /// Gets the signature header: kind, calling convention, `this` and explicit `this`.
@@ -48,4 +50,7 @@ internal class MetadataFunctionPointerTypeSymbol : TypeSymbol {
 
     /// Gets whether this symbol was interned in a (cref:CompilationImportContext) (never consumer-independent).
     internal prop IsCompilationOwned bool
+
+    /// Gets whether all components of this set-owned function pointer are permanent (no cleared process-wide wrappers).
+    internal prop IsPermanentForSet bool
 }
