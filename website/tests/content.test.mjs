@@ -432,3 +432,128 @@ test('release refresh preserves legacy anchors at their replacement sections', (
     for (const id of ids) assert.ok(source.includes(`id="${id}"`), `${file}: ${id}`);
   }
 });
+
+test('design-decisions index covers all ADRs without duplicates, broken links, or stale status', () => {
+  const adrFiles = readdirSync(path.join(site, '../docs/adr'))
+    .filter((name) => name.endsWith('.md') && name !== '0000-template.md')
+    .sort();
+  assert.ok(adrFiles.length > 200, 'non-vacuous ADR inventory');
+  const adrFileSet = new Set(adrFiles);
+  const companionFiles = new Set(['0208-narrowing-probe-corpus.md']);
+  const allowedStatuses = new Set([
+    'Accepted',
+    'Amended',
+    'Partially superseded',
+    'Superseded',
+    'Proposed',
+    'Withdrawn',
+  ]);
+  const targets = [
+    {directory: 'docs', ref: 'main', requireFullCoverage: true},
+    {directory: `versioned_docs/version-${versions[0]}`, ref: release.tag, requireFullCoverage: false},
+  ];
+  for (const {directory, ref, requireFullCoverage} of targets) {
+    const source = readFileSync(path.join(site, directory, 'design-decisions.md'), 'utf8');
+    const prefix = `https://github.com/DavidObando/gsharp/blob/${ref}/docs/adr/`;
+    const rowFiles = [];
+    const companionLinks = new Set();
+    let currentSection = '';
+    let previousNum = -1;
+    let tableHeaders = 0;
+
+    for (const match of source.matchAll(
+      /https:\/\/github\.com\/DavidObando\/gsharp\/(blob|tree)\/([^/\s)]+)\/docs\/adr(?:\/([^)\s#]+))?/g,
+    )) {
+      const [, kind, urlRef, file] = match;
+      assert.equal(urlRef, ref, `${directory}: ADR link must use ref ${ref}, found ${match[0]}`);
+      if (kind === 'blob') {
+        assert.ok(file && adrFileSet.has(file), `${directory}: broken ADR link ${match[0]}`);
+        if (companionFiles.has(file)) companionLinks.add(file);
+      }
+    }
+
+    for (const [index, rawLine] of source.split('\n').entries()) {
+      const lineNumber = index + 1;
+      const line = rawLine.trim();
+      if (line.startsWith('## ')) {
+        currentSection = line.slice(3).trim();
+        previousNum = -1;
+        continue;
+      }
+      if (line.startsWith('| ADR |')) {
+        assert.equal(
+          line,
+          '| ADR | Status | Title | Summary |',
+          `${directory}:${lineNumber} [${currentSection}]: unified 4-column table header`,
+        );
+        tableHeaders++;
+        continue;
+      }
+      if (line === '| --- | --- | --- | --- |') {
+        continue;
+      }
+      const isTableOrSectionAdrLine =
+        line.startsWith('|') || (currentSection !== '' && line.includes('/docs/adr/'));
+      if (!isTableOrSectionAdrLine) {
+        continue;
+      }
+      const row = line.match(/^\|\s*\[(\d{4})\]\(([^)]+)\)\s*\|\s*([^|]+)\|\s*([^|]+)\|\s*([^|]+)\|$/);
+      assert.ok(
+        row,
+        `${directory}:${lineNumber} [${currentSection}]: malformed ADR table row: ${line}`,
+      );
+      const [, numText, url, status, title, summary] = row.map((part) => part.trim());
+      assert.ok(url.startsWith(prefix), `${directory}:${lineNumber}: ${numText} must link to ${ref} (${url})`);
+      const file = url.slice(prefix.length);
+      assert.ok(adrFileSet.has(file), `${directory}:${lineNumber}: ${numText} points to existing file ${file}`);
+      assert.equal(
+        file.slice(0, 4),
+        numText,
+        `${directory}:${lineNumber}: displayed number ${numText} must match filename ${file}`,
+      );
+      assert.ok(allowedStatuses.has(status), `${directory}:${lineNumber}: unexpected status "${status}" on ${file}`);
+      assert.ok(title.length > 0 && summary.length > 0, `${directory}:${lineNumber}: non-empty title/summary on ${file}`);
+      const num = Number(numText);
+      assert.ok(num >= previousNum, `${directory}:${lineNumber} [${currentSection}]: out-of-order ADR ${numText} after ${previousNum}`);
+      previousNum = num;
+      rowFiles.push(file);
+    }
+
+    assert.ok(tableHeaders >= 9, `${directory}: expected topical ADR tables`);
+    assert.ok(rowFiles.length > 200, `${directory}: non-vacuous ADR row count`);
+    assert.equal(new Set(rowFiles).size, rowFiles.length, `${directory}: duplicate ADR rows`);
+    if (requireFullCoverage) {
+      const covered = new Set([...rowFiles, ...companionLinks]);
+      const missing = adrFiles.filter((file) => !covered.has(file));
+      assert.deepEqual(missing, [], `${directory}: unindexed files in docs/adr/`);
+    }
+    for (const anchor of ['03-adrs-0105-0146', '04-adrs-0157-0165', '04-adrs-0157-0166']) {
+      assert.ok(source.includes(`id="${anchor}"`), `${directory}: legacy anchor ${anchor}`);
+    }
+    assert.doesNotMatch(
+      source,
+      /scalar APIs and release adoption remain separate|until three nightlies have run|emits the soft `GS0315` warning before removal/i,
+      `${directory}: stale ADR summary text`,
+    );
+  }
+});
+
+test('Reference navbar activeBaseRegex covers design-decisions and release-notes', () => {
+  const config = readFileSync(path.join(site, 'docusaurus.config.ts'), 'utf8');
+  const match = config.match(/to:\s*'\/reference',\s*activeBaseRegex:\s*\n?\s*'([^']+)'/);
+  assert.ok(match, 'Reference navbar activeBaseRegex found');
+  const regex = new RegExp(match[1]);
+  for (const route of [
+    '/reference',
+    '/docs/ref/spec',
+    '/docs/faq',
+    '/docs/design-decisions',
+    '/docs/next/design-decisions',
+    `/docs/${versions[0]}/design-decisions`,
+    '/docs/release-notes',
+    '/docs/next/release-notes',
+  ]) {
+    assert.ok(regex.test(route), `Reference activeBaseRegex must match ${route}`);
+  }
+  assert.ok(!regex.test('/docs/tour'), 'Reference activeBaseRegex must not match unrelated routes');
+});

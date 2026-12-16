@@ -29,6 +29,15 @@ PIN_TEMPLATE = (
     r"(?:\s*/\s*|::|\"\s*:\s*\"|\"\s+version=\"|\s+--version\s+))"
 )
 
+ADR_GITHUB_URL_RE = re.compile(
+    r"(https://github\.com/DavidObando/gsharp/(?:blob|tree)/)[^/\s)]+(/docs/adr(?:/|\b))"
+)
+
+
+def pin_adr_links(text: str, ref: str) -> str:
+    """Pin GitHub docs/adr blob and tree URLs to a specific Git ref."""
+    return ADR_GITHUB_URL_RE.sub(lambda m: f"{m.group(1)}{ref}{m.group(2)}", text)
+
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -320,6 +329,12 @@ def cut_or_refresh_snapshot(
         if snapshot_dir.exists():
             shutil.rmtree(snapshot_dir)
         shutil.copytree(docs_src, snapshot_dir)
+        snapshot_adrs = snapshot_dir / "design-decisions.md"
+        if snapshot_adrs.is_file():
+            orig_adrs = snapshot_adrs.read_text(encoding="utf-8").replace("\r\n", "\n")
+            pinned_adrs = pin_adr_links(orig_adrs, canonical_tag)
+            if pinned_adrs != orig_adrs:
+                snapshot_adrs.write_text(pinned_adrs, encoding="utf-8", newline="\n")
         preserved = False
         # Preserve prior snapshot release-notes history when refreshing within the same docsVersion.
         if prior_notes is not None and (snapshot_dir / "release-notes.md").is_file():
