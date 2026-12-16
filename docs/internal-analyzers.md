@@ -8,10 +8,15 @@ repository, like the other analyzers cs2gs migrates
 ## Status: GSA0001-GSA0003 retired at the cut-over
 
 Owner decision (2026-10-09): GSA0001-GSA0003 are retired. They are not ported.
-The project also defines GSA0004-GSA0007 (GSA0007 is the ADR-0193 producer-funnel
-analyzer, live in every Core build). Those stay, together with the project and the
-`src/Core` reference. GSA0008 (ADR-0193) is not implemented yet and will enforce the
-nullability funnel, not the three retired rules.
+The project defines live G# compiler analyzers `GSA0004`–`GSA0010`:
+
+- `GSA0004` (`EmitCacheKeyRemapScopeAnalyzer`): Emit-layer symbol-keyed metadata caches must include `RemapScope`.
+- `GSA0005` (`RewriterClonePreservationAnalyzer`): `BoundTreeRewriter` overrides must preserve every member the base rewriter preserves.
+- `GSA0006` (`BaseClassCycleUnsafeWalkAnalyzer`): walk `StructSymbol.BaseClass` through `GetHierarchy()`.
+- `GSA0007` (`NullabilityFunnelAnalyzer`, ADR-0193): route CLR type conversions through the nullability funnel.
+- `GSA0008` (`NullabilityRepresentationAnalyzer`, ADR-0193): query nullability through `TypeSymbol` instead of testing wrapper types directly.
+- `GSA0009` (`NullabilityImportAdapterAnalyzer`, ADR-0193 Phase 5): route `Cs2Gs.Translator` `NullableAnnotation` and `ClrNullabilityState` reads through `NullabilityImportAdapter`.
+- `GSA0010` (`EffectiveTypeFunnelAnalyzer`, ADR-0233 Phase 3): route `Cs2Gs.Translator` Roslyn type reads (`GetTypeInfo`, `TypeInfo.Type`/`ConvertedType`, `IOperation.Type`, raw declaration `.Type`/`.ReturnType`) and internal projection-table accesses through `EffectiveTypeResolver` or audited `TranslationContext.GetRawCSharp*Type` escape hatches outside `[EffectiveTypeFunnel]` members.
 
 **Retirement was done by hand in the cut-over commit.** The three analyzers, their
 descriptors, their release-tracking rows and their tests were deleted from

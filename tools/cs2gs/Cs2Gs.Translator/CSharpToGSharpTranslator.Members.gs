@@ -181,7 +181,13 @@ partial class CSharpToGSharpTranslator {
                         property.Initializer?.Value is {} primaryValue &&
                         this.context.GetSymbolInfo(primaryValue).Symbol is IParameterSymbol primaryParameter &&
                         primaryParameter.Name == propertySymbol.Name &&
-                        SymbolEqualityComparer.IncludeNullability.Equals(primaryParameter.Type, propertySymbol.Type) &&
+                        SymbolEqualityComparer.IncludeNullability.Equals(
+                        TranslationContext.GetRawCSharpParameterType(
+                            primaryParameter,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        TranslationContext.GetRawCSharpPropertyType(propertySymbol, RawRoslynTypeReason.SyntaxDispatch)
+                    ) &&
                         SymbolEqualityComparer.Default.Equals(
                         primaryParameter.ContainingSymbol.ContainingType,
                         propertySymbol.ContainingType
@@ -208,7 +214,10 @@ partial class CSharpToGSharpTranslator {
                     if propertySymbol != nil && lift.PropertiesAsBodyFields.Contains(propertySymbol) {
                         let bodyFieldInit = lift.BodyFieldInitializers[propertySymbol]
                         let bodyFieldType GTypeReference? = this.typeMapper.Map(
-                            propertySymbol.Type,
+                            TranslationContext.GetRawCSharpPropertyType(
+                                propertySymbol,
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ),
                             this.context,
                             property.Identifier.GetLocation()
                         )
@@ -339,14 +348,21 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if !this.CanPreserveSuspendingExtensionSignature(symbol, method) ||
-                this.TypeContainsPointerOrFunctionPointer(symbol.ReturnType) || symbol.Parameters.Any(
-                (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(parameter.Type)
+                this.TypeContainsPointerOrFunctionPointer(
+                TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.SyntaxDispatch)
+            ) ||
+                symbol.Parameters.Any(
+                (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                )
             ) {
                 return false
             }
             let receiver = symbol.Parameters[0]
-            return receiver.RefKind == RefKind.None &&
-                receiver.Type is INamedTypeSymbol receiverType &&
+            return receiver.RefKind == RefKind.None && TranslationContext.GetRawCSharpParameterType(
+                receiver,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) is INamedTypeSymbol receiverType &&
                 (receiverType.TypeKind == TypeKind.Class || receiverType.TypeKind == TypeKind.Struct) &&
                 !CSharpToGSharpTranslator.IsGenericReceiver(receiverType) && !this.ShouldPromoteToNullableReference(
                 receiver
@@ -435,7 +451,14 @@ partial class CSharpToGSharpTranslator {
                     receiverParameter
                 ) as IParameterSymbol
                 let receiverType GTypeReference? = if receiverSymbol != nil {
-                    this.typeMapper.Map(receiverSymbol.Type, this.context, receiverParameter!!.GetLocation())
+                    this.typeMapper.Map(
+                        TranslationContext.GetRawCSharpParameterType(
+                            receiverSymbol,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        this.context,
+                        receiverParameter!!.GetLocation()
+                    )
                 } else {
                     this.MapTypeSyntax(receiverParameter!!.Type)
                 }
@@ -554,7 +577,11 @@ partial class CSharpToGSharpTranslator {
                 this.context.ReportUnsupported(node, refExtensionPropertyMessage)
             }
             let returnType GTypeReference? = if symbol != nil {
-                this.typeMapper.Map(symbol.Type, this.context, node.GetLocation())
+                this.typeMapper.Map(
+                    TranslationContext.GetRawCSharpPropertyType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    node.GetLocation()
+                )
             } else {
                 cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
             }
@@ -587,7 +614,9 @@ partial class CSharpToGSharpTranslator {
                 let type GTypeReference? = if symbol != nil {
                     this.PromoteObliviousContainerStorage(
                         this.typeMapper.MapEventType(
-                            NullabilityImportAdapter.WithDeclaredNonNull(symbol.Type),
+                            NullabilityImportAdapter.WithDeclaredNonNull(
+                                TranslationContext.GetRawCSharpEventType(symbol, RawRoslynTypeReason.SyntaxDispatch)
+                            ),
                             this.context,
                             declarator.GetLocation()
                         ),
@@ -691,7 +720,9 @@ partial class CSharpToGSharpTranslator {
             let type GTypeReference? = if symbol != nil {
                 this.PromoteObliviousContainerStorage(
                     this.typeMapper.MapEventType(
-                        NullabilityImportAdapter.WithDeclaredNonNull(symbol.Type),
+                        NullabilityImportAdapter.WithDeclaredNonNull(
+                            TranslationContext.GetRawCSharpEventType(symbol, RawRoslynTypeReason.SyntaxDispatch)
+                        ),
                         this.context,
                         node.GetLocation()
                     ),
@@ -803,9 +834,13 @@ partial class CSharpToGSharpTranslator {
         /// G# requires the conversion to be explicit (OD-T2, otherwise GS0156
         /// "Cannot convert int32 to uintN").
         private func CoerceConstantToUnsigned(expression ExpressionSyntax, translated GExpression?) GExpression? {
-            let info = this.context.GetTypeInfo(expression)
-            let source ITypeSymbol? = info.Type
-            let target ITypeSymbol? = info.ConvertedType
+            let infoType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
+            let infoConvertedType = this.context.GetRawCSharpConvertedType(
+                expression,
+                RawRoslynTypeReason.CSharpConversionClassification
+            )
+            let source ITypeSymbol? = infoType
+            let target ITypeSymbol? = infoConvertedType
             if source != nil && target != nil && !SymbolEqualityComparer.Default.Equals(source, target) &&
                 IsSignedIntegerSpecialType(source.SpecialType) &&
                 IsUnsignedIntegerSpecialType(target.SpecialType) {
@@ -836,9 +871,10 @@ partial class CSharpToGSharpTranslator {
                 // `var Name *int8` raw-pointer field instead — one gsc's
                 // `fixed` statement then rejects with GS0401 when the
                 // (already-mistranslated) field is pinned.
-                if symbol != nil &&
-                    symbol.IsFixedSizeBuffer == true &&
-                    symbol.Type is IPointerTypeSymbol fixedBufferPointerType {
+                if symbol != nil && symbol.IsFixedSizeBuffer == true && TranslationContext.GetRawCSharpFieldType(
+                    symbol,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is IPointerTypeSymbol fixedBufferPointerType {
                     let fixedBufferElementType GTypeReference? = this.typeMapper.Map(
                         fixedBufferPointerType.PointedAtType,
                         this.context,
@@ -863,7 +899,11 @@ partial class CSharpToGSharpTranslator {
                     default: BindingKind.Var
                 }
                 var type GTypeReference? = if symbol != nil {
-                    this.typeMapper.Map(symbol.Type, this.context, declarator.GetLocation())
+                    this.typeMapper.Map(
+                        TranslationContext.GetRawCSharpFieldType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                        this.context,
+                        declarator.GetLocation()
+                    )
                 } else {
                     cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
                 }
@@ -872,9 +912,11 @@ partial class CSharpToGSharpTranslator {
                 // C#'s ability to hold/test null when translated as a standalone
                 // generated partial part.
                 if this.widenObliviousReferenceFields && CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(
-                    symbol?.Type
+                    TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch)
                 ) &&
-                    NullabilityImportAdapter.IsDeclaredOblivious(symbol!!.Type) {
+                    NullabilityImportAdapter.IsDeclaredOblivious(
+                    TranslationContext.GetRawCSharpFieldType(symbol!!, RawRoslynTypeReason.SyntaxDispatch)
+                ) {
                     type = MakeNullable(type)
                 }
                 // Issue #1072: a non-nullable reference/array field that is
@@ -925,7 +967,7 @@ partial class CSharpToGSharpTranslator {
                     initializer = this.ForgiveNullableReferenceValue(
                         declarator.Initializer!!.Value,
                         initializer,
-                        symbol?.Type,
+                        TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
                         symbol
                     )
                     // Issue #1072: a non-nullable reference field whose initializer
@@ -1266,7 +1308,11 @@ partial class CSharpToGSharpTranslator {
                     // so promote it to `T?` exactly as an ordinary parameter would be
                     // — the receiver path bypasses MapParameters, so the promotion
                     // must be applied here too.
-                    var receiverType GTypeReference? = this.typeMapper.Map(self.Type, this.context, node.GetLocation())
+                    var receiverType GTypeReference? = this.typeMapper.Map(
+                        TranslationContext.GetRawCSharpParameterType(self, RawRoslynTypeReason.SyntaxDispatch),
+                        this.context,
+                        node.GetLocation()
+                    )
                     receiverType = this.PromoteIfUsedAsNullable(receiverType, self)
                     receiver = Receiver(
                         this.EmittedName(self, self.Name),
@@ -1356,13 +1402,24 @@ partial class CSharpToGSharpTranslator {
                 // Task envelope has to come back explicitly — the migrated
                 // [Fact] methods `return` this call.
                 if returnType == nil && ReturnsTask(symbol) {
-                    returnType = this.typeMapper.Map(symbol!!.ReturnType, this.context, node.GetLocation())
+                    returnType = this.typeMapper.Map(
+                        TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.SyntaxDispatch),
+                        this.context,
+                        node.GetLocation()
+                    )
                 }
             } else if hasBody && isOwnerScopedExtensionCompanion {
                 let companionReceiver = receiver ??
                     Receiver(
                     this.EmittedName(ownedExtensionSelf, ownedExtensionSelf!!.Name),
-                    this.typeMapper.Map(ownedExtensionSelf!!.Type, this.context, node.GetLocation())
+                    this.typeMapper.Map(
+                        TranslationContext.GetRawCSharpParameterType(
+                            ownedExtensionSelf!!,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        this.context,
+                        node.GetLocation()
+                    )
                 )
                 body = this.BuildOwnerScopedExtensionCompanionBody(symbol, companionReceiver, parameters, returnType)
             } else {
@@ -1883,7 +1940,10 @@ partial class CSharpToGSharpTranslator {
             if !CSharpToGSharpTranslator.IsOwnerScopedCompanionShapeEligible(original) {
                 return false
             }
-            if original!!.Parameters[0].Type is INamedTypeSymbol receiver &&
+            if TranslationContext.GetRawCSharpParameterType(
+                original!!.Parameters[0],
+                RawRoslynTypeReason.SyntaxDispatch
+            ) is INamedTypeSymbol receiver &&
                 this.HasCanonicalReducedDeclarationCollision(receiver.OriginalDefinition, original) {
                 return false
             }
@@ -1968,7 +2028,7 @@ partial class CSharpToGSharpTranslator {
         private func KnownCompilations() IEnumerable[CSharpCompilation] -> this.context.SourceCompilations()
 
         private func CanonicalExtensionSignature(method IMethodSymbol?) string -> this.CanonicalEmittedType(
-            method!!.Parameters[0].Type,
+            TranslationContext.GetRawCSharpParameterType(method!!.Parameters[0], RawRoslynTypeReason.SyntaxDispatch),
             method
         ) +
             "|" +
@@ -1991,7 +2051,10 @@ partial class CSharpToGSharpTranslator {
                             string.Empty
                         }
                     ) +
-                        this.CanonicalEmittedType(parameter.Type, method)
+                        this.CanonicalEmittedType(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
+                        method
+                    )
                 )
             }
             return string.Join("|", parts)
@@ -2069,8 +2132,13 @@ partial class CSharpToGSharpTranslator {
             if original != nil &&
                 original.IsExtensionMethod &&
                 (
-                this.TypeContainsPointerOrFunctionPointer(original.ReturnType) || original.Parameters.Any(
-                    (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(parameter.Type)
+                this.TypeContainsPointerOrFunctionPointer(
+                    TranslationContext.GetRawCSharpReturnType(original, RawRoslynTypeReason.SyntaxDispatch)
+                ) ||
+                    original.Parameters.Any(
+                    (parameter IParameterSymbol) -> this.TypeContainsPointerOrFunctionPointer(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                    )
                 )
             ) {
                 return true
@@ -2140,7 +2208,11 @@ partial class CSharpToGSharpTranslator {
                 parameters = List[Parameter]()
             }
             let returnType GTypeReference? = if symbol != nil {
-                this.typeMapper.Map(symbol.ReturnType, this.context, node.ReturnType.GetLocation())
+                this.typeMapper.Map(
+                    TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    node.ReturnType.GetLocation()
+                )
             } else {
                 default(GTypeReference?)
             }
@@ -2245,7 +2317,11 @@ partial class CSharpToGSharpTranslator {
             }
             let parameters = this.MapParameters(symbol, node.ParameterList, skipFirst: false)
             let returnType GTypeReference? = if symbol != nil {
-                this.typeMapper.Map(symbol.ReturnType, this.context, node.Type.GetLocation())
+                this.typeMapper.Map(
+                    TranslationContext.GetRawCSharpReturnType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    node.Type.GetLocation()
+                )
             } else {
                 this.MapTypeSyntax(node.Type)
             }
@@ -2303,12 +2379,21 @@ partial class CSharpToGSharpTranslator {
             if symbol == nil {
                 return false
             }
-            var type GTypeReference? = this.typeMapper.Map(symbol.Type, this.context, node.GetLocation())
+            var type GTypeReference? = this.typeMapper.Map(
+                TranslationContext.GetRawCSharpPropertyType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                this.context,
+                node.GetLocation()
+            )
             var initializer GExpression? = this.CoerceConstantToUnsigned(
                 node.Initializer!!.Value,
                 this.TranslateNullSeamExpression(node.Initializer!!.Value)
             )
-            initializer = this.ForgiveNullableReferenceValue(node.Initializer!!.Value, initializer, symbol.Type, symbol)
+            initializer = this.ForgiveNullableReferenceValue(
+                node.Initializer!!.Value,
+                initializer,
+                TranslationContext.GetRawCSharpPropertyType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                symbol
+            )
             // Issue #1072: a non-nullable reference static auto-property whose
             // initializer is nullable (e.g. `GetAttribute<...>()?.Member`) is
             // rendered `T?` so the initializer assignment type-checks.
@@ -2538,7 +2623,11 @@ partial class CSharpToGSharpTranslator {
             }
             let isStatic = symbol != nil && symbol.IsStatic
             var type GTypeReference? = if symbol != nil {
-                this.typeMapper.Map(symbol.Type, this.context, node.GetLocation())
+                this.typeMapper.Map(
+                    TranslationContext.GetRawCSharpPropertyType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    this.context,
+                    node.GetLocation()
+                )
             } else {
                 cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
             }
@@ -2612,7 +2701,7 @@ partial class CSharpToGSharpTranslator {
                 backingInitializer = this.ForgiveNullableReferenceValue(
                     node.Initializer!!.Value,
                     backingInitializer,
-                    symbol?.Type,
+                    TranslationContext.GetRawCSharpSymbolType(symbol, RawRoslynTypeReason.SyntaxDispatch),
                     symbol
                 )
             }
@@ -2955,8 +3044,11 @@ partial class CSharpToGSharpTranslator {
                         candidate.Parameters.Length != explicitImplementation!!.Parameters.Length ||
                         candidate.TypeParameters.Length != explicitImplementation!!.TypeParameters.Length ||
                         !SymbolEqualityComparer.Default.Equals(
-                        candidate.ReturnType,
-                        explicitImplementation!!.ReturnType
+                        TranslationContext.GetRawCSharpReturnType(candidate, RawRoslynTypeReason.SyntaxDispatch),
+                        TranslationContext.GetRawCSharpReturnType(
+                            explicitImplementation!!,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
                     ) ||
                         !HasSameParameterTypes(candidate, explicitImplementation) {
                         continue
@@ -2995,7 +3087,16 @@ partial class CSharpToGSharpTranslator {
 
             private func HasSameParameterTypes(left IMethodSymbol, right IMethodSymbol?) bool {
                 for var i = 0; i < left.Parameters.Length; i++ {
-                    if !SymbolEqualityComparer.Default.Equals(left.Parameters[i].Type, right!!.Parameters[i].Type) {
+                    if !SymbolEqualityComparer.Default.Equals(
+                        TranslationContext.GetRawCSharpParameterType(
+                            left.Parameters[i],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        TranslationContext.GetRawCSharpParameterType(
+                            right!!.Parameters[i],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
+                    ) {
                         return false
                     }
                 }
@@ -3093,7 +3194,16 @@ partial class CSharpToGSharpTranslator {
 
             private func HasSamePropertyParameterTypes(left IPropertySymbol, right IPropertySymbol?) bool {
                 for var i = 0; i < left.Parameters.Length; i++ {
-                    if !SymbolEqualityComparer.Default.Equals(left.Parameters[i].Type, right!!.Parameters[i].Type) {
+                    if !SymbolEqualityComparer.Default.Equals(
+                        TranslationContext.GetRawCSharpParameterType(
+                            left.Parameters[i],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ),
+                        TranslationContext.GetRawCSharpParameterType(
+                            right!!.Parameters[i],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
+                    ) {
                         return false
                     }
                 }

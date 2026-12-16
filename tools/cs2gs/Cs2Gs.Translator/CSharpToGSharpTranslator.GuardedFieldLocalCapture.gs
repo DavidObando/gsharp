@@ -270,8 +270,14 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let declared ITypeSymbol? = switch symbol {
-                case field is IFieldSymbol: field.Type
-                case property is IPropertySymbol: property.Type
+                case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                    field,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                    property,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 default: default(ITypeSymbol?)
             }
             if !(declared != nil && declared.IsReferenceType == true) {

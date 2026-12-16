@@ -74,7 +74,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if !bareNonNullPattern {
-                let targetSymbol ITypeSymbol? = this.context.GetTypeInfo(typeSyntax).Type
+                let targetSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 if targetSymbol == nil || targetSymbol.TypeKind == TypeKind.Error || targetSymbol.IsRefLikeType {
                     return false
                 }
@@ -231,7 +234,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if !bareNonNullPattern {
-                let targetSymbol ITypeSymbol? = this.context.GetTypeInfo(typeSyntax).Type
+                let targetSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 if targetSymbol == nil || targetSymbol.TypeKind == TypeKind.Error || targetSymbol.IsRefLikeType {
                     return false
                 }
@@ -452,7 +458,10 @@ partial class CSharpToGSharpTranslator {
                     this.IsVariableReferenceAnalyzerType(typeSyntax, out _) {
                     return false
                 }
-                let targetSymbol ITypeSymbol? = this.context.GetTypeInfo(typeSyntax).Type
+                let targetSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 if targetSymbol == nil || targetSymbol.TypeKind == TypeKind.Error || targetSymbol.IsRefLikeType {
                     return false
                 }
@@ -550,7 +559,10 @@ partial class CSharpToGSharpTranslator {
                     this.IsVariableReferenceAnalyzerType(typeSyntax, out _) {
                     return false
                 }
-                let targetSymbol ITypeSymbol? = this.context.GetTypeInfo(typeSyntax).Type
+                let targetSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    typeSyntax,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 if targetSymbol == nil || targetSymbol.TypeKind == TypeKind.Error || targetSymbol.IsRefLikeType {
                     return false
                 }
@@ -675,7 +687,10 @@ partial class CSharpToGSharpTranslator {
         /// annotated / taint-promoted reference type and a
         /// `Nullable<T>` value type.
         private func IsNullableIfLetReceiver(receiver ExpressionSyntax) bool {
-            let type ITypeSymbol? = this.context.GetTypeInfo(receiver).Type
+            let type ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                receiver,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             if type is INamedTypeSymbol namedType &&
                 namedType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T {
                 return true

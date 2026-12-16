@@ -8,3 +8,4 @@ GSA0006 | GSharp.InternalAnalyzers | Warning | Walk StructSymbol.BaseClass throu
 GSA0007 | GSharp.InternalAnalyzers | Warning | Route CLR type conversions through the nullability funnel
 GSA0008 | GSharp.InternalAnalyzers | Warning | Query nullability through TypeSymbol instead of testing wrapper types directly
 GSA0009 | GSharp.InternalAnalyzers | Warning | Route translator nullability reads and decisions through NullabilityImportAdapter
+GSA0010 | GSharp.InternalAnalyzers | Warning | Route translator type reads through EffectiveTypeResolver or audited raw-type escape hatches

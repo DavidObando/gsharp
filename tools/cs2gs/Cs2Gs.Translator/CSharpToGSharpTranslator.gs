@@ -1367,10 +1367,18 @@ partial class CSharpToGSharpTranslator {
             let definition = delegateSymbol.OriginalDefinition
             CollectLiftedDelegateAttributeReferences(definition.GetAttributes(), referenced, visitedTypes)
             if definition.DelegateInvokeMethod is IMethodSymbol invoke {
-                CollectLiftedDelegateTypeReferences(invoke.ReturnType, referenced, visitedTypes)
+                CollectLiftedDelegateTypeReferences(
+                    TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.SyntaxDispatch),
+                    referenced,
+                    visitedTypes
+                )
                 CollectLiftedDelegateAttributeReferences(invoke.GetReturnTypeAttributes(), referenced, visitedTypes)
                 for parameter in invoke.Parameters {
-                    CollectLiftedDelegateTypeReferences(parameter.Type, referenced, visitedTypes)
+                    CollectLiftedDelegateTypeReferences(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
+                        referenced,
+                        visitedTypes
+                    )
                     CollectLiftedDelegateAttributeReferences(parameter.GetAttributes(), referenced, visitedTypes)
                 }
             }
@@ -1442,9 +1450,23 @@ partial class CSharpToGSharpTranslator {
                     CollectLiftedDelegateTypeReferences(pointer.PointedAtType, referenced, visitedTypes)
                 }
                 case functionPointer is IFunctionPointerTypeSymbol {
-                    CollectLiftedDelegateTypeReferences(functionPointer.Signature.ReturnType, referenced, visitedTypes)
+                    CollectLiftedDelegateTypeReferences(
+                        TranslationContext.GetRawCSharpReturnType(
+                            functionPointer.Signature,
+                            RawRoslynTypeReason.InteropMetadata
+                        ),
+                        referenced,
+                        visitedTypes
+                    )
                     for parameter in functionPointer.Signature.Parameters {
-                        CollectLiftedDelegateTypeReferences(parameter.Type, referenced, visitedTypes)
+                        CollectLiftedDelegateTypeReferences(
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.InteropMetadata
+                            ),
+                            referenced,
+                            visitedTypes
+                        )
                     }
                 }
                 case typeParameter is ITypeParameterSymbol {
@@ -1705,7 +1727,10 @@ partial class CSharpToGSharpTranslator {
                 }
                 if (receiver!!.TypeKind == TypeKind.Class || receiver!!.TypeKind == TypeKind.Struct) &&
                     !NullabilityImportAdapter.IsParameterDeclaredNullable(method.Parameters[0]) &&
-                    method.Parameters[0].Type is INamedTypeSymbol receiverType &&
+                    TranslationContext.GetRawCSharpParameterType(
+                    method.Parameters[0],
+                    RawRoslynTypeReason.OverloadResolution
+                ) is INamedTypeSymbol receiverType &&
                     !IsGenericReceiver(receiverType) &&
                     !HasApplicableInstanceMember(receiver!!, method) {
                     result.Add(receiver!!, syntax)
@@ -1722,7 +1747,10 @@ partial class CSharpToGSharpTranslator {
             if method == nil ||
                 !method.IsExtensionMethod ||
                 method.Parameters.Length == 0 ||
-                method.Parameters[0].Type is not INamedTypeSymbol receiverType {
+                TranslationContext.GetRawCSharpParameterType(
+                method.Parameters[0],
+                RawRoslynTypeReason.OverloadResolution
+            ) is not INamedTypeSymbol receiverType {
                 return false
             }
             receiverDefinition = receiverType.OriginalDefinition
@@ -1833,11 +1861,19 @@ partial class CSharpToGSharpTranslator {
             owner INamedTypeSymbol?,
             visited HashSet[ITypeSymbol]
         ) bool {
-            if NamesPrivateNestedType(method!!.ReturnType, owner, visited) {
+            if NamesPrivateNestedType(
+                TranslationContext.GetRawCSharpReturnType(method!!, RawRoslynTypeReason.SyntaxDispatch),
+                owner,
+                visited
+            ) {
                 return true
             }
             for parameter in method!!.Parameters {
-                if NamesPrivateNestedType(parameter.Type, owner, visited) {
+                if NamesPrivateNestedType(
+                    TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch),
+                    owner,
+                    visited
+                ) {
                     return true
                 }
             }
@@ -2146,7 +2182,11 @@ partial class CSharpToGSharpTranslator {
                 let leftParameter = left!!.Parameters[leftOffset + i]
                 let rightParameter = right.Parameters[rightOffset + i]
                 if leftParameter.RefKind != rightParameter.RefKind ||
-                    SignatureType(leftParameter.Type) != SignatureType(rightParameter.Type) {
+                    SignatureType(
+                    TranslationContext.GetRawCSharpParameterType(leftParameter, RawRoslynTypeReason.OverloadResolution)
+                ) != SignatureType(
+                    TranslationContext.GetRawCSharpParameterType(rightParameter, RawRoslynTypeReason.OverloadResolution)
+                ) {
                     return false
                 }
             }

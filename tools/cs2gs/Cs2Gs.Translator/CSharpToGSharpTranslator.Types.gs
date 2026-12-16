@@ -61,7 +61,12 @@ partial class CSharpToGSharpTranslator {
                 // type's Invoke signature; if that type can't be resolved, this is
                 // a genuine gap rather than a silent zero-arg guess.
                 let invokeMethod IMethodSymbol? = exactTargetInvoke ??
-                    GetDelegateInvokeMethod(this.context.GetTypeInfo(implicitParamsAnonymousMethod).ConvertedType)
+                    GetDelegateInvokeMethod(
+                    this.context.GetRawCSharpConvertedType(
+                        implicitParamsAnonymousMethod,
+                        RawRoslynTypeReason.CSharpConversionClassification
+                    )
+                )
                 if invokeMethod != nil {
                     // The body can never reference these params (C# gives them no
                     // source names here), so use G#'s repeatable, non-referenceable
@@ -89,7 +94,9 @@ partial class CSharpToGSharpTranslator {
             }
             let isAsync = lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
             let lambdaSymbol IMethodSymbol? = this.context.GetSymbolInfo(lambda).Symbol as IMethodSymbol ??
-                GetDelegateInvokeMethod(this.context.GetTypeInfo(lambda).ConvertedType)
+                GetDelegateInvokeMethod(
+                this.context.GetRawCSharpConvertedType(lambda, RawRoslynTypeReason.CSharpConversionClassification)
+            )
             var exactReturnType GTypeReference? = if exactTargetInvoke != nil {
                 this.MapDelegateLikeReturnType(exactTargetInvoke, isAsync, lambda.GetLocation())
             } else {
@@ -98,7 +105,7 @@ partial class CSharpToGSharpTranslator {
             if exactTargetInvoke != nil && exactReturnType != nil {
                 exactReturnType = this.PromoteObliviousLambdaReturn(
                     exactReturnType,
-                    exactTargetInvoke.ReturnType,
+                    TranslationContext.GetRawCSharpReturnType(exactTargetInvoke, RawRoslynTypeReason.SyntaxDispatch),
                     lambda,
                     isAsync
                 )
@@ -108,14 +115,16 @@ partial class CSharpToGSharpTranslator {
                 this.ExactLambdaReturnNeedsImportedObliviousNullablePromotion(lambda, exactTargetInvoke, isAsync) {
                 exactReturnType = PromoteLogicalLambdaReturnToNullable(
                     exactReturnType,
-                    exactTargetInvoke.ReturnType,
+                    TranslationContext.GetRawCSharpReturnType(exactTargetInvoke, RawRoslynTypeReason.SyntaxDispatch),
                     isAsync
                 )
             }
             // Explicit ValueTask envelopes must preserve the nullable result
             // already accepted by the generic selector flow proof.
-            if isAsync &&
-                exactTargetInvoke?.ReturnType is INamedTypeSymbol taskLike &&
+            if isAsync && TranslationContext.GetRawCSharpSymbolType(
+                exactTargetInvoke,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) is INamedTypeSymbol taskLike &&
                 IsTaskLikeEnvelope(taskLike) &&
                 lambda
                 .Body
@@ -310,7 +319,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 if isAsync &&
                     lambda.Body is Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax voidAsyncBody &&
-                    this.context.GetTypeInfo(voidAsyncBody).Type?.SpecialType == SpecialType.System_Void {
+                    this
+                    .context
+                    .GetRawCSharpExpressionType(voidAsyncBody, RawRoslynTypeReason.SyntaxDispatch)
+                    ?.SpecialType == SpecialType
+                    .System_Void {
                     return LambdaExpression(
                         parameters,
                         blockBody: this.WithParameterShadows(
@@ -351,7 +364,7 @@ partial class CSharpToGSharpTranslator {
                     let bodyExpression = cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
                     let invoke = this.GetLambdaTargetDelegateType(lambda)?.DelegateInvokeMethod
                     let targetType = GetEffectiveReturnType(
-                        invoke?.ReturnType,
+                        TranslationContext.GetRawCSharpSymbolType(invoke, RawRoslynTypeReason.SyntaxDispatch),
                         lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
                     )
                     expressionBody = this.TranslateExpression(bodyExpression)
@@ -419,7 +432,7 @@ partial class CSharpToGSharpTranslator {
                 )
             } finally {
                 for projectedParameter in projectedParameters {
-                    this.state.ProjectedCallableParameterType.Remove(projectedParameter)
+                    this.effectiveTypes.RemoveProjectedCallableParameterType(projectedParameter)
                 }
                 this.state.PendingSpillPrologue = outerSpillPrologue
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations
@@ -445,7 +458,10 @@ partial class CSharpToGSharpTranslator {
             if bodyUnwrapped == nil {
                 return false
             }
-            let bodyType ITypeSymbol? = this.context.GetTypeInfo(bodyUnwrapped).Type
+            let bodyType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                bodyUnwrapped,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             if bodyType == nil || !bodyType.IsReferenceType || this.ReadsPlatformTypedImportTopLevel(bodyUnwrapped) {
                 return false
             }
@@ -505,9 +521,10 @@ partial class CSharpToGSharpTranslator {
                 nextDecl.Parameters.Length != 2 {
                 return false
             }
-            return nextDecl
-                .Parameters[0]
-                .Type is INamedTypeSymbol{Name: "IIncludableQueryable", TypeArguments: {Length: 2}} includable &&
+            return TranslationContext.GetRawCSharpParameterType(
+                nextDecl.Parameters[0],
+                RawRoslynTypeReason.SyntaxDispatch
+            ) is INamedTypeSymbol{Name: "IIncludableQueryable", TypeArguments: {Length: 2}} includable &&
                 includable.ContainingNamespace?.ToDisplayString() == "Microsoft.EntityFrameworkCore.Query" &&
                 includable.TypeArguments[1] is INamedTypeSymbol{
                 OriginalDefinition: {SpecialType: SpecialType.System_Collections_Generic_IEnumerable_T}
@@ -525,7 +542,7 @@ partial class CSharpToGSharpTranslator {
                     default(NamedTypeReference?)
                 }
             }
-            let returnType = symbol!!.ReturnType
+            let returnType = TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.SyntaxDispatch)
             if isAsync &&
                 returnType is INamedTypeSymbol{Name: "Task"} task &&
                 task.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks" {
@@ -578,7 +595,10 @@ partial class CSharpToGSharpTranslator {
             exactTargetInvoke IMethodSymbol,
             isAsync bool
         ) bool {
-            let targetReturn = GetEffectiveReturnType(exactTargetInvoke.ReturnType, isAsync)
+            let targetReturn = GetEffectiveReturnType(
+                TranslationContext.GetRawCSharpReturnType(exactTargetInvoke, RawRoslynTypeReason.SyntaxDispatch),
+                isAsync
+            )
             if targetReturn == nil || !targetReturn.IsReferenceType {
                 return false
             }
@@ -600,15 +620,29 @@ partial class CSharpToGSharpTranslator {
             let model = this.context.SemanticModel
             let conversion = model.GetConversion(result)
             if conversion.IsUserDefined && conversion.MethodSymbol is {} opMethod {
-                if ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(opMethod.ReturnType) {
+                if ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(
+                    TranslationContext.GetRawCSharpReturnType(opMethod, RawRoslynTypeReason.SyntaxDispatch)
+                ) {
                     return true
                 }
                 return opMethod.Parameters.Length == 1 &&
-                    !IsNullableValueType(opMethod.Parameters[0].Type) &&
-                    model.GetTypeInfo(result).Type is {} srcType && IsNullableValueType(srcType)
+                    !IsNullableValueType(
+                    TranslationContext.GetRawCSharpParameterType(
+                        opMethod.Parameters[0],
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                ) &&
+                    TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    result,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is {} srcType &&
+                    IsNullableValueType(srcType)
             }
             if ObliviousNullabilityAnalyzer.GetContextualOperator(result, model, targetReturn) is {} contextualOp &&
-                ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(contextualOp.ReturnType) {
+                ObliviousNullabilityAnalyzer.IsDeclaredNullablePosition(
+                TranslationContext.GetRawCSharpReturnType(contextualOp, RawRoslynTypeReason.SyntaxDispatch)
+            ) {
                 return true
             }
             return IsNullOrDefaultLiteral(result) || ObliviousNullabilityAnalyzer.IsDirectlyNullable(
@@ -629,8 +663,11 @@ partial class CSharpToGSharpTranslator {
             // G# arrow lambda always names the parameter type (ADR-0074).
             if this.context.GetDeclaredSymbol(parameter) is IParameterSymbol symbol {
                 if exactTargetParameter != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
-                    symbol.Type,
-                    exactTargetParameter.Type
+                    TranslationContext.GetRawCSharpParameterType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                    TranslationContext.GetRawCSharpParameterType(
+                        exactTargetParameter,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                 ) {
                     if parameter.Type != nil {
                         this.context.ReportUnsupported(
@@ -639,11 +676,17 @@ partial class CSharpToGSharpTranslator {
                         )
                     }
                     let mappedTarget = this.MapParameter(exactTargetParameter, parameter, promoteNullability: false)
-                    this.state.ProjectedCallableParameterType[symbol] = exactTargetParameter.Type
-                    if this.state.EmittedParameterTypes.TryGetValue(exactTargetParameter, out var exactStorageType) {
-                        this.state.EmittedParameterTypes[symbol] = exactStorageType
+                    this.effectiveTypes.SetProjectedCallableParameterType(
+                        symbol,
+                        TranslationContext.GetRawCSharpParameterType(
+                            exactTargetParameter,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
+                    )
+                    if this.effectiveTypes.TryGetEmittedParameterType(exactTargetParameter, out var exactStorageType) {
+                        this.effectiveTypes.SetEmittedParameterType(symbol, exactStorageType)
                     } else if mappedTarget.Type != nil {
-                        this.state.EmittedParameterTypes[symbol] = mappedTarget.Type
+                        this.effectiveTypes.SetEmittedParameterType(symbol, mappedTarget.Type)
                     }
                     projectedParameters?.Add(symbol)
                     return Parameter(
@@ -672,14 +715,19 @@ partial class CSharpToGSharpTranslator {
                 // container storage states the element's nullable positions.
                 let promoted = this.PromoteObliviousContainerStorage(mapped.Type, symbol)
                 if !object.ReferenceEquals(promoted, mapped.Type) && promoted != nil {
-                    this.state.EmittedParameterTypes[symbol] = if mapped.IsVariadic &&
-                        symbol.Type is IArrayTypeSymbol paramsArr &&
-                        !(paramsArr.ElementType is IArrayTypeSymbol) &&
-                        !IsSupportedParamsCollectionType(paramsArr.ElementType) {
-                        cast[GTypeReference](ArrayTypeReference(promoted, 1))
-                    } else {
-                        promoted
-                    }
+                    this.effectiveTypes.SetEmittedParameterType(
+                        symbol,
+                        if mapped.IsVariadic && TranslationContext.GetRawCSharpParameterType(
+                            symbol,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ) is IArrayTypeSymbol paramsArr &&
+                            !(paramsArr.ElementType is IArrayTypeSymbol) &&
+                            !IsSupportedParamsCollectionType(paramsArr.ElementType) {
+                            cast[GTypeReference](ArrayTypeReference(promoted, 1))
+                        } else {
+                            promoted
+                        }
+                    )
                 }
                 return if object.ReferenceEquals(promoted, mapped.Type) {
                     mapped
@@ -730,7 +778,7 @@ partial class CSharpToGSharpTranslator {
         // verbatim into the emitted file (a round-trip GS0005). #3589 binds
         // the nested spelling by composing its segment-wise reflection name.
         private func MapTypeOfOperand(type TypeSyntax) GTypeReference? {
-            let symbol ITypeSymbol? = this.context.GetTypeInfo(type).Type
+            let symbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(type, RawRoslynTypeReason.SyntaxDispatch)
             if type is NameSyntax nameSyntax && HasOmittedTypeArgument(nameSyntax) {
                 if symbol is INamedTypeSymbol unboundNamed && CSharpTypeMapper.IsLiftedNestedDelegate(unboundNamed) {
                     if CSharpTypeMapper.HasGenericContainingType(unboundNamed) {
@@ -758,7 +806,7 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func MapTypeSyntax(type TypeSyntax?) GTypeReference? {
-            let symbol ITypeSymbol? = this.context.GetTypeInfo(type).Type
+            let symbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(type, RawRoslynTypeReason.SyntaxDispatch)
             return if symbol != nil {
                 this.typeMapper.MapExplicitType(symbol, this.context, type!!.GetLocation())
             } else {
@@ -803,7 +851,10 @@ partial class CSharpToGSharpTranslator {
             // `int.Parse`) is a static-call target. Reuse the type mapper so the
             // receiver and every type-clause position share one canonical G#
             // spelling (`string`, `int32`, ...; ADR-0115 §B.12).
-            let symbol ITypeSymbol? = this.context.GetTypeInfo(predefined).Type
+            let symbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                predefined,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             let mapped GTypeReference? = if symbol == nil {
                 default(GTypeReference?)
             } else {
@@ -839,7 +890,10 @@ partial class CSharpToGSharpTranslator {
             // A C# target-typed `new()` carries its concrete type only in the bound
             // model; emit the explicit constructed type (`List[T]()`) so the G#
             // construction names the type (ADR-0115 §B.7/§B.16).
-            var typeSymbol ITypeSymbol? = this.context.GetTypeInfo(creation).Type
+            var typeSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                creation,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             if this.effectiveTypes.GetProjectedCallable(creation).ProjectedMethod is {} projectedConstructor {
                 typeSymbol = projectedConstructor.ContainingType
             }
@@ -920,7 +974,10 @@ partial class CSharpToGSharpTranslator {
             }
             let subject GExpression? = this.TranslateExpression(node.GoverningExpression)
             // Issue #4321: every arm of the switch takes the switch's shared result typing.
-            let switchResultType ITypeSymbol? = this.context.GetTypeInfo(node).Type
+            let switchResultType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                node,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             let switchTyping = this.MultiArmResultTyping(node, switchResultType)
             let arms = List[SwitchArm]()
             let guardDeclarations = List[GStatement]()
@@ -1087,15 +1144,19 @@ partial class CSharpToGSharpTranslator {
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression?
         ) GExpression? {
-            let info = this.context.GetTypeInfo(expression)
-            if TryGetNumericKind(info.Type, out var source) &&
-                TryGetNumericKind(info.ConvertedType, out var converted) &&
+            let infoType = this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
+            let infoConvertedType = this.context.GetRawCSharpConvertedType(
+                expression,
+                RawRoslynTypeReason.CSharpConversionClassification
+            )
+            if TryGetNumericKind(infoType, out var source) &&
+                TryGetNumericKind(infoConvertedType, out var converted) &&
                 source != converted {
-                return this.CoerceOperandTo(translated, info.ConvertedType, expression.GetLocation())
+                return this.CoerceOperandTo(translated, infoConvertedType, expression.GetLocation())
             }
-            if info.Type is {} valueArmType &&
+            if infoType is {} valueArmType &&
                 valueArmType.TypeKind != TypeKind.Error &&
-                info.ConvertedType is {} valueTarget &&
+                infoConvertedType is {} valueTarget &&
                 valueTarget.TypeKind != TypeKind.Error &&
                 IsNonNullableValueType(valueTarget) &&
                 !SymbolEqualityComparer.Default.Equals(valueArmType, valueTarget) &&
@@ -1111,11 +1172,11 @@ partial class CSharpToGSharpTranslator {
             // reference type by more than a nullable annotation, spell the
             // upcast (`arm as T`). Annotation-only differences stay bare (the
             // `!!`/promotion machinery owns those), as do identical types.
-            if info.Type is {IsReferenceType: true} armType &&
-                info.ConvertedType is {IsReferenceType: true} armTarget &&
+            if infoType is {IsReferenceType: true} armType &&
+                infoConvertedType is {IsReferenceType: true} armTarget &&
                 !SymbolEqualityComparer.Default.Equals(armType, armTarget) &&
-                info.Type!!.TypeKind != TypeKind.Error &&
-                info.ConvertedType!!.TypeKind != TypeKind.Error {
+                armType.TypeKind != TypeKind.Error &&
+                armTarget.TypeKind != TypeKind.Error {
                 if expression.Parent is SwitchExpressionArmSyntax{
                     Parent: Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression
                 } {
@@ -1179,7 +1240,10 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     cast[GExpression](ConversionExpression(convertedType, translated))
                 }
-                return if SymbolEqualityComparer.Default.Equals(conversionOperator.ReturnType, targetType) {
+                return if SymbolEqualityComparer.Default.Equals(
+                    TranslationContext.GetRawCSharpReturnType(conversionOperator, RawRoslynTypeReason.SyntaxDispatch),
+                    targetType
+                ) {
                     converted
                 } else {
                     cast[GExpression](
@@ -1200,7 +1264,9 @@ partial class CSharpToGSharpTranslator {
             ) &&
                 !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(expression) &&
                 (
-                NullabilityImportAdapter.IsDeclaredNullable(this.context.GetTypeInfo(expression).Type) ||
+                NullabilityImportAdapter.IsDeclaredNullable(
+                    this.context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
+                ) ||
                     (this.IsObliviousCompilation() && this.IsNullablePromotedValue(expression)) ||
                     this.IsTranslatorWidenedDeclaration(this.context.GetSymbolInfo(expression).Symbol)
             )
@@ -1327,7 +1393,11 @@ partial class CSharpToGSharpTranslator {
                     this.PatternBindingStorageType(symbol)
                 }
                 var declaredType = this.typeMapper.Map(symbolType, this.context, pattern.GetLocation())
-                if nullableCapture && symbol.Type.IsReferenceType {
+                if nullableCapture && TranslationContext.GetRawCSharpLocalType(
+                    symbol,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                    .IsReferenceType {
                     declaredType = MakeNullable(declaredType)
                 }
                 this.RecordEmittedLocalNullability(symbol, declaredType, nil, nil)
@@ -1712,7 +1782,10 @@ partial class CSharpToGSharpTranslator {
             // an imported-interface-typed scrutinee (here, `ITypeSymbol` from
             // `GetTypeInfo().Type`) under self-hosting. Same fix shape as the
             // four call sites #4155 already decomposed for TypeKind.Delegate.
-            if this.context.GetTypeInfo(node.Expression).Type is not INamedTypeSymbol enumType ||
+            if this.context.GetRawCSharpExpressionType(
+                node.Expression,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) is not INamedTypeSymbol enumType ||
                 enumType.TypeKind != TypeKind.Enum {
                 return false
             }
@@ -1882,17 +1955,20 @@ partial class CSharpToGSharpTranslator {
                 return []GStatement{cast[GStatement](YieldStatement(nil))}
             }
             var value GExpression? = this.TranslateValueWithNullForgiveness(node.Expression)
-            let typeInfo = this.context.GetTypeInfo(node.Expression)
+            let typeInfoConvertedType = this.context.GetRawCSharpConvertedType(
+                node.Expression,
+                RawRoslynTypeReason.CSharpConversionClassification
+            )
             let declaredType ITypeSymbol? = this.GetDeclaredValueType(node.Expression)
             if declaredType?.IsReferenceType == true && NullabilityImportAdapter.IsDeclaredNullable(declaredType) &&
-                typeInfo.ConvertedType is {} convertedType &&
+                typeInfoConvertedType is {} convertedType &&
                 convertedType.IsReferenceType &&
                 !NullabilityImportAdapter.IsDeclaredNullable(convertedType) &&
                 this.context.GetSymbolInfo(node.Expression).Symbol is ILocalSymbol yieldedLocal &&
                 yieldedLocal.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> reference.GetSyntax() is ForEachStatementSyntax
             ) &&
-                NullabilityImportAdapter.IsFlowNonNull(typeInfo) {
+                this.context.IsFlowNonNull(node.Expression) {
                 // Preserve the non-null iterator element type through lowering;
                 // ordinary locals need no assertion at this seam.
                 value = EnsureNonNullAssertion(value)
@@ -1910,7 +1986,7 @@ partial class CSharpToGSharpTranslator {
                 .SemanticModel
                 .GetEnclosingSymbol(node.SpanStart) as IMethodSymbol
             if node.Expression is TupleExpressionSyntax tupleValue &&
-                typeInfo.ConvertedType is INamedTypeSymbol{IsTupleType: true} tupleTarget &&
+                typeInfoConvertedType is INamedTypeSymbol{IsTupleType: true} tupleTarget &&
                 value is TupleLiteralExpression tupleLiteral &&
                 tupleValue.Arguments.Count == tupleTarget.TupleElements.Length &&
                 tupleLiteral.Elements.Count == tupleValue.Arguments.Count {
@@ -1920,16 +1996,22 @@ partial class CSharpToGSharpTranslator {
                         this.ForgiveNullableReferenceValue(
                             tupleValue.Arguments[i].Expression,
                             tupleLiteral.Elements[i],
-                            tupleTarget.TupleElements[i].Type,
+                            TranslationContext.GetRawCSharpFieldType(
+                                tupleTarget.TupleElements[i],
+                                RawRoslynTypeReason.SyntaxDispatch
+                            ),
                             enclosingIterator,
                             includePromotedValue: true,
-                            reportedSlotType: tupleTarget.TupleElements[i].Type
+                            reportedSlotType: TranslationContext.GetRawCSharpFieldType(
+                                tupleTarget.TupleElements[i],
+                                RawRoslynTypeReason.SyntaxDispatch
+                            )
                         )!!
                     )
                 }
                 value = TupleLiteralExpression(bridged)
             } else {
-                var elementType = typeInfo.ConvertedType
+                var elementType = typeInfoConvertedType
                 if elementType != nil {
                     elementType = if enclosingIterator == nil {
                         elementType
@@ -1973,7 +2055,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 let name = this.FreshYieldedValueName(node)
                 var type GTypeReference? = nil
-                if typeInfo.ConvertedType is {} yieldType {
+                if typeInfoConvertedType is {} yieldType {
                     type = this.typeMapper.Map(yieldType, this.context, node.Expression!!.GetLocation())
                     type = this.PromoteTupleDeclarationIfTainted(type, yieldType, enclosingIterator)
                     type = this.PromoteAwaitedReturnIfTainted(type, yieldType, enclosingIterator)
@@ -2040,7 +2122,7 @@ partial class CSharpToGSharpTranslator {
                         this.state.NullableForEachBindings.Remove(binding)
                     }
                     for binding in projectedBindings {
-                        this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.Remove(binding)
+                        this.effectiveTypes.RemoveProjectedLocalType(binding)
                     }
                 }
                 let iterable GExpression? = this.TranslateReceiverWithNullForgiveness(node.Expression)
@@ -2101,7 +2183,7 @@ partial class CSharpToGSharpTranslator {
                 this.state.NullableForEachBindings.Remove(binding)
             }
             for binding in projectedBindings {
-                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.Remove(binding)
+                this.effectiveTypes.RemoveProjectedLocalType(binding)
             }
             this.context.ReportUnsupported(
                 node,
@@ -2158,18 +2240,18 @@ partial class CSharpToGSharpTranslator {
                 case single is SingleVariableDesignationSyntax when this.context.GetDeclaredSymbol(
                     single
                 ) is ILocalSymbol symbol {
-                    destination = symbol.Type
+                    destination = TranslationContext.GetRawCSharpLocalType(symbol, RawRoslynTypeReason.SyntaxDispatch)
                     let projectedType ITypeSymbol? = this.GetProjectedBindingType(
                         projectedSource,
                         destination,
                         this.context.Compilation.ClassifyConversion(projectedSource, destination)
                     ) ??
                         destination
-                    if !SymbolEqualityComparer.IncludeNullability.Equals(symbol.Type, projectedType) {
-                        this
-                            .state
-                            .ManagedReferenceArrayNullable
-                            .ManagedReferenceArrayProjectedLocalType[symbol] = projectedType
+                    if !SymbolEqualityComparer.IncludeNullability.Equals(
+                        TranslationContext.GetRawCSharpLocalType(symbol, RawRoslynTypeReason.SyntaxDispatch),
+                        projectedType
+                    ) {
+                        this.effectiveTypes.SetProjectedLocalType(symbol, projectedType)
                         projectedBindings.Add(symbol)
                     }
                     if NullabilityImportAdapter.IsDeclaredNullable(projectedType) &&
@@ -2350,7 +2432,7 @@ partial class CSharpToGSharpTranslator {
                     (!hasSlot || conversion.IsIdentity) &&
                     (
                     inferredType || sourceType == nil || SymbolEqualityComparer.IncludeNullability.Equals(
-                        local.Type,
+                        TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
                         sourceType
                     )
                 ) &&
@@ -2364,15 +2446,11 @@ partial class CSharpToGSharpTranslator {
             // Bind the C# target inside the body, after extraction and before user statements.
             let carrier = this.AllocateDeconstructionTempName(single)
             names.Add(carrier)
-            let targetType = if this
-                .state
-                .ManagedReferenceArrayNullable
-                .ManagedReferenceArrayProjectedLocalType
-                .TryGetValue(local, out var projectedType) &&
+            let targetType = if this.effectiveTypes.TryGetProjectedLocalType(local, out var projectedType) &&
                 projectedType != nil {
                 projectedType
             } else {
-                local.Type
+                TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
             }
             var mappedType = this.typeMapper.Map(targetType, this.context, single.GetLocation())
             mappedType = this.PromoteIfUsedAsNullable(mappedType, local)
@@ -2443,7 +2521,10 @@ partial class CSharpToGSharpTranslator {
                 }
                 if conversion.IsUserDefined ||
                     (
-                    conversion.IsTupleConversion && this.TupleConversionRequiresExplicitLowering(sourceType, local.Type)
+                    conversion.IsTupleConversion && this.TupleConversionRequiresExplicitLowering(
+                        sourceType,
+                        TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                    )
                 ) {
                     return true
                 }
@@ -2451,7 +2532,7 @@ partial class CSharpToGSharpTranslator {
                 let lowered = this.BuildConvertedDeconstructionValue(
                     IdentifierExpression("_"),
                     sourceType,
-                    local.Type,
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),
                     nil,
                     conversion,
                     single.GetLocation()
@@ -2643,7 +2724,10 @@ partial class CSharpToGSharpTranslator {
             } else if current.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax assignment &&
                 assignment.Left == current {
                 info = this.context.SemanticModel.GetDeconstructionInfo(assignment)
-                currentSourceType = this.context.GetTypeInfo(assignment.Right).Type
+                currentSourceType = this.context.GetRawCSharpExpressionType(
+                    assignment.Right,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
             } else {
                 return false
             }
@@ -2659,7 +2743,10 @@ partial class CSharpToGSharpTranslator {
                         position
                     }
                     currentSourceType = if ordinal >= 0 && ordinal < deconstructMethod.Parameters.Length {
-                        deconstructMethod.Parameters[ordinal].Type
+                        TranslationContext.GetRawCSharpParameterType(
+                            deconstructMethod.Parameters[ordinal],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
                     } else {
                         default(ITypeSymbol?)
                     }
@@ -2863,7 +2950,7 @@ partial class CSharpToGSharpTranslator {
             receiverSyntax ExpressionSyntax
         ) GPattern? {
             let inputType = this.ResolveDeclaredReceiverType(
-                this.context.GetTypeInfo(receiverSyntax).Type,
+                this.context.GetRawCSharpExpressionType(receiverSyntax, RawRoslynTypeReason.SyntaxDispatch),
                 receiverSyntax
             )
             if !PatternIntroducesBinding(pattern) && this.PatternRequiresLoweredListTest(pattern, inputType) {
@@ -3236,7 +3323,10 @@ partial class CSharpToGSharpTranslator {
                             positional,
                             positionalFailure,
                             if recursive!!.Type != nil {
-                                this.context.GetTypeInfo(recursive!!.Type).Type
+                                this.context.GetRawCSharpExpressionType(
+                                    recursive!!.Type,
+                                    RawRoslynTypeReason.SyntaxDispatch
+                                )
                             } else {
                                 default(ITypeSymbol?)
                             },
@@ -3447,7 +3537,7 @@ partial class CSharpToGSharpTranslator {
                         i,
                         positional,
                         positionalFailure,
-                        this.context.GetTypeInfo(recursive!!.Type).Type,
+                        this.context.GetRawCSharpExpressionType(recursive!!.Type, RawRoslynTypeReason.SyntaxDispatch),
                         out var memberName,
                         out var memberSymbol,
                         out var slotFailure
@@ -3562,7 +3652,10 @@ partial class CSharpToGSharpTranslator {
                 link != nil;
                 link = (link as MemberAccessExpressionSyntax)
                 ?.Expression {
-                let declared ITypeSymbol? = this.ResolveDeclaredReceiverType(this.context.GetTypeInfo(link).Type, link)
+                let declared ITypeSymbol? = this.ResolveDeclaredReceiverType(
+                    this.context.GetRawCSharpExpressionType(link, RawRoslynTypeReason.SyntaxDispatch),
+                    link
+                )
                 if this.IsNullablePatternLink(declared, link) {
                     return true
                 }
@@ -3733,7 +3826,10 @@ partial class CSharpToGSharpTranslator {
                     return simple.Identifier.ValueText
                 }
                 case predefined is PredefinedTypeSyntax {
-                    let predefinedSymbol ITypeSymbol? = this.context.GetTypeInfo(predefined).Type
+                    let predefinedSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                        predefined,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                     return predefinedSymbol?.Name ?? predefined.Keyword.Text
                 }
                 case nullable is NullableTypeSyntax {
@@ -3811,7 +3907,10 @@ partial class CSharpToGSharpTranslator {
         ) GTypeReference? {
             let elementType ITypeSymbol? = this.ResolveRangeVariableElementTypeSymbol(source, anchor)
             if explicitType != nil {
-                let explicitTypeSymbol ITypeSymbol? = this.context.GetTypeInfo(explicitType).Type
+                let explicitTypeSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    explicitType,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 let projectedBinding ITypeSymbol? = if elementType == nil || explicitTypeSymbol == nil {
                     default(ITypeSymbol?)
                 } else {
@@ -3842,7 +3941,7 @@ partial class CSharpToGSharpTranslator {
 
         private func RecordProjectedQueryBinding(symbol ISymbol?, effectiveType ITypeSymbol?) {
             if symbol != nil && effectiveType != nil {
-                this.state.ProjectedQueryBindingType[symbol] = effectiveType
+                this.effectiveTypes.SetProjectedQueryBindingType(symbol, effectiveType)
             }
         }
 
@@ -3853,7 +3952,10 @@ partial class CSharpToGSharpTranslator {
         ) ITypeSymbol? {
             let elementType ITypeSymbol? = this.ResolveRangeVariableElementTypeSymbol(source, anchor)
             if explicitType != nil {
-                let explicitTypeSymbol ITypeSymbol? = this.context.GetTypeInfo(explicitType).Type
+                let explicitTypeSymbol ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                    explicitType,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 if elementType != nil && explicitTypeSymbol != nil && this.GetProjectedBindingType(
                     elementType,
                     explicitTypeSymbol,
@@ -3935,12 +4037,19 @@ partial class CSharpToGSharpTranslator {
                     selectMany.Parameters
                 }
                 let resultSelector IMethodSymbol? = selectManyParameters
-                    .Select((parameter IParameterSymbol) -> GetDelegateInvokeMethod(parameter.Type))
+                    .Select(
+                    (parameter IParameterSymbol) -> GetDelegateInvokeMethod(
+                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.SyntaxDispatch)
+                    )
+                )
                     .Where((invoke IMethodSymbol) -> invoke != nil)
                     .Skip(1)
                     .FirstOrDefault()
                 if resultSelector != nil && resultSelector.Parameters.Length >= 2 {
-                    let selectorElement = resultSelector.Parameters[1].Type
+                    let selectorElement = TranslationContext.GetRawCSharpParameterType(
+                        resultSelector.Parameters[1],
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                     let effectiveProjected ITypeSymbol? = mappedArrayElement ?? projectedElement
                     // Preserve a custom provider contract; replace only the
                     // original managed-array element with its projected form.
@@ -3957,8 +4066,11 @@ partial class CSharpToGSharpTranslator {
             if mappedArrayElement != nil {
                 return mappedArrayElement
             }
-            let sourceType ITypeSymbol? = this.context.GetTypeInfo(source).Type ??
-                this.context.GetTypeInfo(source).ConvertedType
+            let sourceType ITypeSymbol? = this.context.GetRawCSharpExpressionType(
+                source,
+                RawRoslynTypeReason.SyntaxDispatch
+            ) ??
+                this.context.GetRawCSharpConvertedType(source, RawRoslynTypeReason.CSharpConversionClassification)
             if anchor is FromClauseSyntax{Parent: QueryExpressionSyntax} initialFrom {
                 let query QueryExpressionSyntax? = cast[QueryExpressionSyntax](initialFrom.Parent)
                 let queryOperator IMethodSymbol? = this
@@ -4033,7 +4145,10 @@ partial class CSharpToGSharpTranslator {
                     }
                     if reducedFrom.IsGenericMethod {
                         let openExtension = reducedFrom.OriginalDefinition
-                        let openReceiverType = openExtension.Parameters[0].Type
+                        let openReceiverType = TranslationContext.GetRawCSharpParameterType(
+                            openExtension.Parameters[0],
+                            RawRoslynTypeReason.SyntaxDispatch
+                        )
                         methodReplacements = Dictionary[ITypeParameterSymbol, ITypeSymbol](
                             SymbolEqualityComparer.Default
                         )
@@ -4087,7 +4202,10 @@ partial class CSharpToGSharpTranslator {
             }
             for var paramIndex = startParameterIndex; paramIndex < parameterSource.Parameters.Length; paramIndex++ {
                 let parameter = parameterSource.Parameters[paramIndex]
-                var parameterType ITypeSymbol = parameter.Type
+                var parameterType ITypeSymbol = TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 if methodReplacements != nil {
                     parameterType = this.SubstituteTypeParameters(parameterType, methodReplacements)
                 }
@@ -4104,9 +4222,15 @@ partial class CSharpToGSharpTranslator {
                     delegateType = GetEffectiveTypeArgument(delegateType, 0) as INamedTypeSymbol
                 }
                 if delegateType?.DelegateInvokeMethod is {Parameters: {Length: > 0}} invoke {
-                    let rawRangeType = invoke.OriginalDefinition.Parameters[0].Type
+                    let rawRangeType = TranslationContext.GetRawCSharpParameterType(
+                        invoke.OriginalDefinition.Parameters[0],
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                     return this.SubstituteProjectedContainingTypeParameter(delegateType, rawRangeType) ??
-                        invoke.Parameters[0].Type
+                        TranslationContext.GetRawCSharpParameterType(
+                        invoke.Parameters[0],
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                 }
             }
             return nil
@@ -4196,12 +4320,15 @@ partial class CSharpToGSharpTranslator {
                         id.Identifier.ValueText == $scope[0].Name &&
                         body.Clauses.Count > 0 {
                         if $scope[0].Symbol is {} scopeSymbol {
-                            this.state.ProjectedQueryBindingType.TryGetValue(scopeSymbol, out resultTypeSymbol)
+                            this.effectiveTypes.TryGetProjectedQueryBindingType(scopeSymbol, out resultTypeSymbol)
                         }
                         break
                     }
                     current = this.QueryCall(current, "Select", $scope, select_.Expression, out var effectiveSelectType)
-                    resultTypeSymbol = effectiveSelectType ?? this.context.GetTypeInfo(select_.Expression).Type
+                    resultTypeSymbol = effectiveSelectType ?? this.context.GetRawCSharpExpressionType(
+                        select_.Expression,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                     resultType = if resultTypeSymbol is {} projected {
                         this.typeMapper.Map(projected, this.context, select_.GetLocation())
                     } else {
@@ -4395,7 +4522,10 @@ partial class CSharpToGSharpTranslator {
         ) GExpression? {
             var current = current
             let keySelector = this.BuildScopeLambda($scope, group.ByExpression, out var effectiveKeyType)
-            let keyTypeSymbol ITypeSymbol? = effectiveKeyType ?? this.context.GetTypeInfo(group.ByExpression).Type
+            let keyTypeSymbol ITypeSymbol? = effectiveKeyType ?? this.context.GetRawCSharpExpressionType(
+                group.ByExpression,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             let keyType GTypeReference? = if keyTypeSymbol is {} key {
                 this.typeMapper.Map(key, this.context, group.GetLocation())
             } else {
@@ -4410,14 +4540,17 @@ partial class CSharpToGSharpTranslator {
             if isIdentity {
                 elementType = $scope[0].Type
                 elementTypeSymbol = if $scope[0].Symbol is {} scopeSymbol &&
-                    this.state.ProjectedQueryBindingType.TryGetValue(scopeSymbol, out var projectedElement) {
+                    this.effectiveTypes.TryGetProjectedQueryBindingType(scopeSymbol, out var projectedElement) {
                     projectedElement
                 } else {
-                    this.context.GetTypeInfo(group.GroupExpression).Type
+                    this.context.GetRawCSharpExpressionType(group.GroupExpression, RawRoslynTypeReason.SyntaxDispatch)
                 }
             } else {
                 args.Add(this.BuildScopeLambda($scope, group.GroupExpression, out var effectiveElementType))
-                elementTypeSymbol = effectiveElementType ?? this.context.GetTypeInfo(group.GroupExpression).Type
+                elementTypeSymbol = effectiveElementType ?? this.context.GetRawCSharpExpressionType(
+                    group.GroupExpression,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 elementType = if elementTypeSymbol is {} element {
                     this.typeMapper.Map(element, this.context, group.GetLocation())
                 } else {
@@ -4552,9 +4685,10 @@ partial class CSharpToGSharpTranslator {
         ) GExpression? {
             let addedNullableBindings = List[ISymbol]()
             for (_, type, symbol) in $scope {
-                if type!!.IsNullable &&
-                    symbol != nil &&
-                    this.state.ProjectedQueryBindingType.TryGetValue(symbol, out var bindingType) &&
+                if type!!.IsNullable && symbol != nil && this.effectiveTypes.TryGetProjectedQueryBindingType(
+                    symbol,
+                    out var bindingType
+                ) &&
                     this.IsReferenceLikeOrManagedReference(bindingType) &&
                     this.state.NullableForEachBindings.Add(symbol) {
                     addedNullableBindings.Add(symbol)
@@ -4707,8 +4841,10 @@ partial class CSharpToGSharpTranslator {
                 if symbol.ReturnsVoid {
                     return true
                 }
-                return isAsync &&
-                    symbol.ReturnType is INamedTypeSymbol{IsGenericType: false} taskLike &&
+                return isAsync && TranslationContext.GetRawCSharpReturnType(
+                    symbol,
+                    RawRoslynTypeReason.SyntaxDispatch
+                ) is INamedTypeSymbol{IsGenericType: false} taskLike &&
                     (taskLike.Name is "Task" or "ValueTask") &&
                     taskLike.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks"
             }

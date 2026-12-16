@@ -92,7 +92,11 @@ shared class AnalyzerProjectDetector {
         for tree in compilation.SyntaxTrees {
             let model = compilation.GetSemanticModel(tree)
             for creation in tree.GetRoot().DescendantNodes().OfType[BaseObjectCreationExpressionSyntax]() {
-                if model.GetTypeInfo(creation).Type is not INamedTypeSymbol created {
+                if TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    creation,
+                    RawRoslynTypeReason.InteropMetadata
+                ) is not INamedTypeSymbol created {
                     continue
                 }
                 if !DerivesFrom(created, analyzerBase) {
@@ -123,8 +127,11 @@ shared class AnalyzerProjectDetector {
     func IsAnalyzerTestHarnessEntry(symbol IMethodSymbol?) bool -> symbol != nil &&
         symbol.IsStatic == true &&
         symbol.Parameters.Length >= 2 &&
-        DerivesFromDiagnosticAnalyzer(symbol.Parameters[0].Type) &&
-        symbol.Parameters[1].Type.SpecialType == SpecialType.System_String
+        DerivesFromDiagnosticAnalyzer(
+        TranslationContext.GetRawCSharpParameterType(symbol.Parameters[0], RawRoslynTypeReason.InteropMetadata)
+    ) &&
+        TranslationContext.GetRawCSharpParameterType(symbol.Parameters[1], RawRoslynTypeReason.InteropMetadata)
+        .SpecialType == SpecialType.System_String
 
     /// True when the compilation's own source declares an analyzer test
     /// harness entry point. Only declarations count: calling somebody else's

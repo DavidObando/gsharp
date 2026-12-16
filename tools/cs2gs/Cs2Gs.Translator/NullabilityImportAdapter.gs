@@ -236,13 +236,14 @@ internal shared class NullabilityImportAdapter {
     @NullabilityImportAdapterMember("Combines tuple element field and type NullableAnnotation")
     internal func GetEffectiveTupleElementType(tuple INamedTypeSymbol, index int32) ITypeSymbol {
         let element = tuple.TupleElements[index]
+        let elementType = TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.SyntaxDispatch)
         let annotation = if element.NullableAnnotation == NullableAnnotation.Annotated ||
-            element.Type.NullableAnnotation == NullableAnnotation.Annotated {
+            elementType.NullableAnnotation == NullableAnnotation.Annotated {
             NullableAnnotation.Annotated
         } else {
             element.NullableAnnotation
         }
-        return element.Type.WithNullableAnnotation(annotation)
+        return elementType.WithNullableAnnotation(annotation)
     }
 
     /// Creates a Roslyn array type symbol preserving [`elementType`](paramref)'s own nullability annotation.

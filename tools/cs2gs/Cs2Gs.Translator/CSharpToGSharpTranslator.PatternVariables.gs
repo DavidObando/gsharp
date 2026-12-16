@@ -42,8 +42,10 @@ partial class CSharpToGSharpTranslator {
                 .effectiveTypes
                 .GetExpressionType(isPattern.Expression)
                 .StructuralProjectedRoslynType ??
-                this.GetProjectedReceiverType(isPattern.Expression) ??
-                this.context.GetTypeInfo(isPattern.Expression).Type
+                this.GetProjectedReceiverType(isPattern.Expression) ?? this.context.GetRawCSharpExpressionType(
+                isPattern.Expression,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             this.RegisterProjectedNativePatternBindings(
                 pattern,
                 effectiveReceiverType,
@@ -96,7 +98,10 @@ partial class CSharpToGSharpTranslator {
                     var effectiveReceiverType ITypeSymbol? = receiverType
                     if recursive.Type != nil &&
                         receiverType is INamedTypeSymbol projectedReceiver &&
-                        this.context.GetTypeInfo(recursive.Type).Type is INamedTypeSymbol narrowedType {
+                        this.context.GetRawCSharpExpressionType(
+                        recursive.Type,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    ) is INamedTypeSymbol narrowedType {
                         effectiveReceiverType = this.GetReceiverTypeHierarchy(projectedReceiver).FirstOrDefault(
                             (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
                                 candidate,
@@ -177,7 +182,10 @@ partial class CSharpToGSharpTranslator {
                 }
                 case declaration is DeclarationPatternSyntax {
                     return if declaration.Designation == targetDesignation {
-                        if this.context.GetTypeInfo(declaration.Type).Type is {} __nonNullType {
+                        if this.context.GetRawCSharpExpressionType(
+                            declaration.Type,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ) is {} __nonNullType {
                             NullabilityImportAdapter.WithDeclaredNonNull(__nonNullType)
                         } else {
                             default(ITypeSymbol?)
@@ -217,7 +225,10 @@ partial class CSharpToGSharpTranslator {
                     var effectiveReceiverType ITypeSymbol? = receiverType
                     if recursive.Type != nil &&
                         receiverType is INamedTypeSymbol projectedReceiver &&
-                        this.context.GetTypeInfo(recursive.Type).Type is INamedTypeSymbol narrowedType {
+                        this.context.GetRawCSharpExpressionType(
+                        recursive.Type,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    ) is INamedTypeSymbol narrowedType {
                         effectiveReceiverType = this.GetReceiverTypeHierarchy(projectedReceiver).FirstOrDefault(
                             (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
                                 candidate,
@@ -449,7 +460,10 @@ partial class CSharpToGSharpTranslator {
                         .effectiveTypes
                         .GetExpressionType(patternInput)
                         .StructuralProjectedRoslynType ??
-                        this.GetProjectedReceiverType(patternInput) ?? this.context.GetTypeInfo(patternInput).Type
+                        this.GetProjectedReceiverType(patternInput) ?? this.context.GetRawCSharpExpressionType(
+                        patternInput,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                     return this.FindProjectedPatternBindingType(
                         rootPattern,
                         designation,
@@ -463,7 +477,10 @@ partial class CSharpToGSharpTranslator {
                 Parent: ArgumentSyntax outArgument
             } &&
                 this.GetArgumentParameter(outArgument) is {} projectedOutParameter {
-                return projectedOutParameter.Type
+                return TranslationContext.GetRawCSharpParameterType(
+                    projectedOutParameter,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
             }
             if !IsImplicitlyTypedLocal(local) {
                 return nil
@@ -501,7 +518,10 @@ partial class CSharpToGSharpTranslator {
                 .effectiveTypes
                 .GetExpressionType(receiver)
                 .StructuralProjectedRoslynType ??
-                this.GetProjectedReceiverType(receiver) ?? this.context.GetTypeInfo(receiver).Type
+                this.GetProjectedReceiverType(receiver) ?? this.context.GetRawCSharpExpressionType(
+                receiver,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             this.RegisterProjectedNativePatternBindings(pattern, receiverType, this.GetMappedArrayElementType(receiver))
         }
 
@@ -543,8 +563,14 @@ partial class CSharpToGSharpTranslator {
                 sliceSymbol = this.GetProjectedMember(projectedReceiver, sliceSymbol) ?? sliceSymbol
             }
             return switch sliceSymbol {
-                case property is IPropertySymbol: property.Type
-                case method is IMethodSymbol: method.ReturnType
+                case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                    property,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                    method,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 default: default(ITypeSymbol?)
             }
         }
@@ -581,7 +607,10 @@ partial class CSharpToGSharpTranslator {
                 index < projectedDeconstruct.Parameters.Length {
                 return this.SubstituteProjectedContainingTypeParameter(
                     projectedReceiver,
-                    projectedDeconstruct.Parameters[index].Type
+                    TranslationContext.GetRawCSharpParameterType(
+                        projectedDeconstruct.Parameters[index],
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                 )
             }
             return nil
@@ -613,16 +642,34 @@ partial class CSharpToGSharpTranslator {
                 member = this.GetProjectedMember(projectedReceiver, member) ?? member
             }
             let rawType ITypeSymbol? = switch member {
-                case field is IFieldSymbol: field.Type
-                case property is IPropertySymbol: property.Type
-                case method is IMethodSymbol: method.ReturnType
+                case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                    field,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                    property,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                    method,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 default: default(ITypeSymbol?)
             }
             if receiverType is INamedTypeSymbol ownerNamed {
                 let openRawType ITypeSymbol? = switch member?.OriginalDefinition {
-                    case openField is IFieldSymbol: openField.Type
-                    case openProperty is IPropertySymbol: openProperty.Type
-                    case openMethod is IMethodSymbol: openMethod.ReturnType
+                    case openField is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                        openField,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    case openProperty is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                        openProperty,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    case openMethod is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                        openMethod,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
                     default: rawType
                 }
                 return this.SubstituteProjectedContainingTypeParameter(ownerNamed, openRawType ?? rawType)
@@ -684,7 +731,7 @@ partial class CSharpToGSharpTranslator {
                 this.PatternScrutineeMayChangeDuringMatch(isPattern) || this.PatternRequiresLoweredListTest(
                 isPattern.Pattern,
                 this.ResolveDeclaredReceiverType(
-                    this.context.GetTypeInfo(isPattern.Expression).Type,
+                    this.context.GetRawCSharpExpressionType(isPattern.Expression, RawRoslynTypeReason.SyntaxDispatch),
                     isPattern.Expression
                 )
             ) {
@@ -696,9 +743,10 @@ partial class CSharpToGSharpTranslator {
                 isPattern.SyntaxTree.GetRoot()
             for designation in isPattern.Pattern.DescendantNodesAndSelf().OfType[SingleVariableDesignationSyntax]() {
                 if this.context.GetDeclaredSymbol(designation) is not ILocalSymbol local ||
-                    local.Type == nil ||
-                    local.Type.TypeKind == TypeKind.Error ||
-                    local.Type.IsRefLikeType {
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch) == nil ||
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                    .TypeKind == TypeKind.Error ||
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch).IsRefLikeType {
                     return false
                 }
                 // G# pattern variables are `let`-immutable.
@@ -730,7 +778,7 @@ partial class CSharpToGSharpTranslator {
                 pattern = parenthesized.Pattern
             }
             let declaredType ITypeSymbol? = this.ResolveDeclaredReceiverType(
-                this.context.GetTypeInfo(isPattern.Expression).Type,
+                this.context.GetRawCSharpExpressionType(isPattern.Expression, RawRoslynTypeReason.SyntaxDispatch),
                 isPattern.Expression
             )
             let nullableScrutinee = NullabilityImportAdapter.IsDeclaredNullable(declaredType) ||
@@ -790,7 +838,7 @@ partial class CSharpToGSharpTranslator {
             if !native && this.NeedsNullableValueListSnapshot(
                 isPattern.Pattern,
                 this.ResolveDeclaredReceiverType(
-                    this.context.GetTypeInfo(isPattern.Expression).Type,
+                    this.context.GetRawCSharpExpressionType(isPattern.Expression, RawRoslynTypeReason.SyntaxDispatch),
                     isPattern.Expression
                 )
             ) {
@@ -829,7 +877,7 @@ partial class CSharpToGSharpTranslator {
         // The declared type of a pattern input, without its nullable annotation or `Nullable<T>` wrapper.
         private func GetPatternScrutineeUnderlyingType(scrutinee ExpressionSyntax) ITypeSymbol? {
             let declaredType ITypeSymbol? = this.ResolveDeclaredReceiverType(
-                this.context.GetTypeInfo(scrutinee).Type,
+                this.context.GetRawCSharpExpressionType(scrutinee, RawRoslynTypeReason.SyntaxDispatch),
                 scrutinee
             )
             return if declaredType is INamedTypeSymbol nullableValue &&
@@ -986,9 +1034,18 @@ partial class CSharpToGSharpTranslator {
         private func GetTypeTestNarrowedType(pattern PatternSyntax, underlyingType ITypeSymbol?) ITypeSymbol? -> this
             .TypeTestNarrowing(
             switch pattern {
-                case typePattern is TypePatternSyntax: this.context.GetTypeInfo(typePattern.Type).Type
-                case declaration is DeclarationPatternSyntax: this.context.GetTypeInfo(declaration.Type).Type
-                case RecursivePatternSyntax{Type: not nil} recursive: this.context.GetTypeInfo(recursive.Type).Type
+                case typePattern is TypePatternSyntax: this.context.GetRawCSharpExpressionType(
+                    typePattern.Type,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                case declaration is DeclarationPatternSyntax: this.context.GetRawCSharpExpressionType(
+                    declaration.Type,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
+                case RecursivePatternSyntax{Type: not nil} recursive: this.context.GetRawCSharpExpressionType(
+                    recursive.Type,
+                    RawRoslynTypeReason.SyntaxDispatch
+                )
                 default: default(ITypeSymbol?)
             },
             underlyingType
@@ -1533,7 +1590,9 @@ partial class CSharpToGSharpTranslator {
                     ) &&
                         leftmost is IsPatternExpressionSyntax isPattern &&
                         TryExtractSingleVarTypePattern(isPattern.Pattern, out var typeSyntax, out var single) &&
-                        this.context.GetTypeInfo(typeSyntax).Type is {IsValueType: true} &&
+                        this.context.GetRawCSharpExpressionType(typeSyntax, RawRoslynTypeReason.SyntaxDispatch) is {
+                        IsValueType: true
+                    } &&
                         this.context.GetDeclaredSymbol(single) is ILocalSymbol &&
                         !this.TryResolveSharedNodeGuardHoistType(typeSyntax, out _, out _, out _) {
                         return true
@@ -1588,8 +1647,14 @@ partial class CSharpToGSharpTranslator {
             if negated || stripped is not DeclarationPatternSyntax declaration {
                 return true
             }
-            let receiverType = this.context.GetTypeInfo(isPattern.Expression).Type
-            let targetType = this.context.GetTypeInfo(declaration.Type).Type
+            let receiverType = this.context.GetRawCSharpExpressionType(
+                isPattern.Expression,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
+            let targetType = this.context.GetRawCSharpExpressionType(
+                declaration.Type,
+                RawRoslynTypeReason.SyntaxDispatch
+            )
             if receiverType == nil ||
                 targetType == nil ||
                 !targetType.IsValueType ||
