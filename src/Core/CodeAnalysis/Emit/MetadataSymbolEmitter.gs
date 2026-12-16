@@ -1418,7 +1418,7 @@ internal class MetadataSymbolEmitter {
 
         /// Finds the owning (cref:ReferenceImageSet) reachable from [`type`](paramref), or `nil`.
         internal func TryGetOwnerImageSet(type TypeSymbol?) ReferenceImageSet? {
-            if type == nil {
+            if type == nil || type.IsBuiltInOnlyOwnership {
                 return nil
             }
             let unwrapped = MetadataModifiers.Strip(type.UnwrapAnyNullability())

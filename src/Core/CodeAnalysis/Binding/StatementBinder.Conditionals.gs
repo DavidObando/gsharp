@@ -1212,6 +1212,34 @@ internal partial class StatementBinder {
         )
     }
 
+    private func ContainsAssignmentOrBlockSyntax(node SyntaxNode) bool {
+        if node is AssignmentExpressionSyntax || node is BlockExpressionSyntax {
+            return true
+        }
+        let count = node.ChildCount
+        for var i = 0; i < count; i++ {
+            let child = node.GetChild(i)
+            if child is not SyntaxToken && ContainsAssignmentOrBlockSyntax(child) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func ContainsAssignmentOrVariableDeclSyntax(node SyntaxNode) bool {
+        if node is AssignmentExpressionSyntax || node is VariableDeclarationSyntax {
+            return true
+        }
+        let count = node.ChildCount
+        for var i = 0; i < count; i++ {
+            let child = node.GetChild(i)
+            if child is not SyntaxToken && ContainsAssignmentOrVariableDeclSyntax(child) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// ADR-0208 R18 (#5534, #5606): the callable aliases at each operand of a condition, when its header effects
     /// removed some or it assigns a variable (otherwise `nil`), and the aliases after the condition when it is true
     /// and when it is false. A test reads the aliases at its own evaluation point, not after the whole condition: a
@@ -1223,9 +1251,7 @@ internal partial class StatementBinder {
         WhenTrue HashSet[VariableSymbol],
         WhenFalse HashSet[VariableSymbol]
     ) {
-        if (removed == nil || removed.Count == 0) && !header.DescendantNodesAndSelf().Any(
-            (node SyntaxNode) -> node is AssignmentExpressionSyntax or BlockExpressionSyntax
-        ) {
+        if (removed == nil || removed.Count == 0) && !ContainsAssignmentOrBlockSyntax(header) {
             let current = CaptureExternalCallableAliases()
             return (nil, current, HashSet[VariableSymbol](current))
         }
@@ -1317,9 +1343,7 @@ internal partial class StatementBinder {
             return HashSet[VariableSymbol]()
         }
         let operandSyntax = operand.Syntax
-        if before.Count == 0 && operandSyntax != nil && !operandSyntax.DescendantNodesAndSelf().Any(
-            (node SyntaxNode) -> node is AssignmentExpressionSyntax or VariableDeclarationSyntax
-        ) {
+        if before.Count == 0 && operandSyntax != nil && !ContainsAssignmentOrVariableDeclSyntax(operandSyntax) {
             return before
         }
         let collector = NewCollector(nil, before)

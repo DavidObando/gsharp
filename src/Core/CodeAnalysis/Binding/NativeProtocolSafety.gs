@@ -6,12 +6,53 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 import System.Reflection
+import System.Runtime.CompilerServices
+
+/// Per-compilation thread-safe memo for settled native-protocol reachability queries during body
+/// binding. Anonymous/rich-anonymous structs are never memoized because their capture fields can be
+/// populated during body binding.
+internal class NativeProtocolBodyMemo {
+    internal let Saved ConcurrentDictionary[TypeSymbol, bool] = ConcurrentDictionary[TypeSymbol, bool]()
+    internal let Any ConcurrentDictionary[TypeSymbol, bool] = ConcurrentDictionary[TypeSymbol, bool]()
+}
+
+/// Restores the previous thread-local body-binding memo when disposed.
+internal class NativeProtocolBodyMemoScope : IDisposable {
+    private var previous NativeProtocolBodyMemo?
+    private let previousHits int64
+    private let previousWalks int64
+    private let isActive bool
+    private var disposed bool
+
+    internal init(previous NativeProtocolBodyMemo?, previousHits int64, previousWalks int64, isActive bool) {
+        this.previous = previous
+        this.previousHits = previousHits
+        this.previousWalks = previousWalks
+        this.isActive = isActive
+    }
+
+    func Dispose() {
+        if !disposed {
+            disposed = true
+            NativeProtocolSafety.RestoreSharedBodyMemo(previous, previousHits, previousWalks, isActive)
+            previous = nil
+        }
+    }
+}
 
 internal shared class NativeProtocolSafety {
+    // Immutable per-symbol protocol cache for imported interfaces, GC-reclaimable with the symbol (ADR-0209 §11).
+    private let importedProtocolCache ConditionalWeakTable[TypeSymbol, StrongBox[bool]] = ConditionalWeakTable[
+        TypeSymbol,
+        StrongBox[bool]
+    ]()
+
     // The whole-program safety pass asks the same two questions about the same few
     // types for every bound expression (issue #5197). Each answer is a finite walk
     // that depends only on declarations, which are complete by then, so the pass
@@ -26,6 +67,21 @@ internal shared class NativeProtocolSafety {
 
     @ThreadStatic
     private var memoProtocol Dictionary[TypeSymbol, bool]?
+
+    @ThreadStatic
+    private var activeBodyMemo NativeProtocolBodyMemo?
+
+    @ThreadStatic
+    private var bodyWalkVisited List[TypeSymbol]?
+
+    @ThreadStatic
+    private var bodyWalkTouchedVolatile bool
+
+    @ThreadStatic
+    private var bodyMemoHits int64
+
+    @ThreadStatic
+    private var bodyMemoWalks int64
 
     // Every entry of one top-level walk (a type may appear more than once), so a
     // walk that finds nothing can record each of them as protocol-free (issue #5201).
@@ -49,6 +105,46 @@ internal shared class NativeProtocolSafety {
 
     @ThreadStatic
     private var memoEntered int64
+
+    internal prop CurrentSharedBodyMemo NativeProtocolBodyMemo? -> activeBodyMemo
+
+    internal func CreateSharedBodyMemo() NativeProtocolBodyMemo -> NativeProtocolBodyMemo()
+
+    internal func EnterSharedBodyMemo(memo NativeProtocolBodyMemo?) IDisposable {
+        let previous = activeBodyMemo
+        let prevHits = bodyMemoHits
+        let prevWalks = bodyMemoWalks
+        activeBodyMemo = memo
+        if memo != nil {
+            bodyMemoHits = 0
+            bodyMemoWalks = 0
+        }
+        return NativeProtocolBodyMemoScope(previous, prevHits, prevWalks, memo != nil)
+    }
+
+    internal func RestoreSharedBodyMemo(
+        previous NativeProtocolBodyMemo?,
+        previousHits int64,
+        previousWalks int64,
+        publish bool
+    ) {
+        if publish {
+            if bodyMemoHits > 0 {
+                CompilationMeasurements.Count("nativeprotocol.body-memo-hits", bodyMemoHits)
+            }
+            if bodyMemoWalks > 0 {
+                CompilationMeasurements.Count("nativeprotocol.body-memo-walks", bodyMemoWalks)
+            }
+        }
+        activeBodyMemo = previous
+        bodyMemoHits = previousHits
+        bodyMemoWalks = previousWalks
+    }
+
+    private func IsVolatileAnonymousStruct(aggregate StructSymbol) bool {
+        let definition = aggregate.Definition ?? aggregate
+        return definition.IsAnonymousLiteral || definition.Declaration?.IsSynthesizedRichAnonymousObject == true
+    }
 
     // Re-entrant: only the outermost Begin installs the memo and only the
     // matching outermost End drops it, so a nested pass cannot clear the outer
@@ -87,35 +183,157 @@ internal shared class NativeProtocolSafety {
     }
 
     // NativeProtocolMetadata.IsProtocol reads custom-attribute data for an imported
-    // interface on every call. It depends only on the type, so the run keeps the
-    // answer (issue #5201). Absent a run it simply asks.
+    // interface on every call. Short-circuit non-interface types without entering
+    // ReferenceNullability/ClassifyArgument and cache imported interfaces in a
+    // symbol-rooted ConditionalWeakTable (issues #5144, #5201).
     internal func IsProtocol(type TypeSymbol) bool {
-        let memo = memoProtocol
-        if memo == nil {
-            return NativeProtocolMetadata.IsProtocol(type)
+        var current = type
+        while true {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            break
         }
-        if memo.TryGetValue(type, out var known) {
-            return known
+        if current.IsStatedNullable || current.TryGetPlatformUnderlying(out _) || current is ByRefTypeSymbol {
+            return false
+        }
+        if current is InterfaceSymbol source {
+            return source.IsProtocol
+        }
+        if current is MetadataTypeSymbol metaType {
+            if !metaType.IsInterface || !metaType.GenericParameters.IsEmpty {
+                return false
+            }
+        } else if current is ImportedTypeSymbol {
+            if !MetadataTypeSymbolQueries.IsImportedInterface(current) {
+                return false
+            }
+        } else {
+            return false
+        }
+        let memo = memoProtocol
+        if memo != nil {
+            if memo.TryGetValue(current, out var known) {
+                return known
+            }
+            let found = ReadImportedProtocolCached(current)
+            memo[current] = found
+            return found
+        }
+        return ReadImportedProtocolCached(current)
+    }
+
+    private func ReadImportedProtocolCached(type TypeSymbol) bool {
+        if importedProtocolCache.TryGetValue(type, out var cached) {
+            return cached.Value
         }
         let found = NativeProtocolMetadata.IsProtocol(type)
-        memo[type] = found
+        importedProtocolCache.TryAdd(type, StrongBox[bool](found))
         return found
     }
 
     internal func ContainsSavedProtocol(type TypeSymbol) bool {
         let memo = memoSaved
-        if memo == nil {
-            return ContainsDependency(type, true, HashSet[TypeSymbol](), HashSet[object]())
+        if memo != nil {
+            return QueryMemoized(type, true, memo)
         }
-        return QueryMemoized(type, true, memo)
+        if activeBodyMemo is {} bodyMemo {
+            return QueryBodyMemoized(type, true, bodyMemo.Saved)
+        }
+        if IsDefinitelyProtocolFreeLeaf(type) {
+            return false
+        }
+        return ContainsDependency(type, true, HashSet[TypeSymbol](), HashSet[object]())
     }
 
     internal func ContainsProtocol(type TypeSymbol) bool {
         let memo = memoAny
-        if memo == nil {
-            return ContainsDependency(type, false, HashSet[TypeSymbol](), HashSet[object]())
+        if memo != nil {
+            return QueryMemoized(type, false, memo)
         }
-        return QueryMemoized(type, false, memo)
+        if activeBodyMemo is {} bodyMemo {
+            return QueryBodyMemoized(type, false, bodyMemo.Any)
+        }
+        if IsDefinitelyProtocolFreeLeaf(type) {
+            return false
+        }
+        return ContainsDependency(type, false, HashSet[TypeSymbol](), HashSet[object]())
+    }
+
+    private func IsDefinitelyProtocolFreeLeaf(type TypeSymbol) bool {
+        var current = type
+        while true {
+            if current.IsBuiltInSingleton ||
+                current is EnumSymbol ||
+                current is TypeParameterSymbol ||
+                current is MissingTypeSymbol {
+                return true
+            }
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                current = nullableUnderlying
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+                continue
+            }
+            if current is ByRefTypeSymbol byRef {
+                current = byRef.PointeeType
+                continue
+            }
+            return false
+        }
+    }
+
+    private func QueryBodyMemoized(
+        type TypeSymbol,
+        includeStorage bool,
+        memo ConcurrentDictionary[TypeSymbol, bool]
+    ) bool {
+        if IsDefinitelyProtocolFreeLeaf(type) {
+            return false
+        }
+        if memo.TryGetValue(type, out var known) {
+            bodyMemoHits++
+            return known
+        }
+        bodyMemoWalks++
+        let outerVisited = bodyWalkVisited
+        let outerVolatile = bodyWalkTouchedVolatile
+        let visited = List[TypeSymbol]()
+        bodyWalkVisited = visited
+        bodyWalkTouchedVolatile = false
+        var found = false
+        var touchedVolatile = false
+        try {
+            found = ContainsDependency(type, includeStorage, HashSet[TypeSymbol](), HashSet[object]())
+            touchedVolatile = bodyWalkTouchedVolatile
+        } finally {
+            bodyWalkVisited = outerVisited
+            bodyWalkTouchedVolatile = outerVolatile || touchedVolatile
+        }
+        if !touchedVolatile {
+            if !found {
+                for entered in visited {
+                    memo[entered] = false
+                }
+            }
+            memo[type] = found
+        }
+        return found
     }
 
     private func QueryMemoized(type TypeSymbol, includeStorage bool, memo Dictionary[TypeSymbol, bool]) bool {
@@ -191,32 +409,67 @@ internal shared class NativeProtocolSafety {
                     return settled
                 }
                 entered.Add(type)
+            } else if bodyWalkVisited is {} bodyEntered {
+                let sharedMemo = if includeStorage {
+                    activeBodyMemo?.Saved
+                } else {
+                    activeBodyMemo?.Any
+                }
+                if sharedMemo != nil && sharedMemo.TryGetValue(type, out var settled) {
+                    return settled
+                }
+                bodyEntered.Add(type)
+            }
+            if type.IsBuiltInSingleton ||
+                type is EnumSymbol ||
+                type is TypeParameterSymbol ||
+                type is MissingTypeSymbol {
+                return false
             }
             if NativeProtocolOperations.GetProtocol(type) != nil {
                 return true
             }
+            if type is MetadataModifiedTypeSymbol modified {
+                type = modified.Unmodified
+                continue
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                type = annotatedBase
+                continue
+            }
             if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-                return ContainsDependency(nullableUnderlying, includeStorage, seen, importedDelegates)
+                type = nullableUnderlying
+                continue
             }
             if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-                return ContainsDependency(platformUnderlying, includeStorage, seen, importedDelegates)
+                type = platformUnderlying
+                continue
             }
             if type is ByRefTypeSymbol byRef {
-                return ContainsDependency(byRef.PointeeType, includeStorage, seen, importedDelegates)
-            }
-            if type is StructSymbol || type is DelegateTypeSymbol {
-                // Arguments precede the finite definition cut; signatures/storage follow it.
-                if TypeArguments(type).Any(
-                    (argument TypeSymbol) -> ContainsDependency(argument, includeStorage, seen, importedDelegates)
-                ) {
-                    return true
-                }
-            } else if !seen.Add(type.StripNullabilityAnnotation()) {
-                return false
+                type = byRef.PointeeType
+                continue
             }
             if type is StructSymbol aggregate {
+                // Arguments precede the finite definition cut; signatures/storage follow it.
+                if !aggregate.TypeArguments.IsDefaultOrEmpty {
+                    for arg in aggregate.TypeArguments {
+                        if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
+                if !aggregate.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in aggregate.EnclosingTypeArguments {
+                        if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
                 if !seen.Add(aggregate.Definition) {
                     return false
+                }
+                if IsVolatileAnonymousStruct(aggregate) {
+                    bodyWalkTouchedVolatile = true
                 }
                 if !includeStorage {
                     return false
@@ -259,29 +512,163 @@ internal shared class NativeProtocolSafety {
                 }
                 return false
             }
-            if type is InterfaceSymbol contract && includeStorage && contract.StaticFields.Any(
-                (field FieldSymbol) -> ContainsDependency(field.Type, true, seen, importedDelegates)
-            ) {
-                return true
-            }
             if type is DelegateTypeSymbol named {
+                if !named.TypeArguments.IsDefaultOrEmpty {
+                    for arg in named.TypeArguments {
+                        if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
                 if !seen.Add(named.Definition ?? named) {
                     return false
                 }
-                return ContainsDependency(named.ReturnType, includeStorage, seen, importedDelegates) ||
-                    named.Parameters.Any(
-                    (parameter ParameterSymbol) -> ContainsDependency(
-                        parameter.Type,
-                        includeStorage,
-                        seen,
-                        importedDelegates
-                    )
-                )
+                if ContainsDependency(named.ReturnType, includeStorage, seen, importedDelegates) {
+                    return true
+                }
+                for parameter in named.Parameters {
+                    if ContainsDependency(parameter.Type, includeStorage, seen, importedDelegates) {
+                        return true
+                    }
+                }
+                return false
             }
-            if type.GetElementPositions().Any(
-                (position TypeSymbol) -> ContainsDependency(position, includeStorage, seen, importedDelegates)
-            ) {
-                return true
+            if !seen.Add(type) {
+                return false
+            }
+            if type is InterfaceSymbol contract {
+                if includeStorage {
+                    for field in contract.StaticFields {
+                        if ContainsDependency(field.Type, true, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
+                if !contract.TypeArguments.IsDefaultOrEmpty {
+                    for arg in contract.TypeArguments {
+                        if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
+                if !contract.EnclosingTypeArguments.IsDefaultOrEmpty {
+                    for arg in contract.EnclosingTypeArguments {
+                        if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+            switch type {
+                case slice is SliceTypeSymbol {
+                    type = slice.ElementType
+                    continue
+                }
+                case array is ArrayTypeSymbol {
+                    type = array.ElementType
+                    continue
+                }
+                case rectangular is RectangularArrayTypeSymbol {
+                    type = rectangular.ElementType
+                    continue
+                }
+                case metadataArray is MetadataArrayTypeSymbol {
+                    type = metadataArray.ElementType
+                    continue
+                }
+                case pointer is PointerTypeSymbol {
+                    type = pointer.PointeeType
+                    continue
+                }
+                case seq is SequenceTypeSymbol {
+                    type = seq.ElementType
+                    continue
+                }
+                case asyncSeq is AsyncSequenceTypeSymbol {
+                    type = asyncSeq.ElementType
+                    continue
+                }
+                case channel is ChannelTypeSymbol {
+                    type = channel.ElementType
+                    continue
+                }
+                case mapSym is MapTypeSymbol {
+                    if ContainsDependency(mapSym.KeyType, includeStorage, seen, importedDelegates) {
+                        return true
+                    }
+                    type = mapSym.ValueType
+                    continue
+                }
+                case tuple is TupleTypeSymbol {
+                    for elem in tuple.ElementTypes {
+                        if ContainsDependency(elem, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                case fn is FunctionTypeSymbol {
+                    for param in fn.ParameterTypes {
+                        if ContainsDependency(param, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                    if !object.ReferenceEquals(fn.ReturnType, TypeSymbol.Void) {
+                        type = fn.ReturnType
+                        continue
+                    }
+                    return false
+                }
+                case fp is FunctionPointerTypeSymbol {
+                    for param in fp.ParameterTypes {
+                        if ContainsDependency(param, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                    type = fp.ReturnType
+                    continue
+                }
+                case mdFp is MetadataFunctionPointerTypeSymbol {
+                    for param in mdFp.ParameterTypes {
+                        if ContainsDependency(param, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                    type = mdFp.ReturnType
+                    continue
+                }
+                case constructedMd is ConstructedMetadataTypeSymbol {
+                    for arg in constructedMd.TypeArguments {
+                        if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
+                case imp is ImportedTypeSymbol {
+                    if !imp.TypeArguments.IsDefaultOrEmpty {
+                        for arg in imp.TypeArguments {
+                            if ContainsDependency(arg, includeStorage, seen, importedDelegates) {
+                                return true
+                            }
+                        }
+                    } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(imp, out var impClr) &&
+                        (impClr.IsArray || impClr.IsPointer || impClr.IsByRef || impClr.IsGenericType) {
+                        for position in imp.GetElementPositions() {
+                            if ContainsDependency(position, includeStorage, seen, importedDelegates) {
+                                return true
+                            }
+                        }
+                    }
+                }
+                case MetadataTypeSymbol { }
+                default {
+                    for position in type.GetElementPositions() {
+                        if ContainsDependency(position, includeStorage, seen, importedDelegates) {
+                            return true
+                        }
+                    }
+                }
             }
             if StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(type, out var delegateDef, out _, out _) &&
                 delegateDef.Kinds.IsDelegate &&
