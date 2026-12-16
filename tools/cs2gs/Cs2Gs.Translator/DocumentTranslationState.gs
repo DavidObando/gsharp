@@ -32,7 +32,9 @@ internal class DocumentTranslationState {
 
     init() {
         let overlayEpoch = OverlayEpochCounter()
+        let managedReferenceOverlayEpoch = OverlayEpochCounter(overlayEpoch)
         OverlayEpoch = overlayEpoch
+        ManagedReferenceOverlayEpoch = managedReferenceOverlayEpoch
         PatternBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
         MaterializedConversionResults = Dictionary[GExpression, IMethodSymbol](ReferenceEqualityComparer.Instance)
         SynthesizedUnsafeAsBridges = HashSet[GExpression](ReferenceEqualityComparer.Instance)
@@ -42,14 +44,11 @@ internal class DocumentTranslationState {
         HoistedNullableGuardLocals = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
         NullableForEachBindings = EpochTrackedHashSet[ISymbol](overlayEpoch, SymbolEqualityComparer.Default)
         ProjectedQueryBindingType = EpochTrackedDictionary[ISymbol, ITypeSymbol](
-            overlayEpoch,
+            managedReferenceOverlayEpoch,
             SymbolEqualityComparer.Default
         )
-        ManagedReferenceArrayNullable = ManagedReferenceArrayNullableState(overlayEpoch)
-        ManagedReferenceArrayProjectedCallsInProgress = EpochTrackedHashSet[ExpressionSyntax](
-            overlayEpoch,
-            ReferenceEqualityComparer.Instance
-        )
+        ManagedReferenceArrayNullable = ManagedReferenceArrayNullableState(managedReferenceOverlayEpoch)
+        ManagedReferenceArrayProjectedCallsInProgress = HashSet[ExpressionSyntax](ReferenceEqualityComparer.Instance)
         ManagedReferenceArrayProjectionParentByCall = Dictionary[ExpressionSyntax, ExpressionSyntax](
             ReferenceEqualityComparer.Instance
         )
@@ -59,12 +58,9 @@ internal class DocumentTranslationState {
         ProjectionConsumersByBody = Dictionary[SyntaxNode, Dictionary[ISymbol, List[SyntaxNode]]](
             ReferenceEqualityComparer.Instance
         )
-        ManagedReferenceArrayProjectedLocalTypeInProgress = EpochTrackedHashSet[ILocalSymbol](
-            overlayEpoch,
-            SymbolEqualityComparer.Default
-        )
+        ManagedReferenceArrayProjectedLocalTypeInProgress = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         ProjectedCallableParameterType = EpochTrackedDictionary[IParameterSymbol, ITypeSymbol](
-            overlayEpoch,
+            managedReferenceOverlayEpoch,
             SymbolEqualityComparer.Default
         )
         SuppressedPostfix = HashSet[SyntaxNode]()
@@ -126,22 +122,18 @@ internal class DocumentTranslationState {
         FixedGenericLocalStorage = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         GenericLocalStorageBodies = HashSet[SyntaxNode]()
         FreshLocalArrayPromotedToNullableElement = EpochTrackedDictionary[ILocalSymbol, bool](
-            overlayEpoch,
-            SymbolEqualityComparer.Default
+            managedReferenceOverlayEpoch,
+            SymbolEqualityComparer.Default,
+            ignoreDefaultInsert: true
         )
         EnumerateOnlyNullableElementArrayLocal = EpochTrackedDictionary[ILocalSymbol, bool](
-            overlayEpoch,
-            SymbolEqualityComparer.Default
+            managedReferenceOverlayEpoch,
+            SymbolEqualityComparer.Default,
+            ignoreDefaultInsert: true
         )
         VarCaptureInputNonNull = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
-        NilableOnlyInEmittedGSharpLocals = EpochTrackedDictionary[ILocalSymbol, bool](
-            overlayEpoch,
-            SymbolEqualityComparer.Default
-        )
-        NilableOnlyInEmittedGSharpNodes = EpochTrackedDictionary[Microsoft.CodeAnalysis.SyntaxNode, bool](
-            overlayEpoch,
-            nil
-        )
+        NilableOnlyInEmittedGSharpLocals = Dictionary[ILocalSymbol, bool](SymbolEqualityComparer.Default)
+        NilableOnlyInEmittedGSharpNodes = Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool]()
         NilableOnlySlotChainNodes = Dictionary[
             Microsoft.CodeAnalysis.SyntaxNode,
             List[(Chain IReadOnlyList[ITypeParameterSymbol], PathKey string, Result bool)]
@@ -179,6 +171,13 @@ internal class DocumentTranslationState {
 
     /// Monotonic overlay epoch shared by all projection overlay tables in this document (ADR-0233 D3).
     prop OverlayEpoch OverlayEpochCounter {
+        get;
+    }
+
+    /// Sub-epoch tracking structural/managed-reference overlay mutations that invalidate
+    /// derived composite and per-call method projection caches without thrashing them on
+    /// unrelated declaration-nullability or body-scope updates (ADR-0233 D3).
+    prop ManagedReferenceOverlayEpoch OverlayEpochCounter {
         get;
     }
 
@@ -255,7 +254,7 @@ internal class DocumentTranslationState {
         get;
     }
 
-    prop ManagedReferenceArrayProjectedCallsInProgress EpochTrackedHashSet[ExpressionSyntax] {
+    prop ManagedReferenceArrayProjectedCallsInProgress HashSet[ExpressionSyntax] {
         get;
     }
 
@@ -276,7 +275,7 @@ internal class DocumentTranslationState {
         get;
     }
 
-    prop ManagedReferenceArrayProjectedLocalTypeInProgress EpochTrackedHashSet[ILocalSymbol] {
+    prop ManagedReferenceArrayProjectedLocalTypeInProgress HashSet[ILocalSymbol] {
         get;
     }
 
@@ -650,12 +649,12 @@ internal class DocumentTranslationState {
 
     // Issue #5582: whether a `var` local is `T?` only in the emitted G#, because its initializer is. The
     // answer is invariant per local, and the cache keeps a chain of locals linear.
-    prop NilableOnlyInEmittedGSharpLocals EpochTrackedDictionary[ILocalSymbol, bool] {
+    prop NilableOnlyInEmittedGSharpLocals Dictionary[ILocalSymbol, bool] {
         get;
     }
 
     // Issue #5582: the same answer for an expression node, so that nested generic calls stay linear.
-    prop NilableOnlyInEmittedGSharpNodes EpochTrackedDictionary[Microsoft.CodeAnalysis.SyntaxNode, bool] {
+    prop NilableOnlyInEmittedGSharpNodes Dictionary[Microsoft.CodeAnalysis.SyntaxNode, bool] {
         get;
     }
 

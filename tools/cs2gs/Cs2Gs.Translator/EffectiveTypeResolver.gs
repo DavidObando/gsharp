@@ -36,6 +36,18 @@ internal interface IEffectiveTypeHost {
 
     func ComputeProjectedCallable(call ExpressionSyntax, resolver EffectiveTypeResolver) ProjectedCallable;
 
+    func ResolveCallableReturnType(
+        original IMethodSymbol?,
+        projected IMethodSymbol?,
+        resolver EffectiveTypeResolver
+    ) EffectiveType;
+
+    func ResolveCallableParameterTypes(
+        original IMethodSymbol?,
+        projected IMethodSymbol?,
+        resolver EffectiveTypeResolver
+    ) ImmutableArray[EffectiveType];
+
     func ComputeProjectedCollectionType(
         collection CollectionExpressionSyntax,
         target INamedTypeSymbol
@@ -51,7 +63,7 @@ internal interface IEffectiveTypeHost {
 /// Unifies all seven translator projection families behind one memoized,
 /// overlay-epoch-versioned, inspection-pure query surface composed above
 /// (cref:NullabilityImportAdapter).
-internal class EffectiveTypeResolver : IInspectionTypeMapper {
+internal class EffectiveTypeResolver : IInspectionTypeMapper, IProjectedCallableResolver {
     private let host IEffectiveTypeHost
     private let declarationCache Dictionary[DeclarationCacheKey, CachedEffectiveType] =
     Dictionary[DeclarationCacheKey, CachedEffectiveType](DeclarationCacheKeyComparer.Instance)
@@ -68,6 +80,7 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
         ReferenceEqualityComparer.Instance
     )
     private var cachedBodyScope SyntaxNode?
+    private var cycleHits int32
 
     init(host IEffectiveTypeHost) {
         this.host = host
@@ -87,6 +100,16 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
     func MapTypeForInspection(type ITypeSymbol) GTypeReference? ->
     this.host.TypeMapper.MapForInspection(type, this.host.Context)
 
+    /// Lazily resolves (cref:ProjectedCallable.EffectiveReturnType) on demand.
+    func ResolveCallableReturnType(original IMethodSymbol?, projected IMethodSymbol?) EffectiveType ->
+    this.host.ResolveCallableReturnType(original, projected, this)
+
+    /// Lazily resolves (cref:ProjectedCallable.EffectiveParameterTypes) on demand.
+    func ResolveCallableParameterTypes(original IMethodSymbol?, projected IMethodSymbol?) ImmutableArray[
+        EffectiveType
+    ] ->
+    this.host.ResolveCallableParameterTypes(original, projected, this)
+
     /// Returns the effective G# declaration type of a local, parameter, field,
     /// property, event, range variable, captured cell, or method return (ADR-0233 D1).
     @EffectiveTypeFunnel("Canonical declaration effective-type funnel entry point")
@@ -99,10 +122,13 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
         }
         let key = DeclarationCacheKey(symbol, view)
         let epoch = this.host.State.OverlayEpoch.Version
-        if this.declarationCache.TryGetValue(key, out var cached) && cached.Epoch == epoch {
+        let isInProgressLocal = symbol is ILocalSymbol inProgressLocal &&
+            this.host.State.ManagedReferenceArrayProjectedLocalTypeInProgress.Contains(inProgressLocal)
+        if !isInProgressLocal && this.declarationCache.TryGetValue(key, out var cached) && cached.Epoch == epoch {
             return cached.Result
         }
         if !this.inProgressDeclarations.Add(key) {
+            this.cycleHits++
             let raw = this.host.Context.GetRawCSharpDeclarationType(symbol, RawRoslynTypeReason.SyntaxDispatch)
             return EffectiveType.Create(
                 raw,
@@ -116,9 +142,10 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
                 inspectionMapper: this
             )
         }
+        let cycleHitsBefore = this.cycleHits
         try {
             let result = this.host.ComputeDeclarationType(symbol, view, this)
-            if this.CanCommitMemoizedResult() {
+            if this.cycleHits == cycleHitsBefore && this.CanCommitDeclarationResult(symbol) {
                 this.declarationCache[key] = CachedEffectiveType(this.host.State.OverlayEpoch.Version, result)
             }
             return result
@@ -139,6 +166,7 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
             return cached.Result
         }
         if !this.inProgressExpressions.Add(expression) {
+            this.cycleHits++
             let raw = this.host.Context.GetRawCSharpExpressionType(expression, RawRoslynTypeReason.SyntaxDispatch)
             let baseline = raw ??
                 this.host.Context.GetRawCSharpConvertedType(expression, RawRoslynTypeReason.SyntaxDispatch)
@@ -154,9 +182,10 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
                 inspectionMapper: this
             )
         }
+        let cycleHitsBefore = this.cycleHits
         try {
             let result = this.host.ComputeExpressionType(expression, this)
-            if this.CanCommitMemoizedResult() {
+            if this.cycleHits == cycleHitsBefore && this.CanCommitMemoizedResult() {
                 this.expressionCache[expression] = CachedEffectiveType(this.host.State.OverlayEpoch.Version, result)
             }
             return result
@@ -290,8 +319,14 @@ internal class EffectiveTypeResolver : IInspectionTypeMapper {
     }
 
     private func CanCommitMemoizedResult() bool ->
-    this.host.State.ManagedReferenceArrayProjectedCallsInProgress.Count == 0 &&
-        this.host.State.ManagedReferenceArrayProjectedLocalTypeInProgress.Count == 0
+    this.host.State.ManagedReferenceArrayProjectedCallsInProgress.Count == 0
+
+    private func CanCommitDeclarationResult(symbol ISymbol) bool ->
+    this.CanCommitMemoizedResult() &&
+        !(
+        symbol is ILocalSymbol local &&
+            this.host.State.ManagedReferenceArrayProjectedLocalTypeInProgress.Contains(local)
+    )
 
     private struct CachedEffectiveType {
         init(epoch int64, result EffectiveType) {

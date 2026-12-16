@@ -656,6 +656,8 @@ class TranslationContext {
         this.diagnostics.Add(diagnostic)
     }
 
+    internal prop IsSuppressingDiagnostics bool -> this.suppressDiagnosticsDepth > 0
+
     internal func SuspendDiagnostics() IDisposable {
         this.suppressDiagnosticsDepth++
         return RestoreDiagnosticsScope(this)

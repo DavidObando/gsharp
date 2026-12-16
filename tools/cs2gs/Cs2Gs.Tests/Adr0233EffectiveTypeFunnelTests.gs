@@ -380,8 +380,12 @@ using Gsharp.Values;
 public static class P {
     public static void Run(ParameterInfo[] parameters) {
         var anon = new { Label = "x", Refs = new ManagedRef<int>[1] };
+        var simple = new { P = 1 };
         Sink(anon);
         Sink(parameters);
+        Sink(anon.Label);
+        Sink(anon.Refs);
+        Sink(simple.P);
     }
     private static void Sink(object? value) {}
 }`)
@@ -392,7 +396,7 @@ public static class P {
             .Where((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Sink")
             .Select((call InvocationExpressionSyntax) -> call.ArgumentList.Arguments[0].Expression)
             .ToArray()
-        Assert.Equal(2, sinkArgs.Length)
+        Assert.Equal(5, sinkArgs.Length)
 
         let importsBefore = typeMapper.ShortenedNamespaces.Count
         let pendingAnonBefore = typeMapper.PendingAnonymousDataClasses.Count
@@ -404,9 +408,15 @@ public static class P {
         let paramsType = resolver.GetExpressionType(sinkArgs[1])
         let paramsGSharp = paramsType.EmittedGSharpType
         Assert.NotNull(paramsGSharp)
+        let anonLabel = resolver.GetExpressionType(sinkArgs[2])
+        let anonRefs = resolver.GetExpressionType(sinkArgs[3])
+        let simpleProp = resolver.GetExpressionType(sinkArgs[4])
 
         Assert.IsType[NamedTypeReference](anonGSharp)
         Assert.IsType[ArrayTypeReference](paramsGSharp)
+        Assert.False(anonLabel.WasProjected)
+        Assert.True(anonRefs.WasProjected)
+        Assert.False(simpleProp.WasProjected)
         Assert.Equal(importsBefore, typeMapper.ShortenedNamespaces.Count)
         Assert.Equal(pendingAnonBefore, typeMapper.PendingAnonymousDataClasses.Count)
         Assert.Equal(diagnosticsBefore, context.Diagnostics.Count)
@@ -547,6 +557,259 @@ public static class P {
             SpecialType.System_Int32,
             context.GetRawCSharpOperationType(literalOp, RawRoslynTypeReason.SyntaxDispatch)!!.SpecialType
         )
+    }
+
+    @Fact
+    func AsyncMethodReturn_PreservesTaskEnvelopeAndDoesNotMarkTaskNullable() {
+        let (resolver, _, _, _, document) = CreateProbe(`
+#nullable enable
+using System.Threading.Tasks;
+public static class P {
+    private static async Task<string?> FetchAsync() {
+        await Task.Yield();
+        return null;
+    }
+    public static Task<string?> Run() => FetchAsync();
+}`)
+        let root = document.SyntaxTree.GetRoot()
+        let call = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Single((node InvocationExpressionSyntax) -> node.Expression.ToString() == "FetchAsync")
+        let method = Assert.IsAssignableFrom[IMethodSymbol](document.SemanticModel.GetSymbolInfo(call).Symbol)
+
+        let declReturn = resolver.GetDeclarationType(method, DeclarationTypeView.Storage)
+        let callableReturn = resolver.GetProjectedCallable(call).EffectiveReturnType
+
+        Assert.False(declReturn.WasProjected)
+        Assert.False(declReturn.AcceptsNilInEmittedGSharp)
+        let emittedDecl = Assert.IsType[NamedTypeReference](declReturn.EmittedGSharpType)
+        Assert.Equal("Task", emittedDecl.Name)
+        Assert.False(emittedDecl.IsNullable)
+        Assert.Single(emittedDecl.TypeArguments)
+        Assert.True(emittedDecl.TypeArguments[0].IsNullable)
+
+        Assert.False(callableReturn.WasProjected)
+        Assert.False(callableReturn.AcceptsNilInEmittedGSharp)
+        Assert.True(EffectiveType.GTypeReferenceEquals(emittedDecl, callableReturn.EmittedGSharpType))
+    }
+
+    @Fact
+    func Coalesce_PreservesWiderBaselineAndProjectsCompatibleCommonType() {
+        let (resolver, _, _, _, document) = CreateProbe(`
+#nullable enable
+using Gsharp.Values;
+public static class P {
+    public static void Run(ManagedRef<int>[]? maybeRefs) {
+        object wide = maybeRefs ?? (object)"fallback";
+        ManagedRef<int>[] same = maybeRefs ?? new ManagedRef<int>[1];
+        _ = wide;
+        _ = same;
+    }
+}`)
+        let root = document.SyntaxTree.GetRoot()
+        let coalesces = root
+            .DescendantNodes()
+            .OfType[BinaryExpressionSyntax]()
+            .Where((node BinaryExpressionSyntax) -> node.IsKind(SyntaxKind.CoalesceExpression))
+            .ToArray()
+        Assert.Equal(2, coalesces.Length)
+
+        let wideType = resolver.GetExpressionType(coalesces[0])
+        Assert.Equal(SpecialType.System_Object, wideType.BaselineRoslynType!!.SpecialType)
+        Assert.Equal(SpecialType.System_Object, wideType.EffectiveRoslynType!!.SpecialType)
+        Assert.False(wideType.WasProjected)
+        Assert.Null(wideType.StructuralProjectedRoslynType)
+
+        let sameType = resolver.GetExpressionType(coalesces[1])
+        Assert.True(sameType.WasProjected)
+        Assert.True(sameType.ElementAcceptsNilInEmittedGSharp)
+        let sameArray = Assert.IsAssignableFrom[IArrayTypeSymbol](sameType.EffectiveRoslynType)
+        Assert.Equal(NullableAnnotation.Annotated, sameArray.ElementNullableAnnotation)
+    }
+
+    @Fact
+    func ManagedReferenceArrayDeclarations_AgreeAcrossParameterFieldPropertyReadsAndCallable() {
+        let (resolver, _, _, _, document) = CreateProbe(`
+#nullable enable
+using Gsharp.Values;
+public sealed class Holder {
+    public ManagedRef<int>[] Field = new ManagedRef<int>[1];
+    public ManagedRef<int>[] Prop { get; } = new ManagedRef<int>[1];
+    public void Run(ManagedRef<int>[] param) {
+        Sink(param);
+        Sink(Field);
+        Sink(Prop);
+        Run(Field);
+    }
+    private static void Sink(object? value) {}
+}`)
+        let root = document.SyntaxTree.GetRoot()
+        let sinkArgs = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Where((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Sink")
+            .Select((call InvocationExpressionSyntax) -> call.ArgumentList.Arguments[0].Expression)
+            .ToArray()
+        Assert.Equal(3, sinkArgs.Length)
+
+        let paramSym = Assert.IsAssignableFrom[IParameterSymbol](
+            document.SemanticModel.GetSymbolInfo(sinkArgs[0]).Symbol
+        )
+        let fieldSym = Assert.IsAssignableFrom[IFieldSymbol](document.SemanticModel.GetSymbolInfo(sinkArgs[1]).Symbol)
+        let propSym = Assert.IsAssignableFrom[IPropertySymbol](document.SemanticModel.GetSymbolInfo(sinkArgs[2]).Symbol)
+
+        for (sym, expr) in[](ISymbol, ExpressionSyntax){
+            (paramSym, sinkArgs[0]),
+            (fieldSym, sinkArgs[1]),
+            (propSym, sinkArgs[2])
+        } {
+            let decl = resolver.GetDeclarationType(sym, DeclarationTypeView.Storage)
+            let read = resolver.GetExpressionType(expr)
+            Assert.True(decl.WasProjected)
+            Assert.True(decl.HasProjection(EffectiveTypeProjectionKind.ManagedReferenceArrayElement))
+            Assert.True(decl.ElementAcceptsNilInEmittedGSharp)
+            Assert.Equal(decl.ProjectionKinds, read.ProjectionKinds)
+            Assert.True(EffectiveType.HasSameProjectedNullability(decl.EffectiveRoslynType, read.EffectiveRoslynType))
+        }
+
+        let selfCall = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Single((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Run")
+        let callableParam = Assert.Single(resolver.GetProjectedCallable(selfCall).EffectiveParameterTypes)
+        Assert.True(callableParam.WasProjected)
+        Assert.True(callableParam.HasProjection(EffectiveTypeProjectionKind.ManagedReferenceArrayElement))
+        Assert.True(callableParam.ElementAcceptsNilInEmittedGSharp)
+    }
+
+    @Fact
+    func QualifiedMemberRead_AgreesWithBareReadAndDeclarationForAllowNullProperty() {
+        let (resolver, _, _, _, document) = CreateProbe(`
+#nullable enable
+using System.Diagnostics.CodeAnalysis;
+public sealed class Box {
+    [AllowNull]
+    public string Value { get; set; } = "";
+    public void Run() {
+        Sink(Value);
+        Sink(this.Value);
+    }
+    private static void Sink(object? value) {}
+}`)
+        let root = document.SyntaxTree.GetRoot()
+        let sinkArgs = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Where((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Sink")
+            .Select((call InvocationExpressionSyntax) -> call.ArgumentList.Arguments[0].Expression)
+            .ToArray()
+        Assert.Equal(2, sinkArgs.Length)
+
+        let propSym = Assert.IsAssignableFrom[IPropertySymbol](document.SemanticModel.GetSymbolInfo(sinkArgs[0]).Symbol)
+        let decl = resolver.GetDeclarationType(propSym, DeclarationTypeView.Storage)
+        let bareRead = resolver.GetExpressionType(sinkArgs[0])
+        let qualifiedRead = resolver.GetExpressionType(sinkArgs[1])
+
+        Assert.True(decl.WasProjected)
+        Assert.True(decl.HasProjection(EffectiveTypeProjectionKind.DeclarationNullabilityWidening))
+        Assert.True(decl.AcceptsNilInEmittedGSharp)
+        Assert.Equal(decl.ProjectionKinds, bareRead.ProjectionKinds)
+        Assert.Equal(decl.ProjectionKinds, qualifiedRead.ProjectionKinds)
+        Assert.True(qualifiedRead.AcceptsNilInEmittedGSharp)
+        Assert.True(
+            EffectiveType.HasSameProjectedNullability(decl.EffectiveRoslynType, qualifiedRead.EffectiveRoslynType)
+        )
+    }
+
+    @Fact
+    func IdentityExplicitOverlay_StillNormalizesToWasProjectedFalse() {
+        let (resolver, _, _, _, document) = CreateProbe(`
+#nullable enable
+public static class P {
+    public static void Run() {
+        string text = "hi";
+        Sink(text);
+    }
+    private static void Sink(object? value) {}
+}`)
+        let root = document.SyntaxTree.GetRoot()
+        let textUse = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Single((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Sink")
+            .ArgumentList
+            .Arguments[0]
+            .Expression
+        let textLocal = Assert.IsAssignableFrom[ILocalSymbol](document.SemanticModel.GetSymbolInfo(textUse).Symbol)
+
+        resolver.SetProjectedLocalType(textLocal, textLocal.Type)
+        let decl = resolver.GetDeclarationType(textLocal, DeclarationTypeView.Storage)
+        let expr = resolver.GetExpressionType(textUse)
+        Assert.False(decl.WasProjected)
+        Assert.Equal(EffectiveTypeProjectionKind.None, decl.ProjectionKinds)
+        Assert.False(expr.WasProjected)
+        Assert.Equal(EffectiveTypeProjectionKind.None, expr.ProjectionKinds)
+    }
+
+    @Fact
+    func OverlayMutation_InvalidatesDependentCompositeAndCallableCaches() {
+        let (resolver, state, _, _, document) = CreateProbe(`
+#nullable enable
+using Gsharp.Values;
+public sealed class Box<T> {}
+public static class P {
+    private static T Identity<T>(T value) => value;
+    public static void Run(bool flag, Box<ManagedRef<int>> input) {
+        var a = input;
+        Sink(flag ? a : a);
+        Sink(Identity(a));
+    }
+    private static void Sink(object? value) {}
+}`)
+        let root = document.SyntaxTree.GetRoot()
+        let method = root
+            .DescendantNodes()
+            .OfType[MethodDeclarationSyntax]()
+            .Single((decl MethodDeclarationSyntax) -> decl.Identifier.ValueText == "Run")
+        state.CurrentBodyScope = method.Body
+        let sinkArgs = root
+            .DescendantNodes()
+            .OfType[InvocationExpressionSyntax]()
+            .Where((call InvocationExpressionSyntax) -> call.Expression.ToString() == "Sink")
+            .Select((call InvocationExpressionSyntax) -> call.ArgumentList.Arguments[0].Expression)
+            .ToArray()
+        Assert.Equal(2, sinkArgs.Length)
+        let conditionalExpr = Assert.IsType[ConditionalExpressionSyntax](sinkArgs[0])
+        let callExpr = Assert.IsType[InvocationExpressionSyntax](sinkArgs[1])
+        let localA = Assert.IsAssignableFrom[ILocalSymbol](
+            document.SemanticModel.GetSymbolInfo(conditionalExpr.WhenTrue).Symbol
+        )
+
+        // Warm both dependent caches (`ManagedReferenceArrayProjectedCompositeType` and `MethodByCall`) with negative results.
+        Assert.False(resolver.GetExpressionType(conditionalExpr).WasProjected)
+        Assert.False(resolver.GetProjectedCallable(callExpr).WasProjected)
+
+        let boxDef = document.SemanticModel.Compilation.GetTypeByMetadataName("Box`1")!!
+        let managedRefInt = document
+            .SemanticModel
+            .Compilation
+            .GetTypeByMetadataName("Gsharp.Values.ManagedRef`1")!!
+            .Construct(document.SemanticModel.Compilation.GetSpecialType(SpecialType.System_Int32))
+            .WithNullableAnnotation(NullableAnnotation.Annotated)
+        let projectedBox = boxDef.Construct(managedRefInt)
+        resolver.SetProjectedLocalType(localA, projectedBox)
+
+        let afterOverlayComposite = resolver.GetExpressionType(conditionalExpr)
+        let afterOverlayCall = resolver.GetProjectedCallable(callExpr)
+        Assert.True(afterOverlayComposite.WasProjected)
+        Assert.True(EffectiveType.HasSameProjectedNullability(projectedBox, afterOverlayComposite.EffectiveRoslynType))
+        Assert.True(afterOverlayCall.WasProjected)
+        Assert.NotNull(afterOverlayCall.ProjectedMethod)
+
+        Assert.True(resolver.RemoveProjectedLocalType(localA))
+        Assert.False(resolver.GetExpressionType(conditionalExpr).WasProjected)
+        Assert.False(resolver.GetProjectedCallable(callExpr).WasProjected)
     }
 
     shared {

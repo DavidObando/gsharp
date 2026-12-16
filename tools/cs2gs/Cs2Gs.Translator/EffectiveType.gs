@@ -182,12 +182,10 @@ internal struct EffectiveType {
             structuralProjectedRoslynType ITypeSymbol? = nil,
             hasRoslynObliviousCandidate bool = false,
             hasGSharpObliviousCandidate bool = false,
-            inspectionMapper IInspectionTypeMapper? = nil,
-            preserveExplicitStructuralOverlay bool = false
+            inspectionMapper IInspectionTypeMapper? = nil
         ) EffectiveType {
             let resolvedEffectiveRoslyn = effectiveRoslynType ?? baselineRoslynType
-            let hasRoslynDelta = preserveExplicitStructuralOverlay ||
-                !HasSameProjectedNullability(baselineRoslynType, resolvedEffectiveRoslyn)
+            let hasRoslynDelta = !HasSameProjectedNullability(baselineRoslynType, resolvedEffectiveRoslyn)
             let hasGSharpDelta = if emittedGSharpType == nil {
                 false
             } else if baselineGSharpType == nil {
@@ -216,9 +214,7 @@ internal struct EffectiveType {
             }
 
             var resolvedStructural ITypeSymbol? = structuralProjectedRoslynType
-            if !preserveExplicitStructuralOverlay &&
-                resolvedStructural != nil &&
-                HasSameProjectedNullability(baselineRoslynType, resolvedStructural) {
+            if resolvedStructural != nil && HasSameProjectedNullability(baselineRoslynType, resolvedStructural) {
                 resolvedStructural = nil
             }
             if resolvedStructural == nil &&
@@ -400,18 +396,22 @@ internal struct EffectiveType {
     }
 }
 
+/// Lazy resolver callback used by (cref:ProjectedCallable) to materialize
+/// effective return and parameter types only when queried (ADR-0233 D1).
+internal interface IProjectedCallableResolver {
+    func ResolveCallableReturnType(original IMethodSymbol?, projected IMethodSymbol?) EffectiveType;
+
+    func ResolveCallableParameterTypes(original IMethodSymbol?, projected IMethodSymbol?) ImmutableArray[EffectiveType];
+}
+
 /// Effective callable projection result for an invocation or object creation (ADR-0233 D1).
 internal struct ProjectedCallable {
-    init(
-        originalMethod IMethodSymbol?,
-        projectedMethod IMethodSymbol?,
-        effectiveReturnType EffectiveType,
-        effectiveParameterTypes ImmutableArray[EffectiveType]
-    ) {
+    private let callableResolver IProjectedCallableResolver?
+
+    init(originalMethod IMethodSymbol?, projectedMethod IMethodSymbol?, callableResolver IProjectedCallableResolver?) {
         this.OriginalMethod = originalMethod
         this.ProjectedMethod = projectedMethod
-        this.EffectiveReturnType = effectiveReturnType
-        this.EffectiveParameterTypes = effectiveParameterTypes
+        this.callableResolver = callableResolver
     }
 
     /// Gets the original unprojected Roslyn method symbol, if resolved.
@@ -425,49 +425,58 @@ internal struct ProjectedCallable {
     }
 
     /// Gets the effective return type of the callable.
-    prop EffectiveReturnType EffectiveType {
-        get;
+    prop EffectiveReturnType EffectiveType ->
+    if this.callableResolver != nil {
+        this.callableResolver.ResolveCallableReturnType(this.OriginalMethod, this.ProjectedMethod)
+    } else {
+        EffectiveType.Empty
     }
 
     /// Gets the effective parameter types of the callable.
-    prop EffectiveParameterTypes ImmutableArray[EffectiveType] {
-        get;
+    prop EffectiveParameterTypes ImmutableArray[EffectiveType] ->
+    if this.callableResolver != nil {
+        this.callableResolver.ResolveCallableParameterTypes(this.OriginalMethod, this.ProjectedMethod)
+    } else {
+        ImmutableArray[EffectiveType].Empty
     }
 
     /// Gets a value indicating whether the callable itself was projected.
     prop WasProjected bool -> this.ProjectedMethod != nil
 
     shared {
-        internal let Empty ProjectedCallable = ProjectedCallable(
-            nil,
-            nil,
-            EffectiveType.Empty,
-            ImmutableArray[EffectiveType].Empty
-        )
+        internal let Empty ProjectedCallable = ProjectedCallable(nil, nil, nil)
     }
 }
 
 /// Monotonic overlay version counter shared across per-document projection overlay tables (ADR-0233 D3).
 internal class OverlayEpochCounter {
+    private let parent OverlayEpochCounter?
     private var version int64
+
+    init(parent OverlayEpochCounter? = nil) {
+        this.parent = parent
+    }
 
     /// Gets the current overlay epoch version.
     prop Version int64 -> this.version
 
-    /// Advances the overlay epoch so cached effective-type queries observe the mutation.
+    /// Advances the overlay epoch (and any parent document epoch) so cached effective-type queries observe the mutation.
     func Bump() {
         this.version++
+        this.parent?.Bump()
     }
 }
 
-/// Dictionary wrapper that advances an (cref:OverlayEpochCounter) on every mutation
+/// Dictionary wrapper that advances an (cref:OverlayEpochCounter) on semantic mutations
 /// so effective-type memoization invalidates in O(1) without scanning overlay entries.
 internal class EpochTrackedDictionary[TKey, TValue] {
     private let inner Dictionary[TKey, TValue]
     private let epoch OverlayEpochCounter
+    private let ignoreDefaultInsert bool
 
-    init(epoch OverlayEpochCounter, comparer IEqualityComparer[TKey]? = nil) {
+    init(epoch OverlayEpochCounter, comparer IEqualityComparer[TKey]? = nil, ignoreDefaultInsert bool = false) {
         this.epoch = epoch
+        this.ignoreDefaultInsert = ignoreDefaultInsert
         this.inner = if comparer == nil {
             Dictionary[TKey, TValue]()
         } else {
@@ -484,8 +493,15 @@ internal class EpochTrackedDictionary[TKey, TValue] {
     prop this[key TKey]TValue {
         get -> this.inner[key]
         set {
+            let hadExisting = this.inner.TryGetValue(key, out var existing)
             this.inner[key] = value
-            this.epoch.Bump()
+            if hadExisting {
+                if !ValuesEqual(existing, value) {
+                    this.epoch.Bump()
+                }
+            } else if !this.ignoreDefaultInsert || !IsDefaultValue(value) {
+                this.epoch.Bump()
+            }
         }
     }
 
@@ -495,20 +511,26 @@ internal class EpochTrackedDictionary[TKey, TValue] {
 
     func Add(key TKey, value TValue) {
         this.inner.Add(key, value)
-        this.epoch.Bump()
+        if !this.ignoreDefaultInsert || !IsDefaultValue(value) {
+            this.epoch.Bump()
+        }
     }
 
     func TryAdd(key TKey, value TValue) bool {
         if this.inner.TryAdd(key, value) {
-            this.epoch.Bump()
+            if !this.ignoreDefaultInsert || !IsDefaultValue(value) {
+                this.epoch.Bump()
+            }
             return true
         }
         return false
     }
 
     func Remove(key TKey) bool {
-        if this.inner.Remove(key) {
-            this.epoch.Bump()
+        if this.inner.TryGetValue(key, out var existing) && this.inner.Remove(key) {
+            if !this.ignoreDefaultInsert || !IsDefaultValue(existing) {
+                this.epoch.Bump()
+            }
             return true
         }
         return false
@@ -516,8 +538,19 @@ internal class EpochTrackedDictionary[TKey, TValue] {
 
     func Clear() {
         if this.inner.Count > 0 {
+            var shouldBump = !this.ignoreDefaultInsert
+            if !shouldBump {
+                for entry in this.inner {
+                    if !IsDefaultValue(entry.Value) {
+                        shouldBump = true
+                        break
+                    }
+                }
+            }
             this.inner.Clear()
-            this.epoch.Bump()
+            if shouldBump {
+                this.epoch.Bump()
+            }
         }
     }
 
@@ -529,6 +562,73 @@ internal class EpochTrackedDictionary[TKey, TValue] {
     } else {
         Dictionary[TKey, TValue](this.inner, comparer)
     }
+
+    shared {
+        private func IsDefaultValue(value TValue) bool -> EqualityComparer[TValue].Default.Equals(
+            value,
+            default(TValue)
+        )
+
+        private func ValuesEqual(left TValue, right TValue) bool {
+            if left is ITypeSymbol leftType && right is ITypeSymbol rightType {
+                return EffectiveType.HasSameProjectedNullability(leftType, rightType)
+            }
+            return EqualityComparer[TValue].Default.Equals(left, right)
+        }
+    }
+}
+
+/// Derived memoization cache whose reads are validated against an (cref:OverlayEpochCounter)
+/// and whose writes never advance the epoch (ADR-0233 D3).
+internal class EpochVersionedCache[TKey, TValue] {
+    private let inner Dictionary[TKey, (Epoch int64, Value TValue)]
+    private let epoch OverlayEpochCounter
+
+    init(epoch OverlayEpochCounter, comparer IEqualityComparer[TKey]? = nil) {
+        this.epoch = epoch
+        this.inner = if comparer == nil {
+            Dictionary[TKey, (Epoch int64, Value TValue)]()
+        } else {
+            Dictionary[TKey, (Epoch int64, Value TValue)](comparer)
+        }
+    }
+
+    prop Count int32 -> this.inner.Count
+
+    prop Keys Dictionary[TKey, (Epoch int64, Value TValue)].KeyCollection -> this.inner.Keys
+
+    prop this[key TKey]TValue {
+        get -> this.inner[key].Value
+        set {
+            this.inner[key] = (this.epoch.Version, value)
+        }
+    }
+
+    func TryGetValue(key TKey, out value TValue) bool {
+        if this.inner.TryGetValue(key, out var entry) && entry.Epoch == this.epoch.Version {
+            value = entry.Value
+            return true
+        }
+        value = default(TValue)
+        return false
+    }
+
+    func TryGetUnversionedValue(key TKey, out value TValue) bool {
+        if this.inner.TryGetValue(key, out var entry) {
+            value = entry.Value
+            return true
+        }
+        value = default(TValue)
+        return false
+    }
+
+    func Add(key TKey, value TValue) {
+        this.inner[key] = (this.epoch.Version, value)
+    }
+
+    func Remove(key TKey) bool -> this.inner.Remove(key)
+
+    func Clear() -> this.inner.Clear()
 }
 
 /// HashSet wrapper that advances an (cref:OverlayEpochCounter) on every mutation.

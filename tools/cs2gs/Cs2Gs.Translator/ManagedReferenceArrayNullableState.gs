@@ -15,14 +15,14 @@ import System.Collections.Immutable
 internal class ManagedReferenceArrayNullableState {
     init(overlayEpoch OverlayEpochCounter? = nil) {
         let epoch = overlayEpoch ?? OverlayEpochCounter()
-        ManagedReferenceArrayProjectedCompositeType = EpochTrackedDictionary[ExpressionSyntax, ITypeSymbol?](
+        ManagedReferenceArrayProjectedCompositeType = EpochVersionedCache[ExpressionSyntax, ITypeSymbol?](
             epoch,
             ReferenceEqualityComparer.Instance
         )
         MappedArrayElementByElementType = Dictionary[ITypeSymbol, GTypeReference?](
             SymbolEqualityComparer.IncludeNullability
         )
-        ManagedReferenceArrayProjectedMethodByCall = EpochTrackedDictionary[ExpressionSyntax, IMethodSymbol?](
+        ManagedReferenceArrayProjectedMethodByCall = EpochVersionedCache[ExpressionSyntax, IMethodSymbol?](
             epoch,
             ReferenceEqualityComparer.Instance
         )
@@ -36,7 +36,7 @@ internal class ManagedReferenceArrayNullableState {
 
     // Effective type of conditional/switch expressions whose arms carry
     // managed-reference projection. Null values cache no common safe type.
-    prop ManagedReferenceArrayProjectedCompositeType EpochTrackedDictionary[ExpressionSyntax, ITypeSymbol?] {
+    prop ManagedReferenceArrayProjectedCompositeType EpochVersionedCache[ExpressionSyntax, ITypeSymbol?] {
         get;
     }
 
@@ -48,7 +48,7 @@ internal class ManagedReferenceArrayNullableState {
 
     // Per-call effective method after managed-array projection. A null value
     // caches that the invocation or construction needs no substitution.
-    prop ManagedReferenceArrayProjectedMethodByCall EpochTrackedDictionary[ExpressionSyntax, IMethodSymbol?] {
+    prop ManagedReferenceArrayProjectedMethodByCall EpochVersionedCache[ExpressionSyntax, IMethodSymbol?] {
         get;
     }
 

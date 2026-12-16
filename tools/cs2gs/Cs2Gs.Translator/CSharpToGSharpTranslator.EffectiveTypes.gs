@@ -66,13 +66,11 @@ partial class CSharpToGSharpTranslator {
             var structuralProjected ITypeSymbol? = nil
             var candidateKinds = EffectiveTypeProjectionKind.None
             var hasGSharpOblivious = false
-            var preserveExplicitOverlay = false
 
             if this.state.ProjectedCallableParameterType.TryGetValue(parameter, out var projectedParam) {
                 effectiveRoslyn = projectedParam
                 structuralProjected = projectedParam
                 candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ProjectedCallableSignature
-                preserveExplicitOverlay = true
             }
 
             let isVariadicArrayParams = parameter.IsParams &&
@@ -82,6 +80,15 @@ partial class CSharpToGSharpTranslator {
 
             let baselineGSharp = this.typeMapper.MapForInspection(baseline, this.context)
             var emittedStorage = this.ComputeDeclarationStorageGSharpType(parameter, nil, inspectionOnly: true)
+
+            if structuralProjected == nil && this.TryProjectArrayElementRoslynType(
+                effectiveRoslyn,
+                emittedStorage
+            ) is {} projectedArrayParam {
+                effectiveRoslyn = projectedArrayParam
+                structuralProjected = projectedArrayParam
+                candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ManagedReferenceArrayElement
+            }
 
             if this.ObliviousContainerPositions(parameter) != nil {
                 candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ObliviousContainerStorage
@@ -139,8 +146,7 @@ partial class CSharpToGSharpTranslator {
                 elementAcceptsNil,
                 structuralProjected,
                 hasGSharpObliviousCandidate: hasGSharpOblivious,
-                inspectionMapper: resolver,
-                preserveExplicitStructuralOverlay: preserveExplicitOverlay
+                inspectionMapper: resolver
             )
         }
 
@@ -151,27 +157,29 @@ partial class CSharpToGSharpTranslator {
             var structuralProjected ITypeSymbol? = nil
             var candidateKinds = EffectiveTypeProjectionKind.None
             var hasGSharpOblivious = false
-            var preserveExplicitOverlay = false
 
-            // Family 4: strictly-local array repairs (#6351, #6352).
-            if this.GetEnumerateOnlyNullableElementArrayTargetType(local) is {} enumerateOnlyTarget {
-                effectiveRoslyn = enumerateOnlyTarget
-                structuralProjected = enumerateOnlyTarget
-                candidateKinds = candidateKinds | EffectiveTypeProjectionKind.LocalArrayRepair
-            } else if this.IsFreshLocalArrayPromotedToNullableElement(local) &&
-                effectiveRoslyn is IArrayTypeSymbol freshArray &&
-                !NullabilityImportAdapter.IsElementDeclaredNullable(freshArray) {
-                let promotedFresh = NullabilityImportAdapter.WithAnnotationFrom(
-                    NullabilityImportAdapter.CreateArrayTypeSymbolWithNullableElement(
-                        this.context.Compilation,
-                        freshArray.ElementType,
-                        freshArray.Rank
-                    ),
-                    freshArray
-                )
-                effectiveRoslyn = promotedFresh
-                structuralProjected = promotedFresh
-                candidateKinds = candidateKinds | EffectiveTypeProjectionKind.LocalArrayRepair
+            // Family 4: strictly-local array repairs (#6351, #6352) apply only to array locals.
+            let isArrayLocal = local.Type is IArrayTypeSymbol
+            if isArrayLocal {
+                if this.GetEnumerateOnlyNullableElementArrayTargetType(local) is {} enumerateOnlyTarget {
+                    effectiveRoslyn = enumerateOnlyTarget
+                    structuralProjected = enumerateOnlyTarget
+                    candidateKinds = candidateKinds | EffectiveTypeProjectionKind.LocalArrayRepair
+                } else if this.IsFreshLocalArrayPromotedToNullableElement(local) &&
+                    effectiveRoslyn is IArrayTypeSymbol freshArray &&
+                    !NullabilityImportAdapter.IsElementDeclaredNullable(freshArray) {
+                    let promotedFresh = NullabilityImportAdapter.WithAnnotationFrom(
+                        NullabilityImportAdapter.CreateArrayTypeSymbolWithNullableElement(
+                            this.context.Compilation,
+                            freshArray.ElementType,
+                            freshArray.Rank
+                        ),
+                        freshArray
+                    )
+                    effectiveRoslyn = promotedFresh
+                    structuralProjected = promotedFresh
+                    candidateKinds = candidateKinds | EffectiveTypeProjectionKind.LocalArrayRepair
+                }
             }
 
             // Family 1: managed-reference array / query / initializer / foreach / designation local projection (#4525).
@@ -179,7 +187,6 @@ partial class CSharpToGSharpTranslator {
                 effectiveRoslyn = projectedQueryType
                 structuralProjected = projectedQueryType
                 candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ManagedReferenceArrayElement
-                preserveExplicitOverlay = true
             } else if this
                 .state
                 .ManagedReferenceArrayNullable
@@ -189,7 +196,6 @@ partial class CSharpToGSharpTranslator {
                     effectiveRoslyn = explicitProjectedLocal
                     structuralProjected = explicitProjectedLocal
                     candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ManagedReferenceArrayElement
-                    preserveExplicitOverlay = true
                 }
             } else if this.ResolveManagedReferenceProjectedLocalType(local) is {} projectedLocal &&
                 !EffectiveType.HasSameProjectedNullability(baseline, projectedLocal) {
@@ -202,7 +208,8 @@ partial class CSharpToGSharpTranslator {
             var emitted = this.ComputeDeclarationStorageGSharpType(local, nil, inspectionOnly: true)
 
             // Family 3: oblivious container storage (#5541, #6409).
-            if !this.IsEnumerateOnlyNullableElementArrayLocal(local) && this.ObliviousContainerPositions(local) != nil {
+            if (!isArrayLocal || !this.IsEnumerateOnlyNullableElementArrayLocal(local)) &&
+                this.ObliviousContainerPositions(local) != nil {
                 candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ObliviousContainerStorage
                 hasGSharpOblivious = true
             }
@@ -244,7 +251,12 @@ partial class CSharpToGSharpTranslator {
                 candidateKinds = candidateKinds | EffectiveTypeProjectionKind.SharedCaptureCell
             }
 
-            let acceptsNil = emitted?.IsNullable == true || NullabilityImportAdapter.IsDeclaredNullable(effectiveRoslyn)
+            let acceptsNil = if emitted != nil {
+                emitted.IsNullable ||
+                    (structuralProjected != nil && NullabilityImportAdapter.IsDeclaredNullable(structuralProjected))
+            } else {
+                NullabilityImportAdapter.IsDeclaredNullable(effectiveRoslyn)
+            }
             let elementAcceptsNil = ComputeArrayElementAcceptsNil(effectiveRoslyn, emitted)
             return EffectiveType.Create(
                 raw,
@@ -257,8 +269,7 @@ partial class CSharpToGSharpTranslator {
                 elementAcceptsNil,
                 structuralProjected,
                 hasGSharpObliviousCandidate: hasGSharpOblivious,
-                inspectionMapper: resolver,
-                preserveExplicitStructuralOverlay: preserveExplicitOverlay
+                inspectionMapper: resolver
             )
         }
 
@@ -333,7 +344,7 @@ partial class CSharpToGSharpTranslator {
                     if modelScope != nil {
                         mappedReturn = this.typeMapper.RunForInspection(
                             this.context,
-                            () -> this.MapReturnType(normalizedMethod, declaration)
+                            () -> this.MapReturnType(normalizedMethod, declaration, preserveEnvelope: true)
                         )
                     }
                 }
@@ -417,11 +428,18 @@ partial class CSharpToGSharpTranslator {
         ) EffectiveType {
             let baseline = raw
             var effectiveRoslyn = baseline
+            var structuralProjected ITypeSymbol? = nil
             var candidateKinds = EffectiveTypeProjectionKind.None
             var hasGSharpOblivious = false
 
             let baselineGSharp = this.typeMapper.MapForInspection(baseline, this.context)
             var emitted = baselineGSharp
+
+            if this.TryProjectArrayElementRoslynType(effectiveRoslyn, emitted) is {} projectedArrayMember {
+                effectiveRoslyn = projectedArrayMember
+                structuralProjected = projectedArrayMember
+                candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ManagedReferenceArrayElement
+            }
 
             if this.ObliviousContainerPositions(symbol) != nil {
                 emitted = this.PromoteObliviousContainerStorage(emitted, symbol)
@@ -463,9 +481,22 @@ partial class CSharpToGSharpTranslator {
                 candidateKinds,
                 acceptsNil,
                 elementAcceptsNil,
+                structuralProjected,
                 hasGSharpObliviousCandidate: hasGSharpOblivious,
                 inspectionMapper: resolver
             )
+        }
+
+        private func TryProjectArrayElementRoslynType(source ITypeSymbol?, emitted GTypeReference?) ITypeSymbol? {
+            if source is not IArrayTypeSymbol array || emitted is not ArrayTypeReference emittedArray {
+                return nil
+            }
+            let projected = this.ApplyMappedArrayElementShape(array, emittedArray)
+            return if projected != nil && !EffectiveType.HasSameProjectedNullability(array, projected) {
+                projected
+            } else {
+                default(ITypeSymbol?)
+            }
         }
 
         /// Single shared declaration-storage G# type materialization used both by
@@ -589,7 +620,7 @@ partial class CSharpToGSharpTranslator {
             if declaration is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} {
                 if local.Type is IArrayTypeSymbol {
                     let projectedLocalType = this.ComputeProjectedInitializerType(initializer)
-                    if projectedLocalType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                    if projectedLocalType != nil && !EffectiveType.HasSameProjectedNullability(
                         local.Type,
                         projectedLocalType
                     ) {
@@ -603,7 +634,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 if IsImplicitlyTypedLocal(local) || Unparenthesize(initializer) is CollectionExpressionSyntax {
                     let projectedLocalType = this.ComputeProjectedInitializerType(initializer)
-                    if projectedLocalType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                    if projectedLocalType != nil && !EffectiveType.HasSameProjectedNullability(
                         local.Type,
                         projectedLocalType
                     ) &&
@@ -624,7 +655,7 @@ partial class CSharpToGSharpTranslator {
                         local.Type,
                         forEachInfo.ElementConversion
                     ) is {} projectedForEachType &&
-                        !SymbolEqualityComparer.IncludeNullability.Equals(local.Type, projectedForEachType) {
+                        !EffectiveType.HasSameProjectedNullability(local.Type, projectedForEachType) {
                         return projectedForEachType
                     }
                 } finally {
@@ -640,7 +671,7 @@ partial class CSharpToGSharpTranslator {
                         projectedDesignationType,
                         this.context.Compilation
                     ) &&
-                        !SymbolEqualityComparer.IncludeNullability.Equals(
+                        !EffectiveType.HasSameProjectedNullability(
                         referenceType ?? local.Type,
                         projectedDesignationType
                     ) {
@@ -736,25 +767,78 @@ partial class CSharpToGSharpTranslator {
             } else {
                 EffectiveTypeProjectionKind.None
             }
+            var emitted GTypeReference? = nil
+            var baselineGSharp GTypeReference? = nil
+            var hasGSharpOblivious = false
+            var memberAcceptsNil = false
+            var memberElementAcceptsNil = false
 
-            // Null-coalescing `a ?? b` (ADR-0233 D2): preserve inner projections from `a`, take top-level from `b`.
+            // Qualified member reads (`this.Value`, `obj.Value`) compose declaration-level
+            // widening/storage projections with receiver projections so bare and qualified reads agree.
+            if target is MemberAccessExpressionSyntax qualifiedMember &&
+                this.context.GetSymbolInfo(qualifiedMember).Symbol is {} memberSymbol &&
+                memberSymbol.ContainingType?.IsAnonymousType != true &&
+                (memberSymbol is IFieldSymbol || memberSymbol is IPropertySymbol || memberSymbol is IEventSymbol) {
+                let memberDecl = resolver.GetDeclarationType(memberSymbol, DeclarationTypeView.Storage)
+                if structuralProjected == nil {
+                    if memberDecl.EffectiveRoslynType != nil &&
+                        (
+                        baseline == nil || SymbolEqualityComparer.Default.Equals(
+                            baseline,
+                            memberDecl.EffectiveRoslynType
+                        )
+                    ) {
+                        effectiveRoslyn = memberDecl.EffectiveRoslynType
+                    }
+                    candidateKinds = candidateKinds | memberDecl.ProjectionKinds
+                    if memberDecl.HasProjection(
+                        EffectiveTypeProjectionKind.AnalyzerApiRemapping |
+                        EffectiveTypeProjectionKind.ObliviousContainerStorage
+                    ) {
+                        baselineGSharp = this.typeMapper.MapForInspection(baseline, this.context)
+                        emitted = memberDecl.EmittedGSharpType
+                        if memberDecl.HasProjection(EffectiveTypeProjectionKind.ObliviousContainerStorage) {
+                            hasGSharpOblivious = true
+                        }
+                    }
+                } else {
+                    if memberDecl.HasProjection(EffectiveTypeProjectionKind.DeclarationNullabilityWidening) &&
+                        effectiveRoslyn != nil &&
+                        effectiveRoslyn.IsReferenceType &&
+                        !NullabilityImportAdapter.IsDeclaredNullable(effectiveRoslyn) {
+                        effectiveRoslyn = NullabilityImportAdapter.WithDeclaredNullable(effectiveRoslyn)
+                        candidateKinds = candidateKinds | EffectiveTypeProjectionKind.DeclarationNullabilityWidening
+                    }
+                }
+                memberAcceptsNil = memberDecl.AcceptsNilInEmittedGSharp
+                memberElementAcceptsNil = memberDecl.ElementAcceptsNilInEmittedGSharp
+            }
+
+            // Null-coalescing `a ?? b` (ADR-0233 D2): preserve compatible projected common type
+            // without narrowing a wider Roslyn baseline (e.g., `refs ?? (object)"fallback"` stays `object`).
+            var coalesceRightAcceptsNil = false
             if target is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
                 let leftEffective = resolver.GetExpressionType(coalesce.Left)
                 let rightEffective = resolver.GetExpressionType(coalesce.Right)
-                if structuralProjected == nil && leftEffective.StructuralProjectedRoslynType is {} leftProjected {
+                coalesceRightAcceptsNil = rightEffective.AcceptsNilInEmittedGSharp
+                if structuralProjected == nil &&
+                    baseline != nil &&
+                    leftEffective.StructuralProjectedRoslynType is {} leftProjected {
                     let strippedLeft = NullabilityImportAdapter.WithDeclaredNonNull(leftProjected)
-                    effectiveRoslyn = if rightEffective.AcceptsNilInEmittedGSharp && strippedLeft.IsReferenceType {
+                    let candidate = if coalesceRightAcceptsNil && strippedLeft.IsReferenceType {
                         NullabilityImportAdapter.WithDeclaredNullable(strippedLeft)
                     } else {
                         strippedLeft
                     }
-                    candidateKinds = candidateKinds | leftEffective.ProjectionKinds
+                    let rightType = rightEffective.StructuralEffectiveRoslynType
+                    let rightFits = rightType == nil || this.IsNullCompositeArm(coalesce.Right) ||
+                        this.ProjectionTypeFitsCompositeDestination(rightType, candidate)
+                    if SymbolEqualityComparer.Default.Equals(baseline, candidate) && rightFits {
+                        effectiveRoslyn = candidate
+                        candidateKinds = candidateKinds | leftEffective.ProjectionKinds
+                    }
                 }
             }
-
-            var emitted GTypeReference? = nil
-            var baselineGSharp GTypeReference? = nil
-            var hasGSharpOblivious = false
 
             // ADR-0169 analyzer API nullable member access (#4356).
             if this.InAnalyzerApiMode &&
@@ -765,8 +849,10 @@ partial class CSharpToGSharpTranslator {
                 accessedSymbol.ContainingType.ToDisplayString(),
                 accessedSymbol.Name
             ) {
-                baselineGSharp = this.typeMapper.MapForInspection(baseline, this.context)
-                emitted = if baselineGSharp != nil {
+                baselineGSharp ??= this.typeMapper.MapForInspection(baseline, this.context)
+                emitted = if emitted != nil {
+                    MakeNullable(emitted)
+                } else if baselineGSharp != nil {
                     MakeNullable(baselineGSharp)
                 } else {
                     baselineGSharp
@@ -792,13 +878,12 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
-            let acceptsNil = emitted?.IsNullable == true ||
+            let acceptsNil = memberAcceptsNil ||
+                emitted?.IsNullable == true ||
                 (effectiveRoslyn != nil && NullabilityImportAdapter.IsDeclaredNullable(effectiveRoslyn)) ||
-                (
-                target is BinaryExpressionSyntax coalesceCheck && coalesceCheck.IsKind(SyntaxKind.CoalesceExpression) &&
-                    resolver.GetExpressionType(coalesceCheck.Right).AcceptsNilInEmittedGSharp
-            )
-            let elementAcceptsNil = ComputeArrayElementAcceptsNil(effectiveRoslyn, emitted) ||
+                coalesceRightAcceptsNil
+            let elementAcceptsNil = memberElementAcceptsNil ||
+                ComputeArrayElementAcceptsNil(effectiveRoslyn, emitted) ||
                 (
                 baseline is IArrayTypeSymbol &&
                     (
@@ -869,6 +954,41 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
+            // Explicit overlays on implicitly typed `var` locals (whose `local.Type` carries
+            // Roslyn's synthetic `Annotated` annotation while `GetTypeInfo(identifier).Type` is
+            // non-null) are normalized strictly against the identifier-use baseline `baseline` (#5962 / #4570).
+            let explicitOverlayType ITypeSymbol? = if this
+                .state
+                .ProjectedQueryBindingType
+                .TryGetValue(symbol, out var queryOverlay) {
+                queryOverlay
+            } else if symbol is IParameterSymbol overlayParam &&
+                this.state.ProjectedCallableParameterType.TryGetValue(overlayParam, out var paramOverlay) {
+                paramOverlay
+            } else if symbol is ILocalSymbol overlayLocal &&
+                this
+                .state
+                .ManagedReferenceArrayNullable
+                .ManagedReferenceArrayProjectedLocalType
+                .TryGetValue(overlayLocal, out var localOverlay) {
+                localOverlay
+            } else {
+                default(ITypeSymbol?)
+            }
+            let hasExplicitOverlay = explicitOverlayType != nil
+            if !hasImplicitBaseOverride &&
+                structuralProjected == nil &&
+                explicitOverlayType != nil &&
+                baseline != nil &&
+                !EffectiveType.HasSameProjectedNullability(baseline, explicitOverlayType) {
+                structuralProjected = explicitOverlayType
+                effectiveRoslyn = explicitOverlayType
+                candidateKinds = candidateKinds | EffectiveTypeProjectionKind.ManagedReferenceArrayElement
+                acceptsNil = acceptsNil || NullabilityImportAdapter.IsDeclaredNullable(explicitOverlayType)
+                elementAcceptsNil = elementAcceptsNil || ComputeArrayElementAcceptsNil(explicitOverlayType, nil)
+                hasImplicitBaseOverride = true
+            }
+
             // Implicitly typed `var` pattern designations (`is [var item]`) carry Roslyn's
             // synthetic `Annotated` annotation on `local.Type` while use-site `GetTypeInfo(identifier).Type`
             // carries the unprojected non-null element type (#4525 / #4570).
@@ -877,6 +997,10 @@ partial class CSharpToGSharpTranslator {
                 symbol is ILocalSymbol designationLocal &&
                 raw != nil &&
                 !SymbolEqualityComparer.IncludeNullability.Equals(raw, designationLocal.Type) &&
+                designationLocal
+                .DeclaringSyntaxReferences
+                .FirstOrDefault()
+                ?.GetSyntax() is SingleVariableDesignationSyntax &&
                 this.ResolveManagedReferenceProjectedLocalType(designationLocal, raw) is {} projectedDesignation {
                 structuralProjected = projectedDesignation
                 effectiveRoslyn = projectedDesignation
@@ -886,8 +1010,19 @@ partial class CSharpToGSharpTranslator {
                 hasImplicitBaseOverride = true
             }
 
-            // Array-element projection for array identifiers (e.g., ManagedRef<T>[] parameter or field).
+            // Array-element projection for array identifiers (e.g., ManagedRef<T>[] parameter, field,
+            // or uninitialized local). Initializer-declared array locals already resolved their
+            // managed-reference/local-array projection in ComputeLocalDeclarationType; falling through
+            // here on a `var` array local would wrap Roslyn's synthetic `Annotated` outer annotation
+            // onto an element-only array shape (#5706).
+            let isInitializedArrayLocal = symbol is ILocalSymbol arrayLocal &&
+                arrayLocal.Type is IArrayTypeSymbol &&
+                arrayLocal
+                .DeclaringSyntaxReferences
+                .FirstOrDefault()
+                ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {}}}
             if !hasImplicitBaseOverride &&
+                !isInitializedArrayLocal &&
                 structuralProjected == nil &&
                 raw is IArrayTypeSymbol array &&
                 this.GetMappedArrayElementType(identifier) is {} projectedArrayElement {
@@ -922,20 +1057,6 @@ partial class CSharpToGSharpTranslator {
             }
 
             // G# use-site flow narrowing (ADR-0233 D2 / Issue5609AuthorSuppressionTests).
-            let hasExplicitOverlay = this.state.ProjectedQueryBindingType.ContainsKey(symbol) ||
-                (
-                symbol is IParameterSymbol overlayParam &&
-                    this.state.ProjectedCallableParameterType.ContainsKey(overlayParam)
-            ) ||
-                (
-                symbol is ILocalSymbol overlayLocal &&
-                    this
-                    .state
-                    .ManagedReferenceArrayNullable
-                    .ManagedReferenceArrayProjectedLocalType
-                    .TryGetValue(overlayLocal, out var overlayType) &&
-                    overlayType != nil
-            )
             let isFlowNarrowed = (symbol is ILocalSymbol || symbol is IParameterSymbol) &&
                 acceptsNil &&
                 !hasExplicitOverlay &&
@@ -982,8 +1103,7 @@ partial class CSharpToGSharpTranslator {
                 acceptsNil,
                 elementAcceptsNil,
                 structuralProjected,
-                inspectionMapper: resolver,
-                preserveExplicitStructuralOverlay: hasExplicitOverlay
+                inspectionMapper: resolver
             )
         }
 
@@ -1092,75 +1212,91 @@ partial class CSharpToGSharpTranslator {
         func ComputeProjectedCallable(call ExpressionSyntax, resolver EffectiveTypeResolver) ProjectedCallable {
             let original = this.context.GetSymbolInfo(call).Symbol as IMethodSymbol
             var projected IMethodSymbol? = nil
-            let wasProjected = this.TryGetManagedReferenceArrayProjectedMethodCore(call, out projected)
+            this.TryGetManagedReferenceArrayProjectedMethodCore(call, out projected)
+            return ProjectedCallable(original, projected, resolver)
+        }
+
+        func ResolveCallableReturnType(
+            original IMethodSymbol?,
+            projected IMethodSymbol?,
+            resolver EffectiveTypeResolver
+        ) EffectiveType {
+            let wasProjected = projected != nil
             let effectiveMethod = if wasProjected {
                 projected
             } else {
                 original
             }
-            let returnType = if effectiveMethod != nil {
-                if wasProjected && original != nil {
-                    EffectiveType.Create(
-                        original.ReturnType,
-                        original.ReturnType,
-                        effectiveMethod.ReturnType,
-                        nil,
-                        nil,
-                        EffectiveTypeProjectionKind.ProjectedCallableSignature,
-                        NullabilityImportAdapter.IsDeclaredNullable(effectiveMethod.ReturnType),
-                        ComputeArrayElementAcceptsNil(effectiveMethod.ReturnType, nil),
-                        if !EffectiveType.HasSameProjectedNullability(original.ReturnType, effectiveMethod.ReturnType) {
-                            effectiveMethod.ReturnType
-                        } else {
-                            default(ITypeSymbol?)
-                        },
-                        inspectionMapper: resolver
+            if effectiveMethod == nil {
+                return EffectiveType.Empty
+            }
+            if wasProjected && original != nil {
+                return EffectiveType.Create(
+                    original.ReturnType,
+                    original.ReturnType,
+                    effectiveMethod.ReturnType,
+                    nil,
+                    nil,
+                    EffectiveTypeProjectionKind.ProjectedCallableSignature,
+                    NullabilityImportAdapter.IsDeclaredNullable(effectiveMethod.ReturnType),
+                    ComputeArrayElementAcceptsNil(effectiveMethod.ReturnType, nil),
+                    if !EffectiveType.HasSameProjectedNullability(original.ReturnType, effectiveMethod.ReturnType) {
+                        effectiveMethod.ReturnType
+                    } else {
+                        default(ITypeSymbol?)
+                    },
+                    inspectionMapper: resolver
+                )
+            }
+            return resolver.GetDeclarationType(effectiveMethod, DeclarationTypeView.Storage)
+        }
+
+        func ResolveCallableParameterTypes(
+            original IMethodSymbol?,
+            projected IMethodSymbol?,
+            resolver EffectiveTypeResolver
+        ) ImmutableArray[EffectiveType] {
+            let wasProjected = projected != nil
+            let effectiveMethod = if wasProjected {
+                projected
+            } else {
+                original
+            }
+            if effectiveMethod == nil {
+                return ImmutableArray[EffectiveType].Empty
+            }
+            let paramBuilder = ImmutableArray.CreateBuilder[EffectiveType](effectiveMethod.Parameters.Length)
+            for var i = 0; i < effectiveMethod.Parameters.Length; i++ {
+                let effectiveParam = effectiveMethod.Parameters[i]
+                let originalParam = if original != nil && i < original.Parameters.Length {
+                    original.Parameters[i]
+                } else {
+                    effectiveParam
+                }
+                if wasProjected {
+                    paramBuilder.Add(
+                        EffectiveType.Create(
+                            originalParam.Type,
+                            originalParam.Type,
+                            effectiveParam.Type,
+                            nil,
+                            nil,
+                            EffectiveTypeProjectionKind.ProjectedCallableSignature,
+                            NullabilityImportAdapter.IsDeclaredNullable(effectiveParam.Type),
+                            ComputeArrayElementAcceptsNil(effectiveParam.Type, nil),
+                            if !EffectiveType.HasSameProjectedNullability(originalParam.Type, effectiveParam.Type) {
+                                effectiveParam.Type
+                            } else {
+                                default(ITypeSymbol?)
+                            },
+                            inspectionMapper: resolver
+                        )
                     )
                 } else {
-                    resolver.GetDeclarationType(effectiveMethod, DeclarationTypeView.Storage)
-                }
-            } else {
-                EffectiveType.Empty
-            }
-
-            let paramBuilder = if effectiveMethod != nil {
-                ImmutableArray.CreateBuilder[EffectiveType](effectiveMethod.Parameters.Length)
-            } else {
-                ImmutableArray.CreateBuilder[EffectiveType](0)
-            }
-            if effectiveMethod != nil {
-                for var i = 0; i < effectiveMethod.Parameters.Length; i++ {
-                    let effectiveParam = effectiveMethod.Parameters[i]
-                    let originalParam = if original != nil && i < original.Parameters.Length {
-                        original.Parameters[i]
-                    } else {
-                        effectiveParam
-                    }
-                    if wasProjected {
-                        paramBuilder.Add(
-                            EffectiveType.Create(
-                                originalParam.Type,
-                                originalParam.Type,
-                                effectiveParam.Type,
-                                nil,
-                                nil,
-                                EffectiveTypeProjectionKind.ProjectedCallableSignature,
-                                NullabilityImportAdapter.IsDeclaredNullable(effectiveParam.Type),
-                                ComputeArrayElementAcceptsNil(effectiveParam.Type, nil),
-                                if !EffectiveType.HasSameProjectedNullability(originalParam.Type, effectiveParam.Type) {
-                                    effectiveParam.Type
-                                } else {
-                                    default(ITypeSymbol?)
-                                },
-                                inspectionMapper: resolver
-                            )
-                        )
-                    } else {
-                        paramBuilder.Add(resolver.GetDeclarationType(effectiveParam, DeclarationTypeView.Storage))
-                    }
+                    paramBuilder.Add(resolver.GetDeclarationType(effectiveParam, DeclarationTypeView.Storage))
                 }
             }
-            return ProjectedCallable(original, projected, returnType, paramBuilder.ToImmutable())
+            return paramBuilder.ToImmutable()
         }
 
         func ComputeProjectedCollectionType(

@@ -4985,6 +4985,17 @@ partial class CSharpToGSharpTranslator {
             out projected IMethodSymbol?
         ) bool {
             this.state.ManagedReferenceArrayNullable.ProjectedMethodQueryCount++
+            if this.state.ManagedReferenceArrayProjectedCallsInProgress.Contains(call) {
+                if this
+                    .state
+                    .ManagedReferenceArrayNullable
+                    .ManagedReferenceArrayProjectedMethodByCall
+                    .TryGetUnversionedValue(call, out projected) {
+                    return projected != nil
+                }
+                projected = nil
+                return false
+            }
             if this
                 .state
                 .ManagedReferenceArrayNullable
@@ -5004,6 +5015,9 @@ partial class CSharpToGSharpTranslator {
             let Complete = func (result bool) bool {
                 this.state.ManagedReferenceArrayProjectedCallsInProgress.Remove(call)
                 if !result {
+                    if this.context.IsSuppressingDiagnostics {
+                        this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                    }
                     this.DiscardDependentManagedReferenceArrayProjections(call)
                 }
                 return result
@@ -5623,6 +5637,9 @@ partial class CSharpToGSharpTranslator {
             if projectedContainingType != nil {
                 projectedMethod = this.GetProjectedMember(projectedContainingType, method) as IMethodSymbol
                 if projectedMethod == nil {
+                    if this.context.IsSuppressingDiagnostics {
+                        this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                    }
                     this.context.ReportUnsupported(
                         call,
                         "could not project member '${method.Name}' through translated containing type '$projectedContainingType'."
@@ -5640,12 +5657,18 @@ partial class CSharpToGSharpTranslator {
                 projectedMethod = projectedMethod!!.ConstructedFrom.Construct(typeArguments)
             }
             if !this.ProjectedCallableResultsMatch(call, projectedMethod, out var incompatibleCallableParameter) {
+                if this.context.IsSuppressingDiagnostics {
+                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                }
                 let message = "managed-reference array widening changes callback return storage for parameter " +
                     "'${incompatibleCallableParameter!!.Name}', but its delegate return type is fixed; no exact G# translation exists."
                 this.context.ReportUnsupported(call, message)
                 return Complete(false)
             }
             if !this.ProjectedByRefArgumentsMatch(call, projectedMethod, out var incompatibleByRefParameter) {
+                if this.context.IsSuppressingDiagnostics {
+                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                }
                 let message = "managed-reference array widening changes by-reference storage for parameter " +
                     "'${incompatibleByRefParameter!!.Name}', but the caller cannot adopt " +
                     "the projected nullable type; no exact G# translation exists."
@@ -5670,14 +5693,22 @@ partial class CSharpToGSharpTranslator {
             }
             if !SymbolEqualityComparer.IncludeNullability.Equals(originalResultType, projectedResultType) &&
                 !this.ProjectedResultMatchesDestination(call, projectedResultType, out var destinationType) {
-                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[call] = nil
+                if this.context.IsSuppressingDiagnostics {
+                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                } else {
+                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[call] = nil
+                }
                 let message = "managed-reference array widening cannot change fixed destination storage " +
                     "'$destinationType'; no exact G# translation exists."
                 this.context.ReportUnsupported(call, message)
                 return Complete(false)
             }
             if fixedStorageNeedsNullableArgument {
-                this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[call] = nil
+                if this.context.IsSuppressingDiagnostics {
+                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall.Remove(call)
+                } else {
+                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[call] = nil
+                }
                 let storageKind = if call is BaseObjectCreationExpressionSyntax {
                     "destination"
                 } else {
@@ -6353,6 +6384,7 @@ partial class CSharpToGSharpTranslator {
         ) {
             let pending = Queue[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
             pending.Enqueue(failedCall)
+            var discardedAny = false
             while pending.Count > 0 {
                 let parent = pending.Dequeue()
                 if !this.state.ManagedReferenceArrayProjectionChildrenByCall.Remove(parent, out var children) {
@@ -6366,12 +6398,24 @@ partial class CSharpToGSharpTranslator {
                         !object.ReferenceEquals(recordedParent, parent) {
                         continue
                     }
-                    this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[child] = nil
+                    if this.context.IsSuppressingDiagnostics {
+                        this
+                            .state
+                            .ManagedReferenceArrayNullable
+                            .ManagedReferenceArrayProjectedMethodByCall
+                            .Remove(child)
+                    } else {
+                        this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedMethodByCall[child] = nil
+                    }
                     this.state.ManagedReferenceArrayProjectionParentByCall.Remove(child)
                     pending.Enqueue(child)
+                    discardedAny = true
                 }
             }
             this.RemoveManagedReferenceArrayProjectionParent(failedCall)
+            if discardedAny {
+                this.effectiveTypes.ClearBodyCaches()
+            }
         }
 
         private func RecordManagedReferenceArrayProjectionParent(
@@ -7326,6 +7370,7 @@ partial class CSharpToGSharpTranslator {
                         this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.Remove(key)
                     }
                 }
+                this.effectiveTypes.ClearBodyCaches()
             }
             using let _ = this.context.SuspendDiagnostics()
             try {

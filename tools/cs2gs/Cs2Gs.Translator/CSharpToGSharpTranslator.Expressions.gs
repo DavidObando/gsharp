@@ -2067,7 +2067,10 @@ partial class CSharpToGSharpTranslator {
                 if this.GetRawProjectedInitializerTerminal(
                     anonymousMember.Expression
                 ) is AnonymousObjectCreationExpressionSyntax creation {
-                    let shape = this.GetAnonymousDataClassShape(creation)
+                    let shape = this.typeMapper.RunForInspection(
+                        this.context,
+                        () -> this.GetAnonymousDataClassShape(creation)
+                    )
                     for var index = 0; index < shape.Properties.Count; index++ {
                         if shape.Properties[index].Name == anonymousProperty.Name {
                             let projected = this.ApplyMappedArrayElementShape(
@@ -2087,10 +2090,13 @@ partial class CSharpToGSharpTranslator {
                 }
                 let projected = this.ApplyMappedArrayElementShape(
                     anonymousProperty.Type,
-                    this.typeMapper.GetAnonymousPropertyType(
-                        anonymousProperty,
+                    this.typeMapper.RunForInspection(
                         this.context,
-                        anonymousMember.GetLocation()
+                        () -> this.typeMapper.GetAnonymousPropertyType(
+                            anonymousProperty,
+                            this.context,
+                            anonymousMember.GetLocation()
+                        )
                     )
                 )
                 return if projected != nil && !this.HasSameProjectedNullability(anonymousProperty.Type, projected) {
