@@ -384,7 +384,7 @@ internal partial class ExpressionBinder {
         }
         Diagnostics.PopPremiseIf(missingPushed)
         let resultTypePushed = Diagnostics.PushPremiseIf(isOpen && targetType == nil, PrefixPremise.RestOfStatement)
-        var resultType = ComputeSwitchExpressionResultType(boundArmBuilders, targetType)
+        var resultType = ComputeSwitchExpressionResultType(boundArmBuilders, targetType, out var unresolvedCommonType)
 
         if !binderCtx.ValidateSourceNullableResult(
             resultType,
@@ -435,7 +435,11 @@ internal partial class ExpressionBinder {
             let conversion = Conversion.Classify(result.Type, resultType)
             let hasUserImplicit = !conversion.IsImplicit &&
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(result.Type, resultType)
-            if (!conversion.Exists || conversion.IsExplicit) && !hasUserImplicit {
+            let forceCommonTypeMismatch = unresolvedCommonType &&
+                result.Type != TypeSymbol.Never &&
+                result.Type != TypeSymbol.Null &&
+                !AreEquivalentCommonTypeCandidates(result.Type, resultType)
+            if forceCommonTypeMismatch || ((!conversion.Exists || conversion.IsExplicit) && !hasUserImplicit) {
                 if result.Type != TypeSymbol.Error && resultType != TypeSymbol.Error {
                     Diagnostics.ReportSwitchExpressionArmTypeMismatch(
                         arm.Syntax.Result.Location,
@@ -575,14 +579,20 @@ internal partial class ExpressionBinder {
                     Result BoundExpression
                 )
             ],
-            targetType TypeSymbol?
+            targetType TypeSymbol?,
+            out unresolvedCommonType bool
         ) TypeSymbol {
+            unresolvedCommonType = false
             let armTypes = List[TypeSymbol](arms.Count)
             var anyNonNever = false
+            var firstSignificant TypeSymbol? = nil
             for arm in arms {
                 armTypes.Add(arm.Result.Type)
                 if arm.Result.Type != TypeSymbol.Never {
                     anyNonNever = true
+                    if firstSignificant == nil && arm.Result.Type != TypeSymbol.Null {
+                        firstSignificant = arm.Result.Type
+                    }
                 }
             }
             if !anyNonNever {
@@ -596,7 +606,11 @@ internal partial class ExpressionBinder {
                 return targetType
             }
             let common TypeSymbol? = ComputeBestCommonType(armTypes)
-            return common ?? armTypes[0]
+            if common != nil {
+                return common
+            }
+            unresolvedCommonType = firstSignificant != nil
+            return firstSignificant ?? armTypes[0]
         }
 
         private func AllArmsImplicitlyConvertTo(armTypes IReadOnlyList[TypeSymbol], candidate TypeSymbol) bool {
@@ -617,12 +631,10 @@ internal partial class ExpressionBinder {
             return true
         }
 
-        /// Computes the best common type (least-upper-bound) across the supplied
-        /// arm types. Candidates are enumerated from the most-derived "anchor" arm
-        /// type — itself, then its base-class chain, then its implemented
-        /// interfaces, then `object` — and the first candidate to which every
-        /// arm is implicitly convertible is returned. Returns `null`
-        /// when no common type can be found.
+        /// Computes the unique best common type across the supplied arm types.
+        /// Issue #5570: collects candidates from every significant arm and selects the unique
+        /// most-specific candidate so arm order never changes the result. Returns `null` when
+        /// no candidate accepts every arm or when multiple incomparable candidates tie.
         private func ComputeBestCommonType(armTypes IReadOnlyList[TypeSymbol]) TypeSymbol? {
             // Any error arm short-circuits to Error so callers suppress further
             // diagnostics.
@@ -675,23 +687,7 @@ internal partial class ExpressionBinder {
             if allSame {
                 common = first
             } else {
-                common = nil
-                for candidate in EnumerateSupertypeCandidates(first) {
-                    if AllArmsImplicitlyConvertTo(significant, candidate) {
-                        common = candidate
-                        break
-                    }
-                }
-                if common == nil {
-                    for var i = 1; i < significant.Count && common == nil; i++ {
-                        for candidate in EnumerateSupertypeCandidates(significant[i]) {
-                            if AllArmsImplicitlyConvertTo(significant, candidate) {
-                                common = candidate
-                                break
-                            }
-                        }
-                    }
-                }
+                common = SelectUniqueBestCommonCandidate(significant)
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
                 } else if common is TupleTypeSymbol commonTuple {
@@ -708,6 +704,161 @@ internal partial class ExpressionBinder {
                 common = TypeSymbol.JoinReferenceNullability(common, armTypes)
             }
             return common
+        }
+
+        private func HasImplicitCommonTypeConversion(source TypeSymbol, target TypeSymbol) bool {
+            if object.ReferenceEquals(source, target) {
+                return true
+            }
+            let conversion = Conversion.Classify(source, target)
+            return conversion.IsImplicit || ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                source,
+                target
+            )
+        }
+
+        private func AreEquivalentCommonTypeCandidates(a TypeSymbol, b TypeSymbol) bool {
+            if object.ReferenceEquals(a, b) {
+                return true
+            }
+            if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb {
+                return object.ReferenceEquals(ta.WithoutNames(), tb.WithoutNames())
+            }
+            return Conversion.Classify(a, b).IsIdentity && Conversion.Classify(b, a).IsIdentity
+        }
+
+        private func IsImportedOrMetadataCandidate(type TypeSymbol) bool -> type is ImportedTypeSymbol ||
+            type is MetadataTypeSymbol ||
+            type is ConstructedMetadataTypeSymbol
+
+        private func PickCanonicalEquivalentCandidate(a TypeSymbol, b TypeSymbol) TypeSymbol {
+            if object.ReferenceEquals(a, b) {
+                return a
+            }
+            if a is TupleTypeSymbol ta && b is TupleTypeSymbol {
+                return ta.WithoutNames()
+            }
+            let aImported = IsImportedOrMetadataCandidate(a)
+            let bImported = IsImportedOrMetadataCandidate(b)
+            if aImported != bImported {
+                return if aImported {
+                    b
+                } else {
+                    a
+                }
+            }
+            let nameCmp = StringComparer.Ordinal.Compare(a.Name, b.Name)
+            if nameCmp != 0 {
+                return if nameCmp < 0 {
+                    a
+                } else {
+                    b
+                }
+            }
+            return if StringComparer.Ordinal.Compare(a.GetType().FullName, b.GetType().FullName) <= 0 {
+                a
+            } else {
+                b
+            }
+        }
+
+        private func IsBetterCommonTypeCandidate(a TypeSymbol, b TypeSymbol) bool {
+            let aToB = HasImplicitCommonTypeConversion(a, b)
+            let bToA = HasImplicitCommonTypeConversion(b, a)
+            if aToB && !bToA {
+                return true
+            }
+            if bToA && !aToB {
+                return false
+            }
+            if aToB && bToA {
+                let cmp = CallBindingHandleQueries.CompareNumericTargetsForSymbols(a, b, source: a)
+                if cmp != 0 {
+                    return cmp < 0
+                }
+            }
+            return false
+        }
+
+        /// Issue #5570: selects the unique most-specific candidate accepted by every arm,
+        /// independent of arm order. Concrete candidates outrank interface candidates so a
+        /// shared base class beats unrelated sibling interfaces. Returns `null` when no
+        /// candidate accepts every arm or when multiple incomparable candidates tie.
+        private func SelectUniqueBestCommonCandidate(significant IReadOnlyList[TypeSymbol]) TypeSymbol? {
+            let tested = HashSet[TypeSymbol]()
+            let validCandidates = List[TypeSymbol]()
+            for arm in significant {
+                for candidate in EnumerateSupertypeCandidates(arm) {
+                    if tested.Add(candidate) && AllArmsImplicitlyConvertTo(significant, candidate) {
+                        validCandidates.Add(candidate)
+                    }
+                }
+            }
+            if validCandidates.Count == 0 {
+                return nil
+            }
+            if validCandidates.Count == 1 {
+                return validCandidates[0]
+            }
+            let deduped = List[TypeSymbol](validCandidates.Count)
+            for candidate in validCandidates {
+                var merged = false
+                for var i = 0; i < deduped.Count; i++ {
+                    if AreEquivalentCommonTypeCandidates(deduped[i], candidate) {
+                        deduped[i] = PickCanonicalEquivalentCandidate(deduped[i], candidate)
+                        merged = true
+                        break
+                    }
+                }
+                if !merged {
+                    deduped.Add(candidate)
+                }
+            }
+            if deduped.Count == 1 {
+                return deduped[0]
+            }
+            var hasNonInterface = false
+            for candidate in deduped {
+                if !ConversionMetadataHelpers.IsInterfaceType(candidate) {
+                    hasNonInterface = true
+                    break
+                }
+            }
+            let pool = if hasNonInterface {
+                let nonInterfaces = List[TypeSymbol](deduped.Count)
+                for candidate in deduped {
+                    if !ConversionMetadataHelpers.IsInterfaceType(candidate) {
+                        nonInterfaces.Add(candidate)
+                    }
+                }
+                nonInterfaces
+            } else {
+                deduped
+            }
+            if pool.Count == 1 {
+                return pool[0]
+            }
+            var best TypeSymbol? = nil
+            for var i = 0; i < pool.Count; i++ {
+                let candidate = pool[i]
+                var beatsAll = true
+                for var j = 0; j < pool.Count; j++ {
+                    if i == j {
+                        continue
+                    }
+                    if !IsBetterCommonTypeCandidate(candidate, pool[j]) {
+                        beatsAll = false
+                        break
+                    }
+                }
+                if beatsAll {
+                    if best != nil {
+                        return nil
+                    }
+                    best = candidate
+                }
+            }
+            return best
         }
 
         private func MergeUnconflictingTupleElementNames(
@@ -864,8 +1015,21 @@ internal partial class ExpressionBinder {
                         break
                     }
                 }
-                for iface in structSymbol.Interfaces {
-                    yield iface
+                // Issue #5570: walk interfaces across the base-class chain so subclasses
+                // inherit base-class interfaces as common-type candidates.
+                for c in baseClassChain {
+                    if !c.Interfaces.IsDefaultOrEmpty {
+                        for iface in c.Interfaces {
+                            yield iface
+                        }
+                    }
+                }
+            } else if type is InterfaceSymbol ifaceSymbol {
+                // Issue #5570: walk base interfaces so interface-typed arms unify to a shared base interface.
+                for baseIface in ifaceSymbol.SelfAndAllBaseInterfaces() {
+                    if !object.ReferenceEquals(baseIface, ifaceSymbol) {
+                        yield baseIface
+                    }
                 }
             } else if MemberLookup.GetImportedTypeSymbol(type) != nil {
                 // Issue #6480: walk the imported CLR class base chain (stopping
