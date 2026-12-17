@@ -24,6 +24,7 @@ import System.Runtime.InteropServices
 import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Threading
+import System.Threading.Tasks
 import System.Xml.Linq
 import System.Text.Json
 import SystemObject = System.Object
@@ -836,7 +837,7 @@ class ReferenceResolver : IDisposable {
             LazyThreadSafetyMode.ExecutionAndPublication
         )
         this.emittedTypeNameIndex = Lazy[Dictionary[string, string]](
-            () -> BuildEmittedTypeNameIndex(cast[IEnumerable[string]](this.CurrentNameIndex().Keys)),
+            () -> BuildEmittedTypeNameIndex(this.CurrentNameIndex()),
             LazyThreadSafetyMode.ExecutionAndPublication
         )
         // Issue #4023: a `map[K, V]` whose key or value is an IMPORTED type
@@ -2498,6 +2499,12 @@ class ReferenceResolver : IDisposable {
     }
 
     private func TryFindRawTypeName(emittedName string, @NotNullWhen(true) out rawName string?) bool {
+        // Canonical/dotted aliases that differ from a raw CLR name always contain '.' (nested '+')
+        // or '_' (keyword suffix). Bare names without either can never match an alias.
+        if emittedName.IndexOf('.') < 0 && emittedName.IndexOf('_') < 0 {
+            rawName = nil
+            return false
+        }
         let index = if Volatile.Read(&warmNameIndex) == nil {
             this.typeNameIndex.Value.EmittedNames
         } else {
@@ -2603,6 +2610,26 @@ class ReferenceResolver : IDisposable {
                 return
             }
             try {
+                // Skip loading full host implementation DLL bytes when an explicit reference
+                // already supplies the same simple name. Read only the assembly name from the
+                // PE metadata header and close the stream immediately (#853).
+                if !isExplicit && shared.Contains(fullPath) && !SharedHostAssemblyBytes.ContainsKey(fullPath) {
+                    let hostSimpleName = SharedHostAssemblySimpleNames.GetOrAdd(
+                        fullPath,
+                        ReadAssemblySimpleNameFromDisk
+                    )
+                    if hostSimpleName == nil {
+                        return
+                    }
+                    assemblyNamesByPath[fullPath] = hostSimpleName
+                    if assemblyBytes.ContainsKey(hostSimpleName) {
+                        return
+                    }
+                    let hostBytes = SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
+                    assemblyBytes[hostSimpleName] = hostBytes
+                    assemblyPaths[hostSimpleName] = fullPath
+                    return
+                }
                 let bytes = if shared.Contains(fullPath) {
                     SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
                 } else {
@@ -2768,6 +2795,10 @@ class ReferenceResolver : IDisposable {
                 string,
                 []uint8
             ](StringComparer.Ordinal)
+            private let SharedHostAssemblySimpleNames ConcurrentDictionary[string, string?] = ConcurrentDictionary[
+                string,
+                string?
+            ](StringComparer.Ordinal)
             // #6323, #6399: weak-value, content-verified cache deduplicating immutable non-host
             // reference assembly buffers across resolvers without holding file locks (ADR-0209).
             private let SharedReferenceGate object = SystemObject()
@@ -2793,6 +2824,7 @@ class ReferenceResolver : IDisposable {
 
             internal func ClearSharedHostAssemblyBytes() {
                 SharedHostAssemblyBytes.Clear()
+                SharedHostAssemblySimpleNames.Clear()
                 lock SharedReferenceGate {
                     SharedReferenceAssemblyBytes.Clear()
                     sharedReferenceInsertsSincePrune = 0
@@ -3007,6 +3039,25 @@ class ReferenceResolver : IDisposable {
                     return ms.GetBuffer()
                 }
                 return ms.ToArray()
+            }
+
+            private func ReadAssemblySimpleNameFromDisk(path string) string? {
+                try {
+                    using let stream = OpenReadSharedFileStream(path)
+                    using let pe = PEReader(stream)
+                    if !pe.HasMetadata {
+                        return nil
+                    }
+                    let reader = pe.GetMetadataReader()
+                    if !reader.IsAssembly {
+                        return nil
+                    }
+                    return reader.GetString(reader.GetAssemblyDefinition().Name)
+                } catch (ex Exception) when ex is IOException ||
+                    ex is UnauthorizedAccessException ||
+                    ex is BadImageFormatException {
+                    return nil
+                }
             }
 
             private func ReadAssemblyBytes(path string)[]uint8 {
@@ -5195,8 +5246,13 @@ class ReferenceResolver : IDisposable {
         ] {
             using let measurement = CompilationMeasurements.BeginPhase("references.arity-name-index")
             let rawNames = names.ToArray()
-            let scopes = BuildTypeNameScopes(rawNames)
-            let groups = Dictionary[string, List[string]](StringComparer.Ordinal)
+            let canonicalizable = CollectCanonicalizableNames(rawNames)
+            let scopes = if canonicalizable != nil {
+                BuildTypeNameScopesForReserved(rawNames, canonicalizable)
+            } else {
+                default(Dictionary[string, HashSet[string]]?)
+            }
+            let groups = Dictionary[string, List[string]](rawNames.Length, StringComparer.Ordinal)
             let AddKey = func (key string, rawName string) {
                 if !groups.TryGetValue(key, out var group) {
                     group = List[string]()
@@ -5207,61 +5263,236 @@ class ReferenceResolver : IDisposable {
             for name in rawNames {
                 let rawKey = StripTrailingArity(name)
                 AddKey(rawKey, name)
-                let canonical = CanonicalTypeName(name, scopes)
-                let canonicalKey = StripTrailingArity(canonical)
+                let canonical = if scopes != nil && canonicalizable!!.Contains(name) {
+                    CanonicalTypeName(name, scopes)
+                } else {
+                    name
+                }
+                let canonicalKey = if object.ReferenceEquals(canonical, name) {
+                    rawKey
+                } else {
+                    StripTrailingArity(canonical)
+                }
                 if !string.Equals(canonicalKey, rawKey, StringComparison.Ordinal) {
                     AddKey(canonicalKey, name)
                 }
-                let dottedKey = canonicalKey.Replace('+', '.')
-                if !string.Equals(dottedKey, canonicalKey, StringComparison.Ordinal) && !string.Equals(
-                    dottedKey,
-                    rawKey,
-                    StringComparison.Ordinal
-                ) {
-                    AddKey(dottedKey, name)
+                if canonicalKey.IndexOf('+') >= 0 {
+                    let dottedKey = canonicalKey.Replace('+', '.')
+                    if !string.Equals(dottedKey, canonicalKey, StringComparison.Ordinal) && !string.Equals(
+                        dottedKey,
+                        rawKey,
+                        StringComparison.Ordinal
+                    ) {
+                        AddKey(dottedKey, name)
+                    }
                 }
             }
-            return groups.ToDictionary(
-                (pair KeyValuePair[string, List[string]]) -> pair.Key,
-                (pair KeyValuePair[string, List[string]]) -> pair.Value.ToImmutableArray(),
-                StringComparer.Ordinal
-            )
+            let result = Dictionary[string, ImmutableArray[string]](groups.Count, StringComparer.Ordinal)
+            for pair in groups {
+                result.Add(pair.Key, pair.Value.ToImmutableArray())
+            }
+            return result
         }
 
         private func BuildNamespaceIndexForNames(names IEnumerable[string]) ImmutableHashSet[string] {
             using let measurement = CompilationMeasurements.BeginPhase("references.namespace-index")
             let builder = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
-            let AddNamespacePrefixes = func (typeName string) {
-                let topLevelName = typeName.Split('+')[0]
-                for var separator = topLevelName.LastIndexOf('.'); separator > 0; separator = topLevelName.LastIndexOf(
-                    '.',
-                    separator - 1
-                ) {
-                    builder.Add(topLevelName.Substring(0, separator))
+            let distinctRawNamespaces = List[string]()
+            var lastRawNs = string.Empty
+            for name in names {
+                let nestedIndex = name.IndexOf('+')
+                let limit = if nestedIndex >= 0 {
+                    nestedIndex
+                } else {
+                    name.Length
+                }
+                if limit <= 1 {
+                    continue
+                }
+                let lastDot = name.LastIndexOf('.', limit - 1)
+                if lastDot <= 0 {
+                    continue
+                }
+                if lastRawNs.Length == lastDot && name.AsSpan(0, lastDot).SequenceEqual(lastRawNs.AsSpan()) {
+                    continue
+                }
+                let rawNs = name.Substring(0, lastDot)
+                lastRawNs = rawNs
+                if builder.Add(rawNs) {
+                    distinctRawNamespaces.Add(rawNs)
+                    for var sep = rawNs.LastIndexOf('.'); sep > 0; sep = rawNs.LastIndexOf('.', sep - 1) {
+                        if !builder.Add(rawNs.Substring(0, sep)) {
+                            break
+                        }
+                    }
                 }
             }
-            let raw = names.ToArray()
-            let scopes = BuildTypeNameScopes(raw)
-            for name in raw {
-                AddNamespacePrefixes(name)
-                AddNamespacePrefixes(CanonicalTypeName(name, scopes))
+            var hasCanonicalizableNs = false
+            for rawNs in distinctRawNamespaces {
+                if NamespaceNeedsCanonicalization(rawNs) {
+                    hasCanonicalizableNs = true
+                    break
+                }
+            }
+            if hasCanonicalizableNs {
+                let nsScopes = BuildNamespaceScopes(distinctRawNamespaces)
+                for rawNs in distinctRawNamespaces {
+                    if !NamespaceNeedsCanonicalization(rawNs) {
+                        continue
+                    }
+                    let canonicalNs = CanonicalNamespaceName(rawNs, nsScopes)
+                    if builder.Add(canonicalNs) {
+                        for var sep = canonicalNs.LastIndexOf('.'); sep > 0; sep = canonicalNs.LastIndexOf(
+                            '.',
+                            sep - 1
+                        ) {
+                            if !builder.Add(canonicalNs.Substring(0, sep)) {
+                                break
+                            }
+                        }
+                    }
+                }
             }
             return builder.ToImmutable()
         }
 
-        private func BuildEmittedTypeNameIndex(rawNames IEnumerable[string]) Dictionary[string, string] {
-            let names = rawNames.ToArray()
-            let scopes = BuildTypeNameScopes(names)
+        private func BuildEmittedTypeNameIndex(nameIndex Dictionary[string, int32]) Dictionary[string, string] {
+            let names = nameIndex.Keys
+            let canonicalizable = CollectCanonicalizableNames(names)
+            let scopes = if canonicalizable != nil {
+                BuildTypeNameScopesForReserved(names, canonicalizable)
+            } else {
+                default(Dictionary[string, HashSet[string]]?)
+            }
             let index = Dictionary[string, string](StringComparer.Ordinal)
             for candidate in names {
-                let canonical = CanonicalTypeName(candidate, scopes)
-                index.TryAdd(canonical, candidate)
-                index.TryAdd(canonical.Replace('+', '.'), candidate)
+                let hasNested = candidate.IndexOf('+') >= 0
+                if scopes != nil && canonicalizable!!.Contains(candidate) {
+                    let canonical = CanonicalTypeName(candidate, scopes)
+                    if !string.Equals(canonical, candidate, StringComparison.Ordinal) && !nameIndex.ContainsKey(
+                        canonical
+                    ) {
+                        index.TryAdd(canonical, candidate)
+                    }
+                    if hasNested || canonical.IndexOf('+') >= 0 {
+                        let dotted = canonical.Replace('+', '.')
+                        if !string.Equals(dotted, candidate, StringComparison.Ordinal) && !nameIndex.ContainsKey(
+                            dotted
+                        ) {
+                            index.TryAdd(dotted, candidate)
+                        }
+                    }
+                } else if hasNested {
+                    let dotted = candidate.Replace('+', '.')
+                    if !nameIndex.ContainsKey(dotted) {
+                        index.TryAdd(dotted, candidate)
+                    }
+                }
             }
             return index
         }
 
-        private func BuildTypeNameScopes(rawNames IEnumerable[string]) Dictionary[string, HashSet[string]] {
+        private func MightBeReservedIdentifier(text string, start int32, length int32) bool ->
+        length > 0 && text[start] >= 'a' && text[start] <= 'z'
+
+        private func IsReservedSegment(text string, start int32, length int32, context IdentifierNameContext) bool {
+            if !MightBeReservedIdentifier(text, start, length) {
+                return false
+            }
+            return SyntaxFacts.IsReservedIdentifier(text.Substring(start, length), context)
+        }
+
+        private func CheckTypeSegmentReserved(fullName string, start int32, length int32) bool {
+            if length <= 0 || !MightBeReservedIdentifier(fullName, start, length) {
+                return false
+            }
+            let arity = fullName.IndexOf('`', start, length)
+            let nameLen = if arity >= 0 {
+                arity - start
+            } else {
+                length
+            }
+            return IsReservedSegment(fullName, start, nameLen, IdentifierNameContext.Type)
+        }
+
+        private func NamespaceNeedsCanonicalization(rawNs string) bool {
+            var segStart = 0
+            for var i = 0; i <= rawNs.Length; i++ {
+                if i == rawNs.Length || rawNs[i] == '.' {
+                    let segLen = i - segStart
+                    if segLen > 0 {
+                        if rawNs.IndexOf('`', segStart, segLen) >= 0 {
+                            return true
+                        }
+                        if IsReservedSegment(rawNs, segStart, segLen, IdentifierNameContext.General) {
+                            return true
+                        }
+                    }
+                    segStart = i + 1
+                }
+            }
+            return false
+        }
+
+        private func NeedsCanonicalization(fullName string) bool {
+            let nestedIndex = fullName.IndexOf('+')
+            let topEnd = if nestedIndex >= 0 {
+                nestedIndex
+            } else {
+                fullName.Length
+            }
+            let nsEnd = if topEnd > 0 {
+                fullName.LastIndexOf('.', topEnd - 1)
+            } else {
+                -1
+            }
+            if nsEnd >= 0 {
+                var segStart = 0
+                for var i = 0; i <= nsEnd; i++ {
+                    if i == nsEnd || fullName[i] == '.' {
+                        let segLen = i - segStart
+                        if segLen > 0 {
+                            if fullName.IndexOf('`', segStart, segLen) >= 0 {
+                                return true
+                            }
+                            if IsReservedSegment(fullName, segStart, segLen, IdentifierNameContext.General) {
+                                return true
+                            }
+                        }
+                        segStart = i + 1
+                    }
+                }
+            }
+            let topTypeStart = nsEnd + 1
+            if CheckTypeSegmentReserved(fullName, topTypeStart, topEnd - topTypeStart) {
+                return true
+            }
+            if nestedIndex >= 0 {
+                var segStart = nestedIndex + 1
+                for var i = segStart; i <= fullName.Length; i++ {
+                    if i == fullName.Length || fullName[i] == '+' {
+                        if CheckTypeSegmentReserved(fullName, segStart, i - segStart) {
+                            return true
+                        }
+                        segStart = i + 1
+                    }
+                }
+            }
+            return false
+        }
+
+        private func CollectCanonicalizableNames(rawNames IEnumerable[string]) HashSet[string]? {
+            var result HashSet[string]? = nil
+            for name in rawNames {
+                if NeedsCanonicalization(name) {
+                    result ??= HashSet[string](StringComparer.Ordinal)
+                    result.Add(name)
+                }
+            }
+            return result
+        }
+
+        private func BuildNamespaceScopes(distinctRawNamespaces List[string]) Dictionary[string, HashSet[string]] {
             let scopes = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
             let Add = func ($scope string, name string) {
                 if !scopes.TryGetValue($scope, out var names) {
@@ -5270,17 +5501,153 @@ class ReferenceResolver : IDisposable {
                 }
                 names.Add(name)
             }
-            for fullName in rawNames {
-                SplitRawTypeName(fullName, out var namespaceParts, out var typeParts)
+            for rawNs in distinctRawNamespaces {
+                let parts = rawNs.Split('.')
                 var parent = "namespace:"
-                for part in namespaceParts {
+                for part in parts {
                     Add(parent, StripArity(part))
                     parent += "." + part
                 }
+            }
+            return scopes
+        }
+
+        private func CanonicalNamespaceName(rawNs string, scopes IReadOnlyDictionary[string, HashSet[string]]) string {
+            let parts = rawNs.Split('.')
+            let canonical = [parts.Length]string
+            var parent = "namespace:"
+            for var i = 0; i < parts.Length; i++ {
+                let part = parts[i]
+                let sourceName = StripArity(part)
+                scopes.TryGetValue(parent, out var siblingNames)
+                canonical[i] = GetEmittedIdentifierWithScopeSet(sourceName, IdentifierNameContext.General, siblingNames)
+                parent += "." + part
+            }
+            return string.Join(".", canonical)
+        }
+
+        private func GetEmittedIdentifierWithScopeSet(
+            name string,
+            context IdentifierNameContext,
+            occupied HashSet[string]?
+        ) string {
+            if string.IsNullOrEmpty(name) || !SyntaxFacts.IsReservedIdentifier(name, context) {
+                return name
+            }
+            var candidate = name + "_"
+            while occupied != nil && occupied.Contains(candidate) {
+                candidate += "_"
+            }
+            return candidate
+        }
+
+        private func BuildTypeNameScopesForReserved(
+            rawNames IEnumerable[string],
+            canonicalizable HashSet[string]
+        ) Dictionary[string, HashSet[string]] {
+            // Collect only the parent scopes that actually hold at least one reserved segment.
+            let scopes = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
+            var needNamespaceScopes = false
+            var needNestedTypeScopes = false
+            for fullName in canonicalizable {
+                SplitRawTypeName(fullName, out var namespaceParts, out var typeParts)
+                var parent = "namespace:"
+                for part in namespaceParts {
+                    let sourceName = StripArity(part)
+                    if SyntaxFacts.IsReservedIdentifier(sourceName, IdentifierNameContext.General) {
+                        needNamespaceScopes = true
+                        if !scopes.ContainsKey(parent) {
+                            scopes[parent] = HashSet[string](StringComparer.Ordinal)
+                        }
+                    }
+                    parent += "." + part
+                }
                 parent = "type:" + string.Join(".", namespaceParts)
-                for part in typeParts {
-                    Add(parent, StripArity(part))
+                for var i = 0; i < typeParts.Length; i++ {
+                    let part = typeParts[i]
+                    let sourceName = StripArity(part)
+                    if SyntaxFacts.IsReservedIdentifier(sourceName, IdentifierNameContext.Type) {
+                        if i > 0 {
+                            needNestedTypeScopes = true
+                        }
+                        if !scopes.ContainsKey(parent) {
+                            scopes[parent] = HashSet[string](StringComparer.Ordinal)
+                        }
+                    }
                     parent += "+" + part
+                }
+            }
+            if scopes.Count == 0 {
+                return scopes
+            }
+            var lastRawNs string? = nil
+            var lastTypeScopeSet HashSet[string]? = nil
+            let seenNamespaces = if needNamespaceScopes {
+                HashSet[string](StringComparer.Ordinal)
+            } else {
+                default(HashSet[string]?)
+            }
+            for fullName in rawNames {
+                let nestedIndex = fullName.IndexOf('+')
+                let topEnd = if nestedIndex >= 0 {
+                    nestedIndex
+                } else {
+                    fullName.Length
+                }
+                let nsEnd = if topEnd > 0 {
+                    fullName.LastIndexOf('.', topEnd - 1)
+                } else {
+                    -1
+                }
+                let rawNsLen = if nsEnd >= 0 {
+                    nsEnd
+                } else {
+                    0
+                }
+                var typeScopeSet HashSet[string]?
+                if lastRawNs != nil &&
+                    lastRawNs.Length == rawNsLen &&
+                    (rawNsLen == 0 || fullName.AsSpan(0, rawNsLen).SequenceEqual(lastRawNs.AsSpan())) {
+                    typeScopeSet = lastTypeScopeSet
+                } else {
+                    let rawNs = if nsEnd >= 0 {
+                        fullName.Substring(0, nsEnd)
+                    } else {
+                        string.Empty
+                    }
+                    lastRawNs = rawNs
+                    scopes.TryGetValue("type:" + rawNs, out typeScopeSet)
+                    lastTypeScopeSet = typeScopeSet
+                    if seenNamespaces != nil && nsEnd >= 0 && seenNamespaces.Add(rawNs) {
+                        let nsParts = rawNs.Split('.')
+                        var nsParent = "namespace:"
+                        for part in nsParts {
+                            if scopes.TryGetValue(nsParent, out var nsSet) {
+                                nsSet.Add(StripArity(part))
+                            }
+                            nsParent += "." + part
+                        }
+                    }
+                }
+                if typeScopeSet != nil {
+                    let topType = fullName.Substring(nsEnd + 1, topEnd - (nsEnd + 1))
+                    typeScopeSet.Add(StripArity(topType))
+                }
+                if needNestedTypeScopes && nestedIndex >= 0 {
+                    let rawNs = lastRawNs ?? string.Empty
+                    let topType = fullName.Substring(nsEnd + 1, topEnd - (nsEnd + 1))
+                    var parent = "type:" + rawNs + "+" + topType
+                    var segStart = nestedIndex + 1
+                    for var i = segStart; i <= fullName.Length; i++ {
+                        if i == fullName.Length || fullName[i] == '+' {
+                            let part = fullName.Substring(segStart, i - segStart)
+                            if scopes.TryGetValue(parent, out var nestedSet) {
+                                nestedSet.Add(StripArity(part))
+                            }
+                            parent += "+" + part
+                            segStart = i + 1
+                        }
+                    }
                 }
             }
             return scopes
@@ -5294,7 +5661,7 @@ class ReferenceResolver : IDisposable {
                 let sourceName = StripArity(part)
                 scopes.TryGetValue(parent, out var siblingNames)
                 canonicalNamespace.Add(
-                    SyntaxFacts.GetEmittedIdentifier(sourceName, IdentifierNameContext.General, siblingNames)
+                    GetEmittedIdentifierWithScopeSet(sourceName, IdentifierNameContext.General, siblingNames)
                 )
                 parent += "." + part
             }
@@ -5314,7 +5681,7 @@ class ReferenceResolver : IDisposable {
                 }
                 scopes.TryGetValue(parent, out var siblingNames)
                 canonicalTypes.Add(
-                    SyntaxFacts.GetEmittedIdentifier(sourceName, IdentifierNameContext.Type, siblingNames) + arity
+                    GetEmittedIdentifierWithScopeSet(sourceName, IdentifierNameContext.Type, siblingNames) + arity
                 )
                 parent += "+" + part
             }
@@ -5449,9 +5816,13 @@ class ReferenceResolver : IDisposable {
         // The names come from the metadata tables. No Type is created here.
         private func BuildTypeNameIndex(assemblies ImmutableArray[Assembly]) ReferenceTypeNameIndex {
             using let measurement = CompilationMeasurements.BeginPhase("references.type-name-index")
-            let index = Dictionary[string, int32](StringComparer.Ordinal)
-            let loadedTypes = Dictionary[string, Type](StringComparer.Ordinal)
             let namesByAssembly = ReadTypeNames(assemblies)
+            var totalNames = 0
+            for var i = 0; i < namesByAssembly.Count; i++ {
+                totalNames += namesByAssembly[i].Defined.Count
+            }
+            let index = Dictionary[string, int32](totalNames, StringComparer.Ordinal)
+            let loadedTypes = Dictionary[string, Type](StringComparer.Ordinal)
             for var i = 0; i < assemblies.Length; i++ {
                 let names = namesByAssembly[i].Defined
                 let types = if AssemblyImages.TryGetValue(assemblies[i], out _) {
@@ -5477,7 +5848,7 @@ class ReferenceResolver : IDisposable {
                     LazyThreadSafetyMode.ExecutionAndPublication
                 ),
                 Lazy[Dictionary[string, string]](
-                    () -> BuildEmittedTypeNameIndex(cast[IEnumerable[string]](index.Keys)),
+                    () -> BuildEmittedTypeNameIndex(index),
                     LazyThreadSafetyMode.ExecutionAndPublication
                 )
             )
@@ -5506,13 +5877,34 @@ class ReferenceResolver : IDisposable {
         private func MakeScopedTypeNameKey(scopeKey string, simpleName string) string -> scopeKey + "\0" + simpleName
 
         private func ReadTypeNames(assemblies ImmutableArray[Assembly]) List[AssemblyTypeNames] {
-            let result = List[AssemblyTypeNames](assemblies.Length)
-            let scopeKeys = List[string](assemblies.Length)
-            let scopedKnown = Dictionary[string, AssemblyTypeNames](StringComparer.OrdinalIgnoreCase)
-            let externalDirLookups = Dictionary[string, Func[string, ([]uint8)?]](StringComparer.OrdinalIgnoreCase)
+            let count = assemblies.Length
+            let result = List[AssemblyTypeNames](count)
+            let scopeKeys = List[string](count)
+            let scopedKnown = Dictionary[string, AssemblyTypeNames](count, StringComparer.OrdinalIgnoreCase)
+            let externalDirLookups = ConcurrentDictionary[string, Func[string, ([]uint8)?]](
+                StringComparer.OrdinalIgnoreCase
+            )
             let defaultScopeKey = "alc:" + RuntimeHelpers.GetHashCode(AssemblyLoadContext.Default).ToString()
-            for asm in assemblies {
-                let names = ReadAssemblyTypeNames(asm, externalDirLookups)
+            // Read independent assembly metadata into indexed slots so parallelism never changes assembly order (#5167).
+            let rawResults = [count]AssemblyTypeNames
+            if count >= 8 && Environment.ProcessorCount > 1 {
+                let options = ParallelOptions(){MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8)}
+                Parallel.For(
+                    0,
+                    count,
+                    options,
+                    (i int32) -> {
+                        rawResults[i] = ReadAssemblyTypeNames(assemblies[i], externalDirLookups)
+                    }
+                )
+            } else {
+                for var i = 0; i < count; i++ {
+                    rawResults[i] = ReadAssemblyTypeNames(assemblies[i], externalDirLookups)
+                }
+            }
+            for var i = 0; i < count; i++ {
+                let asm = assemblies[i]
+                let names = rawResults[i]
                 let scopeKey = GetTypeNameScopeKey(asm, names.ImageOf)
                 result.Add(names)
                 scopeKeys.Add(scopeKey)
@@ -5592,7 +5984,7 @@ class ReferenceResolver : IDisposable {
 
         private func GetOrCreateExternalDirectoryImageLookup(
             directory string,
-            cache Dictionary[string, Func[string, ([]uint8)?]]
+            cache ConcurrentDictionary[string, Func[string, ([]uint8)?]]
         ) Func[string, ([]uint8)?] {
             let normalized = Path.GetFullPath(directory)
             if cache.TryGetValue(normalized, out var existing) {
@@ -5615,8 +6007,7 @@ class ReferenceResolver : IDisposable {
                     return nil
                 }
             }
-            cache[normalized] = lookup
-            return lookup
+            return cache.GetOrAdd(normalized, lookup)
         }
 
         private let MetadataLoadContextAssembly Assembly = typeof(MetadataLoadContext).Assembly
@@ -5629,7 +6020,7 @@ class ReferenceResolver : IDisposable {
 
         private func ReadAssemblyTypeNames(
             asm Assembly,
-            externalDirLookups Dictionary[string, Func[string, ([]uint8)?]]
+            externalDirLookups ConcurrentDictionary[string, Func[string, ([]uint8)?]]
         ) AssemblyTypeNames {
             let defined = List[string]()
             let forwarded = List[KeyValuePair[string, string]]()

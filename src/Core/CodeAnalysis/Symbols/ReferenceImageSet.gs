@@ -12,6 +12,7 @@ import System.Reflection.Metadata
 import System.Runtime.InteropServices
 import System.Text
 import System.Threading
+import System.Threading.Tasks
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
 internal class ReferenceImage {
@@ -976,9 +977,21 @@ internal class ReferenceImageSet {
     }
 
     private func BuildIndexedNames() IndexedNames {
-        let index = Dictionary[string, int32](StringComparer.Ordinal)
+        // Warm per-module type-name tables in parallel while merging in fixed reference order (#5167).
+        if SearchedCount >= 8 && Environment.ProcessorCount > 1 {
+            let options = ParallelOptions(){MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8)}
+            Parallel.For(
+                0,
+                SearchedCount,
+                options,
+                (i int32) -> {
+                    let _ = Modules[i].DefinedNames
+                }
+            )
+        }
         let namesByModule = List[List[string]](SearchedCount)
         let forwarded = List[Dictionary[string, ResolvedTypeReference]](SearchedCount)
+        var totalNames = 0
         for var i = 0; i < SearchedCount; i++ {
             let module = Modules[i]
             let names = List[string](module.DefinedNames)
@@ -994,9 +1007,11 @@ internal class ReferenceImageSet {
                     AddWithPublicNestedTypes(declaringModule, forward.Key, names, resolutions)
                 }
             }
+            totalNames += names.Count
             namesByModule.Add(names)
             forwarded.Add(resolutions)
         }
+        let index = Dictionary[string, int32](totalNames, StringComparer.Ordinal)
         // The first module in reference order owns a name.
         for var i = 0; i < namesByModule.Count; i++ {
             for name in namesByModule[i] {

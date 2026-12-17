@@ -322,25 +322,49 @@ internal shared class NativeProtocolMetadata {
         var found = false
         var featureCount = 0
         var manifestPayload string? = nil
+        var canonicalCtor = default(EntityHandle)
+        var nonCanonicalCtor = default(EntityHandle)
+        var checkedCtors Dictionary[EntityHandle, bool]? = nil
         for attrHandle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
             let attr = reader.GetCustomAttribute(attrHandle)
             if attr.Value.IsNil {
                 continue
             }
-            if !FixedArrayAbi.TryReadCustomAttributeType(
-                reader,
-                attr.Constructor,
-                out var ns,
-                out var name,
-                out var sigHandle,
-                out var typeHandle
-            ) {
-                continue
+            let ctor = attr.Constructor
+            var isCanonical = false
+            if ctor == canonicalCtor {
+                isCanonical = true
+            } else if ctor == nonCanonicalCtor {
+                isCanonical = false
+            } else if checkedCtors != nil && checkedCtors.TryGetValue(ctor, out var cached) {
+                isCanonical = cached
+            } else {
+                isCanonical = FixedArrayAbi.TryMatchCustomAttributeType(
+                    reader,
+                    ctor,
+                    "System.Reflection",
+                    "AssemblyMetadataAttribute",
+                    out var sigHandle,
+                    out var typeHandle
+                ) &&
+                    HasCanonicalAssemblyMetadataCtor(reader, sigHandle) &&
+                    IsCanonicalMetadataAttributeType(
+                    module,
+                    typeHandle,
+                    "System.Reflection",
+                    "AssemblyMetadataAttribute",
+                    assemblyMetadataOwner
+                )
+                if isCanonical && canonicalCtor.IsNil {
+                    canonicalCtor = ctor
+                } else if !isCanonical && nonCanonicalCtor.IsNil {
+                    nonCanonicalCtor = ctor
+                } else {
+                    checkedCtors ??= Dictionary[EntityHandle, bool]()
+                    checkedCtors[ctor] = isCanonical
+                }
             }
-            if ns != "System.Reflection" ||
-                name != "AssemblyMetadataAttribute" ||
-                !HasCanonicalAssemblyMetadataCtor(reader, sigHandle) ||
-                !IsCanonicalMetadataAttributeType(module, typeHandle, ns, name, assemblyMetadataOwner) {
+            if !isCanonical {
                 continue
             }
             try {
@@ -348,6 +372,28 @@ internal shared class NativeProtocolMetadata {
                 if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
                     return ImmutableHashSet[string].Empty
                 }
+                let keyStartOffset = blob.Offset
+                if blob.RemainingBytes <= 0 {
+                    return ImmutableHashSet[string].Empty
+                }
+                let firstByte = blob.ReadByte()
+                if firstByte == 0xFF {
+                    continue
+                }
+                blob.Offset = keyStartOffset
+                let keyByteLen = blob.ReadCompressedInteger()
+                if keyByteLen < 0 || keyByteLen > blob.RemainingBytes {
+                    return ImmutableHashSet[string].Empty
+                }
+                if keyByteLen != Key.Length && keyByteLen != FeatureKey.Length {
+                    blob.Offset = blob.Offset + keyByteLen
+                    FixedArrayAbi.SkipSerializedString(ref blob)
+                    if blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                        return ImmutableHashSet[string].Empty
+                    }
+                    continue
+                }
+                blob.Offset = keyStartOffset
                 let key = blob.ReadSerializedString()
                 if key == nil {
                     continue
@@ -413,20 +459,22 @@ internal shared class NativeProtocolMetadata {
             if attr.Value.IsNil {
                 continue
             }
-            if !FixedArrayAbi.TryReadCustomAttributeType(
+            if !FixedArrayAbi.TryMatchCustomAttributeType(
                 reader,
                 attr.Constructor,
-                out var ns,
-                out var name,
+                "System.Runtime.CompilerServices",
+                "CompilerFeatureRequiredAttribute",
                 out var sigHandle,
                 out var typeHandle
-            ) {
-                continue
-            }
-            if ns != "System.Runtime.CompilerServices" ||
-                name != "CompilerFeatureRequiredAttribute" ||
+            ) ||
                 !HasStringFirstParam(reader, sigHandle) ||
-                !IsCanonicalMetadataAttributeType(type.Module, typeHandle, ns, name, compilerFeatureRequiredOwner) {
+                !IsCanonicalMetadataAttributeType(
+                type.Module,
+                typeHandle,
+                "System.Runtime.CompilerServices",
+                "CompilerFeatureRequiredAttribute",
+                compilerFeatureRequiredOwner
+            ) {
                 continue
             }
             try {
@@ -521,20 +569,22 @@ internal shared class NativeProtocolMetadata {
             if attr.Value.IsNil {
                 continue
             }
-            if !FixedArrayAbi.TryReadCustomAttributeType(
+            if !FixedArrayAbi.TryMatchCustomAttributeType(
                 reader,
                 attr.Constructor,
-                out var ns,
-                out var name,
+                "System.Runtime.CompilerServices",
+                "CompilerFeatureRequiredAttribute",
                 out var sigHandle,
                 out var typeHandle
-            ) {
-                continue
-            }
-            if ns != "System.Runtime.CompilerServices" ||
-                name != "CompilerFeatureRequiredAttribute" ||
+            ) ||
                 !HasStringFirstParam(reader, sigHandle) ||
-                !IsCanonicalMetadataAttributeType(type.Module, typeHandle, ns, name, compilerFeatureRequiredOwner) {
+                !IsCanonicalMetadataAttributeType(
+                type.Module,
+                typeHandle,
+                "System.Runtime.CompilerServices",
+                "CompilerFeatureRequiredAttribute",
+                compilerFeatureRequiredOwner
+            ) {
                 continue
             }
             try {
@@ -573,14 +623,31 @@ internal shared class NativeProtocolMetadata {
     }
 
     private func ReadCore(assembly Assembly) NativeProtocolAssemblyContract {
-        if !HasNativeImage(assembly) {
-            return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, nil)
+        // Inspect assembly-level AssemblyMetadataAttribute entries directly before falling back
+        // to full-image CompilerFeatureRequiredAttribute scanning (#5167).
+        var entries List[(Key string, Value string?)]
+        if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
+            try {
+                entries = metadata.Read[List[(Key string, Value string?)]](
+                    (reader MetadataReader) -> ReadAssemblyMetadataEntriesFromReader(assembly, reader)
+                )
+            } catch (BadImageFormatException) {
+                if !HasNativeImage(assembly) {
+                    return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, nil)
+                }
+                rethrow
+            }
+        } else {
+            if !HasNativeImage(assembly) {
+                return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, nil)
+            }
+            entries = ReadAssemblyMetadataEntries(assembly)
         }
         let protocols = ImmutableArray.CreateBuilder[Type]()
         var found = false
         var featureCount = 0
         var manifest = default(JsonElement)
-        for (key, value) in ReadAssemblyMetadataEntries(assembly) {
+        for (key, value) in entries {
             if key == FeatureKey {
                 featureCount++
                 if featureCount > 1 || value is not string feature || feature != Schema {
@@ -685,31 +752,80 @@ internal shared class NativeProtocolMetadata {
         (Key string, Value string?)
     ] {
         let entries = List[(Key string, Value string?)]()
-        for handle in reader.CustomAttributes {
+        var canonicalCtor = default(EntityHandle)
+        var nonCanonicalCtor = default(EntityHandle)
+        var checkedCtors Dictionary[EntityHandle, bool]? = nil
+        for handle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
             let attribute = reader.GetCustomAttribute(handle)
-            if attribute.Parent.Kind != HandleKind.AssemblyDefinition || attribute.Value.IsNil {
+            if attribute.Value.IsNil {
                 continue
             }
-            if !FixedArrayAbi.TryReadCustomAttributeType(
-                reader,
-                attribute.Constructor,
-                out var ns,
-                out var name,
-                out var sigHandle,
-                out var typeHandle
-            ) {
-                continue
+            let ctor = attribute.Constructor
+            var isCanonical = false
+            if ctor == canonicalCtor {
+                isCanonical = true
+            } else if ctor == nonCanonicalCtor {
+                isCanonical = false
+            } else if checkedCtors != nil && checkedCtors.TryGetValue(ctor, out var cached) {
+                isCanonical = cached
+            } else {
+                isCanonical = FixedArrayAbi.TryMatchCustomAttributeType(
+                    reader,
+                    ctor,
+                    "System.Reflection",
+                    "AssemblyMetadataAttribute",
+                    out var sigHandle,
+                    out var typeHandle
+                ) &&
+                    HasCanonicalAssemblyMetadataCtor(reader, sigHandle) &&
+                    IsCanonicalAttributeType(
+                    origin,
+                    reader,
+                    typeHandle,
+                    "System.Reflection",
+                    "AssemblyMetadataAttribute",
+                    assemblyMetadataOwner
+                )
+                if isCanonical && canonicalCtor.IsNil {
+                    canonicalCtor = ctor
+                } else if !isCanonical && nonCanonicalCtor.IsNil {
+                    nonCanonicalCtor = ctor
+                } else {
+                    checkedCtors ??= Dictionary[EntityHandle, bool]()
+                    checkedCtors[ctor] = isCanonical
+                }
             }
-            if ns != "System.Reflection" ||
-                name != "AssemblyMetadataAttribute" ||
-                !HasCanonicalAssemblyMetadataCtor(reader, sigHandle) ||
-                !IsCanonicalAttributeType(origin, reader, typeHandle, ns, name, assemblyMetadataOwner) {
+            if !isCanonical {
                 continue
             }
             var blob = reader.GetBlobReader(attribute.Value)
             if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
                 throw BadImageFormatException("invalid AssemblyMetadataAttribute prolog")
             }
+            // Skip decoding key/value strings for unrelated AssemblyMetadataAttribute entries
+            // (such as thousands of GSharp.TypeSemantics records) while still validating blob framing (#5167).
+            let keyStartOffset = blob.Offset
+            if blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute key")
+            }
+            let firstByte = blob.ReadByte()
+            if firstByte == 0xFF {
+                continue
+            }
+            blob.Offset = keyStartOffset
+            let keyByteLen = blob.ReadCompressedInteger()
+            if keyByteLen < 0 || keyByteLen > blob.RemainingBytes {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute key length")
+            }
+            if keyByteLen != Key.Length && keyByteLen != FeatureKey.Length {
+                blob.Offset = blob.Offset + keyByteLen
+                FixedArrayAbi.SkipSerializedString(ref blob)
+                if blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                    throw BadImageFormatException("invalid AssemblyMetadataAttribute trailing named arguments")
+                }
+                continue
+            }
+            blob.Offset = keyStartOffset
             let key = blob.ReadSerializedString()
             if key == nil {
                 continue
@@ -718,7 +834,9 @@ internal shared class NativeProtocolMetadata {
             if blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
                 throw BadImageFormatException("invalid AssemblyMetadataAttribute trailing named arguments")
             }
-            entries.Add((key, value))
+            if key == Key || key == FeatureKey {
+                entries.Add((key, value))
+            }
         }
         return entries
     }
@@ -748,52 +866,178 @@ internal shared class NativeProtocolMetadata {
     ) bool -> metadata.Read[bool]((reader MetadataReader) -> HasNativeMarkerInReader(origin, reader))
 
     private func HasNativeMarkerInReader(origin Assembly, reader MetadataReader) bool {
-        for handle in reader.CustomAttributes {
+        // Check assembly-level AssemblyMetadataAttribute rows first without scanning the full CustomAttribute table.
+        var canonicalAsmCtor = default(EntityHandle)
+        var nonCanonicalAsmCtor = default(EntityHandle)
+        var checkedAsmCtors Dictionary[EntityHandle, bool]? = nil
+        for handle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
             let attribute = reader.GetCustomAttribute(handle)
             if attribute.Value.IsNil {
                 continue
             }
-            if !FixedArrayAbi.TryReadCustomAttributeType(
-                reader,
-                attribute.Constructor,
-                out var ns,
-                out var name,
-                out var sigHandle,
-                out var typeHandle
-            ) {
+            let ctor = attribute.Constructor
+            var isCanonical = false
+            if ctor == canonicalAsmCtor {
+                isCanonical = true
+            } else if ctor == nonCanonicalAsmCtor {
+                isCanonical = false
+            } else if checkedAsmCtors != nil && checkedAsmCtors.TryGetValue(ctor, out var cached) {
+                isCanonical = cached
+            } else {
+                isCanonical = FixedArrayAbi.TryMatchCustomAttributeType(
+                    reader,
+                    ctor,
+                    "System.Reflection",
+                    "AssemblyMetadataAttribute",
+                    out var sigHandle,
+                    out var typeHandle
+                ) &&
+                    HasCanonicalAssemblyMetadataCtor(reader, sigHandle) &&
+                    IsCanonicalAttributeType(
+                    origin,
+                    reader,
+                    typeHandle,
+                    "System.Reflection",
+                    "AssemblyMetadataAttribute",
+                    assemblyMetadataOwner
+                )
+                if isCanonical && canonicalAsmCtor.IsNil {
+                    canonicalAsmCtor = ctor
+                } else if !isCanonical && nonCanonicalAsmCtor.IsNil {
+                    nonCanonicalAsmCtor = ctor
+                } else {
+                    checkedAsmCtors ??= Dictionary[EntityHandle, bool]()
+                    checkedAsmCtors[ctor] = isCanonical
+                }
+            }
+            if !isCanonical {
                 continue
             }
-            if ns == "System.Reflection" && name == "AssemblyMetadataAttribute" {
-                if attribute.Parent.Kind != HandleKind.AssemblyDefinition ||
-                    !HasCanonicalAssemblyMetadataCtor(reader, sigHandle) ||
-                    !IsCanonicalAttributeType(origin, reader, typeHandle, ns, name, assemblyMetadataOwner) {
+            if HasNativeMarkerValue(reader, attribute.Value) {
+                return true
+            }
+        }
+        // Check whether CompilerFeatureRequiredAttribute even exists in this image before scanning CustomAttributes.
+        var matchingFeatureTypes HashSet[EntityHandle]? = nil
+        var matchingFeatureTypeDefs List[TypeDefinitionHandle]? = nil
+        for trHandle in reader.TypeReferences {
+            let tr = reader.GetTypeReference(trHandle)
+            if reader.StringComparer.Equals(tr.Name, "CompilerFeatureRequiredAttribute") &&
+                reader.StringComparer.Equals(tr.Namespace, "System.Runtime.CompilerServices") {
+                matchingFeatureTypes ??= HashSet[EntityHandle]()
+                matchingFeatureTypes.Add(trHandle)
+            }
+        }
+        for tdHandle in reader.TypeDefinitions {
+            let td = reader.GetTypeDefinition(tdHandle)
+            if reader.StringComparer.Equals(td.Name, "CompilerFeatureRequiredAttribute") &&
+                reader.StringComparer.Equals(td.Namespace, "System.Runtime.CompilerServices") {
+                matchingFeatureTypes ??= HashSet[EntityHandle]()
+                matchingFeatureTypes.Add(tdHandle)
+                matchingFeatureTypeDefs ??= List[TypeDefinitionHandle]()
+                matchingFeatureTypeDefs.Add(tdHandle)
+            }
+        }
+        if matchingFeatureTypes == nil {
+            return false
+        }
+        // Resolve canonical CompilerFeatureRequiredAttribute constructors once instead of per CustomAttribute row.
+        var singleCtor = default(EntityHandle)
+        var extraCtors HashSet[EntityHandle]? = nil
+        let RecordCtor = func (ctorHandle EntityHandle) {
+            if singleCtor.IsNil {
+                singleCtor = ctorHandle
+            } else if ctorHandle != singleCtor {
+                extraCtors ??= HashSet[EntityHandle]()
+                extraCtors.Add(ctorHandle)
+            }
+        }
+        for mrHandle in reader.MemberReferences {
+            let mr = reader.GetMemberReference(mrHandle)
+            if !reader.StringComparer.Equals(mr.Name, ".ctor") {
+                continue
+            }
+            var resolvedType = default(EntityHandle)
+            if mr.Parent.Kind == HandleKind.TypeReference || mr.Parent.Kind == HandleKind.TypeDefinition {
+                if !matchingFeatureTypes.Contains(mr.Parent) {
                     continue
                 }
-            } else if ns == "System.Runtime.CompilerServices" && name == "CompilerFeatureRequiredAttribute" {
-                if !HasStringFirstParam(reader, sigHandle) ||
-                    !IsCanonicalAttributeType(origin, reader, typeHandle, ns, name, compilerFeatureRequiredOwner) {
+                resolvedType = mr.Parent
+            } else if mr.Parent.Kind == HandleKind.TypeSpecification {
+                if !FixedArrayAbi.TryMatchAttributeParent(
+                    reader,
+                    mr.Parent,
+                    "System.Runtime.CompilerServices",
+                    "CompilerFeatureRequiredAttribute",
+                    out resolvedType
+                ) {
                     continue
                 }
             } else {
                 continue
             }
-            var blob = reader.GetBlobReader(attribute.Value)
-            if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+            if HasStringFirstParam(reader, mr.Signature) &&
+                IsCanonicalAttributeType(
+                origin,
+                reader,
+                resolvedType,
+                "System.Runtime.CompilerServices",
+                "CompilerFeatureRequiredAttribute",
+                compilerFeatureRequiredOwner
+            ) {
+                RecordCtor(mrHandle)
+            }
+        }
+        if matchingFeatureTypeDefs != nil {
+            for tdHandle in matchingFeatureTypeDefs {
+                if !IsCanonicalAttributeType(
+                    origin,
+                    reader,
+                    tdHandle,
+                    "System.Runtime.CompilerServices",
+                    "CompilerFeatureRequiredAttribute",
+                    compilerFeatureRequiredOwner
+                ) {
+                    continue
+                }
+                for mdHandle in reader.GetTypeDefinition(tdHandle).GetMethods() {
+                    let md = reader.GetMethodDefinition(mdHandle)
+                    if HasStringFirstParam(reader, md.Signature) {
+                        RecordCtor(mdHandle)
+                    }
+                }
+            }
+        }
+        if singleCtor.IsNil {
+            return false
+        }
+        for handle in reader.CustomAttributes {
+            let attribute = reader.GetCustomAttribute(handle)
+            let ctor = attribute.Constructor
+            if ctor != singleCtor && (extraCtors == nil || !extraCtors.Contains(ctor)) {
                 continue
             }
-            try {
-                let value = blob.ReadSerializedString()
-                if value == Key || value == FeatureKey || value?.StartsWith(
-                    "GSharp.NativeProtocols.",
-                    StringComparison.Ordinal
-                ) == true {
-                    return true
-                }
-            } catch (BadImageFormatException) {
-                continue
+            if !attribute.Value.IsNil && HasNativeMarkerValue(reader, attribute.Value) {
+                return true
             }
         }
         return false
+    }
+
+    private func HasNativeMarkerValue(reader MetadataReader, valueHandle BlobHandle) bool {
+        var blob = reader.GetBlobReader(valueHandle)
+        if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+            return false
+        }
+        try {
+            let value = blob.ReadSerializedString()
+            return value == Key || value == FeatureKey || value?.StartsWith(
+                "GSharp.NativeProtocols.",
+                StringComparison.Ordinal
+            ) == true
+        } catch (BadImageFormatException) {
+            return false
+        }
     }
 
     private func HasCanonicalAssemblyMetadataCtor(reader MetadataReader, sigHandle BlobHandle) bool {
@@ -871,9 +1115,8 @@ internal shared class NativeProtocolMetadata {
                         if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
                             continue
                         }
-                        if targetReader.GetString(exported.Namespace) == expectedNs && targetReader.GetString(
-                            exported.Name
-                        ) == expectedName {
+                        if targetReader.StringComparer.Equals(exported.Name, expectedName) &&
+                            targetReader.StringComparer.Equals(exported.Namespace, expectedNs) {
                             let targetRef = targetReader.GetAssemblyReference(
                                 cast[AssemblyReferenceHandle](exported.Implementation)
                             )
@@ -903,7 +1146,10 @@ internal shared class NativeProtocolMetadata {
             if !td.GetDeclaringType().IsNil {
                 continue
             }
-            if reader.GetString(td.Namespace) == expectedNs && reader.GetString(td.Name) == expectedName {
+            if reader.StringComparer.Equals(td.Name, expectedName) && reader.StringComparer.Equals(
+                td.Namespace,
+                expectedNs
+            ) {
                 return true
             }
         }
