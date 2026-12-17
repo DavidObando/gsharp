@@ -6966,6 +6966,17 @@ internal class ReflectionMetadataEmitter {
         if RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyCall) {
             return true
         }
+        if receiver is BoundUnaryExpression unary && SideEffectSpiller.IsPlatformCheckedOpenTypeParameter(
+            unary,
+            out _
+        ) &&
+            !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unary.Operand, isReadOnlyCall) &&
+            this.IsAddressableReceiverStorage(
+            unary.Operand,
+            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+        ) {
+            return false
+        }
         if receiver is BoundDereferenceExpression {
             return false
         }
@@ -7075,6 +7086,11 @@ internal class ReflectionMetadataEmitter {
         receiver BoundExpression,
         canLoadVariableAddress(VariableSymbol) -> bool
     ) bool -> switch receiver {
+        case unary is BoundUnaryExpression when SideEffectSpiller.IsPlatformCheckedOpenTypeParameter(unary, out _):
+        !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unary.Operand) && this.IsAddressableReceiverStorage(
+            unary.Operand,
+            canLoadVariableAddress
+        )
         case variable is BoundVariableExpression: (
             variable.NarrowedType == nil ||
                 variable.NarrowedType == variable.Variable.Type ||

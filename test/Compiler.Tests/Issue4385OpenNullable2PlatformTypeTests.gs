@@ -294,6 +294,142 @@ Console.Write("${i0}/${i1}/${ia0}/${ia1}|${s0}/${s1}/${sa0 == nil}/${sa1}|${n0}/
     }
 
     @Fact
+    func OpenNullable2_ConstrainedMutableStructReceiver_MutatesOriginalStorageAndChecksNil() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable enable
+namespace Imports4385Mut;
+public interface ICounter {
+    int Count { get; }
+    void Increment();
+}
+public interface IProp {
+    int Value { get; set; }
+}
+public sealed class ElemBox<T> {
+    public T?[] Items;
+    public ElemBox(T? initial) {
+        Items = new T?[] { initial };
+    }
+}
+`, "Imports4385Mut")
+        let source = `import Imports4385Mut
+import System
+import System.Collections.Generic
+import System.Linq
+
+struct MutableCounter : ICounter, IProp {
+    var count int32
+    var stored int32
+    prop Count int32 -> count
+    func Increment() {
+        count += 1
+    }
+    prop Value int32 {
+        get { return stored }
+        set { stored = value }
+    }
+}
+
+class RefCounter : ICounter, IProp {
+    var count int32
+    var stored int32
+    prop Count int32 -> count
+    func Increment() {
+        count += 1
+    }
+    prop Value int32 {
+        get { return stored }
+        set { stored = value }
+    }
+}
+
+class ProbeState {
+    shared {
+        var IndexCalls int32 = 0
+        func NextIndex() int32 {
+            IndexCalls += 1
+            return 0
+        }
+    }
+}
+
+func MutateLocalMethod[U ICounter](xs IEnumerable[U]) U {
+    var x = xs.FirstOrDefault()
+    x.Increment()
+    return x
+}
+
+func MutateLocalPropSet[U IProp](xs IEnumerable[U], v int32) U {
+    var x = xs.FirstOrDefault()
+    x.Value = v
+    return x
+}
+
+func MutateArrayElemMethod[U ICounter](box ElemBox[U]) int32 {
+    box.Items[ProbeState.NextIndex()].Increment()
+    return box.Items[0].Count
+}
+
+func MutateArrayElemPropSet[U IProp](box ElemBox[U], v int32) int32 {
+    box.Items[ProbeState.NextIndex()].Value = v
+    return box.Items[0].Value
+}
+
+let sMethod = MutateLocalMethod[MutableCounter]([]MutableCounter{MutableCounter{}})
+let sPropSet = MutateLocalPropSet[MutableCounter]([]MutableCounter{MutableCounter{}}, 42)
+
+let arrBox = ElemBox[MutableCounter](MutableCounter{})
+ProbeState.IndexCalls = 0
+let aMethod = MutateArrayElemMethod[MutableCounter](arrBox)
+let aMethodIdx = ProbeState.IndexCalls
+ProbeState.IndexCalls = 0
+let aPropSet = MutateArrayElemPropSet[MutableCounter](arrBox, 77)
+let aPropSetIdx = ProbeState.IndexCalls
+
+let refObj = RefCounter()
+let rMethod = MutateLocalMethod[RefCounter]([]RefCounter{refObj}).Count
+let rPropSet = MutateLocalPropSet[RefCounter]([]RefCounter{refObj}, 99).Value
+
+var nilMethod = "NO_THROW"
+try {
+    let _ = MutateLocalMethod[RefCounter]([]RefCounter{})
+} catch (e NullReferenceException) {
+    nilMethod = if e.Message.Contains("was nil") && e.Message.Contains("U!") { "NRE_M" } else { "BAD_M" }
+}
+
+var nilPropSet = "NO_THROW"
+try {
+    let _ = MutateLocalPropSet[RefCounter]([]RefCounter{}, 1)
+} catch (e NullReferenceException) {
+    nilPropSet = if e.Message.Contains("was nil") && e.Message.Contains("U!") { "NRE_P" } else { "BAD_P" }
+}
+
+var nilArrMethod = "NO_THROW"
+ProbeState.IndexCalls = 0
+try {
+    let _ = MutateArrayElemMethod[RefCounter](ElemBox[RefCounter](nil))
+} catch (e NullReferenceException) {
+    nilArrMethod = if e.Message.Contains("was nil") && e.Message.Contains("U!") && ProbeState.IndexCalls == 1 { "NRE_AM" } else { "BAD_AM:${ProbeState.IndexCalls}" }
+}
+
+var nilArrPropSet = "NO_THROW"
+ProbeState.IndexCalls = 0
+try {
+    let _ = MutateArrayElemPropSet[RefCounter](ElemBox[RefCounter](nil), 1)
+} catch (e NullReferenceException) {
+    nilArrPropSet = if e.Message.Contains("was nil") && e.Message.Contains("U!") && ProbeState.IndexCalls == 1 { "NRE_AP" } else { "BAD_AP:${ProbeState.IndexCalls}" }
+}
+
+Console.Write("${sMethod.Count}/${sPropSet.Value}|${aMethod}:${aMethodIdx}/${aPropSet}:${aPropSetIdx}|${rMethod}/${rPropSet}|${nilMethod}/${nilPropSet}/${nilArrMethod}/${nilArrPropSet}")
+`
+        let (code, diagnostics) = fixture.TryCompile(source, "Probe4385Mut", true, "/warnaserror+", "/r:" + library)
+        Assert.True(code == 0, diagnostics)
+        let app = Path.Combine(fixture.Directory, "Probe4385Mut.dll")
+        IlVerifier.Verify(app, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("1/42|1:1/77:1|1/99|NRE_M/NRE_P/NRE_AM/NRE_AP"), fixture.RunBytes(app))
+    }
+
+    @Fact
     func OpenNullable2_ClassConstrainedStillStatedNullable_RejectsDirectNonNullReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System.Collections.Generic

@@ -1323,6 +1323,11 @@ internal partial class ExpressionBinder {
             syntax.FieldIdentifier.Location,
             NameExpressionSyntax(syntax.SyntaxTree, syntax.Receiver)
         )
+        assignmentReceiver = PlatformCoercion.InsertCheck(
+            assignmentReceiver,
+            syntax.Receiver.Location,
+            "a member assignment receiver"
+        )
         let assignmentReceiverType = assignmentReceiver.Type
         if assignmentReceiverType is TupleTypeSymbol tupleType {
             let readOnlyReportName = if variable.IsReadOnly && !ReceiverVariableIsThis(variable) {

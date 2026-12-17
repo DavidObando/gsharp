@@ -1641,6 +1641,16 @@ internal partial class MethodBodyEmitter {
         ) {
             return
         }
+        if receiver is BoundUnaryExpression unary && SideEffectSpiller.IsPlatformCheckedOpenTypeParameter(
+            unary,
+            out var platformTp
+        ) &&
+            !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unary.Operand) &&
+            this.outer.IsAddressableReceiverStorage(unary.Operand, this.CanLoadVariableAddress) {
+            this.EmitAddressOf(BoundAddressOfExpression(nil, unary.Operand))
+            this.EmitPlatformCheckedAddressNotNull(platformTp, unary.PlatformCheckMessage)
+            return
+        }
         if receiver is BoundDereferenceExpression dereference {
             this.EmitExpression(dereference.Operand)
             return
@@ -1673,6 +1683,23 @@ internal partial class MethodBodyEmitter {
         }
         this.il.StoreLocal(slot)
         this.il.LoadLocalAddress(slot)
+    }
+
+    /// Issue #4385: validates a `U!` constrained receiver through its original
+    /// managed-pointer address (`U&`) without copying mutable struct storage
+    /// or re-evaluating the receiver expression.
+    private func EmitPlatformCheckedAddressNotNull(tp TypeParameterSymbol, platformCheckMessage string?) {
+        let nonNull = this.il.DefineLabel()
+        let tpToken = this.ResolveElementTypeToken(tp)
+        this.il.OpCode(ILOpCode.Dup)
+        this.il.OpCode(ILOpCode.Ldobj)
+        this.il.Token(tpToken)
+        this.il.OpCode(ILOpCode.Box)
+        this.il.Token(tpToken)
+        this.il.Branch(ILOpCode.Brtrue, nonNull)
+        this.il.OpCode(ILOpCode.Pop)
+        this.EmitNullAssertionThrow(platformCheckMessage)
+        this.il.MarkLabel(nonNull)
     }
 
     private func TryEmitBoxedTypeParameterReceiver(receiver BoundExpression, referenceOwner TypeSymbol?) bool {

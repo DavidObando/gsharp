@@ -2096,6 +2096,13 @@ internal partial class MethodBodyEmitter {
             )
         }
         switch node.Operand {
+            case unary is BoundUnaryExpression when SideEffectSpiller.IsPlatformCheckedOpenTypeParameter(
+                unary,
+                out var platformTp
+            ) {
+                this.EmitAddressOf(node.Update(unary.Operand))
+                this.EmitPlatformCheckedAddressNotNull(platformTp, unary.PlatformCheckMessage)
+            }
             case block is BoundBlockExpression {
                 // Issue #3355: execute prefix statements, then take the
                 // address of the trailing lvalue. Keeping address-of as the

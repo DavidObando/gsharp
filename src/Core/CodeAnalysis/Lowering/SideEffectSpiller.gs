@@ -13,6 +13,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
 
@@ -608,6 +609,14 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return CaptureOpaqueStorageReceiver(receiver, receiver.Syntax, statements, local)
         }
         switch receiver {
+            case unary is BoundUnaryExpression when IsPlatformCheckedOpenTypeParameter(unary, out _) {
+                let inner = this.SpillStorageReceiverParts(unary.Operand, statements, captureComponents)
+                return if object.ReferenceEquals(inner, unary.Operand) {
+                    unary
+                } else {
+                    BoundUnaryExpression(unary.Syntax, unary.Op, inner, unary.IsChecked, unary.PlatformCheckMessage)
+                }
+            }
             case block is BoundBlockExpression {
                 statements.AddRange(block.Statements)
                 return this.SpillStorageReceiverParts(block.Expression, statements, captureComponents)
@@ -1125,6 +1134,25 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             default: false
         }
 
+        /// Issue #4385: matches a platform-coercion `!!` wrapper over an open
+        /// non-struct-constrained type parameter (`U! -> U`) so constrained
+        /// receiver emission preserves original storage addressability.
+        internal func IsPlatformCheckedOpenTypeParameter(
+            unary BoundUnaryExpression,
+            @NotNullWhen(true) out typeParameter TypeParameterSymbol?
+        ) bool {
+            if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
+                unary.Operand.Type.TryGetPlatformUnderlying(out var underlying) &&
+                underlying is TypeParameterSymbol tp &&
+                !tp.HasValueTypeConstraint &&
+                object.ReferenceEquals(unary.Type, tp) {
+                typeParameter = tp
+                return true
+            }
+            typeParameter = nil
+            return false
+        }
+
         /// Whether [`receiver`](paramref) denotes value storage rather than
         /// a copy: field/element chains and captured conditional addresses.
         /// Only reference owners and collection/index components may be spilled
@@ -1139,6 +1167,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     return false
                 }
                 switch receiver {
+                    case unary is BoundUnaryExpression when IsPlatformCheckedOpenTypeParameter(unary, out _) {
+                        receiver = unary.Operand
+                        continue
+                    }
                     case BoundDereferenceExpression{Operand: BoundAddressOfExpression address} {
                         receiver = address.Operand
                         continue
