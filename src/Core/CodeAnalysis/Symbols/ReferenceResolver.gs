@@ -26,8 +26,9 @@ import System.Runtime.Loader
 import System.Security.Cryptography
 import System.Threading
 import System.Threading.Tasks
-import System.Xml.Linq
+import System.Text
 import System.Text.Json
+import System.Xml.Linq
 import SystemObject = System.Object
 
 /// Resolves imported types by name across a configurable set of referenced
@@ -54,6 +55,7 @@ import SystemObject = System.Object
 /// (cref:CurrentAssemblyName), call (cref:TryUseMetadataIndex), or call
 /// (cref:Dispose) while any compilation uses the resolver.
 class ReferenceResolver : IDisposable {
+    private let borrowedState ConsumerIndependentReferenceState?
     private let assemblies ImmutableArray[Assembly]
     private let ownAssemblies ImmutableHashSet[Assembly]
     private let ownAssemblySimpleNames ImmutableHashSet[string]
@@ -67,7 +69,7 @@ class ReferenceResolver : IDisposable {
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
     private let conflictingExplicitReferenceNames ImmutableHashSet[string]
     private let targetingPackPolicy TargetingPackEffectImages?
-    private sealed class ResolvedTypeEntry {
+    internal sealed class ResolvedTypeEntry {
         internal let Type Type?
         internal let IsPubliclyVisible bool
 
@@ -77,20 +79,16 @@ class ReferenceResolver : IDisposable {
         }
     }
 
-    // Issue #5144: use default ordinal string comparer so ConcurrentDictionary takes its
-    // devirtualized fast path, pre-size to avoid early GrowTable locks, and store visibility inline.
-    private let resolveCache ConcurrentDictionary[string, ResolvedTypeEntry] = ConcurrentDictionary[
-        string,
-        ResolvedTypeEntry
-    ](Environment.ProcessorCount, 1024)
+    // Issue #5144 / #5145: when backed by borrowedState, resolveCache references the shared
+    // positive-only cache while negativeResolveCache stays per-request so speculative user
+    // identifier misses never accumulate across worker requests.
+    private let resolveCache ConcurrentDictionary[string, ResolvedTypeEntry]
+    private let negativeResolveCache ConcurrentDictionary[string, bool] = ConcurrentDictionary[string, bool]()
     private let visibleResolveCache ConcurrentDictionary[ScopedResolveKey, Type] = ConcurrentDictionary[
         ScopedResolveKey,
         Type
     ]()
-    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?] = ConcurrentDictionary[
-        Type,
-        MissingAssemblyReferenceInfo?
-    ](ReferenceEqualityComparer.Instance)
+    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?]
 
     private data struct SemanticAggregateKey(Type Type, ConsumerAssemblyName string) : IEquatable[
         SemanticAggregateKey
@@ -110,8 +108,7 @@ class ReferenceResolver : IDisposable {
     ConcurrentDictionary[SemanticAggregateKey, StructSymbol]()
 
     // Resolver-scoped cache of C# 14/15 extension-block metadata per holder type (#6335).
-    private let extensionBlockMembersCache ConcurrentDictionary[Type, ImportedExtensionBlockMembers] =
-    ConcurrentDictionary[Type, ImportedExtensionBlockMembers](ReferenceEqualityComparer.Instance)
+    private let extensionBlockMembersCache ConcurrentDictionary[Type, ImportedExtensionBlockMembers]
 
     /// Returns cached C# 14/15 extension-block members for [`holderType`](paramref) (#6335).
     /// Entries tie their lifetime to this resolver and keep deterministic metadata order.
@@ -158,12 +155,23 @@ class ReferenceResolver : IDisposable {
     private var utf8LiteralResolutionCount int32
     private var disposed int32
 
-    internal prop Utf8LiteralResolutionCount int32 -> Volatile.Read(&utf8LiteralResolutionCount)
+    internal prop Utf8LiteralResolutionCount int32 -> if borrowedState is {} state {
+        state.Utf8LiteralResolutionCount
+    } else {
+        Volatile.Read(&utf8LiteralResolutionCount)
+    }
+
+    internal prop IsBorrowedWorkerView bool -> borrowedState != nil
+
+    internal prop BorrowedStateIdentity object? -> borrowedState
 
     internal func GetOrResolveUtf8LiteralMembers(
         factory(ReferenceResolver) -> ClrSpanTypes.Utf8LiteralMembers
     ) ClrSpanTypes
         .Utf8LiteralMembers {
+        if borrowedState is {} state {
+            return state.GetOrResolveUtf8LiteralMembers(this, factory)
+        }
         let existing = Volatile.Read(&utf8LiteralMembers)
         if existing != nil {
             return existing
@@ -819,6 +827,7 @@ class ReferenceResolver : IDisposable {
         conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil,
         targetingPackPolicy TargetingPackEffectImages? = nil
     ) {
+        this.borrowedState = nil
         this.assemblies = assemblies
         this.ownAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
         let simpleNames = ImmutableHashSet.CreateBuilder[string](StringComparer.OrdinalIgnoreCase)
@@ -841,6 +850,13 @@ class ReferenceResolver : IDisposable {
             StringComparer.OrdinalIgnoreCase
         )
         this.targetingPackPolicy = targetingPackPolicy
+        this.resolveCache = ConcurrentDictionary[string, ResolvedTypeEntry](Environment.ProcessorCount, 1024)
+        this.MissingHierarchyCache = ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?](
+            ReferenceEqualityComparer.Instance
+        )
+        this.extensionBlockMembersCache = ConcurrentDictionary[Type, ImportedExtensionBlockMembers](
+            ReferenceEqualityComparer.Instance
+        )
         this.typeNameIndex = typeNameIndex ?? CreateTypeNameIndex(assemblies)
         this.namespaceIndex = Lazy[ImmutableHashSet[string]](
             BuildNamespaceIndex,
@@ -886,6 +902,37 @@ class ReferenceResolver : IDisposable {
                 MapTypeSymbol.RegisterReferenceProjector(assembly, this.MapClrTypeToReferences)
             }
         }
+    }
+
+    internal init(borrowedState ConsumerIndependentReferenceState) {
+        this.borrowedState = borrowedState
+        this.assemblies = borrowedState.Assemblies
+        this.ownAssemblies = borrowedState.OwnAssemblies
+        this.ownAssemblySimpleNames = borrowedState.OwnAssemblySimpleNames
+        this.metadataContext = borrowedState.MetadataContext
+        this.imageSet = borrowedState.ImageSet
+        this.runtimeContext = nil
+        this.missingTransitiveReferences = borrowedState.MissingTransitiveReferences
+        this.hostFallbackAssemblyNames = borrowedState.HostFallbackAssemblyNames
+        this.explicitReferenceAssemblies = borrowedState.ExplicitReferenceAssemblies
+        this.conflictingExplicitReferenceNames = borrowedState.ConflictingExplicitReferenceNames
+        this.targetingPackPolicy = borrowedState.TargetingPackPolicy
+        this.resolveCache = borrowedState.PositiveResolveCache
+        this.MissingHierarchyCache = borrowedState.MissingHierarchyCache
+        this.extensionBlockMembersCache = borrowedState.ExtensionBlockMembersCache
+        this.typeNameIndex = borrowedState.TypeNameIndex
+        this.namespaceIndex = Lazy[ImmutableHashSet[string]](
+            BuildNamespaceIndex,
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
+        this.arityInsensitiveTypeNames = Lazy[Dictionary[string, ImmutableArray[string]]](
+            BuildArityInsensitiveTypeNames,
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
+        this.emittedTypeNameIndex = Lazy[Dictionary[string, string]](
+            () -> BuildEmittedTypeNameIndex(this.CurrentNameIndex()),
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
     }
 
     private class NotFoundSentinel { }
@@ -1248,10 +1295,19 @@ class ReferenceResolver : IDisposable {
         if Interlocked.Exchange(&disposed, 1) != 0 {
             return
         }
-        resolveCache.Clear()
         visibleResolveCache.Clear()
         semanticAggregateCache.Clear()
+        negativeResolveCache.Clear()
+        CurrentAssemblyName = nil
         Volatile.Write(&warmNameIndex, default(Dictionary[string, int32]?))
+        if borrowedState is {} state {
+            // Borrowed per-request view (#5145): release only compilation-owned state.
+            // The worker cache owns the MetadataLoadContext, ImageSet, and shared caches.
+            Volatile.Write(&imageSet, default(ReferenceImageSet?))
+            state.ReleaseBorrower()
+            return
+        }
+        resolveCache.Clear()
         Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
         // ADR-0209 §11: drop the resolver's reference only; PEReader lifetime stays rooted by
         // reachable symbols/modules and is reclaimed on GC once no symbol references the set.
@@ -1718,6 +1774,8 @@ class ReferenceResolver : IDisposable {
             }
             resolved = cached.Type
             isPubliclyVisible = cached.IsPubliclyVisible
+        } else if negativeResolveCache.ContainsKey(cacheKey) {
+            return false
         } else {
             for asm in assemblies {
                 if !string.Equals(asm.GetName().Name, assemblySimpleName, StringComparison.Ordinal) {
@@ -1733,14 +1791,13 @@ class ReferenceResolver : IDisposable {
             } else {
                 false
             }
-            resolveCache.TryAdd(
-                cacheKey,
-                if resolved != nil {
-                    ResolvedTypeEntry(resolved, isPubliclyVisible)
-                } else {
-                    MissResolvedEntry
-                }
-            )
+            if resolved != nil {
+                resolveCache.TryAdd(cacheKey, ResolvedTypeEntry(resolved, isPubliclyVisible))
+            } else if borrowedState != nil {
+                negativeResolveCache.TryAdd(cacheKey, true)
+            } else {
+                resolveCache.TryAdd(cacheKey, MissResolvedEntry)
+            }
         }
         if resolved == nil || (!isPubliclyVisible && !IsExternallyResolvable(resolved, consumerAssemblyName)) {
             return false
@@ -1923,6 +1980,9 @@ class ReferenceResolver : IDisposable {
     private var downlevelTarget int32 = 0
 
     private func IsDownlevelTarget() bool {
+        if borrowedState is {} shared {
+            return shared.IsDownlevelTarget(this)
+        }
         var state = Volatile.Read(&downlevelTarget)
         if state == 0 {
             state = if TargetsDownlevelFramework() {
@@ -2190,6 +2250,7 @@ class ReferenceResolver : IDisposable {
     /// The comparison mode calls it, so that its lookups leave no state behind.
     internal func DiscardResolutionCache() {
         resolveCache.Clear()
+        negativeResolveCache.Clear()
         visibleResolveCache.Clear()
     }
 
@@ -2495,19 +2556,25 @@ class ReferenceResolver : IDisposable {
         if string.IsNullOrEmpty(fullName) {
             return false
         }
-        if resolveCache.TryGetValue(fullName, out var cached) {
-            if cached.Type == nil {
+        let warm = Volatile.Read(&warmNameIndex)
+        let useSharedPositiveCache = borrowedState != nil && warm == nil
+        if borrowedState == nil || useSharedPositiveCache {
+            if resolveCache.TryGetValue(fullName, out var cached) {
+                if cached.Type == nil {
+                    return false
+                }
+                entry = cached
+                return true
+            }
+            if negativeResolveCache.ContainsKey(fullName) {
                 return false
             }
-            entry = cached
-            return true
         }
         // Look the name up in the name -> assembly map. The map is the adopted
         // persisted index, or else the index read from the metadata names.
         // Create the Type only for a name that is looked up.
         // A name that is not in the map is a miss.
         // If the recorded assembly cannot supply a name, scan the assemblies in order.
-        let warm = Volatile.Read(&warmNameIndex)
         let typeIndex = if warm == nil {
             typeNameIndex.Value
         } else {
@@ -2517,7 +2584,9 @@ class ReferenceResolver : IDisposable {
         if nameIndex.TryGetValue(fullName, out var assemblyIndex) &&
             TryMaterializeIndexedType(fullName, assemblyIndex, typeIndex, out var indexed) {
             let resolvedEntry = ResolvedTypeEntry(indexed, ComputeIsPubliclyVisible(indexed))
-            resolveCache.TryAdd(fullName, resolvedEntry)
+            if borrowedState == nil || useSharedPositiveCache {
+                resolveCache.TryAdd(fullName, resolvedEntry)
+            }
             entry = resolvedEntry
             return true
         }
@@ -2527,11 +2596,19 @@ class ReferenceResolver : IDisposable {
         ) &&
             TryMaterializeIndexedType(rawName, assemblyIndex, typeIndex, out indexed) {
             let resolvedEntry = ResolvedTypeEntry(indexed, ComputeIsPubliclyVisible(indexed))
-            resolveCache.TryAdd(fullName, resolvedEntry)
+            if borrowedState == nil || useSharedPositiveCache {
+                resolveCache.TryAdd(fullName, resolvedEntry)
+            }
             entry = resolvedEntry
             return true
         }
-        resolveCache.TryAdd(fullName, MissResolvedEntry)
+        if borrowedState != nil {
+            if useSharedPositiveCache {
+                negativeResolveCache.TryAdd(fullName, true)
+            }
+        } else {
+            resolveCache.TryAdd(fullName, MissResolvedEntry)
+        }
         return false
     }
 
@@ -2621,7 +2698,21 @@ class ReferenceResolver : IDisposable {
     /// and returns `null` so the caller can skip the affected
     /// member (issue #340). The recorded names feed the
     /// (cref:MissingTransitiveReferences) diagnostic surface.
-    private class FallbackMetadataAssemblyResolver : MetadataAssemblyResolver {
+    internal class FallbackMetadataAssemblyResolver : MetadataAssemblyResolver {
+        internal struct CapturedReferenceFile {
+            internal let FullPath string
+            internal let Bytes[]uint8
+            internal let LastWriteTimeUtcTicks int64
+            internal let Sha256 string
+
+            internal init(fullPath string, bytes[]uint8, lastWriteTimeUtcTicks int64, sha256 string) {
+                FullPath = fullPath
+                Bytes = bytes
+                LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+                Sha256 = sha256
+            }
+        }
+
         private let assemblyBytes Dictionary[string, []uint8] = Dictionary[string, []uint8](
             StringComparer.OrdinalIgnoreCase
         )
@@ -2634,15 +2725,18 @@ class ReferenceResolver : IDisposable {
         private let gate object = SystemObject()
         private let targetingPack TargetingPackEffectImages?
         private let imageLookup Func[string, ([]uint8)?]
+        private let preCapturedExplicitBytes Dictionary[string, []uint8]?
 
         init(
             explicitPaths IEnumerable[string],
             hostPaths IEnumerable[string],
             targetingPack TargetingPackEffectImages? = nil,
-            fallbackReferencePaths IEnumerable[string]? = nil
+            fallbackReferencePaths IEnumerable[string]? = nil,
+            preCapturedExplicitBytes Dictionary[string, []uint8]? = nil
         ) {
             this.targetingPack = targetingPack
             this.imageLookup = GetImage
+            this.preCapturedExplicitBytes = preCapturedExplicitBytes
             let shared = hostPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
             // Read each assembly into memory so no file handles are held open.
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
@@ -2687,7 +2781,12 @@ class ReferenceResolver : IDisposable {
                     assemblyPaths[hostSimpleName] = fullPath
                     return
                 }
-                let bytes = if shared.Contains(fullPath) {
+                let bytes = if isExplicit && preCapturedExplicitBytes != nil && preCapturedExplicitBytes.TryGetValue(
+                    fullPath,
+                    out var captured
+                ) {
+                    captured
+                } else if shared.Contains(fullPath) {
                     SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
                 } else {
                     GetOrReadSharedReferenceBytes(fullPath)
@@ -2750,8 +2849,16 @@ class ReferenceResolver : IDisposable {
                 ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, imageLookup, targetingPack)
                 originalPath = assemblyPaths[assemblyNamesByPath[Path.GetFullPath(path)]]
             } else {
-                // Fallback: read from disk without holding file locks (#853, #6323).
-                let buffer = GetOrReadSharedReferenceBytes(Path.GetFullPath(path))
+                // Fallback: use pre-captured bytes when available, else read without holding file locks (#853, #6323, #5145).
+                let fullPath = Path.GetFullPath(path)
+                let buffer = if preCapturedExplicitBytes != nil && preCapturedExplicitBytes.TryGetValue(
+                    fullPath,
+                    out var captured
+                ) {
+                    captured
+                } else {
+                    GetOrReadSharedReferenceBytes(fullPath)
+                }
                 asm = context.LoadFromByteArray(buffer)
                 ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, imageLookup, targetingPack)
             }
@@ -2947,12 +3054,98 @@ class ReferenceResolver : IDisposable {
                 return loadedBytes
             }
 
+            internal func CaptureReferenceFile(fullPath string) CapturedReferenceFile {
+                var existingEntry SharedReferenceImageEntry? = nil
+                var candidate([]uint8)? = nil
+                var candidateFromHost = false
+                if SharedHostAssemblyBytes.TryGetValue(fullPath, out var hostCached) {
+                    candidate = hostCached
+                    candidateFromHost = true
+                } else {
+                    lock SharedReferenceGate {
+                        if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var existing) &&
+                            existing.Image.TryGetTarget(out var cached) {
+                            existingEntry = existing
+                            candidate = cached
+                        }
+                    }
+                }
+                var mtimeTicks int64 = 0
+                let loadedBytes = VerifyOrReadReferenceBytesWithTimestamp(
+                    fullPath,
+                    candidate,
+                    out var matchedCandidate,
+                    out mtimeTicks
+                )
+                if matchedCandidate {
+                    if !candidateFromHost {
+                        lock SharedReferenceGate {
+                            sharedReferenceAccessCounter++
+                            if existingEntry != nil {
+                                existingEntry.LastAccess = sharedReferenceAccessCounter
+                            }
+                        }
+                    }
+                    return CapturedReferenceFile(
+                        fullPath,
+                        loadedBytes,
+                        mtimeTicks,
+                        ReferenceResolver.GetOrComputeImageSha256(loadedBytes)
+                    )
+                }
+                var canonicalBytes = loadedBytes
+                lock SharedReferenceGate {
+                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) && raced.Image.TryGetTarget(
+                        out var racedBytes
+                    ) &&
+                        racedBytes.AsSpan().SequenceEqual(loadedBytes) {
+                        sharedReferenceAccessCounter++
+                        raced.LastAccess = sharedReferenceAccessCounter
+                        canonicalBytes = racedBytes
+                    } else {
+                        sharedReferenceAccessCounter++
+                        SharedReferenceAssemblyBytes[fullPath] = SharedReferenceImageEntry(
+                            WeakReference[[]uint8](loadedBytes),
+                            sharedReferenceAccessCounter
+                        )
+                        sharedReferenceInsertsSincePrune++
+                        if sharedReferenceInsertsSincePrune >= SharedReferencePruneInterval ||
+                            SharedReferenceAssemblyBytes.Count > MaxSharedReferenceImageEntries {
+                            PruneSharedReferenceImages_Locked()
+                        }
+                    }
+                }
+                return CapturedReferenceFile(
+                    fullPath,
+                    canonicalBytes,
+                    mtimeTicks,
+                    ReferenceResolver.GetOrComputeImageSha256(canonicalBytes)
+                )
+            }
+
             private func OpenReadSharedFileStream(path string) Stream -> FileStream(
                 path,
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete
             )
+
+            private func VerifyOrReadReferenceBytesWithTimestamp(
+                fullPath string,
+                candidate([]uint8)?,
+                out matchedCandidate bool,
+                out lastWriteTimeUtcTicks int64
+            )[]uint8 {
+                matchedCandidate = false
+                using let stream = FileStream(
+                    fullPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete
+                )
+                lastWriteTimeUtcTicks = File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks
+                return VerifyOrReadStreamBytes(stream, candidate, out matchedCandidate)
+            }
 
             private func VerifyOrReadReferenceBytes(
                 fullPath string,
@@ -2962,6 +3155,11 @@ class ReferenceResolver : IDisposable {
             )[]uint8 {
                 matchedCandidate = false
                 using let stream = openStream(fullPath)
+                return VerifyOrReadStreamBytes(stream, candidate, out matchedCandidate)
+            }
+
+            private func VerifyOrReadStreamBytes(stream Stream, candidate([]uint8)?, out matchedCandidate bool)[]uint8 {
+                matchedCandidate = false
                 let initialLength = stream.Length
                 if candidate == nil || initialLength != int64(candidate.Length) {
                     return ReadStreamBytes(stream, initialLength)
@@ -4364,7 +4562,209 @@ class ReferenceResolver : IDisposable {
             let resolverPaths = List[string](paths)
             resolverPaths.AddRange(fallbackRefs)
             resolverPaths.AddRange(hostPaths)
-            let resolver = FallbackMetadataAssemblyResolver(paths, hostPaths, packPolicy, fallbackRefs)
+            let closure = BuildMetadataContextClosure(
+                paths,
+                hostPaths,
+                packPolicy,
+                fallbackRefs,
+                fallbackToDefault,
+                preCapturedExplicitBytes: nil
+            )
+            let created = ReferenceResolver(
+                closure.Loaded,
+                closure.MetadataContext,
+                closure.Missing,
+                explicitReferenceAssemblies: closure.ExplicitAssemblies,
+                hostFallbackAssemblyNames: closure.HostFallbackAssemblyNames,
+                conflictingExplicitReferenceNames: closure.ConflictingExplicitNames,
+                targetingPackPolicy: packPolicy
+            )
+            let weakCreated = WeakReference[ReferenceResolver](created)
+            for asm in closure.Loaded {
+                AssemblyResolvers.AddOrUpdate(asm, weakCreated)
+            }
+            AttachImageSet(created, closure.Resolver, resolverPaths)
+            return created
+        }
+
+        internal func BuildConsumerIndependentState(
+            paths List[string],
+            hostPaths IReadOnlyList[string],
+            targetingPacks[]string,
+            preCapturedExplicitBytes Dictionary[string, []uint8]
+        ) ConsumerIndependentReferenceState {
+            let packPolicy TargetingPackEffectImages? = if targetingPacks.Length > 0 {
+                TargetingPackEffectImages(targetingPacks)
+            } else {
+                default(TargetingPackEffectImages?)
+            }
+            let closure = BuildMetadataContextClosure(
+                paths,
+                hostPaths,
+                packPolicy,
+                List[string](),
+                fallbackToDefault: false,
+                preCapturedExplicitBytes
+            )
+            let imageSet ReferenceImageSet? = if MetadataModel.Current == MetadataModelMode.Mlc {
+                default(ReferenceImageSet?)
+            } else {
+                TryBuildImageSet(closure.Loaded, closure.Resolver, closure.ResolverPaths)
+            }
+            return ConsumerIndependentReferenceState(
+                closure.Loaded,
+                closure.MetadataContext,
+                imageSet,
+                closure.Missing,
+                closure.HostFallbackAssemblyNames,
+                closure.ExplicitAssemblies,
+                closure.ConflictingExplicitNames,
+                packPolicy,
+                CreateTypeNameIndex(closure.Loaded)
+            )
+        }
+
+        internal func GetDefaultHostFallbackPaths() IReadOnlyList[string] -> GetHostBclTrustedPlatformAssemblies()
+
+        internal func TryGetSafeFullPath(path string) string? {
+            try {
+                return Path.GetFullPath(path)
+            } catch (ex Exception) when ex is ArgumentException ||
+                ex is NotSupportedException ||
+                ex is PathTooLongException {
+                return nil
+            }
+        }
+
+        internal func SafeGetTypeFromAssembly(assembly Assembly, fullName string) Type? -> SafeGetType(
+            assembly,
+            fullName
+        )
+
+        internal func ComputeIsPubliclyVisibleType(type Type) bool {
+            try {
+                return !ImportedExtensionBlockMetadata.IsSyntheticExtensionType(type) && type.IsVisible
+            } catch (Exception) {
+                return false
+            }
+        }
+
+        internal func ProjectClrTypeCore(
+            hostType Type?,
+            metadataContext MetadataLoadContext?,
+            ownAssemblies ImmutableHashSet[Assembly],
+            tryResolveRaw Func[string, Type?]
+        ) Type? {
+            if hostType == nil {
+                return nil
+            }
+            if object.ReferenceEquals(hostType, ClrOverloadResolution.InlineOutVarArgumentType) ||
+                object.ReferenceEquals(hostType, ClrOverloadResolution.DefaultLiteralArgumentType) ||
+                object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) || object.ReferenceEquals(
+                hostType,
+                ClrOverloadResolution.DeferredBranchyArgumentType
+            ) {
+                throw InvalidOperationException(
+                    "Internal compiler error: the overload-resolution sentinel '${hostType.FullName}' escaped the " +
+                        "binder and reached type projection. An inline `out var`/`out let`/`out _` or `default` argument " +
+                        "was not rebound to its resolved parameter type on some binder exit path (issue #2126). This is a " +
+                        "compiler bug; the sentinel must never participate in generic inference, projection, or emit."
+                )
+            }
+            if metadataContext == nil {
+                return hostType
+            }
+            if hostType.IsArray {
+                let mappedElement = ProjectClrTypeCore(
+                    hostType.GetElementType()!!,
+                    metadataContext,
+                    ownAssemblies,
+                    tryResolveRaw
+                )
+                let rank = hostType.GetArrayRank()
+                return if rank == 1 {
+                    mappedElement!!.MakeArrayType()
+                } else {
+                    mappedElement!!.MakeArrayType(rank)
+                }
+            }
+            if hostType.IsByRef {
+                return ProjectClrTypeCore(
+                    hostType.GetElementType()!!,
+                    metadataContext,
+                    ownAssemblies,
+                    tryResolveRaw
+                )!!.MakeByRefType()
+            }
+            if hostType.IsPointer {
+                return ProjectClrTypeCore(
+                    hostType.GetElementType()!!,
+                    metadataContext,
+                    ownAssemblies,
+                    tryResolveRaw
+                )!!.MakePointerType()
+            }
+            if hostType.IsGenericType && !hostType.IsGenericTypeDefinition {
+                let mappedDefinition = ProjectClrTypeCore(
+                    hostType.GetGenericTypeDefinition(),
+                    metadataContext,
+                    ownAssemblies,
+                    tryResolveRaw
+                )
+                let hostArguments = hostType.GetGenericArguments()
+                let mappedArgs = [hostArguments.Length]Type
+                for var i = 0; i < hostArguments.Length; i++ {
+                    mappedArgs[i] = ProjectClrTypeCore(
+                        hostArguments[i],
+                        metadataContext,
+                        ownAssemblies,
+                        tryResolveRaw
+                    )!!
+                }
+                return mappedDefinition!!.MakeGenericType(mappedArgs)
+            }
+            if hostType.IsGenericParameter {
+                return hostType
+            }
+            if ownAssemblies.Contains(hostType.Assembly) {
+                return hostType
+            }
+            let fullName = hostType.FullName
+            if !string.IsNullOrEmpty(fullName) && tryResolveRaw(fullName) is {} mapped {
+                return mapped
+            }
+            let assemblyIdentity = hostType.Assembly?.GetName().FullName ??
+                hostType.Assembly?.GetName().Name ??
+                string.Empty
+            let ex = InvalidOperationException(
+                "Unable to project CLR type '$hostType' (assembly '${hostType.Assembly?.GetName().Name}') " +
+                    "into the reference set's MetadataLoadContext. The type could not be resolved by name from the " +
+                    "supplied references and is not a recognised array/byref/pointer/generic shape. Returning the host " +
+                    "type would cause a cross-context identity mismatch in later reflection calls."
+            )
+            ex.Data[UnprojectableTypeNameKey] = hostType.FullName ?? hostType.Name
+            ex.Data[UnprojectableAssemblyNameKey] = assemblyIdentity
+            throw ex
+        }
+
+        private func BuildMetadataContextClosure(
+            paths List[string],
+            hostPaths IReadOnlyList[string],
+            packPolicy TargetingPackEffectImages?,
+            fallbackRefs List[string],
+            fallbackToDefault bool,
+            preCapturedExplicitBytes Dictionary[string, []uint8]?
+        ) MetadataContextClosure {
+            let resolverPaths = List[string](paths)
+            resolverPaths.AddRange(fallbackRefs)
+            resolverPaths.AddRange(hostPaths)
+            let resolver = FallbackMetadataAssemblyResolver(
+                paths,
+                hostPaths,
+                packPolicy,
+                fallbackRefs,
+                preCapturedExplicitBytes
+            )
             let userAssemblyNames = paths
                 .Select(resolver.GetAssemblyNameFromPath)
                 .OfType[string]()
@@ -4389,32 +4789,6 @@ class ReferenceResolver : IDisposable {
             } else {
                 ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, builder)
             }
-            // ADR-0084 follow-on (issue #724). The user-supplied references
-            // frequently sit on top of the BCL — Gsharp.Extensions.dll, for
-            // example, surfaces helpers that take System.String / IEnumerable[T]
-            // arguments. The host fallback paths are already in the MLC's
-            // resolver closure; load the BCL/runtime subset of them into the
-            // user-visible `loaded` set as well so that
-            // ReferenceResolver.TryResolveType("System.String") finds the MLC
-            // copy and not the host's copy (the latter would cross-context
-            // mismatch later in member binding). The filter intentionally
-            // excludes non-runtime host assemblies (test runners, user libraries
-            // the host pulled in) to keep `loaded` to the user-meaningful
-            // surface. The augmentation is *only* applied when the user
-            // references include at least one non-BCL/runtime path: callers that
-            // pass only raw BCL (e.g. integration tests pinning a single
-            // System.Private.CoreLib) get exactly the surface they asked for.
-            //
-            // Issue #4924: nor is it applied for a downlevel target, whose core
-            // library is the supplied `netstandard.dll` or `mscorlib`. That target
-            // brings its own complete BCL surface, and every host type visible to
-            // binding beyond it is a type the target framework does not have:
-            // `import System` put the host's `MemoryExtensions` in scope, so
-            // `s.Contains('x')` bound to `MemoryExtensions.Contains(ReadOnlySpan<char>,
-            // char)` in `System.Private.CoreLib`, and `d.TryAdd(k, v)` to the host's
-            // `CollectionExtensions`, an output .NET Framework cannot load. The host
-            // assemblies stay in the resolver closure above, so a supplied reference
-            // that depends on them (Gsharp.Extensions) still resolves its signatures.
             var userHasNonBcl = false
             for path in paths {
                 if !IsBclOrRuntimeAssemblyPath(path) {
@@ -4465,24 +4839,19 @@ class ReferenceResolver : IDisposable {
             }
             let loaded = builder.ToImmutable()
             let missing = ComputeMissingTransitiveReferences(loaded, mlc, resolver)
-            let created = ReferenceResolver(
+            return MetadataContextClosure(
                 loaded,
                 mlc,
                 missing,
-                explicitReferenceAssemblies: explicitAssemblies,
-                hostFallbackAssemblyNames: fallbackHostPaths
+                explicitAssemblies,
+                fallbackHostPaths
                     .Select(resolver.GetAssemblyNameFromPath)
                     .OfType[string]()
                     .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
-                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames,
-                targetingPackPolicy: packPolicy
+                resolver.ConflictingExplicitNames,
+                resolver,
+                resolverPaths
             )
-            let weakCreated = WeakReference[ReferenceResolver](created)
-            for asm in loaded {
-                AssemblyResolvers.AddOrUpdate(asm, weakCreated)
-            }
-            AttachImageSet(created, resolver, resolverPaths)
-            return created
         }
 
         // ADR-0209 §5, §11 & §20 Q2: build and cache the handle-backed set for host-backed resolvers
@@ -7062,5 +7431,566 @@ struct ReferenceInfo {
     /// Gets the module version id (MVID) read from the reference's PE metadata.
     prop Mvid Guid {
         get;
+    }
+}
+
+internal sealed class MetadataContextClosure {
+    internal let Loaded ImmutableArray[Assembly]
+    internal let MetadataContext MetadataLoadContext
+    internal let Missing ImmutableArray[string]
+    internal let ExplicitAssemblies ImmutableHashSet[Assembly]
+    internal let HostFallbackAssemblyNames ImmutableHashSet[string]
+    internal let ConflictingExplicitNames ImmutableHashSet[string]
+    internal let Resolver ReferenceResolver.FallbackMetadataAssemblyResolver
+    internal let ResolverPaths List[string]
+
+    internal init(
+        loaded ImmutableArray[Assembly],
+        metadataContext MetadataLoadContext,
+        missing ImmutableArray[string],
+        explicitAssemblies ImmutableHashSet[Assembly],
+        hostFallbackAssemblyNames ImmutableHashSet[string],
+        conflictingExplicitNames ImmutableHashSet[string],
+        resolver ReferenceResolver.FallbackMetadataAssemblyResolver,
+        resolverPaths List[string]
+    ) {
+        Loaded = loaded
+        MetadataContext = metadataContext
+        Missing = missing
+        ExplicitAssemblies = explicitAssemblies
+        HostFallbackAssemblyNames = hostFallbackAssemblyNames
+        ConflictingExplicitNames = conflictingExplicitNames
+        Resolver = resolver
+        ResolverPaths = resolverPaths
+    }
+}
+
+/// Consumer-independent partition of a (cref:ReferenceResolver) that can safely survive
+/// across compiler-worker requests for the exact same ordered reference closure (#5145).
+/// Never stores consumer assembly name, `InternalsVisibleTo` visibility caches,
+/// `semanticAggregateCache`, or negative user-identifier lookup misses.
+internal sealed class ConsumerIndependentReferenceState {
+    private let lifetimeGate object = SystemObject()
+    private var activeBorrowers int32 = 0
+    private var evicted bool = false
+    private var disposed bool = false
+    private var imageSet ReferenceImageSet?
+    private var utf8LiteralMembers ClrSpanTypes.Utf8LiteralMembers?
+    private var utf8LiteralResolutionCount int32 = 0
+    private var downlevelTarget int32 = 0
+
+    internal let Assemblies ImmutableArray[Assembly]
+    internal let OwnAssemblies ImmutableHashSet[Assembly]
+    internal let OwnAssemblySimpleNames ImmutableHashSet[string]
+    internal let MetadataContext MetadataLoadContext
+    internal let MissingTransitiveReferences ImmutableArray[string]
+    internal let HostFallbackAssemblyNames ImmutableHashSet[string]
+    internal let ExplicitReferenceAssemblies ImmutableHashSet[Assembly]
+    internal let ConflictingExplicitReferenceNames ImmutableHashSet[string]
+    internal let TargetingPackPolicy ReferenceResolver.TargetingPackEffectImages?
+    internal let TypeNameIndex Lazy[ReferenceTypeNameIndex]
+    internal let PositiveResolveCache ConcurrentDictionary[string, ReferenceResolver.ResolvedTypeEntry] =
+    ConcurrentDictionary[string, ReferenceResolver.ResolvedTypeEntry](Environment.ProcessorCount, 1024)
+    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?] =
+    ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?](ReferenceEqualityComparer.Instance)
+    internal let ExtensionBlockMembersCache ConcurrentDictionary[Type, ImportedExtensionBlockMembers] =
+    ConcurrentDictionary[Type, ImportedExtensionBlockMembers](ReferenceEqualityComparer.Instance)
+
+    internal init(
+        assemblies ImmutableArray[Assembly],
+        metadataContext MetadataLoadContext,
+        imageSet ReferenceImageSet?,
+        missingTransitiveReferences ImmutableArray[string],
+        hostFallbackAssemblyNames ImmutableHashSet[string],
+        explicitReferenceAssemblies ImmutableHashSet[Assembly],
+        conflictingExplicitReferenceNames ImmutableHashSet[string],
+        targetingPackPolicy ReferenceResolver.TargetingPackEffectImages?,
+        typeNameIndex Lazy[ReferenceTypeNameIndex]
+    ) {
+        Assemblies = assemblies
+        OwnAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
+        let simpleNames = ImmutableHashSet.CreateBuilder[string](StringComparer.OrdinalIgnoreCase)
+        for asm in assemblies {
+            if asm.GetName().Name is {} simpleName && !string.IsNullOrEmpty(simpleName) {
+                simpleNames.Add(simpleName)
+            }
+        }
+        OwnAssemblySimpleNames = simpleNames.ToImmutable()
+        MetadataContext = metadataContext
+        this.imageSet = imageSet
+        MissingTransitiveReferences = missingTransitiveReferences
+        HostFallbackAssemblyNames = hostFallbackAssemblyNames
+        ExplicitReferenceAssemblies = explicitReferenceAssemblies
+        ConflictingExplicitReferenceNames = conflictingExplicitReferenceNames
+        TargetingPackPolicy = targetingPackPolicy
+        TypeNameIndex = typeNameIndex
+        for assembly in assemblies {
+            MapTypeSymbol.RegisterReferenceProjector(assembly, this.ProjectHostType)
+        }
+    }
+
+    internal prop ImageSet ReferenceImageSet? -> Volatile.Read(&imageSet)
+
+    internal prop Utf8LiteralResolutionCount int32 -> Volatile.Read(&utf8LiteralResolutionCount)
+
+    internal prop IsDisposed bool {
+        get {
+            lock lifetimeGate {
+                return disposed
+            }
+        }
+    }
+
+    internal func AddBorrower() {
+        lock lifetimeGate {
+            if disposed {
+                throw ObjectDisposedException("ConsumerIndependentReferenceState")
+            }
+            activeBorrowers++
+        }
+    }
+
+    internal func ReleaseBorrower() {
+        var shouldDispose = false
+        lock lifetimeGate {
+            if activeBorrowers > 0 {
+                activeBorrowers--
+            }
+            if evicted && activeBorrowers == 0 && !disposed {
+                disposed = true
+                shouldDispose = true
+            }
+        }
+        if shouldDispose {
+            DisposeOwnedResources()
+        }
+    }
+
+    internal func MarkEvictedAndDisposeIfUnused() {
+        var shouldDispose = false
+        lock lifetimeGate {
+            evicted = true
+            if activeBorrowers == 0 && !disposed {
+                disposed = true
+                shouldDispose = true
+            }
+        }
+        if shouldDispose {
+            DisposeOwnedResources()
+        }
+    }
+
+    internal func GetOrResolveUtf8LiteralMembers(
+        resolver ReferenceResolver,
+        factory(ReferenceResolver) -> ClrSpanTypes.Utf8LiteralMembers
+    ) ClrSpanTypes
+        .Utf8LiteralMembers {
+        let existing = Volatile.Read(&utf8LiteralMembers)
+        if existing != nil {
+            return existing
+        }
+        let resolved = factory(resolver)
+        let prior = Interlocked.CompareExchange(&utf8LiteralMembers, resolved, nil)
+        if prior == nil {
+            Interlocked.Increment(&utf8LiteralResolutionCount)
+            return resolved
+        }
+        return prior
+    }
+
+    internal func IsDownlevelTarget(resolver ReferenceResolver) bool {
+        var state = Volatile.Read(&downlevelTarget)
+        if state == 0 {
+            state = if resolver.TargetsDownlevelFramework() {
+                1
+            } else {
+                2
+            }
+            Volatile.Write(&downlevelTarget, state)
+        }
+        return state == 1
+    }
+
+    private func ProjectHostType(hostType Type?) Type? -> ReferenceResolver.ProjectClrTypeCore(
+        hostType,
+        MetadataContext,
+        OwnAssemblies,
+        TryResolveForProjection
+    )
+
+    private func TryResolveForProjection(fullName string) Type? {
+        if string.IsNullOrEmpty(fullName) {
+            return nil
+        }
+        var entry ReferenceResolver.ResolvedTypeEntry? = nil
+        if PositiveResolveCache.TryGetValue(fullName, out var cached) && cached.Type != nil {
+            entry = cached
+        } else {
+            let index = TypeNameIndex.Value
+            if index.Names.TryGetValue(fullName, out var assemblyIndex) &&
+                TryMaterializeType(fullName, assemblyIndex, index, out var resolved) {
+                let created = ReferenceResolver.ResolvedTypeEntry(
+                    resolved,
+                    ReferenceResolver.ComputeIsPubliclyVisibleType(resolved)
+                )
+                PositiveResolveCache.TryAdd(fullName, created)
+                entry = created
+            } else if (fullName.IndexOf('.') >= 0 || fullName.IndexOf('_') >= 0) &&
+                index.EmittedNames.Value.TryGetValue(fullName, out var rawName) &&
+                index.Names.TryGetValue(rawName, out assemblyIndex) &&
+                TryMaterializeType(rawName, assemblyIndex, index, out resolved) {
+                let created = ReferenceResolver.ResolvedTypeEntry(
+                    resolved,
+                    ReferenceResolver.ComputeIsPubliclyVisibleType(resolved)
+                )
+                PositiveResolveCache.TryAdd(fullName, created)
+                entry = created
+            }
+        }
+        if entry == nil || entry.Type == nil {
+            return nil
+        }
+        let resolvedType = entry.Type
+        if entry.IsPubliclyVisible {
+            return resolvedType
+        }
+        let scanName = resolvedType.FullName ?? fullName
+        for asm in Assemblies {
+            let candidate = ReferenceResolver.SafeGetTypeFromAssembly(asm, scanName)
+            if candidate != nil && ReferenceResolver.ComputeIsPubliclyVisibleType(candidate) {
+                return candidate
+            }
+        }
+        return resolvedType
+    }
+
+    private func TryMaterializeType(
+        fullName string,
+        assemblyIndex int32,
+        index ReferenceTypeNameIndex,
+        @NotNullWhen(true) out type Type?
+    ) bool {
+        if index.LoadedTypes.TryGetValue(fullName, out type) {
+            return true
+        }
+        if assemblyIndex >= 0 && assemblyIndex < Assemblies.Length {
+            type = ReferenceResolver.SafeGetTypeFromAssembly(Assemblies[assemblyIndex], fullName)
+            if type != nil {
+                return true
+            }
+        }
+        for asm in Assemblies {
+            type = ReferenceResolver.SafeGetTypeFromAssembly(asm, fullName)
+            if type != nil {
+                return true
+            }
+        }
+        type = nil
+        return false
+    }
+
+    private func DisposeOwnedResources() {
+        PositiveResolveCache.Clear()
+        MissingHierarchyCache.Clear()
+        ExtensionBlockMembersCache.Clear()
+        Volatile.Write(&imageSet, default(ReferenceImageSet?))
+        Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
+        MetadataContext.Dispose()
+    }
+}
+
+/// Bounded LRU cache of consumer-independent reference state for compiler workers (#5145).
+/// Keyed by metadata model, ordered reference paths with size, last-write timestamp, and
+/// SHA-256 content fingerprint, normalized targeting-pack manifests, and host fallback paths.
+/// Builds cache misses from the exact pre-hashed byte snapshots so key and loaded image cannot drift.
+internal sealed class WorkerReferenceResolverCache : IDisposable {
+    internal const DefaultMaxEntries int32 = 4
+
+    private sealed class CacheEntry {
+        internal let Key string
+        internal let State ConsumerIndependentReferenceState
+
+        internal init(key string, state ConsumerIndependentReferenceState) {
+            Key = key
+            State = state
+        }
+    }
+
+    private let gate object = SystemObject()
+    private let maxEntries int32
+    private let entriesByKey Dictionary[string, CacheEntry] = Dictionary[string, CacheEntry](StringComparer.Ordinal)
+    private let lruOrder List[CacheEntry] = List[CacheEntry]()
+    private var hitCount int64 = 0
+    private var missCount int64 = 0
+    private var evictionCount int64 = 0
+    private var disposed bool = false
+
+    internal init(maxEntries int32 = DefaultMaxEntries) {
+        if maxEntries < 1 {
+            throw ArgumentOutOfRangeException(nameof(maxEntries), "Cache capacity must be at least 1.")
+        }
+        this.maxEntries = maxEntries
+    }
+
+    internal prop EntryCount int32 {
+        get {
+            lock gate {
+                return entriesByKey.Count
+            }
+        }
+    }
+
+    internal prop HitCount int64 {
+        get {
+            lock gate {
+                return hitCount
+            }
+        }
+    }
+
+    internal prop MissCount int64 {
+        get {
+            lock gate {
+                return missCount
+            }
+        }
+    }
+
+    internal prop EvictionCount int64 {
+        get {
+            lock gate {
+                return evictionCount
+            }
+        }
+    }
+
+    internal func Acquire(
+        referencePaths IEnumerable[string]?,
+        targetingPacks IEnumerable[string]? = nil
+    ) ReferenceResolver -> Acquire(referencePaths, ReferenceResolver.GetDefaultHostFallbackPaths(), targetingPacks)
+
+    internal func Acquire(
+        referencePaths IEnumerable[string]?,
+        hostPaths IReadOnlyList[string],
+        targetingPacks IEnumerable[string]? = nil
+    ) ReferenceResolver {
+        let mode = MetadataModel.Current
+        if mode == MetadataModelMode.Compare || referencePaths == nil {
+            return ReferenceResolver.WithReferences(referencePaths, hostPaths, targetingPacks)
+        }
+        let orderedPaths = List[string]()
+        let capturedFiles = List[ReferenceResolver.FallbackMetadataAssemblyResolver.CapturedReferenceFile]()
+        let preCapturedByPath = Dictionary[string, []uint8](StringComparer.Ordinal)
+        let capturedMetaByPath = Dictionary[
+            string,
+            ReferenceResolver.FallbackMetadataAssemblyResolver.CapturedReferenceFile
+        ](StringComparer.Ordinal)
+        for path in referencePaths {
+            if string.IsNullOrWhiteSpace(path) {
+                continue
+            }
+            let fullPath = ReferenceResolver.TryGetSafeFullPath(path)
+            if fullPath == nil || !File.Exists(fullPath) {
+                continue
+            }
+            if capturedMetaByPath.TryGetValue(fullPath, out var existingCaptured) {
+                orderedPaths.Add(fullPath)
+                capturedFiles.Add(existingCaptured)
+                continue
+            }
+            try {
+                let captured = ReferenceResolver.FallbackMetadataAssemblyResolver.CaptureReferenceFile(fullPath)
+                orderedPaths.Add(fullPath)
+                capturedFiles.Add(captured)
+                capturedMetaByPath[fullPath] = captured
+                preCapturedByPath[fullPath] = captured.Bytes
+            } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
+                return ReferenceResolver.WithReferences(referencePaths, hostPaths, targetingPacks)
+            }
+        }
+        if orderedPaths.Count == 0 {
+            return ReferenceResolver.WithReferences(referencePaths, hostPaths, targetingPacks)
+        }
+        let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
+            Array.Empty[string]()
+        let cacheKey = BuildCacheKey(mode, capturedFiles, packs, hostPaths)
+        lock gate {
+            if disposed {
+                return ReferenceResolver.WithReferences(referencePaths, hostPaths, targetingPacks)
+            }
+            if entriesByKey.TryGetValue(cacheKey, out var cached) {
+                MoveToMostRecent_Locked(cached)
+                cached.State.AddBorrower()
+                hitCount++
+                CompilationMeasurements.Count("references.worker-cache-hits")
+                return ReferenceResolver(cached.State)
+            }
+            missCount++
+        }
+        CompilationMeasurements.Count("references.worker-cache-misses")
+        let built = ReferenceResolver.BuildConsumerIndependentState(orderedPaths, hostPaths, packs, preCapturedByPath)
+        var evictedStates List[ConsumerIndependentReferenceState]? = nil
+        var activeState = built
+        var disposeBuilt = false
+        lock gate {
+            if disposed {
+                disposeBuilt = true
+            } else if entriesByKey.TryGetValue(cacheKey, out var raced) {
+                MoveToMostRecent_Locked(raced)
+                raced.State.AddBorrower()
+                activeState = raced.State
+                disposeBuilt = true
+            } else {
+                let entry = CacheEntry(cacheKey, built)
+                entriesByKey[cacheKey] = entry
+                lruOrder.Add(entry)
+                built.AddBorrower()
+                while lruOrder.Count > maxEntries {
+                    let oldest = lruOrder[0]
+                    lruOrder.RemoveAt(0)
+                    entriesByKey.Remove(oldest.Key)
+                    evictionCount++
+                    evictedStates ??= List[ConsumerIndependentReferenceState]()
+                    evictedStates.Add(oldest.State)
+                }
+            }
+        }
+        if disposeBuilt {
+            built.MarkEvictedAndDisposeIfUnused()
+        }
+        if evictedStates != nil {
+            for state in evictedStates {
+                state.MarkEvictedAndDisposeIfUnused()
+            }
+        }
+        if disposed {
+            return ReferenceResolver.WithReferences(referencePaths, hostPaths, targetingPacks)
+        }
+        return ReferenceResolver(activeState)
+    }
+
+    internal func TryTrimOldestEntry() bool {
+        var oldestState ConsumerIndependentReferenceState? = nil
+        lock gate {
+            if lruOrder.Count == 0 {
+                return false
+            }
+            let oldest = lruOrder[0]
+            lruOrder.RemoveAt(0)
+            entriesByKey.Remove(oldest.Key)
+            evictionCount++
+            oldestState = oldest.State
+        }
+        oldestState?.MarkEvictedAndDisposeIfUnused()
+        return true
+    }
+
+    internal func Clear() {
+        var toDispose List[ConsumerIndependentReferenceState]? = nil
+        lock gate {
+            if lruOrder.Count > 0 {
+                toDispose = List[ConsumerIndependentReferenceState](lruOrder.Count)
+                for entry in lruOrder {
+                    toDispose.Add(entry.State)
+                }
+                evictionCount += int64(lruOrder.Count)
+                lruOrder.Clear()
+                entriesByKey.Clear()
+            }
+        }
+        if toDispose != nil {
+            for state in toDispose {
+                state.MarkEvictedAndDisposeIfUnused()
+            }
+        }
+    }
+
+    func Dispose() {
+        var toDispose List[ConsumerIndependentReferenceState]? = nil
+        lock gate {
+            if disposed {
+                return
+            }
+            disposed = true
+            if lruOrder.Count > 0 {
+                toDispose = List[ConsumerIndependentReferenceState](lruOrder.Count)
+                for entry in lruOrder {
+                    toDispose.Add(entry.State)
+                }
+                lruOrder.Clear()
+                entriesByKey.Clear()
+            }
+        }
+        if toDispose != nil {
+            for state in toDispose {
+                state.MarkEvictedAndDisposeIfUnused()
+            }
+        }
+    }
+
+    private func MoveToMostRecent_Locked(entry CacheEntry) {
+        let index = lruOrder.IndexOf(entry)
+        if index >= 0 && index < lruOrder.Count - 1 {
+            lruOrder.RemoveAt(index)
+            lruOrder.Add(entry)
+        }
+    }
+
+    private func BuildCacheKey(
+        mode MetadataModelMode,
+        capturedFiles List[ReferenceResolver.FallbackMetadataAssemblyResolver.CapturedReferenceFile],
+        targetingPacks[]string,
+        hostPaths IReadOnlyList[string]
+    ) string {
+        let sb = StringBuilder(capturedFiles.Count * 160 + 256)
+        sb.Append("M:")
+        sb.Append(int32(mode))
+        sb.Append("\0R:")
+        sb.Append(capturedFiles.Count)
+        for file in capturedFiles {
+            sb.Append('\0')
+            sb.Append(file.FullPath)
+            sb.Append('\0')
+            sb.Append(file.Bytes.Length)
+            sb.Append('\0')
+            sb.Append(file.LastWriteTimeUtcTicks)
+            sb.Append('\0')
+            sb.Append(file.Sha256)
+        }
+        let normalizedPacks = targetingPacks
+            .Select(ReferenceResolver.TryGetSafeFullPath)
+            .OfType[string]()
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy((root string) -> root, StringComparer.Ordinal)
+            .ToArray()
+        sb.Append("\0T:")
+        sb.Append(normalizedPacks.Length)
+        for root in normalizedPacks {
+            sb.Append('\0')
+            sb.Append(root)
+            let manifestPath = Path.Combine(root, "data", "FrameworkList.xml")
+            if File.Exists(manifestPath) {
+                try {
+                    let manifest = ReferenceResolver.FallbackMetadataAssemblyResolver.CaptureReferenceFile(manifestPath)
+                    sb.Append('\0')
+                    sb.Append(manifest.Bytes.Length)
+                    sb.Append('\0')
+                    sb.Append(manifest.LastWriteTimeUtcTicks)
+                    sb.Append('\0')
+                    sb.Append(manifest.Sha256)
+                } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
+                    sb.Append("\0unreadable")
+                }
+            } else {
+                sb.Append("\0missing")
+            }
+        }
+        sb.Append("\0H:")
+        sb.Append(hostPaths.Count)
+        for hostPath in hostPaths {
+            sb.Append('\0')
+            sb.Append(ReferenceResolver.TryGetSafeFullPath(hostPath) ?? hostPath)
+        }
+        return sb.ToString()
     }
 }

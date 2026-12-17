@@ -76,6 +76,7 @@ open class SdkLayoutTests {
         )
         Assert.Equal("Gsharp", props["Language"])
         Assert.Equal("Managed", props["TargetRuntime"])
+        Assert.Equal("true", props["GSharpUseSharedCompilation"])
         Assert.Contains("Gsharp.NET.Sdk.dll", props["GsharpToolFullPath"])
         Assert.Contains("gsc.dll", props["GsharpCompilerFullPath"])
         Assert.Contains("gsfmt.dll", props["GsharpFormatterFullPath"])

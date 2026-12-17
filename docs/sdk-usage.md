@@ -62,23 +62,29 @@ When `ProduceReferenceAssembly=true`, `dotnet pack` places reference assemblies 
 
 The SDK's MSBuild task DLL is published as `netstandard2.0` so it loads in any MSBuild host (full-framework MSBuild, `dotnet build`, IDEs). The bundled `gsc.dll` compiler is `net10.0` and is invoked via `dotnet gsc.dll`, so it runs on any host that has the .NET 10 runtime installed.
 
-## Opt-in compiler reuse
+## Shared compilation
 
-Set `<GSharpUseSharedCompilation>true</GSharpUseSharedCompilation>` or pass
-`-p:GSharpUseSharedCompilation=true` to reuse the compiler within one MSBuild
-node and build. The default remains `false`. Standalone `dotnet gsc.dll`
-compilation is unchanged. Workers do not load Roslyn or retain compilation
+`GSharpUseSharedCompilation` defaults to `true`, reusing a bounded compiler
+worker within one MSBuild node and build. Set
+`<GSharpUseSharedCompilation>false</GSharpUseSharedCompilation>` or pass
+`-p:GSharpUseSharedCompilation=false` to opt out to one-shot standalone
+`dotnet gsc.dll` compilation. Workers do not load Roslyn or retain compilation
 results.
 
 Each node owns at most one compiler worker, with one active request. MSBuild
 still schedules projects. `GSharpWorkerGrant` supplies the per-request CPU
 grant (default `1`); the initial worker compiles serially even with a larger
 grant. The request carries the working directory, arguments, and environment.
-Reference contexts remain request-local. Requests still run every configured
-G# diagnostic analyzer, then retire the worker. Analyzer code can retain
-threads or process events; compiler reuse does not yet assume those contexts
-unload safely. Roslyn source generators continue to run in the separate
-generator tool.
+Workers cache only consumer-independent reference state (loaded images,
+`MetadataLoadContext`, handle-backed image sets, and type/namespace/arity
+indexes) in a bounded LRU cache keyed by ordered reference path, size,
+timestamp, and SHA-256 content fingerprint; compilation-owned state
+(`CurrentAssemblyName`, `InternalsVisibleTo` visibility lookups,
+`semanticAggregateCache`, and speculative misses) stays request-local and is
+never shared across requests. Requests still run every configured
+G# diagnostic analyzer; clean opt-in analyzers reuse their load context, while
+unmarked or non-reusable analyzers retire the worker. Roslyn source generators
+continue to run in the separate generator tool.
 
 Workers retire after 64 requests, after 60 idle seconds, or when a full
 collection reports at least 256 MiB of retained managed memory, or the
