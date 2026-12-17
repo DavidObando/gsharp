@@ -136,9 +136,9 @@ function repositoryMatchStrings(section: string): string[] {
 describe('gsharp.tmLanguage.json', () => {
   it('keeps UTF-8 strings adjacent, text-escaped and non-interpolating', () => {
     const utf8 = grammar.repository['utf8-string'];
-    const prefix = new RegExp(utf8.begin);
+    const prefix = new RegExp(utf8.begin, 'u');
     expect(prefix.exec('u8"$name${unclosed"')?.index).toBe(0);
-    for (const spelling of ['au8"x"', '$u8"x"', 'U8"x"', 'u8 "x"']) {
+    for (const spelling of ['au8"x"', 'éu8"x"', '$u8"x"', 'U8"x"', 'u8 "x"']) {
       expect(prefix.test(spelling)).toBe(false);
     }
     expect(utf8.patterns).toEqual([{include: '#string-escape'}]);
@@ -150,11 +150,11 @@ describe('gsharp.tmLanguage.json', () => {
 
   it('keeps byte strings non-interpolating with an adjacent unescaped prefix', () => {
     const bytes = grammar.repository['byte-string'];
-    const prefix = new RegExp(bytes.begin);
+    const prefix = new RegExp(bytes.begin, 'u');
     expect(prefix.exec('b"$name${literal}"')?.index).toBe(0);
-    expect(prefix.test('ab"x"')).toBe(false);
-    expect(prefix.test('$b"x"')).toBe(false);
-    expect(prefix.test('b "x"')).toBe(false);
+    for (const spelling of ['ab"x"', 'éb"x"', '$b"x"', 'b "x"']) {
+      expect(prefix.test(spelling)).toBe(false);
+    }
     expect(bytes.patterns.some((p: {include?: string}) =>
       p.include?.startsWith('#interpolation'))).toBe(false);
     const escape = new RegExp(bytes.patterns[0].match);
@@ -210,11 +210,33 @@ describe('gsharp.tmLanguage.json', () => {
       'abstract',
       'shared',
       'sizeof',
+      'span',
+      'notnull',
     ];
     const missing = required.filter(
       (kw) => !contextual.some((r) => r.test(kw)),
     );
     expect(missing).toEqual([]);
+  });
+
+  it('keeps yield in control keywords and avoids duplicate contextual accessors', () => {
+    const keywordPatterns: {name?: string; match?: string}[] =
+      grammar.repository.keywords.patterns;
+    const control = new RegExp(
+      keywordPatterns.find((p) => p.name === 'keyword.control.gsharp')!.match!,
+    );
+    const contextual = new RegExp(
+      keywordPatterns.find((p) => p.name === 'keyword.modifier.contextual.gsharp')!.match!,
+    );
+    const accessor = new RegExp(
+      keywordPatterns.find((p) => p.name === 'keyword.other.accessor.gsharp')!.match!,
+    );
+    expect(control.test('yield')).toBe(true);
+    expect(contextual.test('yield')).toBe(false);
+    expect(accessor.test('remove')).toBe(true);
+    expect(accessor.test('raise')).toBe(true);
+    expect(contextual.test('remove')).toBe(false);
+    expect(contextual.test('raise')).toBe(false);
   });
 
   it('does not treat `where` as a keyword (G# uses bracketed constraints)', () => {
@@ -245,15 +267,29 @@ describe('gsharp.tmLanguage.json', () => {
     expect(matchers.some((r) => r.test('extension'))).toBe(false);
   });
 
-  it('recognizes assembly-target annotations', () => {
-    const annotationMatchers = repositoryMatchStrings('annotations').map(
-      (m) => new RegExp(m, 'u'),
-    );
-    expect(
-      annotationMatchers.some((r) =>
-        r.test('@assembly:InternalsVisibleTo'),
-      ),
-    ).toBe(true);
+  it('recognizes all 11 annotation targets and dotted attribute names', () => {
+    const [targetedPattern, plainPattern] = grammar.repository.annotations.patterns;
+    const targeted = new RegExp(targetedPattern.match, 'u');
+    const plain = new RegExp(plainPattern.match, 'u');
+    const targets = [
+      'assembly',
+      'module',
+      'file',
+      'field',
+      'param',
+      'return',
+      'type',
+      'method',
+      'property',
+      'event',
+      'genericparam',
+    ];
+    for (const target of targets) {
+      const m = targeted.exec(`@${target}:System.Runtime.Example`);
+      expect(m?.[2]).toBe(target);
+      expect(m?.[4]).toBe('System.Runtime.Example');
+    }
+    expect(plain.exec('@System.Obsolete')?.[2]).toBe('System.Obsolete');
   });
 
   it('recognizes anonymous-object and explicit-interface declaration forms', () => {
@@ -381,7 +417,6 @@ describe('gsharp.tmLanguage.json', () => {
       ['..', 'keyword.operator.range.gsharp'],
       ['...', 'keyword.operator.spread.gsharp'],
       ['->', 'keyword.operator.arrow.gsharp'],
-      ['=>', 'keyword.operator.arrow.gsharp'],
       ['<-', 'keyword.operator.channel.gsharp'],
       ['++', 'keyword.operator.increment.gsharp'],
       ['--', 'keyword.operator.increment.gsharp'],
@@ -406,6 +441,41 @@ describe('gsharp.tmLanguage.json', () => {
       expect(result).not.toBeNull();
       expect(result!.text).toBe(op);
       expect(result!.name).toBe(scope);
+    });
+
+    it('does not tokenize the non-existent `=>` operator as a single arrow token', () => {
+      expect(tokenize('=>')).toEqual({
+        name: 'keyword.operator.assignment.gsharp',
+        text: '=',
+      });
+    });
+  });
+
+  describe('language-configuration.json', () => {
+    const configPath = path.resolve(
+      __dirname,
+      '../../language-configuration.json',
+    );
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+
+    it('configures block comments, backtick pairs, and Unicode/escaped wordPattern', () => {
+      expect(config.comments.blockComment).toEqual(['/*', '*/']);
+      expect(config.autoClosingPairs).toContainEqual({
+        open: '`',
+        close: '`',
+        notIn: ['string'],
+      });
+      expect(config.surroundingPairs).toContainEqual(['`', '`']);
+
+      const wp = config.wordPattern;
+      const re =
+        typeof wp === 'string'
+          ? new RegExp(`^(?:${wp})$`)
+          : new RegExp(`^(?:${wp.pattern})$`, wp.flags);
+      for (const word of ['WordCount', 'café', 'αif', '$class', '$return', '_foo_1']) {
+        expect(re.test(word)).toBe(true);
+      }
+      expect(re.test('123')).toBe(false);
     });
   });
 });

@@ -56,7 +56,7 @@ for (const {name, source, tokens, absent = [], format} of grammarCases) {
     const categories = {
       keyword: ['keyword'], identifier: ['identifier', 'function', 'class-name'],
       type: ['builtin', 'class-name'], function: ['function'], number: ['number'],
-      operator: ['operator'], string: ['string', 'raw-string', 'byte-string'], format: ['format'],
+      operator: ['operator'], string: ['string', 'raw-string', 'byte-string', 'utf8-string'], format: ['format'],
       char: ['char'], interpolation: ['interpolation'], escape: ['char', 'string-escape', 'dollar-escape', 'byte-escape'],
       annotation: ['attr-name'], constant: ['constant', 'boolean'], comment: ['comment'],
     };
@@ -116,6 +116,110 @@ test('Prism keeps exact byte literals distinct from CLR string interpolation', (
     assert.ok(!types(Prism.tokenize(input, Prism.languages.gsharp)).includes('byte-string'), input);
   }
   assert.ok(types(Prism.tokenize('"${name}"', Prism.languages.gsharp)).includes('interpolation'));
+});
+
+test('Prism keeps UTF-8 span literals distinct, text-escaped, and non-interpolating', () => {
+  registerGrammar();
+  function types(tokens) {
+    return tokens.flatMap((token) => typeof token === 'string'
+      ? [] : [token.type, ...(Array.isArray(token.content) ? types(token.content) : [])]);
+  }
+  for (const input of ['u8"$name${literal}"', 'u8"${"', 'u8"\\xF\\U0001F600"']) {
+    const actual = types(Prism.tokenize(input, Prism.languages.gsharp));
+    assert.ok(actual.includes('utf8-string'), input);
+    assert.ok(!actual.includes('interpolation'), input);
+  }
+  for (const input of ['au8"x"', 'éu8"x"', '$u8"x"', 'U8"x"', 'u8 "x"']) {
+    assert.ok(!types(Prism.tokenize(input, Prism.languages.gsharp)).includes('utf8-string'), input);
+  }
+});
+
+test('Prism handles all 11 annotation targets, dotted names, doc comments, extension methods, and calls', () => {
+  registerGrammar();
+  function flatTokens(tokens) {
+    return tokens.flatMap((token) => typeof token === 'string'
+      ? []
+      : [{type: token.type, alias: token.alias, content: typeof token.content === 'string' ? token.content : ''},
+        ...(Array.isArray(token.content) ? flatTokens(token.content) : [])]);
+  }
+  const targets = [
+    'assembly', 'module', 'file', 'field', 'param',
+    'return', 'type', 'method', 'property', 'event', 'genericparam',
+  ];
+  for (const target of targets) {
+    const items = flatTokens(Prism.tokenize(`@${target}:System.Example`, Prism.languages.gsharp));
+    assert.ok(items.some((t) => t.type === 'annotation-target' && t.content === target), target);
+    assert.ok(items.some((t) => t.type === 'targeted-annotation' && t.content === 'System.Example'), target);
+  }
+  const dotted = flatTokens(Prism.tokenize('@System.Obsolete', Prism.languages.gsharp));
+  assert.ok(dotted.some((t) => t.type === 'annotation' && t.content === '@System.Obsolete'));
+
+  // `=>` is not a G# operator: it must split into `=` and `>`.
+  const arrow = flatTokens(Prism.tokenize('=>', Prism.languages.gsharp));
+  assert.deepEqual(arrow.map((t) => t.content), ['=', '>']);
+
+  // PascalCase calls highlight as functions, not class names; keywords stay keywords.
+  const call = flatTokens(Prism.tokenize('Console.WriteLine("hi")', Prism.languages.gsharp));
+  assert.ok(call.some((t) => t.type === 'class-name' && t.content === 'Console'));
+  assert.ok(call.some((t) => t.type === 'function' && t.content === 'WriteLine'));
+  assert.ok(!call.some((t) => t.type === 'class-name' && t.content === 'WriteLine'));
+  const kwCall = flatTokens(Prism.tokenize('if (ok) { typeof(int32) }', Prism.languages.gsharp));
+  assert.ok(kwCall.some((t) => t.type === 'keyword' && t.content === 'if'));
+  assert.ok(kwCall.some((t) => t.type === 'contextual-keyword' && t.content === 'typeof'));
+
+  // Extension methods (including nested generic constraints and contextual names) highlight as function,
+  // while function literals with ordinary or function-type returns preserve keyword/type scopes.
+  const ext = flatTokens(Prism.tokenize('func (value int32) Echo[T](item T) T { return item }', Prism.languages.gsharp));
+  assert.ok(ext.some((t) => t.type === 'extension-function-declaration' && t.content === 'Echo'));
+  const nestedExt = flatTokens(Prism.tokenize('func (s B) N[T IComparable[T]](x T) int32 { return 2 }', Prism.languages.gsharp));
+  assert.ok(nestedExt.some((t) => t.type === 'extension-function-declaration' && t.content === 'N'));
+  assert.ok(!nestedExt.some((t) => t.type === 'class-name' && t.content === 'N'));
+  for (const name of ['init', 'make', 'ref', 'unmanaged']) {
+    const ctxExt = flatTokens(Prism.tokenize(`func (s Box) ${name}(x int32) int32 { return x }`, Prism.languages.gsharp));
+    assert.ok(ctxExt.some((t) => t.type === 'extension-function-declaration' && t.content === name), name);
+  }
+  const refZeroArgExt = flatTokens(Prism.tokenize('func (s Box) ref() int32 { return 1 }', Prism.languages.gsharp));
+  assert.ok(refZeroArgExt.some((t) => t.type === 'extension-function-declaration' && t.content === 'ref'));
+  const unmanagedArrowObjExt = flatTokens(Prism.tokenize('func (s Box) unmanaged() -> object {}', Prism.languages.gsharp));
+  assert.ok(unmanagedArrowObjExt.some((t) => t.type === 'extension-function-declaration' && t.content === 'unmanaged'));
+  for (const code of [
+    'func (s Box) Echo[T](scoped []int32) {}',
+    'func (s Box) Echo(scoped (int32, int32)) {}',
+    'func (s Box) Echo(scoped () -> int32) {}',
+    'func (s Box) Echo(scoped ref x int32) {}',
+  ]) {
+    const tokens = flatTokens(Prism.tokenize(code, Prism.languages.gsharp));
+    assert.ok(tokens.some((t) => t.type === 'extension-function-declaration' && t.content === 'Echo'), code);
+    assert.ok(!tokens.some((t) => t.type === 'class-name' && t.content === 'Echo'), code);
+  }
+  const lam = flatTokens(Prism.tokenize('func (x int32) int32 { return x }', Prism.languages.gsharp));
+  assert.ok(!lam.some((t) => t.type === 'extension-function-declaration'));
+  assert.ok(lam.filter((t) => t.type === 'builtin-type' && t.content === 'int32').length === 2);
+  for (const [label, code, expectedKeyword, expectedCount] of [
+    ['func return', 'func (x int32) func() int32 { return nil }', 'func', 2],
+    ['async arrow return', 'func (x int32) async () -> int32 { return nil }', 'async', 1],
+    ['ref tuple return', 'func (i int32) ref (int32, int32) { return ref pairs[i] }', 'ref', 2],
+    ['expr ref named-tuple return', 'let f = func (i int32) ref (a int32, b int32) { return ref pairs[i] }', 'ref', 2],
+    ['unmanaged pointer return', 'func (x int32) unmanaged[Cdecl](int32) -> int32 { return p }', 'unmanaged', 1],
+    ['expr unmanaged pointer return', 'let f = func (x int32) unmanaged[Cdecl](int32) -> int32 { return p }', 'unmanaged', 1],
+    ['unmanaged zero-arg pointer return', 'func (x int32) unmanaged[Cdecl]() -> int32 { return p }', 'unmanaged', 1],
+  ]) {
+    const tokens = flatTokens(Prism.tokenize(code, Prism.languages.gsharp));
+    assert.ok(!tokens.some((t) => t.type === 'extension-function-declaration'), label);
+    assert.equal(
+      tokens.filter((t) => (t.type === 'keyword' || t.type === 'contextual-keyword') && t.content === expectedKeyword).length,
+      expectedCount,
+      label,
+    );
+  }
+
+  // Doc comments highlight KDoc tags.
+  const tags = ['@summary', '@remarks', '@param', '@typeparam', '@returns', '@value', '@exception', '@seealso', '@inheritdoc'];
+  for (const tag of tags) {
+    const doc = flatTokens(Prism.tokenize(`/// ${tag} description`, Prism.languages.gsharp));
+    assert.ok(doc.some((t) => t.type === 'doc-comment'), tag);
+    assert.ok(doc.some((t) => t.type === 'doc-tag' && t.content === tag), tag);
+  }
 });
 
 test('Prism distinguishes function parameter modifiers from singleton named tuples', () => {
