@@ -1729,16 +1729,23 @@ open class Program {
             }
             // On Unix `/` is also the path separator. Treat `/foo:value` or
             // `/foo=value` as a switch only if the text before the first `:` or
-            // `=` contains no other path separator (e.g. `/out=bin/app.dll` is a
-            // switch, `/Users/me/a=b/Program.gs` is a source file). For `/foo`
-            // with no separator, require no path separators after the leading `/`.
+            // `=` contains no other path separator. When `=` is followed by a
+            // path separator (e.g. `/out=bin/app.dll` vs `/repo=work/Program.gs`),
+            // require a known option name so Unix paths stay source files. For
+            // `/foo` with no separator, require no path separators after `/`.
             let separator = IndexOfSwitchValueSeparator(arg)
             if separator < 0 {
                 let nameOnly = arg.AsSpan(1)
                 return nameOnly.IndexOfAny('/', '\\') < 0
             }
             let head = arg.AsSpan(1, separator - 1)
-            return head.IndexOfAny('/', '\\') < 0
+            if head.IndexOfAny('/', '\\') >= 0 {
+                return false
+            }
+            if arg[separator] == '=' && arg.AsSpan(separator + 1).IndexOfAny('/', '\\') >= 0 {
+                return CompilerOptions.Table.Resolve(arg.Substring(1, separator - 1).ToLowerInvariant()) != nil
+            }
+            return true
         }
     }
 }

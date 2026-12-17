@@ -90,11 +90,15 @@ open class CompilerOptionsDocumentationTests {
     @Fact
     func SlashFormWithEquals_RecognizesSwitchesAndPreservesUnixPaths() {
         let parsed = Program.ParseCommandLine(
-            []string{"/out=bin/app.dll", "/r=/path/Lib.dll", "/Users/me/a=b/Program.gs"}
+            []string{"/out=bin/app.dll", "/r=/path/Lib.dll", "/Users/me/a=b/Program.gs", "/repo=work/Program.gs"}
         )
         Assert.Equal("bin/app.dll", parsed.OutputPath)
         Assert.Equal([]string{"/path/Lib.dll"}, parsed.References)
-        Assert.Equal([]string{"/Users/me/a=b/Program.gs"}, parsed.SourceFiles)
+        Assert.Equal([]string{"/Users/me/a=b/Program.gs", "/repo=work/Program.gs"}, parsed.SourceFiles)
+        let error = Assert.Throws[Program.CommandLineException](
+            () -> Program.ParseCommandLine([]string{"/unknown=value", "a.gs"})
+        )
+        Assert.Contains("Unrecognized option", error.Message)
     }
 
     @Fact
