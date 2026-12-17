@@ -67,9 +67,22 @@ class ReferenceResolver : IDisposable {
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
     private let conflictingExplicitReferenceNames ImmutableHashSet[string]
     private let targetingPackPolicy TargetingPackEffectImages?
-    private let resolveCache ConcurrentDictionary[string, Type] = ConcurrentDictionary[string, Type](
-        StringComparer.Ordinal
-    )
+    private sealed class ResolvedTypeEntry {
+        internal let Type Type?
+        internal let IsPubliclyVisible bool
+
+        internal init(type Type?, isPubliclyVisible bool) {
+            Type = type
+            IsPubliclyVisible = isPubliclyVisible
+        }
+    }
+
+    // Issue #5144: use default ordinal string comparer so ConcurrentDictionary takes its
+    // devirtualized fast path, pre-size to avoid early GrowTable locks, and store visibility inline.
+    private let resolveCache ConcurrentDictionary[string, ResolvedTypeEntry] = ConcurrentDictionary[
+        string,
+        ResolvedTypeEntry
+    ](Environment.ProcessorCount, 1024)
     private let visibleResolveCache ConcurrentDictionary[ScopedResolveKey, Type] = ConcurrentDictionary[
         ScopedResolveKey,
         Type
@@ -1402,8 +1415,13 @@ class ReferenceResolver : IDisposable {
         @NotNullWhen(true) out type Type?
     ) bool {
         type = nil
-        if !TryResolveTypeRaw(fullName, out var resolved) {
+        if !TryResolveTypeRawEntry(fullName, out var entry) {
             return false
+        }
+        let resolved = entry.Type!!
+        if entry.IsPubliclyVisible {
+            type = resolved
+            return true
         }
         if !IsExternallyResolvable(resolved, consumerAssemblyName) {
             let scopedKey = ScopedResolveKey(consumerAssemblyName ?? string.Empty, fullName)
@@ -1693,11 +1711,13 @@ class ReferenceResolver : IDisposable {
         // consumer visibility on each call (#6070).
         let cacheKey = assemblySimpleName + "::" + fullName
         var resolved Type? = nil
+        var isPubliclyVisible = false
         if resolveCache.TryGetValue(cacheKey, out var cached) {
-            if object.ReferenceEquals(cached, MissTypeSentinel) {
+            if cached.Type == nil {
                 return false
             }
-            resolved = cached
+            resolved = cached.Type
+            isPubliclyVisible = cached.IsPubliclyVisible
         } else {
             for asm in assemblies {
                 if !string.Equals(asm.GetName().Name, assemblySimpleName, StringComparison.Ordinal) {
@@ -1708,9 +1728,21 @@ class ReferenceResolver : IDisposable {
                     break
                 }
             }
-            resolveCache.TryAdd(cacheKey, resolved ?? MissTypeSentinel)
+            isPubliclyVisible = if resolved != nil {
+                ComputeIsPubliclyVisible(resolved)
+            } else {
+                false
+            }
+            resolveCache.TryAdd(
+                cacheKey,
+                if resolved != nil {
+                    ResolvedTypeEntry(resolved, isPubliclyVisible)
+                } else {
+                    MissResolvedEntry
+                }
+            )
         }
-        if resolved == nil || !IsExternallyResolvable(resolved, consumerAssemblyName) {
+        if resolved == nil || (!isPubliclyVisible && !IsExternallyResolvable(resolved, consumerAssemblyName)) {
             return false
         }
         type = resolved
@@ -2447,19 +2479,27 @@ class ReferenceResolver : IDisposable {
     private func BuildNamespaceIndex() ImmutableHashSet[string] ->
     BuildNamespaceIndexForNames(cast[IEnumerable[string]](CurrentNameIndex().Keys))
 
+    private func ComputeIsPubliclyVisible(type Type) bool {
+        try {
+            return !ImportedExtensionBlockMetadata.IsSyntheticExtensionType(type) && type.IsVisible
+        } catch (Exception) {
+            return false
+        }
+    }
+
     // Raw resolution shared by the public/internal TryResolveType overloads: it
     // performs the reference-set name lookup (warm/cold index + cache) without
     // applying the external-visibility gate, which the callers layer on top.
-    private func TryResolveTypeRaw(fullName string, @NotNullWhen(true) out type Type?) bool {
-        type = nil
+    private func TryResolveTypeRawEntry(fullName string, @NotNullWhen(true) out entry ResolvedTypeEntry?) bool {
+        entry = nil
         if string.IsNullOrEmpty(fullName) {
             return false
         }
         if resolveCache.TryGetValue(fullName, out var cached) {
-            if object.ReferenceEquals(cached, MissTypeSentinel) {
+            if cached.Type == nil {
                 return false
             }
-            type = cached
+            entry = cached
             return true
         }
         // Look the name up in the name -> assembly map. The map is the adopted
@@ -2467,20 +2507,31 @@ class ReferenceResolver : IDisposable {
         // Create the Type only for a name that is looked up.
         // A name that is not in the map is a miss.
         // If the recorded assembly cannot supply a name, scan the assemblies in order.
-        let nameIndex = CurrentNameIndex()
+        let warm = Volatile.Read(&warmNameIndex)
+        let typeIndex = if warm == nil {
+            typeNameIndex.Value
+        } else {
+            default(ReferenceTypeNameIndex?)
+        }
+        let nameIndex = warm ?? typeIndex!!.Names
         if nameIndex.TryGetValue(fullName, out var assemblyIndex) &&
-            TryMaterializeIndexedType(fullName, assemblyIndex, out var indexed) {
-            resolveCache.TryAdd(fullName, indexed)
-            type = indexed
+            TryMaterializeIndexedType(fullName, assemblyIndex, typeIndex, out var indexed) {
+            let resolvedEntry = ResolvedTypeEntry(indexed, ComputeIsPubliclyVisible(indexed))
+            resolveCache.TryAdd(fullName, resolvedEntry)
+            entry = resolvedEntry
             return true
         }
-        if TryFindRawTypeName(fullName, out var rawName) && nameIndex.TryGetValue(rawName, out assemblyIndex) &&
-            TryMaterializeIndexedType(rawName, assemblyIndex, out indexed) {
-            resolveCache.TryAdd(fullName, indexed)
-            type = indexed
+        if TryFindRawTypeName(fullName, typeIndex, out var rawName) && nameIndex.TryGetValue(
+            rawName,
+            out assemblyIndex
+        ) &&
+            TryMaterializeIndexedType(rawName, assemblyIndex, typeIndex, out indexed) {
+            let resolvedEntry = ResolvedTypeEntry(indexed, ComputeIsPubliclyVisible(indexed))
+            resolveCache.TryAdd(fullName, resolvedEntry)
+            entry = resolvedEntry
             return true
         }
-        resolveCache.TryAdd(fullName, MissTypeSentinel)
+        resolveCache.TryAdd(fullName, MissResolvedEntry)
         return false
     }
 
@@ -2490,24 +2541,29 @@ class ReferenceResolver : IDisposable {
     private func TryMaterializeIndexedType(
         fullName string,
         assemblyIndex int32,
+        typeIndex ReferenceTypeNameIndex?,
         @NotNullWhen(true) out type Type?
     ) bool {
         // Return a type that reflection found as it was found (assemblies with no image).
-        if Volatile.Read(&warmNameIndex) == nil && typeNameIndex.Value.LoadedTypes.TryGetValue(fullName, out type) {
+        if typeIndex != nil && typeIndex.LoadedTypes.TryGetValue(fullName, out type) {
             return true
         }
         return TryMaterializeWarmType(fullName, assemblyIndex, out type)
     }
 
-    private func TryFindRawTypeName(emittedName string, @NotNullWhen(true) out rawName string?) bool {
+    private func TryFindRawTypeName(
+        emittedName string,
+        typeIndex ReferenceTypeNameIndex?,
+        @NotNullWhen(true) out rawName string?
+    ) bool {
         // Canonical/dotted aliases that differ from a raw CLR name always contain '.' (nested '+')
         // or '_' (keyword suffix). Bare names without either can never match an alias.
         if emittedName.IndexOf('.') < 0 && emittedName.IndexOf('_') < 0 {
             rawName = nil
             return false
         }
-        let index = if Volatile.Read(&warmNameIndex) == nil {
-            this.typeNameIndex.Value.EmittedNames
+        let index = if typeIndex != nil {
+            typeIndex.EmittedNames
         } else {
             this.emittedTypeNameIndex
         }
@@ -3167,6 +3223,7 @@ class ReferenceResolver : IDisposable {
         // probes are speculative "is this name a type?" queries that come back
         // empty).
         private let MissTypeSentinel Type = typeof(NotFoundSentinel)
+        private let MissResolvedEntry ResolvedTypeEntry = ResolvedTypeEntry(nil, false)
 
         /// Recovers the on-disk path that [`assembly`](paramref) was
         /// originally loaded from. Falls back to the per-process registry that

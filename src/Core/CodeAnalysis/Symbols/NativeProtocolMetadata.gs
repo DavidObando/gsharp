@@ -279,21 +279,23 @@ internal shared class NativeProtocolMetadata {
     }
 
     internal func IsProtocol(type TypeSymbol) bool {
-        if type is MetadataModifiedTypeSymbol modified {
-            return IsProtocol(modified.Unmodified)
+        // Issue #5144: short-circuit non-interface types before reading nullability or metadata attributes.
+        var current = type
+        while true {
+            if current is MetadataModifiedTypeSymbol modified {
+                current = modified.Unmodified
+                continue
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
+                continue
+            }
+            break
         }
-        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
-            return IsProtocol(annotatedBase)
-        }
-        if type.IsStatedNullable ||
-            type.ReferenceNullability == ReferenceNullabilityKind.Platform ||
-            type is ByRefTypeSymbol {
-            return false
-        }
-        if type is InterfaceSymbol source {
+        if current is InterfaceSymbol source {
             return source.IsProtocol
         }
-        if type is MetadataTypeSymbol metaType {
+        if current is MetadataTypeSymbol metaType {
             if !metaType.IsInterface || !metaType.GenericParameters.IsEmpty {
                 return false
             }
@@ -302,15 +304,19 @@ internal shared class NativeProtocolMetadata {
             }
             return HasFeatureMarker(metaType) && !HasStorageMarker(metaType)
         }
-        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var imported) {
+        if current is not ImportedTypeSymbol {
             return false
         }
-        return Read(imported.Assembly).Protocols.Any(
-            (candidate Type) -> ClrTypeUtilities.AreSame(candidate, imported)
-        ) ||
-            imported.IsInterface &&
-            HasFeatureMarker(imported) &&
-            !HasStorageMarker(imported)
+        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var imported) || !imported.IsInterface {
+            return false
+        }
+        let protocols = Read(imported.Assembly).Protocols
+        for candidate in protocols {
+            if ClrTypeUtilities.AreSame(candidate, imported) {
+                return true
+            }
+        }
+        return HasFeatureMarker(imported) && !HasStorageMarker(imported)
     }
 
     private func ReadMetadataProtocolNames(module MetadataModule) ImmutableHashSet[

@@ -74,6 +74,7 @@ internal class SymbolMemberOverlay {
         (Add BlockStatementSyntax?, Remove BlockStatementSyntax?, Raise BlockStatementSyntax?)
     ]
     private let structMethods ConcurrentDictionary[StructSymbol, StructMethodOverlay]
+    private var hasStructMethods int32
     private let staticInitializers ConcurrentDictionary[
         StructSymbol,
         ImmutableArray[BoundStatement]
@@ -156,6 +157,11 @@ internal class SymbolMemberOverlay {
             structMethods,
             ReferenceEqualityComparer.Instance
         )
+        this.hasStructMethods = if structMethods.Count > 0 {
+            1
+        } else {
+            0
+        }
         this.repointedTrees = repointedTrees
         this.topLevelDiagnosticRelocator = topLevelDiagnosticRelocator
     }
@@ -239,7 +245,7 @@ internal class SymbolMemberOverlay {
     }
 
     internal func GetStructMethodOverlay(structSymbol StructSymbol) StructMethodOverlay? {
-        if structMethods.Count == 0 {
+        if Volatile.Read(&hasStructMethods) == 0 {
             return nil
         }
         let target = structSymbol.Definition ?? structSymbol
@@ -267,6 +273,7 @@ internal class SymbolMemberOverlay {
             fallbackStaticMethods
         }
         structMethods[target] = StructMethodOverlay(updatedInstanceMethods, staticMethods)
+        Volatile.Write(&hasStructMethods, 1)
         ClearNeedsTypeMemo()
     }
 
@@ -282,6 +289,7 @@ internal class SymbolMemberOverlay {
             fallbackInstanceMethods
         }
         structMethods[target] = StructMethodOverlay(instanceMethods, updatedStaticMethods)
+        Volatile.Write(&hasStructMethods, 1)
         ClearNeedsTypeMemo()
     }
 
@@ -3474,6 +3482,8 @@ internal shared class SymbolMemberOverlayContext {
 
 /// Emission-local store for nested-generic reified type parameter vectors so concurrent
 /// emissions never mutate shared base symbols (#6269).
+/// Issue #5144: lock-free volatile flags avoid ConcurrentDictionary.Count (AcquireAllLocks)
+/// and skip hashing top-level symbols when only nested generics have overlay entries.
 internal class EmitTypeParameterOverlay {
     private let structTypeParams ConcurrentDictionary[
         StructSymbol,
@@ -3487,16 +3497,28 @@ internal class EmitTypeParameterOverlay {
         InterfaceSymbol,
         ImmutableArray[TypeParameterSymbol]
     ] = ConcurrentDictionary[InterfaceSymbol, ImmutableArray[TypeParameterSymbol]](ReferenceEqualityComparer.Instance)
+    private var hasStructTypeParams int32
+    private var hasTopLevelStructTypeParams int32
+    private var hasEnumTypeParams int32
+    private var hasTopLevelEnumTypeParams int32
+    private var hasInterfaceTypeParams int32
+    private var hasTopLevelInterfaceTypeParams int32
 
     internal func SetStructTypeParameters(symbol StructSymbol, parameters ImmutableArray[TypeParameterSymbol]) {
         structTypeParams[symbol] = parameters
+        if symbol.ContainingType == nil {
+            Volatile.Write(&hasTopLevelStructTypeParams, 1)
+        }
+        Volatile.Write(&hasStructTypeParams, 1)
     }
 
     internal func TryGetStructTypeParameters(
         symbol StructSymbol,
         out parameters ImmutableArray[TypeParameterSymbol]
     ) bool {
-        if structTypeParams.Count > 0 && structTypeParams.TryGetValue(symbol, out parameters) {
+        if Volatile.Read(&hasStructTypeParams) != 0 &&
+            (symbol.ContainingType != nil || Volatile.Read(&hasTopLevelStructTypeParams) != 0) &&
+            structTypeParams.TryGetValue(symbol, out parameters) {
             return true
         }
         parameters = ImmutableArray[TypeParameterSymbol].Empty
@@ -3505,10 +3527,16 @@ internal class EmitTypeParameterOverlay {
 
     internal func SetEnumTypeParameters(symbol EnumSymbol, parameters ImmutableArray[TypeParameterSymbol]) {
         enumTypeParams[symbol] = parameters
+        if symbol.ContainingType == nil {
+            Volatile.Write(&hasTopLevelEnumTypeParams, 1)
+        }
+        Volatile.Write(&hasEnumTypeParams, 1)
     }
 
     internal func TryGetEnumTypeParameters(symbol EnumSymbol, out parameters ImmutableArray[TypeParameterSymbol]) bool {
-        if enumTypeParams.Count > 0 && enumTypeParams.TryGetValue(symbol, out parameters) {
+        if Volatile.Read(&hasEnumTypeParams) != 0 &&
+            (symbol.ContainingType != nil || Volatile.Read(&hasTopLevelEnumTypeParams) != 0) &&
+            enumTypeParams.TryGetValue(symbol, out parameters) {
             return true
         }
         parameters = ImmutableArray[TypeParameterSymbol].Empty
@@ -3517,13 +3545,19 @@ internal class EmitTypeParameterOverlay {
 
     internal func SetInterfaceTypeParameters(symbol InterfaceSymbol, parameters ImmutableArray[TypeParameterSymbol]) {
         interfaceTypeParams[symbol] = parameters
+        if symbol.ContainingType == nil {
+            Volatile.Write(&hasTopLevelInterfaceTypeParams, 1)
+        }
+        Volatile.Write(&hasInterfaceTypeParams, 1)
     }
 
     internal func TryGetInterfaceTypeParameters(
         symbol InterfaceSymbol,
         out parameters ImmutableArray[TypeParameterSymbol]
     ) bool {
-        if interfaceTypeParams.Count > 0 && interfaceTypeParams.TryGetValue(symbol, out parameters) {
+        if Volatile.Read(&hasInterfaceTypeParams) != 0 &&
+            (symbol.ContainingType != nil || Volatile.Read(&hasTopLevelInterfaceTypeParams) != 0) &&
+            interfaceTypeParams.TryGetValue(symbol, out parameters) {
             return true
         }
         parameters = ImmutableArray[TypeParameterSymbol].Empty

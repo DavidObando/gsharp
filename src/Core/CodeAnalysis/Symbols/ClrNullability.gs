@@ -36,17 +36,7 @@ shared class ClrNullability {
     private const NotNullIfNotNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.NotNullIfNotNullAttribute"
     private const AllowNullAttributeFullName string = "System.Diagnostics.CodeAnalysis.AllowNullAttribute"
 
-    /// Issue #3802: cache of the parameter names carried by
-    /// `[return: NotNullIfNotNull(...)]` per method. Reading custom
-    /// attribute data through a (cref:MetadataLoadContext) is expensive
-    /// and every imported call site asks the same question, so the answer is
-    /// memoised. An empty array means "no conditional post-condition".
-    private let NotNullIfNotNullCache ConditionalWeakTable[MethodInfo, []string] = ConditionalWeakTable[
-        MethodInfo,
-        []string
-    ]()
-
-    private class RawFlags {
+    private sealed class RawFlags {
         internal let Value ImmutableArray[uint8]
 
         internal init(value ImmutableArray[uint8]) {
@@ -54,42 +44,83 @@ shared class ClrNullability {
         }
     }
 
-    private let AttributesCache ConditionalWeakTable[ICustomAttributeProvider, IList[CustomAttributeData]] =
-    ConditionalWeakTable[ICustomAttributeProvider, IList[CustomAttributeData]]()
-    private let NullableFlagsCache ConditionalWeakTable[ICustomAttributeProvider, RawFlags] =
-    ConditionalWeakTable[ICustomAttributeProvider, RawFlags]()
-    private let NullableContextCache ConditionalWeakTable[ICustomAttributeProvider, RawFlags] =
-    ConditionalWeakTable[ICustomAttributeProvider, RawFlags]()
+    private let DefaultRawFlags RawFlags = RawFlags(default(ImmutableArray[uint8]))
+    private let EmptyRawFlags RawFlags = RawFlags(ImmutableArray[uint8].Empty)
+    private let ScalarRawFlags0 RawFlags = RawFlags(ImmutableArray.Create(uint8(0)))
+    private let ScalarRawFlags1 RawFlags = RawFlags(ImmutableArray.Create(uint8(1)))
+    private let ScalarRawFlags2 RawFlags = RawFlags(ImmutableArray.Create(uint8(2)))
 
-    /// The decoded symbol of one declaration.
-    private class DecodedSignature {
-        internal var PlatformTypes TypeSymbol?
+    private func InternRawFlags(flags ImmutableArray[uint8]) RawFlags {
+        if flags.IsDefault {
+            return DefaultRawFlags
+        }
+        if flags.Length == 0 {
+            return EmptyRawFlags
+        }
+        if flags.Length == 1 {
+            return switch flags[0] {
+                case 0: ScalarRawFlags0
+                case 1: ScalarRawFlags1
+                case 2: ScalarRawFlags2
+                default: RawFlags(flags)
+            }
+        }
+        return RawFlags(flags)
     }
 
-    /// Issue #5125: decoded symbols of imported declarations, keyed by the
-    /// reflected member (property, field, method return or parameter). The
-    /// decode reads only the member and its declaring context, so the entry
-    /// cannot answer another consumer or reference set. A member object belongs
-    /// to one metadata context, and the entry lives as long as that member.
-    private let DecodedSignatures ConditionalWeakTable[object, DecodedSignature] = ConditionalWeakTable[
-        object,
-        DecodedSignature
-    ]()
-    private let CreateDecodedSignature ConditionalWeakTable[object, DecodedSignature].CreateValueCallback =
-    (_ object) -> DecodedSignature()
+    /// Consolidated per-member weak cache slot (#5125, #5144).
+    /// One ConditionalWeakTable keeps GC DependentHandle count low while allowing
+    /// MetadataLoadContext members to collect with zero retention.
+    private sealed class MemberCacheEntry {
+        internal var PlatformTypes TypeSymbol?
+        internal var Attributes IList[CustomAttributeData]?
+        internal var NullableFlags RawFlags?
+        internal var NullableContext RawFlags?
+        internal var ResolvedNullableContext RawFlags?
+        internal var OpenParameters[]?ParameterInfo
+        internal var NotNullIfNotNull[]?string
+        internal var AllowNullState int32
+        internal var NotNullWhenState int32
+        internal var MaybeNullWhenState int32
+    }
 
-    /// Gets the slot of [`member`](paramref). A caller holds the lock on the
-    /// slot while it reads or decodes, so each decode runs once per member,
-    /// also under concurrent callers.
-    private func GetDecodedSignature(member object) DecodedSignature -> DecodedSignatures.GetValue(
+    /// Issue #5125 / #5144: per-member weak cache keyed by reflected declaration
+    /// (property, field, method, parameter, type, or assembly). Each entry lives
+    /// only as long as its reflected member in its MetadataLoadContext.
+    private let MemberCaches ConditionalWeakTable[object, MemberCacheEntry] = ConditionalWeakTable[
+        object,
+        MemberCacheEntry
+    ]()
+    private let CreateMemberCacheEntry ConditionalWeakTable[object, MemberCacheEntry].CreateValueCallback =
+    (_ object) -> MemberCacheEntry()
+
+    /// Gets the slot of [`member`](paramref). Signature decoding holds the lock
+    /// on the slot while it decodes, so each decode runs once per member under
+    /// concurrent callers; warm reads use Volatile.Read without locking.
+    private func GetMemberCacheEntry(member object) MemberCacheEntry -> MemberCaches.GetValue(
         member,
-        CreateDecodedSignature
+        CreateMemberCacheEntry
     )
+
+    private func GetDecodedSignature(member object) MemberCacheEntry -> GetMemberCacheEntry(member)
+
+    /// Lock-free read fast path for already-decoded members (#5144).
+    /// Paired with Volatile.Write in StoreDecodedSignature so concurrent readers avoid Monitor.Enter.
+    private func TryReadDecodedSignature(member object) TypeSymbol? {
+        if MemberCaches.TryGetValue(member, out var slots) {
+            let cached = Volatile.Read(&slots.PlatformTypes)
+            if cached != nil {
+                CompilationMeasurements.Count("metadata.signature-cache-hits")
+                return cached
+            }
+        }
+        return nil
+    }
 
     /// Reads the decoded symbol, or `nil` when this member was not decoded yet.
     /// Call under the slots lock.
-    private func ReadDecodedSignature(slots DecodedSignature) TypeSymbol? {
-        let cached = slots.PlatformTypes
+    private func ReadDecodedSignature(slots MemberCacheEntry) TypeSymbol? {
+        let cached = Volatile.Read(&slots.PlatformTypes)
         if cached != nil {
             CompilationMeasurements.Count("metadata.signature-cache-hits")
         }
@@ -119,13 +150,13 @@ shared class ClrNullability {
     /// read failed on this thread since [`mark`](paramref). A failed decode returns
     /// its fallback symbol and leaves the slot empty, so the next call decodes again.
     /// Call under the slots lock.
-    private func StoreDecodedSignature(slots DecodedSignature, decoded TypeSymbol, mark int32) TypeSymbol {
+    private func StoreDecodedSignature(slots MemberCacheEntry, decoded TypeSymbol, mark int32) TypeSymbol {
         if MetadataReadFailedSince(mark) {
             CompilationMeasurements.Count("metadata.signature-decode-failures")
             return decoded
         }
         CompilationMeasurements.Count("metadata.signature-decodes")
-        slots.PlatformTypes = decoded
+        Volatile.Write(&slots.PlatformTypes, decoded)
         return decoded
     }
 
@@ -138,6 +169,9 @@ shared class ClrNullability {
     /// @returns The mapped type symbol.
     @NullabilityFunnel
     func GetPropertyTypeSymbol(property PropertyInfo) TypeSymbol {
+        if TryReadDecodedSignature(property) is {} fastCached {
+            return fastCached
+        }
         let slots = GetDecodedSignature(property)
         lock slots {
             let cached = ReadDecodedSignature(slots)
@@ -202,6 +236,9 @@ shared class ClrNullability {
     /// @returns The mapped type symbol.
     @NullabilityFunnel
     func GetFieldTypeSymbol(field FieldInfo) TypeSymbol {
+        if TryReadDecodedSignature(field) is {} fastCached {
+            return fastCached
+        }
         let slots = GetDecodedSignature(field)
         lock slots {
             let cached = ReadDecodedSignature(slots)
@@ -237,6 +274,9 @@ shared class ClrNullability {
     /// @returns The mapped type symbol.
     @NullabilityFunnel
     func GetReturnTypeSymbol(method MethodInfo) TypeSymbol {
+        if TryReadDecodedSignature(method) is {} fastCached {
+            return fastCached
+        }
         let slots = GetDecodedSignature(method)
         lock slots {
             let cached = ReadDecodedSignature(slots)
@@ -290,6 +330,9 @@ shared class ClrNullability {
     /// @returns The mapped type symbol.
     @NullabilityFunnel
     func GetParameterTypeSymbol(parameter ParameterInfo) TypeSymbol {
+        if TryReadDecodedSignature(parameter) is {} fastCached {
+            return fastCached
+        }
         let slots = GetDecodedSignature(parameter)
         lock slots {
             let cached = ReadDecodedSignature(slots)
@@ -314,27 +357,31 @@ shared class ClrNullability {
         // oblivious `TKey` index parameter read through a closed
         // `ConcurrentDictionary<string, …>` stamped the slot's byte onto the
         // argument (`string!`).
-        let definitionParameters[]?ParameterInfo = switch parameter.Member {
-            case method is MethodBase: GetMetadataDefinition(method)?.GetParameters()
-            case indexer is PropertyInfo: GetOpenDefinition(indexer)?.GetIndexParameters()
-            default: default([]?ParameterInfo)
-        }
-        var layoutType = if definitionParameters != nil &&
-            uint32(parameter.Position) < uint32(definitionParameters.Length) {
-            definitionParameters[parameter.Position].ParameterType
-        } else {
-            default(Type?)
+        var layoutType Type? = nil
+        var attributeParameter = parameter
+        if parameter.Member is MethodBase method {
+            if IsAlreadyOpenMethod(method) {
+                if parameter.Position >= 0 {
+                    layoutType = parameter.ParameterType
+                }
+            } else {
+                let definitionParameters = GetOpenMethodParameters(method)
+                if uint32(parameter.Position) < uint32(definitionParameters.Length) {
+                    let openParameter = definitionParameters[parameter.Position]
+                    layoutType = openParameter.ParameterType
+                    if ClrTypeUtilities.IsTypeBuilderInstantiation(method.DeclaringType) {
+                        attributeParameter = openParameter
+                    }
+                }
+            }
+        } else if parameter.Member is PropertyInfo indexer {
+            let definitionParameters = GetOpenIndexerParameters(indexer)
+            if definitionParameters != nil && uint32(parameter.Position) < uint32(definitionParameters.Length) {
+                layoutType = definitionParameters[parameter.Position].ParameterType
+            }
         }
         if layoutType?.IsByRef == true {
             layoutType = layoutType.GetElementType()
-        }
-        let attributeParameter = if parameter.Member is MethodBase parameterMethod &&
-            ClrTypeUtilities.IsTypeBuilderInstantiation(parameterMethod.DeclaringType) &&
-            definitionParameters != nil &&
-            uint32(parameter.Position) < uint32(definitionParameters.Length) {
-            definitionParameters[parameter.Position]
-        } else {
-            parameter
         }
         let baseSymbol = TypeSymbol.FromClrType(parameterType)
         var mapped = ApplyReferenceNullabilityFull(
@@ -385,22 +432,110 @@ shared class ClrNullability {
         }
     }
 
+    private func IsAlreadyOpenMethod(method MethodBase) bool {
+        if method is MethodInfo genericMethod &&
+            genericMethod.IsGenericMethod &&
+            !genericMethod.IsGenericMethodDefinition {
+            return false
+        }
+        let declaringType Type? = method.DeclaringType
+        return declaringType == nil || !declaringType.IsGenericType || declaringType.IsGenericTypeDefinition
+    }
+
+    private func GetOpenMethodParameters(method MethodBase)[]ParameterInfo {
+        if MemberCaches.TryGetValue(method, out var existingEntry) {
+            let cached = Volatile.Read(&existingEntry.OpenParameters)
+            if cached != nil {
+                return cached
+            }
+        }
+        let mark = MarkMetadataReadFailures()
+        let definition = GetMetadataDefinition(method)
+        if definition == nil {
+            return Array.Empty[ParameterInfo]()
+        }
+        var openCached[]?ParameterInfo = nil
+        if !object.ReferenceEquals(definition, method) && MemberCaches.TryGetValue(definition, out var defEntry) {
+            openCached = Volatile.Read(&defEntry.OpenParameters)
+        }
+        let parameters = if openCached != nil {
+            openCached
+        } else {
+            let fetched = definition.GetParameters()
+            if !object.ReferenceEquals(definition, method) &&
+                !MetadataReadFailedSince(mark) &&
+                !ClrTypeUtilities.IsUnfinishedEmitType(definition.DeclaringType) {
+                Volatile.Write(&GetMemberCacheEntry(definition).OpenParameters, fetched)
+            }
+            fetched
+        }
+        if !MetadataReadFailedSince(mark) && !ClrTypeUtilities.IsUnfinishedEmitType(definition.DeclaringType) {
+            Volatile.Write(&GetMemberCacheEntry(method).OpenParameters, parameters)
+        }
+        return parameters
+    }
+
+    private func GetOpenIndexerParameters(indexer PropertyInfo)[]?ParameterInfo {
+        let declaringType Type? = indexer.DeclaringType
+        if declaringType == nil || !declaringType.IsGenericType || declaringType.IsGenericTypeDefinition {
+            return nil
+        }
+        if MemberCaches.TryGetValue(indexer, out var existingEntry) {
+            let cached = Volatile.Read(&existingEntry.OpenParameters)
+            if cached != nil {
+                return cached
+            }
+        }
+        let mark = MarkMetadataReadFailures()
+        let openIndexer = GetOpenDefinition(indexer)
+        if openIndexer == nil {
+            return nil
+        }
+        var openCached[]?ParameterInfo = nil
+        if MemberCaches.TryGetValue(openIndexer, out var defEntry) {
+            openCached = Volatile.Read(&defEntry.OpenParameters)
+        }
+        let parameters = if openCached != nil {
+            openCached
+        } else {
+            let fetched = openIndexer.GetIndexParameters()
+            if !MetadataReadFailedSince(mark) && !ClrTypeUtilities.IsUnfinishedEmitType(openIndexer.DeclaringType) {
+                Volatile.Write(&GetMemberCacheEntry(openIndexer).OpenParameters, fetched)
+            }
+            fetched
+        }
+        if !MetadataReadFailedSince(mark) && !ClrTypeUtilities.IsUnfinishedEmitType(openIndexer.DeclaringType) {
+            Volatile.Write(&GetMemberCacheEntry(indexer).OpenParameters, parameters)
+        }
+        return parameters
+    }
+
     /// Issue #4429: resolves [`parameter`](paramref) back to the open
     /// method or indexer definition on the open generic declaring type so
     /// `[Nullable]` flag positions match the declaration's metadata layout.
     /// @param parameter The parameter to inspect.
     /// @returns The open declaration's parameter when available; otherwise [`parameter`](paramref).
     internal func GetOpenParameterDefinition(parameter ParameterInfo) ParameterInfo {
-        let definitionParameters[]?ParameterInfo = switch parameter.Member {
-            case method is MethodBase: GetMetadataDefinition(method)?.GetParameters()
-            case indexer is PropertyInfo: GetOpenDefinition(indexer)?.GetIndexParameters()
-            default: default([]?ParameterInfo)
+        if parameter.Member is MethodBase method {
+            if IsAlreadyOpenMethod(method) {
+                return parameter
+            }
+            let definitionParameters = GetOpenMethodParameters(method)
+            return if uint32(parameter.Position) < uint32(definitionParameters.Length) {
+                definitionParameters[parameter.Position]
+            } else {
+                parameter
+            }
         }
-        return if definitionParameters != nil && uint32(parameter.Position) < uint32(definitionParameters.Length) {
-            definitionParameters[parameter.Position]
-        } else {
-            parameter
+        if parameter.Member is PropertyInfo indexer {
+            let definitionParameters = GetOpenIndexerParameters(indexer)
+            return if definitionParameters != nil && uint32(parameter.Position) < uint32(definitionParameters.Length) {
+                definitionParameters[parameter.Position]
+            } else {
+                parameter
+            }
         }
+        return parameter
     }
 
     /// Issue #4425 / #4429: what a parameter's declaration says about a
@@ -441,20 +576,61 @@ shared class ClrNullability {
     /// @returns The named parameters, in attribute order; empty when the method carries
     /// no conditional return post-condition.
     internal func GetNotNullIfNotNullParameters(method MethodInfo) IReadOnlyList[string] {
-        if NotNullIfNotNullCache.TryGetValue(method, out var cached) {
-            return cached
+        if MemberCaches.TryGetValue(method, out var existingEntry) {
+            let cached = Volatile.Read(&existingEntry.NotNullIfNotNull)
+            if cached != nil {
+                return cached
+            }
         }
         let names = ReadNotNullIfNotNullParameters(method)
-        NotNullIfNotNullCache.AddOrUpdate(method, names)
+        Volatile.Write(&GetMemberCacheEntry(method).NotNullIfNotNull, names)
         return names
     }
 
     internal func TryGetNotNullWhen(parameter ParameterInfo, out returnValue bool) bool {
-        return TryGetBoolAttributeValue(parameter, NotNullWhenAttributeFullName, out returnValue)
+        if MemberCaches.TryGetValue(parameter, out var existingEntry) {
+            let state = Volatile.Read(&existingEntry.NotNullWhenState)
+            if state != 0 {
+                returnValue = state == 3
+                return state != 1
+            }
+        }
+        let mark = MarkMetadataReadFailures()
+        let found = TryGetBoolAttributeValue(parameter, NotNullWhenAttributeFullName, out returnValue)
+        if !MetadataReadFailedSince(mark) {
+            let encoded = if !found {
+                1
+            } else if returnValue {
+                3
+            } else {
+                2
+            }
+            Volatile.Write(&GetMemberCacheEntry(parameter).NotNullWhenState, encoded)
+        }
+        return found
     }
 
     internal func TryGetMaybeNullWhen(parameter ParameterInfo, out returnValue bool) bool {
-        return TryGetBoolAttributeValue(parameter, MaybeNullWhenAttributeFullName, out returnValue)
+        if MemberCaches.TryGetValue(parameter, out var existingEntry) {
+            let state = Volatile.Read(&existingEntry.MaybeNullWhenState)
+            if state != 0 {
+                returnValue = state == 3
+                return state != 1
+            }
+        }
+        let mark = MarkMetadataReadFailures()
+        let found = TryGetBoolAttributeValue(parameter, MaybeNullWhenAttributeFullName, out returnValue)
+        if !MetadataReadFailedSince(mark) {
+            let encoded = if !found {
+                1
+            } else if returnValue {
+                3
+            } else {
+                2
+            }
+            Volatile.Write(&GetMemberCacheEntry(parameter).MaybeNullWhenState, encoded)
+        }
+        return found
     }
 
     /// Checks whether an imported parameter carries `[AllowNull]`, consulting the
@@ -462,12 +638,30 @@ shared class ClrNullability {
     /// @param parameter The imported parameter to inspect.
     /// @returns `true` when `[AllowNull]` is present.
     internal func HasAllowNull(parameter ParameterInfo) bool {
-        let openParameter = GetOpenParameterDefinition(parameter)
-        if HasAttributeByFullName(openParameter, AllowNullAttributeFullName) {
-            return true
+        if MemberCaches.TryGetValue(parameter, out var existingEntry) {
+            let state = Volatile.Read(&existingEntry.AllowNullState)
+            if state != 0 {
+                return state == 2
+            }
         }
-        return !object.ReferenceEquals(openParameter, parameter) &&
-            HasAttributeByFullName(parameter, AllowNullAttributeFullName)
+        let mark = MarkMetadataReadFailures()
+        let openParameter = GetOpenParameterDefinition(parameter)
+        let result = HasAttributeByFullName(openParameter, AllowNullAttributeFullName) ||
+            (
+            !object.ReferenceEquals(openParameter, parameter) &&
+                HasAttributeByFullName(parameter, AllowNullAttributeFullName)
+        )
+        if !MetadataReadFailedSince(mark) {
+            Volatile.Write(
+                &GetMemberCacheEntry(parameter).AllowNullState,
+                if result {
+                    2
+                } else {
+                    1
+                }
+            )
+        }
+        return result
     }
 
     private func HasAttributeByFullName(provider ICustomAttributeProvider, fullName string) bool {
@@ -699,23 +893,40 @@ shared class ClrNullability {
 
     @NullabilityFunnel
     internal func ReadNullableContext(enclosingMember MemberInfo?) ImmutableArray[uint8] {
+        if enclosingMember == nil {
+            return ImmutableArray[uint8].Empty
+        }
+        if MemberCaches.TryGetValue(enclosingMember, out var existingEntry) {
+            let cached = Volatile.Read(&existingEntry.ResolvedNullableContext)
+            if cached != nil {
+                return cached.Value
+            }
+        }
+        let mark = MarkMetadataReadFailures()
+        var resolved = ImmutableArray[uint8].Empty
         for var member MemberInfo? = enclosingMember; member != nil; member = member!!.DeclaringType {
             let context = ReadRawNullableFlags(member, context: true)
             if !context.IsDefault {
-                return context
+                resolved = context
+                break
             }
         }
-        return ImmutableArray[uint8].Empty
+        if !MetadataReadFailedSince(mark) {
+            Volatile.Write(&GetMemberCacheEntry(enclosingMember).ResolvedNullableContext, InternRawFlags(resolved))
+        }
+        return resolved
     }
 
     private func ReadRawNullableFlags(declaration ICustomAttributeProvider, context bool) ImmutableArray[uint8] {
-        let cache = if context {
-            NullableContextCache
-        } else {
-            NullableFlagsCache
-        }
-        if cache.TryGetValue(declaration, out var cached) {
-            return cached.Value
+        if MemberCaches.TryGetValue(declaration, out var existingEntry) {
+            let cached = if context {
+                Volatile.Read(&existingEntry.NullableContext)
+            } else {
+                Volatile.Read(&existingEntry.NullableFlags)
+            }
+            if cached != nil {
+                return cached.Value
+            }
         }
         let attrs IList[CustomAttributeData]? = SafeGetCustomAttributesData(declaration)
         if attrs == nil {
@@ -755,7 +966,13 @@ shared class ClrNullability {
                 break
             }
         }
-        cache.GetValue(declaration, (_ ICustomAttributeProvider) -> RawFlags(flags))
+        let entry = GetMemberCacheEntry(declaration)
+        let raw = InternRawFlags(flags)
+        if context {
+            Volatile.Write(&entry.NullableContext, raw)
+        } else {
+            Volatile.Write(&entry.NullableFlags, raw)
+        }
         return flags
     }
 
@@ -1686,8 +1903,11 @@ shared class ClrNullability {
 
     private func SafeGetCustomAttributesData(provider ICustomAttributeProvider) IList[CustomAttributeData]? {
         CompilationMeasurements.Count("metadata.attribute-requests")
-        if AttributesCache.TryGetValue(provider, out var cached) {
-            return cached
+        if MemberCaches.TryGetValue(provider, out var existingEntry) {
+            let cached = Volatile.Read(&existingEntry.Attributes)
+            if cached != nil {
+                return cached
+            }
         }
         if (
             provider is Type providerType &&
@@ -1714,12 +1934,13 @@ shared class ClrNullability {
                 case asm is Assembly: asm.GetCustomAttributesData()?.ToList()
                 default: default(List[CustomAttributeData]?)
             }
-            return if attrs == nil {
+            if attrs == nil {
                 RecordMetadataReadFailure()
-                default(IList[CustomAttributeData]?)
-            } else {
-                AttributesCache.GetValue(provider, (_ ICustomAttributeProvider) -> attrs)
+                return default(IList[CustomAttributeData]?)
             }
+            let entry = GetMemberCacheEntry(provider)
+            let prior = Interlocked.CompareExchange(&entry.Attributes, attrs, nil)
+            return prior ?? attrs
         } catch {
             RecordMetadataReadFailure()
             return nil
