@@ -259,15 +259,113 @@ func Main() {
     let n2 = switch 1 { case 0: "ok" case 1: Ob.Text default: nil }
     let q1 = switch 0 { case 0: Ob.Text default: default(string?) }
     let q2 = switch 1 { case 0: default(string?) default: Ob.Text }
+    let t1 = switch 0 { case 0: (Ob.Text, 1) default: ("ok", 2) }
+    let t2 = switch 1 { case 0: ("ok", 2) default: (Ob.Text, 1) }
+    let tw1 = switch 0 { case 0: (Ob.Text, 1) default: ("ok", int64(2)) }
+    let tw2 = switch 1 { case 0: ("ok", int64(2)) default: (Ob.Text, 1) }
+    let nested1 = switch 0 { case 0: (inner: (a: Ob.Text, b: 1), left: 3) default: (inner: (a: "ok", b: int64(2)), right: 4) }
+    let nested2 = switch 1 { case 0: (inner: (a: "ok", b: int64(2)), right: 4) default: (inner: (a: Ob.Text, b: 1), left: 3) }
     Console.WriteLine("${TakeNonNull(p1)} ${TakeNonNull(p2)} ${TakeNonNull(n1)} ${TakeNonNull(n2)} ${q1 ?? "nil"} ${q2 ?? "nil"}")
+    Console.WriteLine("${TakeNonNull(t1.Item1)}:${t1.Item2} ${TakeNonNull(t2.Item1)}:${t2.Item2} ${TakeNonNull(tw1.Item1)}:${tw1.Item2} ${TakeNonNull(tw2.Item1)}:${tw2.Item2} ${TakeNonNull(nested1.inner.a)}:${nested1.inner.b} ${TakeNonNull(nested2.inner.a)}:${nested2.inner.b}")
 }`
             let output = CompileVerifyAndRun(source, extraRef: libPath)
-            Assert.Equal("ob ob ob ob ob ob${Environment.NewLine}", output)
+            Assert.Contains("ob ob ob ob ob ob", output)
+            Assert.Contains("ob:1 ob:1 ob:1 ob:1 ob:1 ob:1", output)
         } finally {
             try {
                 Directory.Delete(tempDir, recursive: true)
             } catch { }
         }
+    }
+
+    @Fact
+    func EndToEnd_EquivalentTuplesNestedNamesAndCallables_VerifyAndRunInBothOrders() {
+        let source = `package Probe
+import System
+import System.Collections.Generic
+
+func MapTupleAB(i int32, m map[string, int32], d Dictionary[string, int32]) int32 {
+    let x = switch i {
+        case 0: (m, 1)
+        default: (d, 2)
+    }
+    return x.Item1["k"] + x.Item2
+}
+
+func MapTupleBA(i int32, m map[string, int32], d Dictionary[string, int32]) int32 {
+    let x = switch i {
+        case 0: (d, 2)
+        default: (m, 1)
+    }
+    return x.Item1["k"] + x.Item2
+}
+
+func DefaultLambdaAB(i int32) int32 {
+    let a = (x int32 = 1) -> x
+    let b = (x int32 = 1) -> x + 10
+    let f = switch i {
+        case 0: a
+        default: b
+    }
+    return f() + f(5)
+}
+
+func DefaultLambdaBA(i int32) int32 {
+    let a = (x int32 = 1) -> x
+    let b = (x int32 = 1) -> x + 10
+    let f = switch i {
+        case 0: b
+        default: a
+    }
+    return f() + f(5)
+}
+
+func ContravariantRefAB(i int32) int32 {
+    let f = switch i {
+        case 0: (in n int32, x object) -> n + 1
+        default: (in n int32, x string) -> n + x.Length
+    }
+    return f(4, "ef")
+}
+
+func ContravariantRefBA(i int32) int32 {
+    let f = switch i {
+        case 0: (in n int32, x string) -> n + x.Length
+        default: (in n int32, x object) -> n + 1
+    }
+    return f(4, "ef")
+}
+
+func NestedTupleAB(i int32) int32 {
+    let x = switch i {
+        case 0: (inner: (a: 1, b: 2), left: 3)
+        default: (inner: (a: 4, b: 5), right: 6)
+    }
+    return x.inner.a * 100 + x.inner.b * 10 + x.Item2
+}
+
+func NestedTupleBA(i int32) int32 {
+    let x = switch i {
+        case 0: (inner: (a: 4, b: 5), right: 6)
+        default: (inner: (a: 1, b: 2), left: 3)
+    }
+    return x.inner.a * 100 + x.inner.b * 10 + x.Item2
+}
+
+func Main() {
+    let m = map[string, int32]{"k": 10}
+    let d = Dictionary[string, int32]()
+    d["k"] = 20
+    Console.WriteLine("map ${MapTupleAB(0, m, d)} ${MapTupleAB(1, m, d)} ${MapTupleBA(0, m, d)} ${MapTupleBA(1, m, d)}")
+    Console.WriteLine("def ${DefaultLambdaAB(0)} ${DefaultLambdaAB(1)} ${DefaultLambdaBA(0)} ${DefaultLambdaBA(1)}")
+    Console.WriteLine("ref ${ContravariantRefAB(0)} ${ContravariantRefAB(1)} ${ContravariantRefBA(0)} ${ContravariantRefBA(1)}")
+    Console.WriteLine("nest ${NestedTupleAB(0)} ${NestedTupleAB(1)} ${NestedTupleBA(0)} ${NestedTupleBA(1)}")
+}`
+        let output = CompileVerifyAndRun(source)
+        Assert.Contains("map 11 22 22 11", output)
+        Assert.Contains("def 6 26 26 6", output)
+        Assert.Contains("ref 5 6 6 5", output)
+        Assert.Contains("nest 123 456 456 123", output)
     }
 
     shared {

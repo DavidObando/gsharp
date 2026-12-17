@@ -334,6 +334,90 @@ let x = switch i {
         Assert.Equal(TypeSymbol.Int64, scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type)
     }
 
+    @Theory
+    @InlineData("case 0: (m, 0)\n default: (d, 0)")
+    @InlineData("case 0: (d, 0)\n default: (m, 0)")
+    func Switch_EquivalentMapAndDictionaryTupleArms_PickCanonicalMapTupleInBothOrders(arms string) {
+        let scope_ = BindGlobalScope(`
+import System.Collections.Generic
+let m = map[string, int32]{"a": 1}
+let d = Dictionary[string, int32]()
+let i = 0
+let x = switch i {
+    ` + arms + `
+}
+`)
+        Assert.Empty(scope_.Diagnostics)
+        let tuple = Assert.IsType[TupleTypeSymbol](scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type)
+        Assert.Equal(2, tuple.Arity)
+        Assert.IsType[MapTypeSymbol](tuple.ElementTypes[0])
+        Assert.Equal(TypeSymbol.Int32, tuple.ElementTypes[1])
+    }
+
+    @Theory
+    @InlineData("case 0: a\n default: b")
+    @InlineData("case 0: b\n default: a")
+    func Switch_LambdasWithMatchingDefaultContracts_UnifyAndKeepDefaultInBothOrders(arms string) {
+        let diagnostics = Bind(`
+func Pick(i int32) int32 {
+    let a = (x int32 = 1) -> x
+    let b = (x int32 = 1) -> x + 1
+    let f = switch i {
+        ` + arms + `
+    }
+    return f() + f(5)
+}
+`)
+        Assert.Empty(diagnostics)
+    }
+
+    @Theory
+    @InlineData("case 0: (in n int32, x object) -> n + 1\n default: (in n int32, x string) -> n + x.Length")
+    @InlineData("case 0: (in n int32, x string) -> n + x.Length\n default: (in n int32, x object) -> n + 1")
+    func Switch_ContravariantRefLambdas_InferSoundNarrowerParameterInBothOrders(arms string) {
+        let diagnostics = Bind(`
+func Pick(i int32) int32 {
+    let f = switch i {
+        ` + arms + `
+    }
+    return f(4, "ef")
+}
+`)
+        Assert.Empty(diagnostics)
+    }
+
+    @Theory
+    @InlineData("case 0: (inner: (a: 1, b: 2), left: 3)\n default: (inner: (a: 4, b: 5), right: 6)")
+    @InlineData("case 0: (inner: (a: 4, b: 5), right: 6)\n default: (inner: (a: 1, b: 2), left: 3)")
+    func Switch_NestedNamedTuples_PreserveAgreeingNestedNamesInBothOrders(arms string) {
+        let diagnostics = Bind(`
+func Pick(i int32) int32 {
+    let x = switch i {
+        ` + arms + `
+    }
+    return x.inner.a + x.inner.b + x.Item2
+}
+`)
+        Assert.Empty(diagnostics)
+    }
+
+    @Theory
+    @InlineData("case 0: (1, int64(2))\n default: (int64(3), 4)")
+    @InlineData("case 0: (int64(3), 4)\n default: (1, int64(2))")
+    func Switch_NonNilTuplesWideningInOppositeSlots_JoinElementWiseInBothOrders(arms string) {
+        let scope_ = BindGlobalScope(`
+let i = 0
+let x = switch i {
+    ` + arms + `
+}
+`)
+        Assert.Empty(scope_.Diagnostics)
+        let tuple = Assert.IsType[TupleTypeSymbol](scope_.Variables.Single((v VariableSymbol) -> v.Name == "x").Type)
+        Assert.Equal(2, tuple.Arity)
+        Assert.Equal(TypeSymbol.Int64, tuple.ElementTypes[0])
+        Assert.Equal(TypeSymbol.Int64, tuple.ElementTypes[1])
+    }
+
     shared {
         private const InterfaceHierarchy string = `
 interface ILeft { func Left() int32; }

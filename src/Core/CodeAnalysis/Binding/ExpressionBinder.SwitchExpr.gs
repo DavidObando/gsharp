@@ -690,6 +690,9 @@ internal partial class ExpressionBinder {
                 common = SelectUniqueBestCommonCandidate(significant)
                 if common == nil {
                     common = JoinTupleArmsWithNilElements(significant)
+                    if common == nil {
+                        common = TryJoinTupleArmsElementWise(significant)
+                    }
                 } else if common is TupleTypeSymbol commonTuple {
                     common = MergeUnconflictingTupleElementNames(commonTuple, significant)
                 }
@@ -706,23 +709,132 @@ internal partial class ExpressionBinder {
             return common
         }
 
+        private func AllArmsImplicitlyConvertToForCommonType(
+            armTypes IReadOnlyList[TypeSymbol],
+            candidate TypeSymbol
+        ) bool {
+            for armType in armTypes {
+                if armType == TypeSymbol.Error || armType == TypeSymbol.Never || armType == TypeSymbol.Null {
+                    continue
+                }
+                if !HasImplicitCommonTypeConversion(armType, candidate) {
+                    return false
+                }
+            }
+            return true
+        }
+
         private func HasImplicitCommonTypeConversion(source TypeSymbol, target TypeSymbol) bool {
             if object.ReferenceEquals(source, target) {
                 return true
             }
             let conversion = Conversion.Classify(source, target)
-            return conversion.IsImplicit || ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
-                source,
-                target
-            )
+            if conversion.IsImplicit {
+                if source is FunctionTypeSymbol fnSource && target is FunctionTypeSymbol fnTarget {
+                    return IsSoundFunctionTypeConversion(fnSource, fnTarget)
+                }
+                return true
+            }
+            return ConversionClassifier.HasUserDefinedImplicitConversionForTypes(source, target)
+        }
+
+        private func IsSoundFunctionTypeConversion(source FunctionTypeSymbol, target FunctionTypeSymbol) bool {
+            if source.Arity != target.Arity || !target.AcceptsOptionalContract(source) {
+                return false
+            }
+            if source.ReturnType == TypeSymbol.Never {
+                // `never` widens to any return type, including `void`.
+
+            } else if source.ReturnType == TypeSymbol.Void {
+                if target.ReturnType != TypeSymbol.Void {
+                    return false
+                }
+            } else if target.ReturnType == TypeSymbol.Void {
+                return false
+            } else if !HasImplicitCommonTypeConversion(source.ReturnType, target.ReturnType) {
+                return false
+            }
+            for var i = 0; i < source.Arity; i++ {
+                let sourceRefKind = if !source.Parameters.IsDefaultOrEmpty && i < source.Parameters.Length {
+                    source.Parameters[i].RefKind
+                } else {
+                    RefKind.None
+                }
+                let targetRefKind = if !target.Parameters.IsDefaultOrEmpty && i < target.Parameters.Length {
+                    target.Parameters[i].RefKind
+                } else {
+                    RefKind.None
+                }
+                if sourceRefKind != targetRefKind {
+                    return false
+                }
+                if sourceRefKind != RefKind.None {
+                    if !AreEquivalentCommonTypeCandidates(source.ParameterTypes[i], target.ParameterTypes[i]) {
+                        return false
+                    }
+                } else if !HasImplicitCommonTypeConversion(target.ParameterTypes[i], source.ParameterTypes[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func HaveSameVariadicFlags(a FunctionTypeSymbol, b FunctionTypeSymbol) bool {
+            if a.Arity != b.Arity || a.HasVariadic != b.HasVariadic {
+                return false
+            }
+            for var i = 0; i < a.Arity; i++ {
+                let aVar = !a.IsVariadic.IsDefaultOrEmpty && i < a.IsVariadic.Length && a.IsVariadic[i]
+                let bVar = !b.IsVariadic.IsDefaultOrEmpty && i < b.IsVariadic.Length && b.IsVariadic[i]
+                if aVar != bVar {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func AreEquivalentFunctionTypeCandidates(a FunctionTypeSymbol, b FunctionTypeSymbol) bool {
+            if a.Arity != b.Arity || !HaveSameVariadicFlags(a, b) {
+                return false
+            }
+            if !a.AcceptsOptionalContract(b) || !b.AcceptsOptionalContract(a) {
+                return false
+            }
+            if !AreEquivalentCommonTypeCandidates(a.ReturnType, b.ReturnType) {
+                return false
+            }
+            for var i = 0; i < a.Arity; i++ {
+                let aRef = if !a.Parameters.IsDefaultOrEmpty && i < a.Parameters.Length {
+                    a.Parameters[i].RefKind
+                } else {
+                    RefKind.None
+                }
+                let bRef = if !b.Parameters.IsDefaultOrEmpty && i < b.Parameters.Length {
+                    b.Parameters[i].RefKind
+                } else {
+                    RefKind.None
+                }
+                if aRef != bRef || !AreEquivalentCommonTypeCandidates(a.ParameterTypes[i], b.ParameterTypes[i]) {
+                    return false
+                }
+            }
+            return true
         }
 
         private func AreEquivalentCommonTypeCandidates(a TypeSymbol, b TypeSymbol) bool {
             if object.ReferenceEquals(a, b) {
                 return true
             }
-            if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb {
-                return object.ReferenceEquals(ta.WithoutNames(), tb.WithoutNames())
+            if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb && object.ReferenceEquals(
+                ta.WithoutNames(),
+                tb.WithoutNames()
+            ) {
+                return true
+            }
+            if a is FunctionTypeSymbol fnA &&
+                b is FunctionTypeSymbol fnB &&
+                AreEquivalentFunctionTypeCandidates(fnA, fnB) {
+                return true
             }
             return Conversion.Classify(a, b).IsIdentity && Conversion.Classify(b, a).IsIdentity
         }
@@ -735,8 +847,48 @@ internal partial class ExpressionBinder {
             if object.ReferenceEquals(a, b) {
                 return a
             }
-            if a is TupleTypeSymbol ta && b is TupleTypeSymbol {
-                return ta.WithoutNames()
+            if a.TryGetStatedNullableUnderlying(out var aNullable) && b.TryGetStatedNullableUnderlying(
+                out var bNullable
+            ) {
+                return NullableTypeSymbol.Get(PickCanonicalEquivalentCandidate(aNullable, bNullable))
+            }
+            if a.TryGetPlatformUnderlying(out var aPlatform) && b.TryGetPlatformUnderlying(out var bPlatform) {
+                return PlatformTypeSymbol.Get(PickCanonicalEquivalentCandidate(aPlatform, bPlatform))
+            }
+            if a is TupleTypeSymbol ta && b is TupleTypeSymbol tb && ta.Arity == tb.Arity {
+                let elements = ImmutableArray.CreateBuilder[TypeSymbol](ta.Arity)
+                for var i = 0; i < ta.Arity; i++ {
+                    elements.Add(PickCanonicalEquivalentCandidate(ta.ElementTypes[i], tb.ElementTypes[i]))
+                }
+                return TupleTypeSymbol.Get(elements.MoveToImmutable())
+            }
+            if a is FunctionTypeSymbol fnA && b is FunctionTypeSymbol fnB && fnA.Arity == fnB.Arity {
+                let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](fnA.Arity)
+                for var i = 0; i < fnA.Arity; i++ {
+                    paramTypes.Add(PickCanonicalEquivalentCandidate(fnA.ParameterTypes[i], fnB.ParameterTypes[i]))
+                }
+                let returnType = PickCanonicalEquivalentCandidate(fnA.ReturnType, fnB.ReturnType)
+                let shape = FunctionTypeSymbol.Get(paramTypes.MoveToImmutable(), fnA.IsVariadic, returnType)
+                if fnA.Parameters.IsDefaultOrEmpty || fnB.Parameters.IsDefaultOrEmpty {
+                    return shape
+                }
+                let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](fnA.Arity)
+                for var i = 0; i < fnA.Arity; i++ {
+                    let pA = fnA.Parameters[i]
+                    let pB = fnB.Parameters[i]
+                    let chosen = if StringComparer.Ordinal.Compare(pA.Name, pB.Name) <= 0 {
+                        pA
+                    } else {
+                        pB
+                    }
+                    let param = ParameterSymbol(chosen, shape.ParameterTypes[i], chosen.DeclaringSyntax)
+                    if chosen.HasExplicitDefaultValue {
+                        param.SetExplicitDefaultValue(chosen.ExplicitDefaultValue)
+                    }
+                    param.SetAttributes(chosen.Attributes)
+                    parameters.Add(param)
+                }
+                return shape.WithParameters(parameters.MoveToImmutable())
             }
             let aImported = IsImportedOrMetadataCandidate(a)
             let bImported = IsImportedOrMetadataCandidate(b)
@@ -789,7 +941,7 @@ internal partial class ExpressionBinder {
             let validCandidates = List[TypeSymbol]()
             for arm in significant {
                 for candidate in EnumerateSupertypeCandidates(arm) {
-                    if tested.Add(candidate) && AllArmsImplicitlyConvertTo(significant, candidate) {
+                    if tested.Add(candidate) && AllArmsImplicitlyConvertToForCommonType(significant, candidate) {
                         validCandidates.Add(candidate)
                     }
                 }
@@ -865,15 +1017,38 @@ internal partial class ExpressionBinder {
             common TupleTypeSymbol,
             arms IReadOnlyList[TypeSymbol]
         ) TypeSymbol {
-            var anyNamedArm = false
             for arm in arms {
                 if arm is not TupleTypeSymbol tuple || tuple.Arity != common.Arity {
                     return common
                 }
+            }
+            let mergedElements = ImmutableArray.CreateBuilder[TypeSymbol](common.Arity)
+            var anyElementChanged = false
+            for var i = 0; i < common.Arity; i++ {
+                let mergedElement = MergeNestedTupleElementNames(common.ElementTypes[i], arms, i)
+                anyElementChanged |= !object.ReferenceEquals(mergedElement, common.ElementTypes[i])
+                mergedElements.Add(mergedElement)
+            }
+            let finalElements = if anyElementChanged {
+                mergedElements.MoveToImmutable()
+            } else {
+                common.ElementTypes
+            }
+            var anyNamedArm = false
+            for arm in arms {
+                let tuple = cast[TupleTypeSymbol](arm)
                 anyNamedArm |= tuple.HasNames
             }
             if !anyNamedArm {
-                return common
+                return if anyElementChanged {
+                    if common.HasNames {
+                        TupleTypeSymbol.Get(finalElements, common.ElementNames)
+                    } else {
+                        TupleTypeSymbol.Get(finalElements)
+                    }
+                } else {
+                    common
+                }
             }
             let names = [common.Arity]string?
             let counts = Dictionary[string, int32](StringComparer.Ordinal)
@@ -913,12 +1088,103 @@ internal partial class ExpressionBinder {
                 builder.Add(slotName)
             }
             return if anyKept {
-                TupleTypeSymbol.Get(common.ElementTypes, builder.MoveToImmutable())
-            } else if common.HasNames {
-                TupleTypeSymbol.Get(common.ElementTypes)
+                TupleTypeSymbol.Get(finalElements, builder.MoveToImmutable())
+            } else if common.HasNames || anyElementChanged {
+                TupleTypeSymbol.Get(finalElements)
             } else {
                 common
             }
+        }
+
+        private func MergeNestedTupleElementNames(
+            elementType TypeSymbol,
+            arms IReadOnlyList[TypeSymbol],
+            slotIndex int32
+        ) TypeSymbol {
+            var isNullable = false
+            var isPlatform = false
+            var bare = elementType
+            if bare.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                isNullable = true
+                bare = nullableUnderlying
+            } else if bare.TryGetPlatformUnderlying(out var platformUnderlying) {
+                isPlatform = true
+                bare = platformUnderlying
+            }
+            if bare is not TupleTypeSymbol nestedCommon {
+                return elementType
+            }
+            let nestedArms = List[TypeSymbol](arms.Count)
+            for arm in arms {
+                let armTuple = cast[TupleTypeSymbol](arm)
+                var armElem = armTuple.ElementTypes[slotIndex]
+                if armElem == TypeSymbol.Null || armElem == TypeSymbol.Never {
+                    continue
+                }
+                if armElem.TryGetStatedNullableUnderlying(out var armNullable) {
+                    armElem = armNullable
+                } else if armElem.TryGetPlatformUnderlying(out var armPlatform) {
+                    armElem = armPlatform
+                }
+                if armElem is not TupleTypeSymbol nestedArm || nestedArm.Arity != nestedCommon.Arity {
+                    return elementType
+                }
+                nestedArms.Add(nestedArm)
+            }
+            if nestedArms.Count == 0 {
+                return elementType
+            }
+            let merged = MergeUnconflictingTupleElementNames(nestedCommon, nestedArms)
+            if object.ReferenceEquals(merged, nestedCommon) {
+                return elementType
+            }
+            return if isNullable {
+                NullableTypeSymbol.Get(merged)
+            } else if isPlatform {
+                PlatformTypeSymbol.Get(merged)
+            } else {
+                merged
+            }
+        }
+
+        /// Issue #5570: joins same-arity tuple arms element by element when no single arm tuple
+        /// strictly dominates every other arm (for example `(string!, int32)` and `(string, int32)`).
+        private func TryJoinTupleArmsElementWise(arms IReadOnlyList[TypeSymbol]) TypeSymbol? {
+            if arms.Count < 2 || arms[0] is not TupleTypeSymbol first {
+                return nil
+            }
+            for arm in arms {
+                if arm is not TupleTypeSymbol tuple || tuple.Arity != first.Arity {
+                    return nil
+                }
+            }
+            let elements = ImmutableArray.CreateBuilder[TypeSymbol](first.Arity)
+            for var i = 0; i < first.Arity; i++ {
+                let column = List[TypeSymbol](arms.Count)
+                for arm in arms {
+                    let tuple = cast[TupleTypeSymbol](arm)
+                    column.Add(tuple.ElementTypes[i])
+                }
+                let element TypeSymbol? = if column.All(
+                    (t TypeSymbol) -> t == TypeSymbol.Null || t == TypeSymbol.Never
+                ) &&
+                    column.Any((t TypeSymbol) -> t == TypeSymbol.Null) {
+                    TypeSymbol.Null
+                } else if column.All((t TypeSymbol) -> t == TypeSymbol.Never) {
+                    TypeSymbol.Never
+                } else {
+                    ComputeBestCommonType(column)
+                }
+                if element == nil {
+                    return nil
+                }
+                elements.Add(element)
+            }
+            let joined = TupleTypeSymbol.Get(elements.MoveToImmutable())
+            if !AllArmsImplicitlyConvertToForCommonType(arms, joined) {
+                return nil
+            }
+            return MergeUnconflictingTupleElementNames(joined, arms)
         }
 
         /// Issue #4316: tuple arms that hold a `nil` element join element by element, with the same
