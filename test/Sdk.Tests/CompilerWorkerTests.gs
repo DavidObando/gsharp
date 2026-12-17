@@ -2,6 +2,7 @@ package GSharp.Sdk.Tests
 
 import GSharp.Compiler
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Workers
 import Gsharp.NET.Sdk.Tools
 import System
 import System.Collections.Generic
@@ -1730,14 +1731,22 @@ open class CompilerWorkerTests : IDisposable {
     func RequestLimitRetiresAndRestartsWorker() {
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
         let arguments = []string{"/out:result.dll", "/target:library", "input.gs"}
-        for var i = 0; i < 17; i++ {
+        let maxRequests = WorkerProtocol.MaxRequests
+        let totalRequests = maxRequests + 1
+        for var i = 0; i < totalRequests; i++ {
             Assert.True(Run(directory, arguments, List[string](), List[string](), out var exit))
             Assert.Equal(0, exit)
         }
         let completed = messages.Where((m string) -> m.Contains("worker completed:")).ToArray()
-        Assert.Equal(17, completed.Length)
-        Assert.Contains("retire=True", completed[15])
-        Assert.NotEqual(completed[0].Split(',')[0], completed[16].Split(',')[0])
+        Assert.Equal(totalRequests, completed.Length)
+        let firstPid = completed[0].Split(',')[0]
+        for var i = 0; i < maxRequests - 1; i++ {
+            Assert.Contains("retire=False", completed[i])
+            Assert.Equal(firstPid, completed[i].Split(',')[0])
+        }
+        Assert.Contains("retire=True", completed[maxRequests - 1])
+        Assert.Equal(firstPid, completed[maxRequests - 1].Split(',')[0])
+        Assert.NotEqual(firstPid, completed[maxRequests].Split(',')[0])
     }
 
     @Fact
