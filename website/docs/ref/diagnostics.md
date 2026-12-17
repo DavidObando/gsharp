@@ -37,7 +37,7 @@ Attribute names below omit the `Attribute` suffix.
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
-## Fixed-array ABI imports {/* #fixed-array-abi-imports-next-adr-0210-f1 */}
+## Fixed-array ABI imports
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 This validates explicitly marked CLR contracts; it does not enable the planned
 value lowering of ordinary source `[N]T`.
 
-## Native CLR span aliases {/* #native-clr-span-aliases-next-adr-0211 */}
+## Native CLR span aliases
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ value lowering of ordinary source `[N]T`.
 | GS0632 | Error | Invalid UTF-8 span literal, unsupported literal form, invalid decoded Unicode scalar, lossy source decoding, unavailable target span helpers, or a constant initializer. | Use adjacent lowercase `u8"..."`, valid text escapes, and a target core library with `RuntimeHelpers.CreateSpan` and readonly span slicing. Use literal-only `+` explicitly; the span value is not a metadata constant. |
 | GS0633 | Error | `'ref'` or `'out'` modifier on an indexer parameter. | Use `'in'` for a readonly-by-reference indexer parameter, or pass the parameter by value; `'ref'` and `'out'` are not valid on indexer parameters. |
 
-## Native protocols {/* #native-protocols-next-adr-0205 */}
+## Native protocols
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |

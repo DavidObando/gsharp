@@ -67,7 +67,7 @@ Console.WriteLine("$$ stays literal")
 
 Two prefixed double-quoted literal forms produce non-`string` byte representations without interpolation (dollar signs stay literal, and physical newlines or raw backtick delimiters are rejected):
 
-- **UTF-8 span literals (`u8"..."`):** An adjacent lowercase `u8"` produces a `readonly span[byte]` (`System.ReadOnlySpan[byte]`) backed by deterministic static RVA storage with a hidden trailing zero terminator. Standard text escapes (`\0`, `\n`, `\xH`..`\xHHHH`, `\uHHHH`, `\UHHHHHHHH`, etc.) decode to Unicode scalars and encode to UTF-8 without normalization or a BOM. Literal-only `+` folds at compile time (`u8"A" + u8"é"`). See [UTF-8 span literals](../ref/spec.md#utf-8-span-literals-next).
+- **UTF-8 span literals (`u8"..."`):** An adjacent lowercase `u8"` produces a `readonly span[byte]` (`System.ReadOnlySpan[byte]`) backed by deterministic static RVA storage with a hidden trailing zero terminator. Standard text escapes (`\0`, `\n`, `\xH`..`\xHHHH`, `\uHHHH`, `\UHHHHHHHH`, etc.) decode to Unicode scalars and encode to UTF-8 without normalization or a BOM. Literal-only `+` folds at compile time (`u8"A" + u8"é"`). See [UTF-8 span literals](../ref/spec.md#utf-8-span-literals).
 - **Byte-string literals (`b"..."`):** An adjacent unescaped `b"` produces an immutable `bytestring` (`Gsharp.Values.ByteString`) holding arbitrary bytes. `\xHH` (exact two hex digits) inserts a single raw byte, `\0`, `\n`, `\r`, `\t`, `\\`, and `\"` insert their byte values, and Unicode scalars or `\uHHHH`/`\UHHHHHHHH` escapes encode to UTF-8. See [Byte-string literals](../ref/spec.md#byte-string-literals).
 
 ```gsharp

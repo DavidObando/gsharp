@@ -41,7 +41,7 @@ dict["answer"] = 42
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
 
-### Native CLR span aliases {/* #native-clr-span-aliases-next */}
+### Native CLR span aliases
 
 `span[T]` denotes `System.Span[T]`.
 `readonly span[T]` denotes `System.ReadOnlySpan[T]`.
@@ -72,7 +72,7 @@ CLR ref-safety rules still apply.
 Readonly element stores report `GS0226`.
 Ordinary heap fields, closure capture, and locals live across an `await` remain restricted.
 A local consumed before suspension is permitted.
-The subsequent native literal slice adds [`u8"..."`](./spec.md#utf-8-span-literals-next)
+The subsequent native literal slice adds [`u8"..."`](./spec.md#utf-8-span-literals)
 and literal-only UTF-8 addition with the same CLR identity.
 It does not make spans heap-storable or safe across suspension.
 Later cs2gs adoption remains tracked by #5242 and #5218.
@@ -133,7 +133,7 @@ Precedence, accessibility, and diagnostics match normal CLR members:
 - Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
 - Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
 
-## Native protocol contract boundary {/* #native-protocol-contract-boundary-next */}
+## Native protocol contract boundary
 
 Native protocols are distinct from nominal interfaces and `adapt`. The admitted
 profile is metadata-aware G# to G# with finite, canonical conformance evidence.
