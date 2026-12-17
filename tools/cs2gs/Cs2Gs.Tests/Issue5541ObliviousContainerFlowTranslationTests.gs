@@ -2269,6 +2269,115 @@ public static class Use
         )
             .Replace("\r\n", "\n")
         Assert.Contains("private func Rows() List[[]string]", mutPrinted, StringComparison.Ordinal)
+
+        // Derived list subclass (`class RowsList : List<string[]> {}`), nested-lambda return
+        // capture, extension `Add` method, and named-argument `Insert`/`Dictionary.Add` must all
+        // stay unwidened.
+        for source in[]string{`using System.Collections.Generic;
+
+public sealed class RowsList : List<string[]> { }
+
+public static class Use
+{
+    static List<string[]> Rows() => new RowsList();
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System;
+using System.Collections.Generic;
+
+public static class Use
+{
+    static Func<List<string[]>>? Saved;
+
+    static List<string[]> Rows()
+    {
+        var xs = new List<string[]>();
+        Saved = () => { return xs; };
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System.Collections.Generic;
+
+public static class ArrayExt
+{
+    public static void Add(this string[][] xs, string[] row) { }
+}
+
+public static class Use
+{
+    static string[][] Rows()
+    {
+        var xs = new string[][] { new[] { "a" } };
+        xs.Add(new[] { "b" });
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static List<string[]> Rows()
+    {
+        var xs = new List<string[]>();
+        xs.Insert(item: External.Strict(), index: 0);
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static Dictionary<int, string[]> Rows()
+    {
+        var xs = new Dictionary<int, string[]>();
+        xs.Add(value: External.Strict(), key: 1);
+        return xs;
+    }
+
+    public static Dictionary<int, string?[]> View() => Rows();
+}`} {
+            let guardTree = CSharpSyntaxTree.ParseText(
+                source,
+                CSharpParseOptions(LanguageVersion.Latest),
+                path: "GuardSnippet.cs"
+            )
+            let guardComp = CSharpCompilation.Create(
+                "Use6264Guards",
+                []SyntaxTree{guardTree},
+                CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let guardModel = guardComp.GetSemanticModel(guardTree)
+            let guardDoc = LoadedDocument("GuardSnippet.cs", guardTree, guardModel)
+            let guardPrinted = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    guardDoc,
+                    TranslationContext(guardComp, guardModel, guardDoc.FilePath)
+                )
+            )
+                .Replace("\r\n", "\n")
+            Assert.DoesNotContain("private func Rows() List[[]string?]", guardPrinted, StringComparison.Ordinal)
+            Assert.DoesNotContain("private func Rows() [][]string?", guardPrinted, StringComparison.Ordinal)
+            Assert.DoesNotContain(
+                "private func Rows() Dictionary[int32, []string?]",
+                guardPrinted,
+                StringComparison.Ordinal
+            )
+        }
     }
 
     /// PR #6265 review (Copilot 3): by-ref type-parameter detection uses

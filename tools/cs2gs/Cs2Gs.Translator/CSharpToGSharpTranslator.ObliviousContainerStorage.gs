@@ -10452,8 +10452,19 @@ partial class CSharpToGSharpTranslator {
             childRequired.Remove("")
             let childType ITypeSymbol? = PositionType(expectedType, "0")
             if expr is BaseObjectCreationExpressionSyntax creation {
-                // Only allow parameterless or verified collection-initializer constructions
-                // (not wrapping an existing unadapted container passed to a copy constructor).
+                // Only allow direct parameterless or verified collection-initializer constructions
+                // of the exact widenable container definition (never a derived subclass whose
+                // base type argument is fixed, nor a copy constructor wrapping an unadapted source).
+                let createdType = TranslationContext.GetRawCSharpExpressionType(
+                    model,
+                    creation,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+                if createdType is not INamedTypeSymbol createdNamed ||
+                    createdNamed.TypeArguments.IsEmpty ||
+                    !SameContainerShape(createdNamed, expectedType) {
+                    return false
+                }
                 if creation.ArgumentList is {} argList && argList.Arguments.Count > 0 {
                     return false
                 }
@@ -10722,6 +10733,13 @@ partial class CSharpToGSharpTranslator {
                 if !SymbolEqualityComparer.Default.Equals(scopeModel.GetSymbolInfo(id).Symbol, localSym) {
                     continue
                 }
+                // Reject any capture or return inside a nested lambda, anonymous method, or local function.
+                if !SymbolEqualityComparer.Default.Equals(
+                    scopeModel.GetEnclosingSymbol(id.SpanStart),
+                    localSym.ContainingSymbol
+                ) {
+                    return false
+                }
                 var current ExpressionSyntax = id
                 while current.Parent is ParenthesizedExpressionSyntax paren {
                     current = paren
@@ -10733,7 +10751,7 @@ partial class CSharpToGSharpTranslator {
                     object.ReferenceEquals(assign.Left, current) {
                     continue
                 }
-                // Return statements and arrow bodies of the enclosing method are verified by caller.
+                // Return statements and arrow bodies of the local's owning callable are verified by caller.
                 if current.Parent is ReturnStatementSyntax || current.Parent is ArrowExpressionClauseSyntax {
                     continue
                 }
@@ -10766,61 +10784,83 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                 }
-                // Mutating `Add`/`Insert` calls on verified container shapes.
+                // Mutating `Add`/`Insert` calls on verified container shapes (instance methods only,
+                // resolving arguments by parameter ordinal so named arguments cannot reorder them).
                 if current.Parent is MemberAccessExpressionSyntax callMember && object.ReferenceEquals(
                     callMember.Expression,
                     current
                 ) &&
                     callMember.Parent is InvocationExpressionSyntax mutCall &&
-                    object.ReferenceEquals(mutCall.Expression, callMember) {
-                    let methodName = callMember.Name.Identifier.ValueText
+                    object.ReferenceEquals(mutCall.Expression, callMember) && scopeModel.GetOperation(
+                    mutCall
+                ) is IInvocationOperation mutInvOp {
+                    let mutMethod = mutInvOp.TargetMethod
+                    if mutMethod.IsExtensionMethod || mutMethod.IsStatic {
+                        return false
+                    }
+                    let methodName = mutMethod.Name
                     if isSingleElem &&
+                        IsSingleElementGenericContainerType(mutMethod.ContainingType) &&
                         (
-                        (methodName == "Add" && mutCall.ArgumentList.Arguments.Count == 1) ||
-                            (methodName == "Insert" && mutCall.ArgumentList.Arguments.Count == 2)
+                        (methodName == "Add" && mutMethod.Parameters.Length == 1) ||
+                            (methodName == "Insert" && mutMethod.Parameters.Length == 2)
                     ) {
-                        let elemArg = if methodName == "Add" {
-                            mutCall.ArgumentList.Arguments[0].Expression
+                        let elemOrdinal = if methodName == "Add" {
+                            0
                         } else {
-                            mutCall.ArgumentList.Arguments[1].Expression
+                            1
                         }
-                        if childRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
-                            elemArg,
-                            scopeModel,
-                            childType,
-                            childRequired,
-                            edges,
-                            flow,
-                            compilation,
-                            visitedLocals
+                        if GetInvocationArgumentByOrdinal(mutInvOp, elemOrdinal) is {} elemArg &&
+                            (
+                            childRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
+                                elemArg,
+                                scopeModel,
+                                childType,
+                                childRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            )
                         ) {
                             continue
                         }
                         return false
                     }
-                    if isDict && methodName == "Add" && mutCall.ArgumentList.Arguments.Count == 2 {
-                        let keyOk = keyRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
-                            mutCall.ArgumentList.Arguments[0].Expression,
-                            scopeModel,
-                            PositionType(localType, "0"),
-                            keyRequired,
-                            edges,
-                            flow,
-                            compilation,
-                            visitedLocals
-                        )
-                        let valOk = valRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
-                            mutCall.ArgumentList.Arguments[1].Expression,
-                            scopeModel,
-                            PositionType(localType, "1"),
-                            valRequired,
-                            edges,
-                            flow,
-                            compilation,
-                            visitedLocals
-                        )
-                        if keyOk && valOk {
-                            continue
+                    if isDict &&
+                        mutMethod
+                        .ContainingType
+                        ?.ContainingNamespace
+                        ?.ToDisplayString() == "System.Collections.Generic" &&
+                        mutMethod.ContainingType?.OriginalDefinition.Name is ("Dictionary" or "IDictionary") &&
+                        methodName == "Add" &&
+                        mutMethod.Parameters.Length == 2 {
+                        let keyArg = GetInvocationArgumentByOrdinal(mutInvOp, 0)
+                        let valArg = GetInvocationArgumentByOrdinal(mutInvOp, 1)
+                        if keyArg != nil && valArg != nil {
+                            let keyOk = keyRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
+                                keyArg,
+                                scopeModel,
+                                PositionType(localType, "0"),
+                                keyRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            )
+                            let valOk = valRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
+                                valArg,
+                                scopeModel,
+                                PositionType(localType, "1"),
+                                valRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            )
+                            if keyOk && valOk {
+                                continue
+                            }
                         }
                         return false
                     }
@@ -10882,6 +10922,15 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             return true
+        }
+
+        private func GetInvocationArgumentByOrdinal(operation IInvocationOperation, ordinal int32) ExpressionSyntax? {
+            for argOp in operation.Arguments {
+                if argOp.Parameter is {} p && p.Ordinal == ordinal {
+                    return ArgumentValueSyntax(argOp.Value)
+                }
+            }
+            return nil
         }
 
         // Whether the arms of a conditional, switch or coalescing value give different
