@@ -1265,75 +1265,59 @@ class EmptyPadRetainedAnalyzer : GSharpDiagnosticAnalyzer {
     }
 
     @Fact
-    func AnalyzerAssemblyLoader_PositiveAllowlist_AllowsInternalAnalyzersAndRejectsFileStreamAndDynamicLoad() {
-        let tempDir = CreateTempDirectory("allowlist-gate")
+    func AnalyzerAssemblyLoader_WorkerReuseContract_AllowsOptedInStatelessAndRetiresUnmarkedByDefault() {
+        let tempDir = CreateTempDirectory("reuse-contract-gate")
         try {
             let internalAnalyzers = LocateInternalAnalyzersAssembly()
-            let pureDll = Path.Combine(tempDir, "Pure5138.dll")
-            let fileStreamDll = Path.Combine(tempDir, "FileStream5138.dll")
-            let loadFromDll = Path.Combine(tempDir, "LoadFrom5138.dll")
-            EmitTestPluginAssembly(pureDll, `package Pure5138
-import GSharp.Core.CodeAnalysis
-import GSharp.Core.CodeAnalysis.Analyzers
-import System.Collections.Immutable
-
-@GSharpDiagnosticAnalyzer
-class PureAnalyzer : GSharpDiagnosticAnalyzer {
-    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
-    override func Initialize(context AnalysisContext) {
-        context.RegisterSyntaxTreeAction(
-            (ctx SyntaxTreeAnalysisContext) -> ctx.ReportDiagnostic(
-                Diagnostic.Create(Rule, default(GSharp.Core.CodeAnalysis.Text.TextLocation), "ok")
-            )
-        )
-    }
-    shared {
-        let Rule DiagnosticDescriptor = DiagnosticDescriptor("PURE5138", "t", "{0}", "c", DiagnosticSeverity.Warning, true)
-    }
-}
-`)
-            EmitTestPluginAssembly(fileStreamDll, `package FileStream5138
-import GSharp.Core.CodeAnalysis
-import GSharp.Core.CodeAnalysis.Analyzers
-import System.Collections.Immutable
-import System.IO
-
-@GSharpDiagnosticAnalyzer
-class FileStreamAnalyzer : GSharpDiagnosticAnalyzer {
-    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray[DiagnosticDescriptor].Empty
-    override func Initialize(context AnalysisContext) {
-        let _ = typeof(FileStream)
-    }
-}
-`)
-            EmitTestPluginAssembly(loadFromDll, `package LoadFrom5138
+            let optedInDll = Path.Combine(tempDir, "OptedIn5138.dll")
+            let unmarkedDll = Path.Combine(tempDir, "Unmarked5138.dll")
+            EmitTestPluginAssembly(optedInDll, `package OptedIn5138
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
 import System.Collections.Immutable
 import System.Reflection
 
+@assembly: AssemblyMetadata("GSharp.AnalyzerWorkerReuse", "Stateless")
+
 @GSharpDiagnosticAnalyzer
-class LoadFromAnalyzer : GSharpDiagnosticAnalyzer {
-    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray[DiagnosticDescriptor].Empty
-    override func Initialize(context AnalysisContext) {
-        if false {
-            let _ = Assembly.LoadFrom("unused.dll")
-        }
+class OptedInAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)
+    override func Initialize(context AnalysisContext) { }
+    shared {
+        let Rule DiagnosticDescriptor = DiagnosticDescriptor("OPT5138", "t", "{0}", "c", DiagnosticSeverity.Warning, true)
     }
+}
+`)
+            EmitTestPluginAssembly(unmarkedDll, `package Unmarked5138
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
+import System.Collections.Immutable
+
+@GSharpDiagnosticAnalyzer
+class UnmarkedAnalyzer : GSharpDiagnosticAnalyzer {
+    override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray[DiagnosticDescriptor].Empty
+    override func Initialize(context AnalysisContext) { }
 }
 `)
             using let loader = AnalyzerAssemblyLoader()
             let _ = loader.LoadAssembly(internalAnalyzers)
-            let _ = loader.LoadAssembly(pureDll)
-            let _ = loader.LoadAssembly(fileStreamDll)
-            let _ = loader.LoadAssembly(loadFromDll)
+            let _ = loader.LoadAssembly(optedInDll)
+            let _ = loader.LoadAssembly(unmarkedDll)
             Assert.False(loader.RequiresWorkerRetirement([]string{internalAnalyzers}))
-            Assert.False(loader.RequiresWorkerRetirement([]string{pureDll}))
-            Assert.True(loader.RequiresWorkerRetirement([]string{fileStreamDll}))
-            Assert.True(loader.RequiresWorkerRetirement([]string{loadFromDll}))
+            Assert.False(loader.RequiresWorkerRetirement([]string{optedInDll}))
+            Assert.True(loader.RequiresWorkerRetirement([]string{unmarkedDll}))
         } finally {
             TryDeleteDirectory(tempDir)
         }
+    }
+
+    @Fact
+    func AnalyzerAssemblyLoader_SharedDispose_DoesNotPoisonSubsequentLoads() {
+        let internalAnalyzers = LocateInternalAnalyzersAssembly()
+        AnalyzerAssemblyLoader.Shared.Dispose()
+        let analyzers = AnalyzerAssemblyLoader.Shared.LoadAnalyzers([]string{internalAnalyzers}, out var hostDiags)
+        Assert.Empty(hostDiags)
+        Assert.NotEmpty(analyzers)
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)

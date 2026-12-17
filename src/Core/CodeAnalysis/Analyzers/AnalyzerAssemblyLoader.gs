@@ -34,6 +34,9 @@ import SystemObject = System.Object
 /// to unload cached contexts.
 class AnalyzerAssemblyLoader : IDisposable {
     internal const MaxCachedAssemblies int32 = 64
+    internal const WorkerReuseMetadataKey string = "GSharp.AnalyzerWorkerReuse"
+    internal const WorkerReuseStatelessValue string = "Stateless"
+    private let allowDispose bool
     private let gate object = SystemObject()
     private let cache Dictionary[string, CachedEntry] = Dictionary[string, CachedEntry](PathComparer)
     private let deferredUnloads List[CachedEntry] = List[CachedEntry]()
@@ -43,7 +46,13 @@ class AnalyzerAssemblyLoader : IDisposable {
     private var disposed bool
 
     /// Initializes a new instance of the (cref:AnalyzerAssemblyLoader) class.
-    init() { }
+    init() {
+        allowDispose = true
+    }
+
+    private init(allowDispose bool) {
+        this.allowDispose = allowDispose
+    }
 
     /// Gets the number of currently cached analyzer assemblies.
     prop CachedAssemblyCount int32 {
@@ -378,7 +387,12 @@ class AnalyzerAssemblyLoader : IDisposable {
     }
 
     /// Unloads all cached analyzer load contexts and marks this loader as disposed.
+    /// Disposing the process-wide (cref:Shared) loader is a no-op so untrusted callers cannot
+    /// poison subsequent host requests.
     func Dispose() {
+        if !allowDispose {
+            return
+        }
         var toUnload List[AnalyzerLoadContext]? = nil
         lock gate {
             if disposed {
@@ -592,7 +606,7 @@ class AnalyzerAssemblyLoader : IDisposable {
     private func LoadEntryCore(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) CachedEntry {
         let loadContext = AnalyzerLoadContext(fullPath, RecordRetirementCapabilityLoaded)
         try {
-            let assembly = loadContext.LoadFromFileBytes(fullPath, out var contentHash)
+            let assembly = loadContext.LoadFromFileBytes(fullPath, requireReuseContract: true, out var contentHash)
             let versionDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
             CheckCoreVersion(assembly, fullPath, versionDiagnostics)
             let exportedTypes = assembly.GetExportedTypes()
@@ -821,13 +835,13 @@ class AnalyzerAssemblyLoader : IDisposable {
             }
         }
 
-        internal func LoadFromFileBytes(fullPath string, out contentHash[]uint8) Assembly {
+        internal func LoadFromFileBytes(fullPath string, requireReuseContract bool, out contentHash[]uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
             contentHash = SHA256.HashData(bytes)
-            let provenIsolated = AssemblyIsProvenIsolatedForWorkerReuse(bytes)
+            let reusable = AssemblyMeetsWorkerReuseContract(bytes, requireReuseContract)
             using let stream = MemoryStream(bytes, writable: false)
             let loaded = LoadFromStream(stream)
-            if !provenIsolated {
+            if !reusable {
                 lock dependencyGate {
                     requiresWorkerRetirement = true
                 }
@@ -879,7 +893,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 let fullCandidate = candidateInfo.FullName
                 let length = candidateInfo.Length
                 let mtimeTicks = candidateInfo.LastWriteTimeUtc.Ticks
-                let loaded = LoadFromFileBytes(fullCandidate, out var contentHash)
+                let loaded = LoadFromFileBytes(fullCandidate, requireReuseContract: false, out var contentHash)
                 lock dependencyGate {
                     loadedDependencies[fullCandidate] = DependencyFileStamp(
                         fullCandidate,
@@ -934,7 +948,7 @@ class AnalyzerAssemblyLoader : IDisposable {
 
         /// Gets the process-wide shared loader used by (cref:GSharpAnalyzerHost) and
         /// callers that reuse analyzer load contexts across compilations.
-        let Shared AnalyzerAssemblyLoader = AnalyzerAssemblyLoader()
+        let Shared AnalyzerAssemblyLoader = AnalyzerAssemblyLoader(allowDispose: false)
 
         private func TryCreateDependencyResolver(analyzerPath string) AssemblyDependencyResolver? {
             try {
@@ -1043,10 +1057,10 @@ class AnalyzerAssemblyLoader : IDisposable {
             return target
         }
 
-        // Fail-closed positive allowlist: allows compiler worker reuse only when an analyzer
-        // assembly (and every private managed dependency) has zero P/Invoke imports, zero
-        // mutable static state, and references only pure-analysis types and members (#5138).
-        private func AssemblyIsProvenIsolatedForWorkerReuse(bytes[]uint8) bool {
+        // Fail-closed opt-in contract: permits compiler worker reuse only when an analyzer
+        // assembly has zero P/Invoke imports and explicitly declares
+        // `[assembly: AssemblyMetadata("GSharp.AnalyzerWorkerReuse", "Stateless")]` (#5138).
+        private func AssemblyMeetsWorkerReuseContract(bytes[]uint8, requireReuseContract bool) bool {
             try {
                 using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
                 if !pe.HasMetadata {
@@ -1056,51 +1070,27 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if reader.GetTableRowCount(TableIndex.ImplMap) > 0 {
                     return false
                 }
-                if !AllStaticFieldsAreImmutable(reader) {
-                    return false
+                if !requireReuseContract {
+                    return true
                 }
-                for handle in reader.TypeReferences {
-                    if !TryResolveOutermostTypeReference(reader, handle, out var ns, out var name) ||
-                        !IsAllowedPureAnalysisType(ns, name) {
-                        return false
-                    }
-                }
-                var usesScopedReflection = false
-                let scopedLookupTokens = HashSet[int32]()
-                for handle in reader.MemberReferences {
-                    let memberRef = reader.GetMemberReference(handle)
-                    if memberRef.Parent.Kind != HandleKind.TypeReference {
+                for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                    let attribute = reader.GetCustomAttribute(handle)
+                    if !IsAssemblyMetadataAttributeConstructor(reader, attribute.Constructor) {
                         continue
                     }
-                    if !TryResolveOutermostTypeReference(
-                        reader,
-                        cast[TypeReferenceHandle](memberRef.Parent),
-                        out var ns,
-                        out var typeName
-                    ) {
-                        return false
-                    }
-                    let memberName = reader.GetString(memberRef.Name)
-                    if ns == "System" &&
-                        typeName == "Type" &&
-                        (memberName == "GetMethod" || memberName == "GetProperty") {
-                        usesScopedReflection = true
-                        let _ = scopedLookupTokens.Add(MetadataTokens.GetToken(handle))
+                    var blob = reader.GetBlobReader(attribute.Value)
+                    if blob.RemainingBytes < 4 || blob.ReadUInt16() != uint16(1) {
                         continue
                     }
-                    if (ns == "System.Reflection" && typeName == "MethodBase" && memberName == "Invoke") ||
-                        (ns == "System.Reflection" && typeName == "PropertyInfo" && memberName == "GetValue") {
-                        usesScopedReflection = true
-                        continue
-                    }
-                    if !IsAllowedPureAnalysisMember(ns, typeName, memberName) {
-                        return false
+                    let key = blob.ReadSerializedString()
+                    let value = blob.ReadSerializedString()
+                    if blob.RemainingBytes == 2 && blob.ReadUInt16() == uint16(0) &&
+                        key == WorkerReuseMetadataKey &&
+                        value == WorkerReuseStatelessValue {
+                        return true
                     }
                 }
-                if usesScopedReflection && !VerifyScopedCoreMetadataReflection(pe, reader, scopedLookupTokens) {
-                    return false
-                }
-                return true
+                return false
             } catch (BadImageFormatException) {
                 return false
             } catch (IOException) {
@@ -1108,914 +1098,25 @@ class AnalyzerAssemblyLoader : IDisposable {
             }
         }
 
-        private func AllStaticFieldsAreImmutable(reader MetadataReader) bool {
-            for typeHandle in reader.TypeDefinitions {
-                let typeDef = reader.GetTypeDefinition(typeHandle)
-                let typeNs = reader.GetString(typeDef.Namespace)
-                let typeName = reader.GetString(typeDef.Name)
-                for fieldHandle in typeDef.GetFields() {
-                    let fieldDef = reader.GetFieldDefinition(fieldHandle)
-                    if (fieldDef.Attributes & FieldAttributes.Static) == FieldAttributes(0) {
-                        continue
-                    }
-                    if (fieldDef.Attributes & FieldAttributes.Literal) != FieldAttributes(0) {
-                        continue
-                    }
-                    let fieldName = reader.GetString(fieldDef.Name)
-                    var blob = reader.GetBlobReader(fieldDef.Signature)
-                    if blob.RemainingBytes < 2 || blob.ReadByte() != uint8(0x06) {
-                        return false
-                    }
-                    if (fieldDef.Attributes & FieldAttributes.InitOnly) == FieldAttributes(0) {
-                        if !IsStatelessLambdaCacheField(reader, typeDef, typeNs, typeName, fieldName, &blob) {
-                            return false
-                        }
-                        continue
-                    }
-                    if !IsImmutableFieldSignatureType(reader, &blob, 0) {
-                        return false
-                    }
-                }
-            }
-            return true
-        }
-
-        private func IsStatelessLambdaCacheField(
-            reader MetadataReader,
-            typeDef TypeDefinition,
-            typeNs string,
-            typeName string,
-            fieldName string,
-            ref blob BlobReader
-        ) bool {
-            let isLambdaHost = string.IsNullOrEmpty(typeNs) &&
-                (
-                typeName.StartsWith("<lambda_host_", StringComparison.Ordinal) ||
-                    typeName == "<>c" ||
-                    typeName.StartsWith("<>c__", StringComparison.Ordinal)
-            )
-            if !isLambdaHost || !fieldName.StartsWith("<>9", StringComparison.Ordinal) {
-                return false
-            }
-            for hostFieldHandle in typeDef.GetFields() {
-                let hostField = reader.GetFieldDefinition(hostFieldHandle)
-                if (hostField.Attributes & FieldAttributes.Static) == FieldAttributes(0) {
+        private func IsAssemblyMetadataAttributeConstructor(reader MetadataReader, ctor EntityHandle) bool {
+            if ctor.Kind == HandleKind.MemberReference {
+                let memberRef = reader.GetMemberReference(cast[MemberReferenceHandle](ctor))
+                if memberRef.Parent.Kind != HandleKind.TypeReference {
                     return false
                 }
+                let parent = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
+                return reader.GetString(parent.Namespace) == "System.Reflection" && reader.GetString(
+                    parent.Name
+                ) == "AssemblyMetadataAttribute"
             }
-            return IsDelegateFieldSignatureType(reader, &blob)
-        }
-
-        private func IsDelegateFieldSignatureType(reader MetadataReader, ref blob BlobReader) bool {
-            SkipCustomModifiers(&blob)
-            if blob.RemainingBytes == 0 {
-                return false
-            }
-            let code = blob.ReadByte()
-            if code == uint8(0x12) {
-                let handle = blob.ReadTypeHandle()
-                return TryResolveTypeName(reader, handle, out var ns, out var name) &&
-                    ns == "System" &&
-                    name == "Action"
-            }
-            if code == uint8(0x15) {
-                if blob.RemainingBytes == 0 {
-                    return false
-                }
-                let kind = blob.ReadByte()
-                if kind != uint8(0x12) {
-                    return false
-                }
-                let handle = blob.ReadTypeHandle()
-                return TryResolveTypeName(reader, handle, out var ns, out var name) &&
-                    ns == "System" &&
-                    (
-                    name.StartsWith("Func`", StringComparison.Ordinal) || name.StartsWith(
-                        "Action`",
-                        StringComparison.Ordinal
-                    )
-                )
+            if ctor.Kind == HandleKind.MethodDefinition {
+                let methodDef = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor))
+                let typeDef = reader.GetTypeDefinition(methodDef.GetDeclaringType())
+                return reader.GetString(typeDef.Namespace) == "System.Reflection" && reader.GetString(
+                    typeDef.Name
+                ) == "AssemblyMetadataAttribute"
             }
             return false
-        }
-
-        private func IsImmutableFieldSignatureType(reader MetadataReader, ref blob BlobReader, depth int32) bool {
-            if depth > 8 {
-                return false
-            }
-            SkipCustomModifiers(&blob)
-            if blob.RemainingBytes == 0 {
-                return false
-            }
-            let code = blob.ReadByte()
-            // Primitive scalars and System.String (ECMA-335 ELEMENT_TYPE_BOOLEAN..STRING, I, U).
-            if (code >= uint8(0x02) && code <= uint8(0x0E)) || code == uint8(0x18) || code == uint8(0x19) {
-                return true
-            }
-            if code == uint8(0x11) {
-                let handle = blob.ReadTypeHandle()
-                return IsImmutableValueType(reader, handle)
-            }
-            if code == uint8(0x12) {
-                let handle = blob.ReadTypeHandle()
-                return IsImmutableReferenceType(reader, handle)
-            }
-            if code == uint8(0x15) {
-                if blob.RemainingBytes == 0 {
-                    return false
-                }
-                let kind = blob.ReadByte()
-                if kind != uint8(0x11) && kind != uint8(0x12) {
-                    return false
-                }
-                let genericDef = blob.ReadTypeHandle()
-                let argCount = blob.ReadCompressedInteger()
-                if !IsImmutableGenericContainer(reader, genericDef) {
-                    return false
-                }
-                for var i = 0; i < argCount; i++ {
-                    if !IsImmutableFieldSignatureType(reader, &blob, depth + 1) {
-                        return false
-                    }
-                }
-                return true
-            }
-            return false
-        }
-
-        private func SkipCustomModifiers(ref blob BlobReader) {
-            while blob.RemainingBytes > 0 {
-                let next = blob.ReadByte()
-                if next == uint8(0x1F) || next == uint8(0x20) {
-                    let _ = blob.ReadTypeHandle()
-                } else {
-                    blob.Offset = blob.Offset - 1
-                    break
-                }
-            }
-        }
-
-        private func IsImmutableValueType(reader MetadataReader, handle EntityHandle) bool {
-            if handle.Kind == HandleKind.TypeDefinition {
-                let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](handle))
-                return td.BaseType.Kind == HandleKind.TypeReference &&
-                    TryResolveOutermostTypeReference(
-                    reader,
-                    cast[TypeReferenceHandle](td.BaseType),
-                    out var bns,
-                    out var bname
-                ) &&
-                    bns == "System" &&
-                    bname == "Enum"
-            }
-            if !TryResolveTypeName(reader, handle, out var ns, out var name) {
-                return false
-            }
-            if ns == "System" {
-                return name == "DateTime" ||
-                    name == "DateTimeOffset" ||
-                    name == "DateOnly" ||
-                    name == "TimeOnly" ||
-                    name == "TimeSpan" ||
-                    name == "Guid" ||
-                    name == "Decimal" ||
-                    name == "Half" ||
-                    name == "Index" ||
-                    name == "Range" ||
-                    name == "DateTimeKind" ||
-                    name == "StringComparison" ||
-                    name == "StringSplitOptions"
-            }
-            if ns == "GSharp.Core.CodeAnalysis.Text" {
-                return name == "TextSpan" || name == "TextLocation"
-            }
-            if ns == "GSharp.Core.CodeAnalysis" {
-                return name == "DiagnosticSeverity"
-            }
-            if ns == "GSharp.Core.CodeAnalysis.Syntax" {
-                return name == "SyntaxKind"
-            }
-            if ns == "GSharp.Core.CodeAnalysis.Symbols" {
-                return name == "SymbolKind"
-            }
-            if ns == "GSharp.Core.CodeAnalysis.Analyzers" {
-                return name == "AnalyzerScope" || name == "GeneratedCodeAnalysisFlags"
-            }
-            return false
-        }
-
-        private func IsImmutableReferenceType(reader MetadataReader, handle EntityHandle) bool {
-            if !TryResolveTypeName(reader, handle, out var ns, out var name) {
-                return false
-            }
-            if ns == "GSharp.Core.CodeAnalysis" && name == "DiagnosticDescriptor" {
-                return true
-            }
-            if ns == "System" {
-                return name == "StringComparer" || name == "Version" || name == "Uri"
-            }
-            if ns == "System.Text.RegularExpressions" && name == "Regex" {
-                return true
-            }
-            if ns == "System.Reflection" && (name == "PropertyInfo" || name == "MethodInfo") {
-                return true
-            }
-            return false
-        }
-
-        private func IsImmutableGenericContainer(reader MetadataReader, handle EntityHandle) bool {
-            if !TryResolveTypeName(reader, handle, out var ns, out var name) {
-                return false
-            }
-            if ns == "System.Collections.Immutable" {
-                return name == "ImmutableArray`1" ||
-                    name == "ImmutableHashSet`1" ||
-                    name == "ImmutableList`1" ||
-                    name == "ImmutableDictionary`2" ||
-                    name == "ImmutableSortedSet`1" ||
-                    name == "ImmutableSortedDictionary`2"
-            }
-            if ns == "System.Collections.Frozen" {
-                return name == "FrozenSet`1" || name == "FrozenDictionary`2"
-            }
-            if ns == "System" && name == "Nullable`1" {
-                return true
-            }
-            return false
-        }
-
-        private func TryResolveTypeName(
-            reader MetadataReader,
-            handle EntityHandle,
-            out ns string,
-            out name string
-        ) bool {
-            if handle.Kind == HandleKind.TypeReference {
-                let tr = reader.GetTypeReference(cast[TypeReferenceHandle](handle))
-                // Reject nested TypeReferences (such as ImmutableArray<T>.Builder) so a mutable
-                // nested type is never mistaken for its immutable enclosing type (#5138).
-                if tr.ResolutionScope.Kind == HandleKind.TypeReference {
-                    ns = string.Empty
-                    name = string.Empty
-                    return false
-                }
-                ns = reader.GetString(tr.Namespace)
-                name = reader.GetString(tr.Name)
-                return true
-            }
-            ns = string.Empty
-            name = string.Empty
-            return false
-        }
-
-        // Permits Type.GetProperty/GetMethod and PropertyInfo.GetValue/MethodBase.Invoke only when
-        // every lookup occurs inside a .cctor on a compile-time GSharp.Core.CodeAnalysis.Binding/Symbols
-        // type token stored directly into an InitOnly static field (#5138).
-        private func VerifyScopedCoreMetadataReflection(
-            pe PEReader,
-            reader MetadataReader,
-            scopedLookupTokens HashSet[int32]
-        ) bool {
-            if scopedLookupTokens.Count == 0 {
-                return false
-            }
-            var getTypeFromHandleToken = 0
-            for mh in reader.MemberReferences {
-                let mr = reader.GetMemberReference(mh)
-                if mr.Parent.Kind == HandleKind.TypeReference &&
-                    TryResolveOutermostTypeReference(
-                    reader,
-                    cast[TypeReferenceHandle](mr.Parent),
-                    out var ns,
-                    out var tname
-                ) &&
-                    ns == "System" &&
-                    tname == "Type" &&
-                    reader.GetString(mr.Name) == "GetTypeFromHandle" {
-                    getTypeFromHandleToken = MetadataTokens.GetToken(mh)
-                    break
-                }
-            }
-            if getTypeFromHandleToken == 0 {
-                return false
-            }
-            for typeHandle in reader.TypeDefinitions {
-                let typeDef = reader.GetTypeDefinition(typeHandle)
-                for methodHandle in typeDef.GetMethods() {
-                    let methodDef = reader.GetMethodDefinition(methodHandle)
-                    if methodDef.RelativeVirtualAddress == 0 {
-                        continue
-                    }
-                    let methodName = reader.GetString(methodDef.Name)
-                    let body = pe.GetMethodBody(methodDef.RelativeVirtualAddress)
-                    let il = body.GetILBytes()
-                    if il == nil {
-                        return false
-                    }
-                    if !VerifyMethodReflectionCalls(
-                        reader,
-                        il,
-                        methodName == ".cctor",
-                        getTypeFromHandleToken,
-                        scopedLookupTokens
-                    ) {
-                        return false
-                    }
-                }
-            }
-            return true
-        }
-
-        private func VerifyMethodReflectionCalls(
-            reader MetadataReader,
-            il[]uint8,
-            isStaticConstructor bool,
-            getTypeFromHandleToken int32,
-            scopedLookupTokens HashSet[int32]
-        ) bool {
-            var stage = 0
-            var offset = 0
-            while offset < il.Length {
-                let op = il[offset]
-                if !TryReadInstructionLength(il, offset, out var length) {
-                    return false
-                }
-                if (op == uint8(0x28) || op == uint8(0x6F)) && length == 5 {
-                    let token = ReadInt32LittleEndian(il, offset + 1)
-                    if scopedLookupTokens.Contains(token) {
-                        if !isStaticConstructor || (stage != 3 && stage != 4) {
-                            return false
-                        }
-                        let nextOffset = offset + length
-                        if nextOffset + 5 > il.Length || il[nextOffset] != uint8(0x80) {
-                            return false
-                        }
-                        let fieldToken = ReadInt32LittleEndian(il, nextOffset + 1)
-                        let fieldHandle = MetadataTokens.EntityHandle(fieldToken)
-                        if fieldHandle.Kind != HandleKind.FieldDefinition {
-                            return false
-                        }
-                        let fd = reader.GetFieldDefinition(cast[FieldDefinitionHandle](fieldHandle))
-                        if (fd.Attributes & (FieldAttributes.Static | FieldAttributes.InitOnly)) !=
-                        (FieldAttributes.Static | FieldAttributes.InitOnly) {
-                            return false
-                        }
-                        stage = 0
-                    } else if op == uint8(0x28) && token == getTypeFromHandleToken && stage == 1 {
-                        stage = 2
-                    } else {
-                        stage = 0
-                    }
-                } else if op == uint8(0xD0) && length == 5 {
-                    let token = ReadInt32LittleEndian(il, offset + 1)
-                    let tokenHandle = MetadataTokens.EntityHandle(token)
-                    stage = if isStaticConstructor &&
-                        tokenHandle.Kind == HandleKind.TypeReference &&
-                        TryResolveOutermostTypeReference(
-                        reader,
-                        cast[TypeReferenceHandle](tokenHandle),
-                        out var ns,
-                        out var _
-                    ) &&
-                        (
-                        ns == "GSharp.Core.CodeAnalysis.Binding" || ns.StartsWith(
-                            "GSharp.Core.CodeAnalysis.Binding.",
-                            StringComparison.Ordinal
-                        ) ||
-                            ns == "GSharp.Core.CodeAnalysis.Symbols" ||
-                            ns.StartsWith("GSharp.Core.CodeAnalysis.Symbols.", StringComparison.Ordinal)
-                    ) {
-                        1
-                    } else {
-                        0
-                    }
-                } else if op == uint8(0x72) && stage == 2 {
-                    stage = 3
-                } else if (stage == 3 || stage == 4) &&
-                    ((op >= uint8(0x15) && op <= uint8(0x20)) || op == uint8(0x60)) {
-                    stage = 4
-                } else {
-                    stage = 0
-                }
-                offset += length
-            }
-            return true
-        }
-
-        private func ReadInt32LittleEndian(bytes[]uint8, offset int32) int32 -> int32(bytes[offset]) |
-        (int32(bytes[offset + 1]) << 8) |
-        (int32(bytes[offset + 2]) << 16) |
-        (int32(bytes[offset + 3]) << 24)
-
-        // Returns the exact ECMA-335 IL instruction byte length at offset, or false if malformed.
-        private func TryReadInstructionLength(il[]uint8, offset int32, out length int32) bool {
-            let op = il[offset]
-            if op == uint8(0xFE) {
-                if offset + 1 >= il.Length {
-                    length = 0
-                    return false
-                }
-                let op2 = il[offset + 1]
-                if op2 == uint8(0x09) ||
-                    op2 == uint8(0x0A) ||
-                    op2 == uint8(0x0B) ||
-                    op2 == uint8(0x0C) ||
-                    op2 == uint8(0x0D) ||
-                    op2 == uint8(0x0E) {
-                    length = 4
-                } else if op2 == uint8(0x06) ||
-                    op2 == uint8(0x07) ||
-                    op2 == uint8(0x15) ||
-                    op2 == uint8(0x16) ||
-                    op2 == uint8(0x1C) {
-                    length = 6
-                } else if op2 == uint8(0x12) {
-                    length = 3
-                } else {
-                    length = 2
-                }
-                return offset + length <= il.Length
-            }
-            if op == uint8(0x45) {
-                if offset + 5 > il.Length {
-                    length = 0
-                    return false
-                }
-                let count = ReadInt32LittleEndian(il, offset + 1)
-                if count < 0 || int64(offset) + 5L + int64(count) * 4L > int64(il.Length) {
-                    length = 0
-                    return false
-                }
-                length = 5 + count * 4
-                return true
-            }
-            if (op >= uint8(0x0E) && op <= uint8(0x13)) ||
-                op == uint8(0x1F) ||
-                (op >= uint8(0x2B) && op <= uint8(0x37)) ||
-                op == uint8(0xDE) {
-                length = 2
-            } else if op == uint8(0x20) ||
-                op == uint8(0x22) ||
-                op == uint8(0x27) ||
-                op == uint8(0x28) ||
-                op == uint8(0x29) ||
-                (op >= uint8(0x38) && op <= uint8(0x44)) ||
-                op == uint8(0x6F) ||
-                op == uint8(0x70) ||
-                op == uint8(0x71) ||
-                op == uint8(0x72) ||
-                op == uint8(0x73) ||
-                op == uint8(0x74) ||
-                op == uint8(0x75) ||
-                op == uint8(0x79) ||
-                (op >= uint8(0x7B) && op <= uint8(0x81)) ||
-                op == uint8(0x8C) ||
-                op == uint8(0x8D) ||
-                op == uint8(0x8F) ||
-                op == uint8(0xA3) ||
-                op == uint8(0xA4) ||
-                op == uint8(0xA5) ||
-                op == uint8(0xC2) ||
-                op == uint8(0xC6) ||
-                op == uint8(0xD0) ||
-                op == uint8(0xDD) {
-                length = 5
-            } else if op == uint8(0x21) || op == uint8(0x23) {
-                length = 9
-            } else {
-                length = 1
-            }
-            return offset + length <= il.Length
-        }
-
-        private func TryResolveOutermostTypeReference(
-            reader MetadataReader,
-            handle TypeReferenceHandle,
-            out ns string,
-            out name string
-        ) bool {
-            var current = reader.GetTypeReference(handle)
-            var depth = 0
-            while current.ResolutionScope.Kind == HandleKind.TypeReference {
-                depth++
-                if depth > 16 {
-                    ns = string.Empty
-                    name = string.Empty
-                    return false
-                }
-                current = reader.GetTypeReference(cast[TypeReferenceHandle](current.ResolutionScope))
-            }
-            ns = reader.GetString(current.Namespace)
-            name = reader.GetString(current.Name)
-            return true
-        }
-
-        private func IsAllowedPureAnalysisMember(ns string, typeName string, memberName string) bool {
-            if ns == "System" && typeName == "Type" {
-                return memberName == "GetTypeFromHandle" ||
-                    memberName == "op_Equality" ||
-                    memberName == "op_Inequality" ||
-                    memberName == "get_FullName" ||
-                    memberName == "get_Name" ||
-                    memberName == "get_Namespace" ||
-                    memberName == "get_BaseType" ||
-                    memberName == "get_IsAbstract" ||
-                    memberName == "get_IsInterface" ||
-                    memberName == "get_IsValueType" ||
-                    memberName == "get_IsEnum" ||
-                    memberName == "get_IsPrimitive" ||
-                    memberName == "get_IsArray" ||
-                    memberName == "get_IsGenericType" ||
-                    memberName == "get_IsGenericTypeDefinition" ||
-                    memberName == "get_IsByRef" ||
-                    memberName == "get_IsPointer" ||
-                    memberName == "get_HasElementType" ||
-                    memberName == "GetElementType" ||
-                    memberName == "GetGenericArguments" ||
-                    memberName == "GetGenericTypeDefinition" ||
-                    memberName == "GetInterfaces" ||
-                    memberName == "IsAssignableFrom" ||
-                    memberName == "IsAssignableTo"
-            }
-            if ns == "System.Reflection" && typeName == "MemberInfo" {
-                return memberName == "get_Name" || memberName == "get_DeclaringType"
-            }
-            if ns == "System.Reflection" &&
-                (
-                typeName == "MethodBase" ||
-                    typeName == "MethodInfo" ||
-                    typeName == "PropertyInfo" ||
-                    typeName == "EventInfo"
-            ) {
-                return memberName == "get_Name" || memberName == "get_DeclaringType"
-            }
-            if ns == "System.Text" && typeName == "Encoding" {
-                return memberName == "get_UTF8" ||
-                    memberName == "get_ASCII" ||
-                    memberName == "get_Unicode" ||
-                    memberName == "get_BigEndianUnicode" ||
-                    memberName == "get_UTF32" ||
-                    memberName == "get_Latin1" ||
-                    memberName == "get_Default" ||
-                    memberName == "get_WebName" ||
-                    memberName == "get_EncodingName" ||
-                    memberName == "get_CodePage" ||
-                    memberName == "GetBytes" ||
-                    memberName == "GetChars" ||
-                    memberName == "GetString" ||
-                    memberName == "GetByteCount" ||
-                    memberName == "GetCharCount" ||
-                    memberName == "GetMaxByteCount" ||
-                    memberName == "GetMaxCharCount" ||
-                    memberName == "GetPreamble" ||
-                    memberName == "GetDecoder" ||
-                    memberName == "GetEncoder" ||
-                    memberName == "TryGetBytes" ||
-                    memberName == "TryGetChars"
-            }
-            if ns == "System.Globalization" && typeName == "CultureInfo" {
-                return memberName == ".ctor" ||
-                    memberName == "get_CurrentCulture" ||
-                    memberName == "set_CurrentCulture" ||
-                    memberName == "get_CurrentUICulture" ||
-                    memberName == "set_CurrentUICulture" ||
-                    memberName == "get_InvariantCulture" ||
-                    memberName == "get_Name" ||
-                    memberName == "get_TwoLetterISOLanguageName" ||
-                    memberName == "get_NumberFormat" ||
-                    memberName == "get_DateTimeFormat" ||
-                    memberName == "get_CompareInfo" ||
-                    memberName == "get_TextInfo" ||
-                    memberName == "GetCultureInfo" ||
-                    memberName == "GetFormat"
-            }
-            if ns == "System.Runtime.CompilerServices" && typeName == "RuntimeHelpers" {
-                return memberName == "GetHashCode" ||
-                    memberName == "InitializeArray" ||
-                    memberName == "IsReferenceOrContainsReferences" ||
-                    memberName == "GetSubArray" ||
-                    memberName == "OffsetToStringData"
-            }
-            if ns == "System.Threading" && typeName == "CancellationToken" {
-                return memberName == "get_IsCancellationRequested" ||
-                    memberName == "ThrowIfCancellationRequested" ||
-                    memberName == "get_CanBeCanceled" ||
-                    memberName == "get_None" ||
-                    memberName == "Equals" ||
-                    memberName == "GetHashCode" ||
-                    memberName == "op_Equality" ||
-                    memberName == "op_Inequality"
-            }
-            if ns == "System.IO" && typeName == "Path" {
-                return memberName == "GetFileName" ||
-                    memberName == "GetFileNameWithoutExtension" ||
-                    memberName == "GetExtension" ||
-                    memberName == "GetDirectoryName" ||
-                    memberName == "Combine" ||
-                    memberName == "Join" ||
-                    memberName == "ChangeExtension" ||
-                    memberName == "HasExtension" ||
-                    memberName == "IsPathRooted" ||
-                    memberName == "IsPathFullyQualified" ||
-                    memberName == "GetPathRoot" ||
-                    memberName == "TrimEndingDirectorySeparator" ||
-                    memberName == "EndsInDirectorySeparator" ||
-                    memberName == "DirectorySeparatorChar" ||
-                    memberName == "AltDirectorySeparatorChar" ||
-                    memberName == "PathSeparator" ||
-                    memberName == "VolumeSeparatorChar" ||
-                    memberName == "GetInvalidFileNameChars" ||
-                    memberName == "GetInvalidPathChars"
-            }
-            if ns == "System" && (typeName == "DateTime" || typeName == "DateTimeOffset") {
-                return memberName != "get_Now" && memberName != "get_UtcNow" && memberName != "get_Today"
-            }
-            if ns == "System" && typeName == "Guid" {
-                return memberName != "NewGuid" && memberName != "CreateVersion7"
-            }
-            if ns == "System.Text.RegularExpressions" && typeName == "Regex" {
-                return memberName != "set_CacheSize"
-            }
-            return true
-        }
-
-        private func IsAllowedPureAnalysisType(ns string, name string) bool {
-            if ns == "GSharp.Core.CodeAnalysis" ||
-                (
-                ns.StartsWith("GSharp.Core.CodeAnalysis.", StringComparison.Ordinal) && !ns.StartsWith(
-                    "GSharp.Core.CodeAnalysis.Execution",
-                    StringComparison.Ordinal
-                )
-            ) {
-                return true
-            }
-            if ns == "System.Collections" ||
-                ns == "System.Collections.Generic" ||
-                ns == "System.Collections.Immutable" ||
-                ns == "System.Collections.ObjectModel" ||
-                ns == "System.Collections.Frozen" ||
-                ns == "System.Collections.Concurrent" ||
-                ns == "System.Linq" ||
-                ns == "System.Buffers" ||
-                ns == "System.Numerics" ||
-                ns == "System.CodeDom.Compiler" ||
-                ns == "System.Diagnostics.CodeAnalysis" ||
-                ns == "System.Runtime.Versioning" {
-                return true
-            }
-            if ns == "System.Text" {
-                return name == "StringBuilder" ||
-                    name == "Rune" ||
-                    name == "CompositeFormat" ||
-                    name == "Encoding" ||
-                    name == "UTF8Encoding" ||
-                    name == "ASCIIEncoding" ||
-                    name == "UnicodeEncoding" ||
-                    name == "UTF32Encoding"
-            }
-            if ns == "System.Text.RegularExpressions" {
-                return name == "Regex" ||
-                    name == "RegexOptions" ||
-                    name == "Match" ||
-                    name == "MatchCollection" ||
-                    name == "Group" ||
-                    name == "GroupCollection" ||
-                    name == "Capture" ||
-                    name == "CaptureCollection"
-            }
-            if ns == "System.Globalization" {
-                return name == "CultureInfo" ||
-                    name == "CompareInfo" ||
-                    name == "CompareOptions" ||
-                    name == "NumberFormatInfo" ||
-                    name == "DateTimeFormatInfo" ||
-                    name == "NumberStyles" ||
-                    name == "DateTimeStyles" ||
-                    name == "TextInfo" ||
-                    name == "StringInfo" ||
-                    name == "CharUnicodeInfo" ||
-                    name == "UnicodeCategory" ||
-                    name == "Calendar" ||
-                    name == "GregorianCalendar"
-            }
-            if ns == "System.Diagnostics" {
-                return name == "DebuggableAttribute" ||
-                    name == "DebuggerDisplayAttribute" ||
-                    name == "DebuggerBrowsableAttribute" ||
-                    name == "DebuggerBrowsableState" ||
-                    name == "DebuggerHiddenAttribute" ||
-                    name == "DebuggerNonUserCodeAttribute" ||
-                    name == "DebuggerStepThroughAttribute" ||
-                    name == "ConditionalAttribute"
-            }
-            if ns == "System.Runtime.CompilerServices" {
-                return name == "NullableAttribute" ||
-                    name == "NullableContextAttribute" ||
-                    name == "NullablePublicOnlyAttribute" ||
-                    name == "DefaultInterpolatedStringHandler" ||
-                    name == "InterpolatedStringHandlerAttribute" ||
-                    name == "InterpolatedStringHandlerArgumentAttribute" ||
-                    name == "CompilerGeneratedAttribute" ||
-                    name == "ExtensionAttribute" ||
-                    name == "IsReadOnlyAttribute" ||
-                    name == "IsByRefLikeAttribute" ||
-                    name == "RefSafetyRulesAttribute" ||
-                    name == "RequiredMemberAttribute" ||
-                    name == "SetsRequiredMembersAttribute" ||
-                    name == "IsExternalInit" ||
-                    name == "ParamCollectionAttribute" ||
-                    name == "RuntimeHelpers" ||
-                    name == "TupleElementNamesAttribute" ||
-                    name == "DynamicAttribute" ||
-                    name == "MethodImplAttribute" ||
-                    name == "MethodImplOptions" ||
-                    name == "CallerFilePathAttribute" ||
-                    name == "CallerLineNumberAttribute" ||
-                    name == "CallerMemberNameAttribute" ||
-                    name == "CallerArgumentExpressionAttribute" ||
-                    name == "ScopedRefAttribute" ||
-                    name == "InlineArrayAttribute" ||
-                    name == "CollectionBuilderAttribute" ||
-                    name == "OverloadResolutionPriorityAttribute" ||
-                    name == "IteratorStateMachineAttribute" ||
-                    name == "ConditionalWeakTable`2"
-            }
-            if ns == "System.IO" {
-                return name == "Path" ||
-                    name == "MemoryStream" ||
-                    name == "StringReader" ||
-                    name == "StringWriter" ||
-                    name == "TextReader" ||
-                    name == "TextWriter" ||
-                    name == "Stream" ||
-                    name == "BinaryReader" ||
-                    name == "BinaryWriter" ||
-                    name == "IOException" ||
-                    name == "EndOfStreamException" ||
-                    name == "InvalidDataException" ||
-                    name == "SearchOption"
-            }
-            if ns == "System.Threading" {
-                return name == "CancellationToken" ||
-                    name == "Interlocked" ||
-                    name == "Volatile" ||
-                    name == "Monitor" ||
-                    name == "Lock" ||
-                    name == "SpinLock" ||
-                    name == "SpinWait" ||
-                    name == "LazyThreadSafetyMode"
-            }
-            if ns == "System.Reflection" {
-                return name == "AssemblyCompanyAttribute" ||
-                    name == "AssemblyConfigurationAttribute" ||
-                    name == "AssemblyCopyrightAttribute" ||
-                    name == "AssemblyDescriptionAttribute" ||
-                    name == "AssemblyFileVersionAttribute" ||
-                    name == "AssemblyInformationalVersionAttribute" ||
-                    name == "AssemblyMetadataAttribute" ||
-                    name == "AssemblyProductAttribute" ||
-                    name == "AssemblyTitleAttribute" ||
-                    name == "AssemblyVersionAttribute" ||
-                    name == "AssemblyTrademarkAttribute" ||
-                    name == "AssemblyCultureAttribute" ||
-                    name == "DefaultMemberAttribute" ||
-                    name == "ObfuscationAttribute" ||
-                    name == "BindingFlags" ||
-                    name == "MemberInfo" ||
-                    name == "MethodBase" ||
-                    name == "MethodInfo" ||
-                    name == "PropertyInfo" ||
-                    name == "EventInfo"
-            }
-            if ns == "System" {
-                return IsAllowedSystemType(name)
-            }
-            return false
-        }
-
-        private func IsAllowedSystemType(name string) bool {
-            if name == "Object" ||
-                name == "ValueType" ||
-                name == "Enum" ||
-                name == "Void" ||
-                name == "String" ||
-                name == "Char" ||
-                name == "Boolean" ||
-                name == "Byte" ||
-                name == "SByte" ||
-                name == "Int16" ||
-                name == "UInt16" ||
-                name == "Int32" ||
-                name == "UInt32" ||
-                name == "Int64" ||
-                name == "UInt64" ||
-                name == "IntPtr" ||
-                name == "UIntPtr" ||
-                name == "Half" ||
-                name == "Single" ||
-                name == "Double" ||
-                name == "Decimal" ||
-                name == "Guid" ||
-                name == "DateTime" ||
-                name == "DateTimeKind" ||
-                name == "DateTimeOffset" ||
-                name == "DateOnly" ||
-                name == "TimeOnly" ||
-                name == "TimeSpan" ||
-                name == "Array" ||
-                name == "ArraySegment`1" ||
-                name == "Span`1" ||
-                name == "ReadOnlySpan`1" ||
-                name == "Memory`1" ||
-                name == "ReadOnlyMemory`1" ||
-                name == "Range" ||
-                name == "Index" ||
-                name == "Nullable`1" ||
-                name == "Nullable" ||
-                name == "EventArgs" ||
-                name == "EventHandler" ||
-                name == "EventHandler`1" ||
-                name == "MulticastDelegate" ||
-                name == "Predicate`1" ||
-                name == "Comparison`1" ||
-                name == "Converter`2" ||
-                name == "Attribute" ||
-                name == "AttributeUsageAttribute" ||
-                name == "AttributeTargets" ||
-                name == "FlagsAttribute" ||
-                name == "ObsoleteAttribute" ||
-                name == "ParamArrayAttribute" ||
-                name == "SerializableAttribute" ||
-                name == "NonSerializedAttribute" ||
-                name == "CLSCompliantAttribute" ||
-                name == "IDisposable" ||
-                name == "IAsyncDisposable" ||
-                name == "IEquatable`1" ||
-                name == "IComparable" ||
-                name == "IComparable`1" ||
-                name == "ICloneable" ||
-                name == "IFormattable" ||
-                name == "ISpanFormattable" ||
-                name == "IUtf8SpanFormattable" ||
-                name == "IFormatProvider" ||
-                name == "IConvertible" ||
-                name == "StringComparer" ||
-                name == "StringComparison" ||
-                name == "StringSplitOptions" ||
-                name == "MidpointRounding" ||
-                name == "Math" ||
-                name == "MathF" ||
-                name == "Convert" ||
-                name == "BitConverter" ||
-                name == "HashCode" ||
-                name == "MemoryExtensions" ||
-                name == "Type" ||
-                name == "TypeCode" ||
-                name == "RuntimeTypeHandle" ||
-                name == "RuntimeFieldHandle" ||
-                name == "RuntimeMethodHandle" ||
-                name == "Lazy`1" ||
-                name == "WeakReference" ||
-                name == "WeakReference`1" ||
-                name == "Uri" ||
-                name == "UriKind" ||
-                name == "Version" {
-                return true
-            }
-            if name.StartsWith("Func`", StringComparison.Ordinal) || name == "Action" || name.StartsWith(
-                "Action`",
-                StringComparison.Ordinal
-            ) ||
-                name == "Tuple" ||
-                name.StartsWith("Tuple`", StringComparison.Ordinal) || name == "ValueTuple" || name.StartsWith(
-                "ValueTuple`",
-                StringComparison.Ordinal
-            ) {
-                return true
-            }
-            return name == "Exception" ||
-                name == "SystemException" ||
-                name == "ArgumentException" ||
-                name == "ArgumentNullException" ||
-                name == "ArgumentOutOfRangeException" ||
-                name == "InvalidOperationException" ||
-                name == "NotSupportedException" ||
-                name == "NotImplementedException" ||
-                name == "NullReferenceException" ||
-                name == "IndexOutOfRangeException" ||
-                name == "FormatException" ||
-                name == "OverflowException" ||
-                name == "ArithmeticException" ||
-                name == "DivideByZeroException" ||
-                name == "InvalidCastException" ||
-                name == "ObjectDisposedException" ||
-                name == "OperationCanceledException" ||
-                name == "TimeoutException" ||
-                name == "AggregateException" ||
-                name == "RankException" ||
-                name == "ArrayTypeMismatchException" ||
-                name == "OutOfMemoryException" ||
-                name == "StackOverflowException"
         }
 
         private func ComputeFileContentHash(fullPath string)[]uint8 {
