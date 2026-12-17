@@ -430,6 +430,152 @@ Console.Write("${sMethod.Count}/${sPropSet.Value}|${aMethod}:${aMethodIdx}/${aPr
     }
 
     @Fact
+    func OpenNullable2_GuardedNarrowingAndChecksOff_PreserveMutableStructStorageAndReadOnlyCopy() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable enable
+namespace Imports4385Guard;
+public interface ICounter {
+    int Count { get; }
+    void Increment();
+}
+public interface IProp {
+    int Value { get; set; }
+}
+public sealed class ElemBox<T> {
+    public T?[] Items;
+    public readonly T? ReadOnlyItem;
+    public ElemBox(T? initial) {
+        Items = new T?[] { initial };
+        ReadOnlyItem = initial;
+    }
+}
+`, "Imports4385Guard")
+        let source = `import Imports4385Guard
+import System
+import System.Collections.Generic
+import System.Linq
+
+struct MutableCounter : ICounter, IProp {
+    var count int32
+    var stored int32
+    prop Count int32 -> count
+    func Increment() {
+        count += 1
+    }
+    prop Value int32 {
+        get { return stored }
+        set { stored = value }
+    }
+}
+
+class RefCounter : ICounter, IProp {
+    var count int32
+    var stored int32
+    prop Count int32 -> count
+    func Increment() {
+        count += 1
+    }
+    prop Value int32 {
+        get { return stored }
+        set { stored = value }
+    }
+}
+
+func GuardedMethodAndProp[U ICounter](xs IEnumerable[U]) U {
+    var x = xs.FirstOrDefault()
+    if x != nil {
+        x.Increment()
+    }
+    return x
+}
+
+func GuardedPropSet[U IProp](xs IEnumerable[U], v int32) U {
+    var x = xs.FirstOrDefault()
+    if x != nil {
+        x.Value = v
+    }
+    return x
+}
+
+func IfLetMutateMethod[U ICounter](xs IEnumerable[U]) int32 {
+    if let v = xs.FirstOrDefault() {
+        v.Increment()
+        return v.Count
+    }
+    return -1
+}
+
+func IfLetMutateProp[U IProp](xs IEnumerable[U], next int32) int32 {
+    if let v = xs.FirstOrDefault() {
+        v.Value = next
+        return v.Value
+    }
+    return -1
+}
+
+func MutateLocalMethod[U ICounter](xs IEnumerable[U]) U {
+    var x = xs.FirstOrDefault()
+    x.Increment()
+    return x
+}
+
+func MutateLocalPropSet[U IProp](xs IEnumerable[U], v int32) U {
+    var x = xs.FirstOrDefault()
+    x.Value = v
+    return x
+}
+
+func MutateArrayElemMethod[U ICounter](box ElemBox[U]) int32 {
+    box.Items[0].Increment()
+    return box.Items[0].Count
+}
+
+func MutateArrayElemPropSet[U IProp](box ElemBox[U], v int32) int32 {
+    box.Items[0].Value = v
+    return box.Items[0].Value
+}
+
+func ReadOnlyFieldDefensiveCopy[U ICounter](box ElemBox[U]) int32 {
+    box.ReadOnlyItem.Increment()
+    return box.ReadOnlyItem.Count
+}
+
+let gm = GuardedMethodAndProp[MutableCounter]([]MutableCounter{MutableCounter{}}).Count
+let gp = GuardedPropSet[MutableCounter]([]MutableCounter{MutableCounter{}}, 42).Value
+let ilm = IfLetMutateMethod[MutableCounter]([]MutableCounter{MutableCounter{}})
+let ilp = IfLetMutateProp[MutableCounter]([]MutableCounter{MutableCounter{}}, 55)
+let ilRefNil = IfLetMutateMethod[RefCounter]([]RefCounter{})
+let lm = MutateLocalMethod[MutableCounter]([]MutableCounter{MutableCounter{}}).Count
+let lp = MutateLocalPropSet[MutableCounter]([]MutableCounter{MutableCounter{}}, 66).Value
+let ab = ElemBox[MutableCounter](MutableCounter{})
+let am = MutateArrayElemMethod[MutableCounter](ab)
+let ap = MutateArrayElemPropSet[MutableCounter](ab, 77)
+let roBox = ElemBox[MutableCounter](MutableCounter{})
+let roCount = ReadOnlyFieldDefensiveCopy[MutableCounter](roBox)
+
+Console.Write("${gm}/${gp}/${ilm}/${ilp}/${ilRefNil}|${lm}/${lp}/${am}/${ap}|${roCount}")
+`
+        let (codeOn, diagOn) = fixture.TryCompile(source, "Probe4385GuardOn", true, "/warnaserror+", "/r:" + library)
+        Assert.True(codeOn == 0, diagOn)
+        let appOn = Path.Combine(fixture.Directory, "Probe4385GuardOn.dll")
+        IlVerifier.Verify(appOn, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("1/42/1/55/-1|1/66/1/77|0"), fixture.RunBytes(appOn))
+
+        let (codeOff, diagOff) = fixture.TryCompile(
+            source,
+            "Probe4385GuardOff",
+            true,
+            "/warnaserror+",
+            "/platform-nil-checks:off",
+            "/r:" + library
+        )
+        Assert.True(codeOff == 0, diagOff)
+        let appOff = Path.Combine(fixture.Directory, "Probe4385GuardOff.dll")
+        IlVerifier.Verify(appOff, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("1/42/1/55/-1|1/66/1/77|0"), fixture.RunBytes(appOff))
+    }
+
+    @Fact
     func OpenNullable2_ClassConstrainedStillStatedNullable_RejectsDirectNonNullReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System.Collections.Generic

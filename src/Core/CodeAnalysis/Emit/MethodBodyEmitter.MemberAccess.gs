@@ -1641,23 +1641,30 @@ internal partial class MethodBodyEmitter {
         ) {
             return
         }
-        if receiver is BoundUnaryExpression unary && SideEffectSpiller.IsPlatformCheckedOpenTypeParameter(
-            unary,
-            out var platformTp
+        if SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+            receiver,
+            out var unwrappedReceiver,
+            out var platformTp,
+            out var requiresNilCheck,
+            out var platformCheckMessage
         ) &&
-            !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unary.Operand) &&
-            this.outer.IsAddressableReceiverStorage(unary.Operand, this.CanLoadVariableAddress) {
-            this.EmitAddressOf(BoundAddressOfExpression(nil, unary.Operand))
-            this.EmitPlatformCheckedAddressNotNull(platformTp, unary.PlatformCheckMessage)
+            !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrappedReceiver) &&
+            this.outer.IsAddressableReceiverStorage(unwrappedReceiver, this.CanLoadVariableAddress) {
+            this.EmitAddressOf(BoundAddressOfExpression(nil, unwrappedReceiver))
+            if requiresNilCheck {
+                this.EmitPlatformCheckedAddressNotNull(platformTp, platformCheckMessage)
+            }
             return
         }
         if receiver is BoundDereferenceExpression dereference {
             this.EmitExpression(dereference.Operand)
             return
         }
-        if receiver is BoundVariableExpression bve && bve.NarrowedType == nil && this.TryLoadVariableAddress(
-            bve.Variable
-        ) {
+        if receiver is BoundVariableExpression bve && !BinderContext.NarrowedReadChangesRuntimeType(
+            bve.Variable.Type,
+            bve.NarrowedType
+        ) &&
+            this.TryLoadVariableAddress(bve.Variable) {
             return
         }
         // Slot planning deliberately skips receivers whose field address can be

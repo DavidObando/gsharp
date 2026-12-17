@@ -2096,12 +2096,17 @@ internal partial class MethodBodyEmitter {
             )
         }
         switch node.Operand {
-            case unary is BoundUnaryExpression when SideEffectSpiller.IsPlatformCheckedOpenTypeParameter(
-                unary,
-                out var platformTp
+            case {} wrapped when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+                wrapped,
+                out var unwrapped,
+                out var platformTp,
+                out var requiresNilCheck,
+                out var platformCheckMessage
             ) {
-                this.EmitAddressOf(node.Update(unary.Operand))
-                this.EmitPlatformCheckedAddressNotNull(platformTp, unary.PlatformCheckMessage)
+                this.EmitAddressOf(node.Update(unwrapped))
+                if requiresNilCheck {
+                    this.EmitPlatformCheckedAddressNotNull(platformTp, platformCheckMessage)
+                }
             }
             case block is BoundBlockExpression {
                 // Issue #3355: execute prefix statements, then take the

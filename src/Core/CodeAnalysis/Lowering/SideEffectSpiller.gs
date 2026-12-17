@@ -609,12 +609,24 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return CaptureOpaqueStorageReceiver(receiver, receiver.Syntax, statements, local)
         }
         switch receiver {
-            case unary is BoundUnaryExpression when IsPlatformCheckedOpenTypeParameter(unary, out _) {
-                let inner = this.SpillStorageReceiverParts(unary.Operand, statements, captureComponents)
-                return if object.ReferenceEquals(inner, unary.Operand) {
-                    unary
+            case {} wrapped when TryUnwrapPlatformOpenTypeParameterReceiver(
+                wrapped,
+                out var unwrapped,
+                out _,
+                out _,
+                out _
+            ) {
+                let inner = this.SpillStorageReceiverParts(unwrapped, statements, captureComponents)
+                if object.ReferenceEquals(inner, unwrapped) {
+                    return wrapped
+                }
+                return if wrapped is BoundUnaryExpression unary {
+                    cast[BoundExpression](
+                        BoundUnaryExpression(unary.Syntax, unary.Op, inner, unary.IsChecked, unary.PlatformCheckMessage)
+                    )
                 } else {
-                    BoundUnaryExpression(unary.Syntax, unary.Op, inner, unary.IsChecked, unary.PlatformCheckMessage)
+                    let conv = cast[BoundConversionExpression](wrapped)
+                    cast[BoundExpression](BoundConversionExpression(conv.Syntax, conv.Type, inner))
                 }
             }
             case block is BoundBlockExpression {
@@ -1134,22 +1146,45 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             default: false
         }
 
-        /// Issue #4385: matches a platform-coercion `!!` wrapper over an open
-        /// non-struct-constrained type parameter (`U! -> U`) so constrained
-        /// receiver emission preserves original storage addressability.
-        internal func IsPlatformCheckedOpenTypeParameter(
-            unary BoundUnaryExpression,
-            @NotNullWhen(true) out typeParameter TypeParameterSymbol?
+        /// Issue #4385: peels a representation-preserving `U! -> U` receiver
+        /// wrapper — either an inserted/explicit `!!` platform nil check
+        /// (`requiresNilCheck = true`) or a `/platform-nil-checks:off`
+        /// platform-erasing conversion (`requiresNilCheck = false`) — over a
+        /// non-struct-constrained open type parameter.
+        internal func TryUnwrapPlatformOpenTypeParameterReceiver(
+            expression BoundExpression,
+            @NotNullWhen(true) out operand BoundExpression?,
+            @NotNullWhen(true) out typeParameter TypeParameterSymbol?,
+            out requiresNilCheck bool,
+            out platformCheckMessage string?
         ) bool {
-            if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
-                unary.Operand.Type.TryGetPlatformUnderlying(out var underlying) &&
-                underlying is TypeParameterSymbol tp &&
-                !tp.HasValueTypeConstraint &&
-                object.ReferenceEquals(unary.Type, tp) {
-                typeParameter = tp
+            if expression is BoundUnaryExpression unary &&
+                unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
+                unary.Operand.Type.TryGetPlatformUnderlying(out var unaryUnderlying) &&
+                unaryUnderlying is TypeParameterSymbol unaryTp &&
+                !unaryTp.HasValueTypeConstraint &&
+                object.ReferenceEquals(unary.Type, unaryTp) {
+                operand = unary.Operand
+                typeParameter = unaryTp
+                requiresNilCheck = true
+                platformCheckMessage = unary.PlatformCheckMessage
                 return true
             }
+            if expression is BoundConversionExpression conv &&
+                conv.Expression.Type.TryGetPlatformUnderlying(out var convUnderlying) &&
+                convUnderlying is TypeParameterSymbol convTp &&
+                !convTp.HasValueTypeConstraint &&
+                object.ReferenceEquals(conv.Type, convTp) {
+                operand = conv.Expression
+                typeParameter = convTp
+                requiresNilCheck = false
+                platformCheckMessage = nil
+                return true
+            }
+            operand = nil
             typeParameter = nil
+            requiresNilCheck = false
+            platformCheckMessage = nil
             return false
         }
 
@@ -1167,8 +1202,14 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     return false
                 }
                 switch receiver {
-                    case unary is BoundUnaryExpression when IsPlatformCheckedOpenTypeParameter(unary, out _) {
-                        receiver = unary.Operand
+                    case {} wrapped when TryUnwrapPlatformOpenTypeParameterReceiver(
+                        wrapped,
+                        out var unwrapped,
+                        out _,
+                        out _,
+                        out _
+                    ) {
+                        receiver = unwrapped
                         continue
                     }
                     case BoundDereferenceExpression{Operand: BoundAddressOfExpression address} {
