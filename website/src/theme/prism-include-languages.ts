@@ -37,8 +37,19 @@ function skipTrivia(source: string, index: number): number {
 }
 
 function quoteMode(source: string, index: number): string {
-  return source[index] === '"' && source[index - 1] === 'b' &&
-    !/[\p{L}\p{Nd}_$]/u.test(source[index - 2] ?? '') ? 'byte' : source[index];
+  if (source[index] === '"') {
+    if (source[index - 1] === 'b' && !/[\p{L}\p{Nd}_$]/u.test(source[index - 2] ?? '')) {
+      return 'byte';
+    }
+    if (
+      source[index - 1] === '8' &&
+      source[index - 2] === 'u' &&
+      !/[\p{L}\p{Nd}_$]/u.test(source[index - 3] ?? '')
+    ) {
+      return 'utf8';
+    }
+  }
+  return source[index];
 }
 
 // Prism calls RegExp.exec for both top-level and nested grammar patterns.
@@ -56,8 +67,8 @@ function balancedPattern(start: RegExp): RegExp {
       for (; i < source.length && stack.length; i++) {
         const c = source[i];
         const top = stack[stack.length - 1];
-        if (top === '"' || top === "'" || top === '`' || top === 'byte') {
-          if (c === (top === 'byte' ? '"' : top)) stack.pop();
+        if (top === '"' || top === "'" || top === '`' || top === 'byte' || top === 'utf8') {
+          if (c === (top === 'byte' || top === 'utf8' ? '"' : top)) stack.pop();
           else if (top !== '`' && c === '\\') i++;
           else if (top === '"' && c === '$' && source[i + 1] === '$') i++;
           else if (top === '"' && c === '$' && source[i + 1] === '{') {
@@ -170,7 +181,7 @@ function typeEnd(source: string, index: number, depth = 0, pointers = true): num
     const nextWord = wordAt(source, afterWord);
     const signature = word === 'func' ||
       (word === 'unmanaged' && (source[afterWord] === '[' || source[afterWord] === '('));
-    if ((word === 'readonly' && ['managed', 'slice'].includes(nextWord)) ||
+    if ((word === 'readonly' && ['managed', 'slice', 'span'].includes(nextWord)) ||
       (word === 'async' && (['func', 'sequence'].includes(nextWord) || source[afterWord] === '(')) ||
       (['in', 'out'].includes(word) && nextWord === 'chan')) {
       index = afterWord;
@@ -342,7 +353,7 @@ function expressionEnd(source: string, cursor: number, patternOperand = false): 
         cursor = signatureReturnEnd(source, parameters, 0, true, true);
         operand = 'none';
       } else if (!memberName && (['map', 'chan'].includes(word) ||
-        (word === 'readonly' && ['managed', 'slice'].includes(wordAt(source, skipTrivia(source, cursor)))))) {
+        (word === 'readonly' && ['managed', 'slice', 'span'].includes(wordAt(source, skipTrivia(source, cursor)))))) {
         const end = typeEnd(source, start);
         const next = skipTrivia(source, end);
         if (end > start && (source[next] === '{' || source[next] === '(')) cursor = end;
@@ -451,7 +462,7 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
   // unconditionally an extension now, so `extension` is an ordinary
   // identifier again — it is deliberately absent from this list.
   const contextualKeywords =
-    /\b(?:abstract|adapt|add|and|any|array|base|cancelled|cast|checked|comparable|convenience|data|deinit|delegate|event|explicit|fixed|get|implicit|in|init|inline|make|managed|nameof|not|or|out|params|partial|prop|raise|readonly|record|ref|remove|scoped|set|shared|sizeof|slice|stackalloc|this|type|typeof|unchecked|unmanaged|unsafe|when|with)\b/;
+    /\b(?:abstract|adapt|add|and|any|array|base|cancelled|cast|checked|comparable|convenience|data|deinit|delegate|event|explicit|fixed|get|implicit|in|init|inline|make|managed|nameof|not|notnull|or|out|params|partial|prop|raise|readonly|record|ref|remove|scoped|set|shared|sizeof|slice|span|stackalloc|this|type|typeof|unchecked|unmanaged|unsafe|when|with)\b/;
 
   // Built-in primitive type names (TypeSymbol). Width-bearing names are
   // canonical; friendly aliases (`int`, `long`, etc.) are accepted by the
@@ -461,6 +472,18 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
     /\b(?:bool|byte|bytestring|char|decimal|double|float|float32|float64|int|int8|int16|int32|int64|long|nint|nuint|object|sbyte|short|string|uint|uint8|uint16|uint32|uint64|ulong|ushort|void)\b/;
 
   Prism.languages.gsharp = {
+    'doc-comment': {
+      pattern: /\/\/\/.*/,
+      greedy: true,
+      alias: 'comment',
+      inside: {
+        'doc-tag': {
+          pattern:
+            /@(?:summary|remarks|param|typeparam|returns|value|exception|seealso|inheritdoc)\b/,
+          alias: 'keyword',
+        },
+      },
+    },
     comment: [
       {
         pattern: /\/\*[\s\S]*?\*\//,
@@ -477,8 +500,20 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       greedy: true,
       alias: 'string',
     },
+    'utf8-string': {
+      pattern: /(^|[^\p{L}\p{Nd}_$])u8"(?:\\.|[^"\\\r\n])*"/u,
+      lookbehind: true,
+      greedy: true,
+      alias: 'string',
+      inside: {
+        'string-escape': {
+          pattern: /\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{1,4}|['"\\0abfnrtv])/,
+          alias: 'char',
+        },
+      },
+    },
     'byte-string': {
-      pattern: /(^|[^\p{L}\p{N}_$])b"(?:\\.|[^"\\\r\n])*"/u,
+      pattern: /(^|[^\p{L}\p{Nd}_$])b"(?:\\.|[^"\\\r\n])*"/u,
       lookbehind: true,
       greedy: true,
       alias: 'string',
@@ -522,18 +557,20 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       pattern: /'(?:\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{1,4}|['"\\0abfnrtv])|[^'\\\r\n])'/,
       greedy: true,
     },
-    'assembly-annotation': {
-      pattern: /(@assembly:\s*)[\p{L}_][\p{L}\p{Nd}_]*/u,
+    'targeted-annotation': {
+      pattern:
+        /(@(?:assembly|module|file|field|param|return|type|method|property|event|genericparam):\s*)(?:\$?[\p{L}_][\p{L}\p{Nd}_]*\.)*\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
       lookbehind: true,
       alias: 'attr-name',
     },
     'annotation-target': {
-      pattern: /(@)assembly(?=:)/,
+      pattern:
+        /(@)(?:assembly|module|file|field|param|return|type|method|property|event|genericparam)(?=:)/,
       lookbehind: true,
       alias: 'keyword',
     },
     annotation: {
-      pattern: /@[\p{L}_][\p{L}\p{Nd}_]*/u,
+      pattern: /@(?:\$?[\p{L}_][\p{L}\p{Nd}_]*\.)*\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
       alias: 'attr-name',
     },
     'explicit-interface-declaration': {
@@ -558,6 +595,12 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
         punctuation: /[()]/,
       },
     },
+    'extension-function-declaration': {
+      pattern:
+        /((?<![\p{L}\p{Nd}_$])(?:func|sequence)\s+\((?:\([^)\r\n]*\)|[^()\r\n])+\)\s+)(?!operator\b)\$?[\p{L}_][\p{L}\p{Nd}_]*(?=\s*(?:\[[^\]\r\n]*\]\s*)?\()/u,
+      lookbehind: true,
+      alias: 'function',
+    },
     'protocol-declaration': {
       pattern: /(?<![\p{L}\p{Nd}_$])protocol\s+\$?[\p{L}_][\p{L}\p{Nd}_]*(?=\s*[{[:])/u,
       inside: {
@@ -570,20 +613,15 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       lookbehind: true,
       alias: 'function',
     },
-    'class-name': [
-      {
-        // Type after declaration keywords. `delegate Name(...)` is the
-        // canonical named-delegate-type declaration (issue #3510); `type` is
-        // kept for the retired `type Name = delegate func(...)` recovery form.
-        pattern:
-          /((?<![\p{L}\p{Nd}_$])(?:class|struct|enum|interface|type|delegate)\s+)\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
-        lookbehind: true,
-      },
-      {
-        // Conventionally PascalCase identifiers read as types/CLR names.
-        pattern: /(?<![\p{L}\p{Nd}_$])[A-Z][\p{L}\p{Nd}_]*(?![\p{L}\p{Nd}_])/u,
-      },
-    ],
+    'type-declaration': {
+      // Type after declaration keywords. `delegate Name(...)` is the
+      // canonical named-delegate-type declaration (issue #3510); `type` is
+      // kept for the retired `type Name = delegate func(...)` recovery form.
+      pattern:
+        /((?<![\p{L}\p{Nd}_$])(?:class|struct|enum|interface|type|delegate)\s+)\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
+      lookbehind: true,
+      alias: 'class-name',
+    },
     'escaped-identifier': {
       pattern: /\$[\p{L}_][\p{L}\p{Nd}_]*/u,
       alias: 'identifier',
@@ -607,13 +645,17 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       alias: 'constant',
     },
     number: /(?<![\p{L}\p{Nd}_$])(?:0[xX]_*[0-9a-fA-F](?:_*[0-9a-fA-F])*(?:[uU][lL]?|[lL][uU]?)?|0[oO]_*[0-7](?:_*[0-7])*(?:[uU][lL]?|[lL][uU]?)?|0[bB]_*[01](?:_*[01])*(?:[uU][lL]?|[lL][uU]?)?|(?:[0-9](?:_*[0-9])*(?:\.[0-9](?:_*[0-9])*)?|(?<!\.)\.[0-9](?:_*[0-9])*)(?:[eE][+-]?[0-9](?:_*[0-9])*)?(?:[uU][lL]?|[lL][uU]?|[fFdDmM])?)(?![\p{L}\p{Nd}_])/u,
-    // Function/attribute names at call/declaration sites.
-    function: /[\p{L}_][\p{L}\p{Nd}_]*(?=\s*\()/u,
+    // Function/attribute names at call/declaration sites. Placed before the
+    // PascalCase `class-name` fallback so calls like `Console.WriteLine(...)`
+    // highlight `WriteLine` as a function.
+    function: /(?<![\p{L}\p{Nd}_$])[\p{L}_][\p{L}\p{Nd}_]*(?=\s*\()/u,
+    // Conventionally PascalCase identifiers read as types/CLR names.
+    'class-name': /(?<![\p{L}\p{Nd}_$])[A-Z][\p{L}\p{Nd}_]*(?![\p{L}\p{Nd}_])/u,
     identifier: /[\p{L}_][\p{L}\p{Nd}_]*/u,
     operator:
       // Order matters in Prism alternations — list multi-character operators
       // first so they win over their single-character prefixes.
-      /\?\?=|\?\?|\?\.|\?\[|!!|\+\+|--|<-|->|=>|:=|&&|\|\||==|!=|<=|>=|<<=|>>>=|>>=|<<|>>>|>>|\.\.\.|\.\.|&\^=|&\^|[+\-*/%&|^!<>=]=?|@|[~?:.]/,
+      /\?\?=|\?\?|\?\.|\?\[|!!|\+\+|--|<-|->|:=|&&|\|\||==|!=|<=|>=|<<=|>>>=|>>=|<<|>>>|>>|\.\.\.|\.\.|&\^=|&\^|[+\-*/%&|^!<>=]=?|@|[~?:.]/,
     punctuation: /[{}[\];(),]/,
   };
 
