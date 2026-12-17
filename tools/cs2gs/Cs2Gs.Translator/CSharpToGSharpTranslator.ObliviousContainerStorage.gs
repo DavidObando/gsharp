@@ -10131,6 +10131,34 @@ partial class CSharpToGSharpTranslator {
                 if rootOp == nil {
                     return false
                 }
+                for forEachNode in bodyNode.DescendantNodesAndSelf().OfType[CommonForEachStatementSyntax]() {
+                    let collectionType = TranslationContext.GetRawCSharpExpressionType(
+                        model,
+                        forEachNode.Expression,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    let forEachInfo = model.GetForEachStatementInfo(forEachNode)
+                    let involvesTp = MentionsSpecificTypeParameter(collectionType, tp) ||
+                        MentionsSpecificTypeParameter(forEachInfo.ElementType, tp)
+                    if involvesTp {
+                        if !forEachInfo.ElementConversion.IsIdentity || !forEachInfo.CurrentConversion.IsIdentity {
+                            return false
+                        }
+                        if forEachNode is ForEachStatementSyntax typedForEach && model.GetDeclaredSymbol(
+                            typedForEach
+                        ) is ILocalSymbol loopLocal {
+                            let localType = TranslationContext.GetRawCSharpLocalType(
+                                loopLocal,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                            if localType != nil &&
+                                !MentionsSpecificTypeParameter(localType, tp) &&
+                                !NullabilityImportAdapter.IsDeclaredNullable(localType) {
+                                return false
+                            }
+                        }
+                    }
+                }
                 for op in rootOp.DescendantsAndSelf() {
                     let opType = TranslationContext.GetRawCSharpOpType(op, RawRoslynTypeReason.PrePassAnalysis)
                     if opType != nil && TypeUsesTypeParameterInForbiddingConstraint(opType, tp) {

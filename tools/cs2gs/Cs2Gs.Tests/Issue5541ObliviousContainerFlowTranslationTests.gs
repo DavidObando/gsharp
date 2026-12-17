@@ -1783,6 +1783,18 @@ public static class Use
         if (flag) { return Node.Holes(p); }
         return DerefElement(fixedElem);
     }
+}`, `using ObLib;
+
+public static class Use
+{
+    static T[] ForEachConvertElement<T>(T[] xs) where T : class { foreach (object x in xs) _ = x.ToString(); return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return ForEachConvertElement(fixedElem);
+    }
 }`} {
             let tree = CSharpSyntaxTree.ParseText(
                 source,

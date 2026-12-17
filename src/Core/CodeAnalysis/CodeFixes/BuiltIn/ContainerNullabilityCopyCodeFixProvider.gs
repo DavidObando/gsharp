@@ -87,12 +87,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         } else {
             "System.Collections.Generic.List"
         }
-        let hashSetName = if hasGenericImport &&
-            !IsTypeNameShadowed("HashSet", context.Tree, model, context.Compilation, expression.Span.Start, ct) {
-            "HashSet"
-        } else {
-            "System.Collections.Generic.HashSet"
-        }
         let originalText = context.Tree.Text.ToString(expression.Span)
         var needsLinq = false
         if !TryBuildCopyAdapter(
@@ -101,7 +95,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             sourceType,
             targetType,
             listName,
-            hashSetName,
             usedNames,
             0,
             ref needsLinq,
@@ -132,7 +125,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         sourceType TypeSymbol,
         targetType TypeSymbol,
         listName string,
-        hashSetName string,
         usedNames HashSet[string],
         depth int32,
         ref needsLinq bool,
@@ -197,7 +189,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 directElementWidening,
                 listName,
-                hashSetName,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -225,7 +216,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 false,
                 listName,
-                hashSetName,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -247,7 +237,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                     dstElem,
                     directElementWidening,
                     listName,
-                    hashSetName,
                     usedNames,
                     depth,
                     ref needsLinq,
@@ -272,7 +261,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                     dstElem,
                     false,
                     listName,
-                    hashSetName,
                     usedNames,
                     depth,
                     ref needsLinq,
@@ -287,36 +275,9 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             return false
         }
 
-        // Target is `HashSet[T]` or `ISet[T]`.
-        if dstDefName == "System.Collections.Generic.HashSet`1" || dstDefName == "System.Collections.Generic.ISet`1" {
-            if srcDefName != "System.Collections.Generic.HashSet`1" &&
-                srcDefName != "System.Collections.Generic.ISet`1" {
-                return false
-            }
-            let dstElemDisplay = FormatElementType(dstElem)
-            if directElementWidening {
-                replacement = "${hashSetName}[${dstElemDisplay}](${exprText})"
-                return true
-            }
-            if !TryBuildElementMapper(
-                srcElem,
-                dstElem,
-                false,
-                listName,
-                hashSetName,
-                usedNames,
-                depth,
-                ref needsLinq,
-                out var lambdaText
-            ) {
-                return false
-            }
-            needsLinq = true
-            replacement = "${hashSetName}[${dstElemDisplay}](${receiver}.Select(${lambdaText}))"
-            return true
-        }
-
         // Target is `IEnumerable[T]` (covariant outer view with invariant inner element widening).
+        // Materialize eagerly with `.ToArray()` so the copy is detached from the source and
+        // yields stable element identity across repeated enumerations.
         if dstDefName == "System.Collections.Generic.IEnumerable`1" {
             if !isSourceArray && !IsSingleElementSequenceDefinition(srcDefName) {
                 return false
@@ -326,7 +287,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 directElementWidening,
                 listName,
-                hashSetName,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -335,7 +295,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
             needsLinq = true
-            replacement = "${receiver}.Select(${lambdaText})"
+            replacement = "${receiver}.Select(${lambdaText}).ToArray()"
             return true
         }
 
@@ -350,7 +310,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 directElementWidening,
                 listName,
-                hashSetName,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -371,7 +330,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         dstElem TypeSymbol,
         directElementWidening bool,
         listName string,
-        hashSetName string,
         usedNames HashSet[string],
         depth int32,
         ref needsLinq bool,
@@ -391,7 +349,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             srcElem,
             dstElem,
             listName,
-            hashSetName,
             usedNames,
             depth + 1,
             ref needsLinq,
@@ -477,7 +434,45 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         default: false
     }
 
-    private func FormatElementType(type TypeSymbol) string -> SymbolDisplay.FormatTypeWithInnerNullability(type)
+    private func FormatElementType(type TypeSymbol) string ->
+    EscapeTypeDisplayForSource(SymbolDisplay.FormatTypeWithInnerNullability(type))
+
+    // Escapes G# reserved keyword identifiers (such as `class $defer`) inside a rendered
+    // type string so the emitted lambda parameter and `cast[T]` type clauses parse cleanly.
+    private func EscapeTypeDisplayForSource(formatted string) string {
+        let sb = System.Text.StringBuilder(formatted.Length + 8)
+        var i = 0
+        while i < formatted.Length {
+            let ch = formatted[i]
+            if char.IsLetter(ch) || ch == '_' {
+                let alreadyEscaped = i > 0 && formatted[i - 1] == '$'
+                let start = i
+                i++
+                while i < formatted.Length && (char.IsLetterOrDigit(formatted[i]) || formatted[i] == '_') {
+                    i++
+                }
+                let ident = formatted.Substring(start, i - start)
+                let nextChar = if i < formatted.Length {
+                    formatted[i]
+                } else {
+                    '\0'
+                }
+                let isTypeSyntaxKeyword = (ident == "map" && nextChar == '[') ||
+                    (ident == "sequence" && nextChar == '[') ||
+                    (ident == "asyncsequence" && nextChar == '[') ||
+                    (ident == "func" && (nextChar == '(' || nextChar == '*')) ||
+                    (ident == "chan" && (nextChar == ' ' || nextChar == '<'))
+                if !alreadyEscaped && !isTypeSyntaxKeyword && SyntaxFacts.IsReservedIdentifier(ident) {
+                    sb.Append('$')
+                }
+                sb.Append(ident)
+            } else {
+                sb.Append(ch)
+                i++
+            }
+        }
+        return sb.ToString()
+    }
 
     private func GetGenericDefinitionFullName(bareType TypeSymbol) string? ->
     if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bareType, out var fullName) {

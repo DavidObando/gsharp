@@ -68,7 +68,7 @@ Run()
     }
 
     @Fact
-    func ListOfSlicesToIEnumerableOfNullableElementSlices_OffersNestedCopyAdapter_AndExecutes() {
+    func ListOfSlicesToIEnumerableOfNullableElementSlices_OffersMaterializedDetachedCopy_AndExecutes() {
         const source = `package P
 
 import System.Collections.Generic
@@ -76,14 +76,15 @@ import System.Collections.Generic
 func Run() string {
     let rows = List[[]string]{ []string{"a", "b"} }
     let view IEnumerable[[]string?] = rows
-    var count = 0
+    rows.Clear()
     for row in view {
         row[0] = nil
-        if row[0] == nil {
-            count++
-        }
     }
-    return rows[0][0] + ":" + count.ToString()
+    var second = ""
+    for row in view {
+        second += (row[0] ?? "nil") + ":" + (row[1] ?? "nil")
+    }
+    return rows.Count.ToString() + "|" + second
 }
 
 Run()
@@ -91,10 +92,57 @@ Run()
         let fixedText = ApplyAndVerifyClean(source, expectLinqImport: true)
         Assert.Contains("import System.Linq", fixedText, StringComparison.Ordinal)
         Assert.Contains(".Select(", fixedText, StringComparison.Ordinal)
-        Assert.Contains(".ToArray()", fixedText, StringComparison.Ordinal)
+        Assert.Contains(".ToArray()).ToArray()", fixedText, StringComparison.Ordinal)
         let result = GSharp.Tests.EmittedOracle.Evaluate(fixedText)
         Assert.Null(result.UnhandledException)
-        Assert.Equal("a:1", result.ValueText)
+        Assert.Equal("0|nil:b", result.ValueText)
+    }
+
+    @Fact
+    func KeywordNamedElementType_EscapesIdentifiersAndCompilesCleanly() {
+        const source = `package P
+
+class $defer {
+    let Value string
+
+    init(value string) {
+        Value = value
+    }
+}
+
+func Run() string {
+    let arr = []$defer{ $defer("ok") }
+    let copy []$defer? = arr
+    copy[0] = nil
+    return arr[0].Value + ":" + (copy[0]?.Value ?? "nil")
+}
+
+Run()
+`
+        let fixedText = ApplyAndVerifyClean(source, expectLinqImport: true)
+        Assert.Contains("import System.Linq", fixedText, StringComparison.Ordinal)
+        Assert.Contains(`(item $defer) -> cast[$defer?](item)`, fixedText, StringComparison.Ordinal)
+        let result = GSharp.Tests.EmittedOracle.Evaluate(fixedText)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal("ok:nil", result.ValueText)
+    }
+
+    @Fact
+    func HashSetAndISetTargets_OfferNoCopyFix() {
+        const source = `package P
+
+import System.Collections.Generic
+
+func F(set HashSet[string], iset ISet[string], nested HashSet[[]string]) {
+    let a HashSet[string?] = set
+    let b ISet[string?] = iset
+    let c HashSet[[]string?] = nested
+    let _ = a
+    let _ = b
+    let _ = c
+}
+`
+        VerifyNoCopyFixOffered(source)
     }
 
     @Fact
