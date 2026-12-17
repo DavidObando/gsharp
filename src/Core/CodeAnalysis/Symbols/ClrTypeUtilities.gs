@@ -32,17 +32,26 @@ shared class ClrTypeUtilities {
     /// across member kinds.
     /// @typeparam TMember The (cref:MemberInfo)-derived member kind cached.
     private shared class MemberCache[TMember MemberInfo] {
-        internal let Cache ConditionalWeakTable[
-            Type,
-            ConcurrentDictionary[BindingFlags, []TMember]
-        ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
+        private sealed class TableState {
+            internal let Table ConditionalWeakTable[
+                Type,
+                ConcurrentDictionary[BindingFlags, []TMember]
+            ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
+        }
 
-        internal let CreateBucket ConditionalWeakTable[
+        private var state TableState = TableState()
+
+        private let createBucket ConditionalWeakTable[
             Type,
             ConcurrentDictionary[BindingFlags, []TMember]
         ].CreateValueCallback = (_ Type) -> ConcurrentDictionary[BindingFlags, []TMember]()
 
-        internal func Clear() -> Cache.Clear()
+        internal func GetBucket(type Type) ConcurrentDictionary[BindingFlags, []TMember] -> Volatile
+            .Read(&state)
+            .Table
+            .GetValue(type, createBucket)
+
+        internal func Clear() -> Volatile.Write(&state, TableState())
     }
 
     /// Issue #1678: process-wide memoization of (cref:SafeGetInterfaces),
@@ -56,12 +65,20 @@ shared class ClrTypeUtilities {
 
     // Only members enumerated from the weak key enter this cache. A foreign request's
     // module or generic arguments must not become rooted through a live host type (#5038).
-    private let metadataDefinitions ConditionalWeakTable[
+    private var metadataDefinitions ConditionalWeakTable[
         Type,
         ConcurrentDictionary[(Token int32, Flags BindingFlags, Kind MemberTypes, Name string, Safe bool), MemberInfo]
     ] = ConditionalWeakTable[
         Type,
         ConcurrentDictionary[(Token int32, Flags BindingFlags, Kind MemberTypes, Name string, Safe bool), MemberInfo]
+    ]()
+
+    private let createMetadataDefinitionsBucket ConditionalWeakTable[
+        Type,
+        ConcurrentDictionary[(Token int32, Flags BindingFlags, Kind MemberTypes, Name string, Safe bool), MemberInfo]
+    ].CreateValueCallback = (_ Type) -> ConcurrentDictionary[
+        (Token int32, Flags BindingFlags, Kind MemberTypes, Name string, Safe bool),
+        MemberInfo
     ]()
 
     private let openMethodsByMappedMethod ConditionalWeakTable[MethodInfo, MethodInfo] = ConditionalWeakTable[
@@ -146,13 +163,7 @@ shared class ClrTypeUtilities {
         } else {
             member.Name
         }
-        let cache = metadataDefinitions.GetValue(
-            type,
-            (_ Type) -> ConcurrentDictionary[
-                (Token int32, Flags BindingFlags, Kind MemberTypes, Name string, Safe bool),
-                MemberInfo
-            ]()
-        )
+        let cache = Volatile.Read(&metadataDefinitions).GetValue(type, createMetadataDefinitionsBucket)
         let key = (token, flags, kind, name, safeEnumeration)
         if cache.TryGetValue(key, out var cached) && object.ReferenceEquals(cached.Module, module) {
             return cached
@@ -1270,7 +1281,11 @@ shared class ClrTypeUtilities {
         // Some MetadataLoadContext Type implementations return only direct
         // interfaces. Complete the graph explicitly and include interfaces
         // inherited through base classes, then cache that canonical result.
-        return Volatile.Read(&interfacesCache).GetValue(
+        let cache = Volatile.Read(&interfacesCache)
+        if cache.TryGetValue(type, out var cached) {
+            return cached
+        }
+        return cache.GetValue(
             type,
             (t Type) -> {
                 let result = List[Type]()
@@ -1398,6 +1413,16 @@ shared class ClrTypeUtilities {
     /// instances do not pin that context's memory for the life of the process.
     internal func ClearCache() {
         Volatile.Write(&interfacesCache, ConditionalWeakTable[Type, []Type]())
+        Volatile.Write(
+            &metadataDefinitions,
+            ConditionalWeakTable[
+                Type,
+                ConcurrentDictionary[
+                    (Token int32, Flags BindingFlags, Kind MemberTypes, Name string, Safe bool),
+                    MemberInfo
+                ]
+            ]()
+        )
         MemberCache[MethodInfo].Clear()
         MemberCache[PropertyInfo].Clear()
         MemberCache[FieldInfo].Clear()
@@ -1995,7 +2020,10 @@ shared class ClrTypeUtilities {
         // re-validate every member on every call (expensive under a
         // MetadataLoadContext); memoize per (Type, Flags, member kind) so a
         // type used at N call sites pays this once instead of N times.
-        let bucket = MemberCache[TMember].Cache.GetValue(type, MemberCache[TMember].CreateBucket)
+        let bucket = MemberCache[TMember].GetBucket(type)
+        if bucket.TryGetValue(flags, out var cached) {
+            return cached
+        }
         return bucket.GetOrAdd(
             flags,
             (keyFlags BindingFlags) -> {
@@ -2051,12 +2079,26 @@ shared class ClrTypeUtilities {
     }
 
     private shared class UnavailableMemberCache[TMember MemberInfo] {
-        internal let Cache ConditionalWeakTable[
+        private sealed class TableState {
+            internal let Table ConditionalWeakTable[
+                Type,
+                ConcurrentDictionary[BindingFlags, []TMember]
+            ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
+        }
+
+        private var state TableState = TableState()
+
+        private let createBucket ConditionalWeakTable[
             Type,
             ConcurrentDictionary[BindingFlags, []TMember]
-        ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
+        ].CreateValueCallback = (_ Type) -> ConcurrentDictionary[BindingFlags, []TMember]()
 
-        internal func Clear() -> Cache.Clear()
+        internal func GetBucket(type Type) ConcurrentDictionary[BindingFlags, []TMember] -> Volatile
+            .Read(&state)
+            .Table
+            .GetValue(type, createBucket)
+
+        internal func Clear() -> Volatile.Write(&state, TableState())
     }
 
     private func GetUnavailableDeclared[TMember MemberInfo](
@@ -2067,7 +2109,7 @@ shared class ClrTypeUtilities {
         if type == nil || IsTypeBuilderInstantiation(type) {
             return Array.Empty[TMember]()
         }
-        let bucket = UnavailableMemberCache[TMember].Cache.GetOrCreateValue(type)
+        let bucket = UnavailableMemberCache[TMember].GetBucket(type)
         let keyFlags = flags | BindingFlags.DeclaredOnly
         if bucket.TryGetValue(keyFlags, out var cached) {
             return cached
