@@ -1101,12 +1101,13 @@ internal partial class MethodBodyEmitter {
         if this.TryEmitPointerLikeDefault(type, node.Syntax) {
             return
         }
-        let typeParamLike = type is TypeParameterSymbol ||
-            (type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
-            (type is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
-            (type.TryGetStatedNullableUnderlying(out var nullableTp) && nullableTp is TypeParameterSymbol)
+        let coreType = type.StripTopLevelPlatform()
+        let typeParamLike = coreType is TypeParameterSymbol ||
+            (coreType is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
+            (coreType is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
+            (coreType.TryGetStatedNullableUnderlying(out var nullableTp) && nullableTp is TypeParameterSymbol)
         // Reference types: ldnull
-        if !typeParamLike && !MethodBodyHandleQueries.IsValueType(type) {
+        if !typeParamLike && !MethodBodyHandleQueries.IsValueType(coreType) {
             this.il.OpCode(ILOpCode.Ldnull)
             return
         }

@@ -1773,7 +1773,8 @@ internal class SlotPlanner {
                     needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
-                } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
+                } else if node.Operand.Type.StripTopLevelPlatform() is TypeParameterSymbol bare &&
+                    !bare.HasValueTypeConstraint {
                     needsSlot = true
                 }
                 if needsSlot {

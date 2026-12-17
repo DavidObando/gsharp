@@ -21,6 +21,9 @@ public sealed class Box<T> {
     public T? MaybeGet() => _value;
     public void ReadOut(out T? value) { value = _value; }
 }
+public static class Sink {
+    public static string Accept<T>(T? value) => value == null ? "NULL" : value.ToString() ?? "";
+}
 `, "Imports4385")
         let source = `import Imports4385
 import System
@@ -43,6 +46,10 @@ struct TaggedStruct : ITagged {
 }
 
 func FirstRequired[U](xs IEnumerable[U]) U -> xs.FirstOrDefault()
+
+func FirstAsObject[U](xs IEnumerable[U]) object -> xs.FirstOrDefault()
+
+func FirstToString[U](xs IEnumerable[U]) string? -> xs.FirstOrDefault().ToString()
 
 func FirstNotNullConstraint[U notnull](xs IEnumerable[U]) U -> xs.FirstOrDefault()
 
@@ -80,7 +87,19 @@ func FirstPatterns[U](xs IEnumerable[U]) string {
     return "${isStr}/${isObj}/${isNil}"
 }
 
-func FindRequired[U](xs List[U], match Predicate[U]) U -> xs.Find(match)
+func AssignDefaultToPlatformSlot[U](xs IEnumerable[U]) bool {
+    var x = xs.FirstOrDefault()
+    x = default
+    return x == nil
+}
+
+func PassDefaultToOpenSlot[U]() string {
+    let a = Sink.Accept[U](default)
+    let b = Box[U](default).MaybeGet() == nil
+    return "${a}/${b}"
+}
+
+func FindRequired[U notnull](xs List[U], match Predicate[U]) U -> xs.Find(match)
 
 func ImmutableFirstRequired[U](xs ImmutableArray[U]) U -> xs.FirstOrDefault()
 
@@ -96,13 +115,15 @@ func ReadOutCoalesce[U](box Box[U], fallback U) U {
     return v ?? fallback
 }
 
-func BoxMaybeRequired[U](box Box[U]) U -> box.MaybeGet()
+func BoxMaybeRequired[U notnull](box Box[U]) U -> box.MaybeGet()
 
 func FirstStructConstrained[U struct](xs IEnumerable[U]) U -> xs.FirstOrDefault()
 
 let sb = System.Text.StringBuilder()
 sb.Append(FirstRequired[string]([]string{"hi"})).Append("|")
 sb.Append(FirstRequired[int32]([]int32{})).Append("|")
+sb.Append(FirstRequired[int32?]([]int32?{}).HasValue).Append("|")
+sb.Append(FirstRequired[string?]([]string?{}) == nil).Append("|")
 sb.Append(FirstRequired[Pair]([]Pair{}).A).Append("|")
 sb.Append(FirstNotNullConstraint[int32]([]int32{})).Append("|")
 sb.Append(FirstInterfaceConstraint[TaggedStruct]([]TaggedStruct{}).Tag).Append("|")
@@ -111,6 +132,7 @@ sb.Append(FirstIsNil[int32]([]int32{})).Append("|")
 sb.Append(FirstCoalesce[string]([]string{}, "fb")).Append("|")
 sb.Append(FirstCoalesce[int32]([]int32{}, 42)).Append("|")
 sb.Append(FirstExplicitBang[int32]([]int32{})).Append("|")
+sb.Append(FirstToString[int32]([]int32{}) ?? "NIL").Append("|")
 sb.Append(FirstNullCond[string]([]string{}) ?? "NIL").Append("|")
 sb.Append(FirstNullCond[int32]([]int32{}) ?? "NIL").Append("|")
 sb.Append(FirstIfLet[string]([]string{})).Append("|")
@@ -119,6 +141,10 @@ sb.Append(FirstIfLet[int32]([]int32{})).Append("|")
 sb.Append(FirstPatterns[string]([]string{})).Append("|")
 sb.Append(FirstPatterns[string]([]string{"ok"})).Append("|")
 sb.Append(FirstPatterns[int32]([]int32{})).Append("|")
+sb.Append(AssignDefaultToPlatformSlot[string]([]string{"x"})).Append("|")
+sb.Append(AssignDefaultToPlatformSlot[int32]([]int32{5})).Append("|")
+sb.Append(PassDefaultToOpenSlot[string]()).Append("|")
+sb.Append(PassDefaultToOpenSlot[int32]()).Append("|")
 sb.Append(FindRequired[int32](List[int32]{}, (x int32) -> x == 1)).Append("|")
 sb.Append(ImmutableFirstRequired[int32](ImmutableArray[int32].Empty)).Append("|")
 sb.Append(TryGetOrFallback[string, int32](Dictionary[string, int32](), "missing", 9)).Append("|")
@@ -127,10 +153,24 @@ sb.Append(ReadOutCoalesce[int32](Box[int32](0), 77)).Append("|")
 sb.Append(FirstStructConstrained[int32]([]int32{})).Append("|")
 
 try {
-    let _ = FirstRequired[string]([]string{})
+    let _ = FirstAsObject[string]([]string{})
     sb.Append("NO_THROW_1|")
 } catch (e NullReferenceException) {
     sb.Append(if e.Message.Contains("was nil") && e.Message.Contains("U!") { "ATTR_1|" } else { "BAD_1:" + e.Message + "|" })
+}
+
+try {
+    let _ = FirstToString[string]([]string{})
+    sb.Append("NO_THROW_1B|")
+} catch (e NullReferenceException) {
+    sb.Append(if e.Message.Contains("was nil") && e.Message.Contains("U!") { "ATTR_1B|" } else { "BAD_1B|" })
+}
+
+try {
+    let _ = FirstExplicitBang[string]([]string{})
+    sb.Append("NO_THROW_1C|")
+} catch (e NullReferenceException) {
+    sb.Append(if e.Message.Contains("was nil") && e.Message.Contains("U!") { "ATTR_1C|" } else { "BAD_1C|" })
 }
 
 try {
@@ -167,8 +207,33 @@ Console.Write(sb.ToString())
         Assert.True(code == 0, diagnostics)
         let app = Path.Combine(fixture.Directory, "Probe4385.dll")
         IlVerifier.Verify(app, []string{library})
-        let expected = "hi|0|0|0|S0|True|False|fb|0|0|NIL|0|NONE|GOT:ok|GOT:0|False/False/True|True/True/False|False/True/False|0|0|9|fb2|0|0|ATTR_1|ATTR_2|ATTR_3|ATTR_4|ATTR_5"
+        let expected = "hi|0|False|True|0|0|S0|True|False|fb|0|0|0|NIL|0|NONE|GOT:ok|GOT:0|False/False/True|True/True/False|False/True/False|True|False|NULL/True|0/False|0|0|9|fb2|0|0|ATTR_1|ATTR_1B|ATTR_1C|ATTR_2|ATTR_3|ATTR_4|ATTR_5"
         Assert.Equal(Encoding.UTF8.GetBytes(expected), fixture.RunBytes(app))
+    }
+
+    @Theory
+    @InlineData("func BadAssign[U](xs IEnumerable[U]) { var x = xs.FirstOrDefault()\n x = nil }")
+    @InlineData("func BadArg[U]() string -> Sink.Accept[U](nil)")
+    @InlineData("func BadCtor[U]() Box[U] -> Box[U](nil)")
+    func OpenNullable2_UnknownKindPlatformSlot_RejectsLiteralNil(body string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable enable
+namespace Imports4385Nil;
+public sealed class Box<T> {
+    public Box(T? value) { }
+}
+public static class Sink {
+    public static string Accept<T>(T? value) => value == null ? "NULL" : "OK";
+}
+`, "Imports4385Nil")
+        let source = `import Imports4385Nil
+import System.Collections.Generic
+import System.Linq
+
+` + body + "\n"
+        let (code, diagnostics) = fixture.TryCompile(source, "Probe4385Nil", false, "/r:" + library)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0155", diagnostics)
     }
 
     @Fact

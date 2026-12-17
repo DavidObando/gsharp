@@ -334,13 +334,19 @@ internal static class NullabilityImportRule
   `Unchanged` to `Platform` (`T!`), with owner approval. An `Annotated` open
   slot (`TSource? FirstOrDefault<TSource>`) substituted with an unknown-kind G#
   type parameter `U` (unconstrained, `notnull`, or interface-only constrained)
-  now produces `U!` (`PlatformTypeSymbol`). At coercion points to non-null `U`
-  (ADR-0186 §4), emit spills and checks via `box !!U; brtrue`: reference
-  instantiations throw an attributed `NullReferenceException` on `nil`, while
-  non-nullable value-type instantiations never fail and allow RyuJIT to elide
-  the box and branch. Operators and patterns over `U!` (`== nil`, `??`, `?.`,
-  `if let`, `is`/`as`, and `!!`) box `!!U` so generic IL remains verifier-clean
-  for both reference and value instantiations.
+  now produces `U!` (`PlatformTypeSymbol`). At non-null coercion destinations
+  (concrete non-null reference types, `ProvesNotNullConstraint` parameters such
+  as `notnull` or non-nullable interfaces, member receivers, and explicit `!!`),
+  emit spills and checks via `box !!U; brtrue`: reference instantiations throw
+  an attributed `NullReferenceException` on `nil`, while non-nullable
+  value-type instantiations never fail and allow RyuJIT to elide the box and
+  branch. Because unconstrained `U` accepts complete nullable arguments
+  (`int32?`, `string?`) under ADR-0224, `U! -> U` for unconstrained `U` does
+  not insert an implicit check that would reject valid absent nullable values.
+  Literal `nil` into unknown-kind `U!` is rejected (`GS0155`), while `default`
+  materializes via `initobj !!U`, and operators/patterns over `U!` (`== nil`,
+  `??`, `?.`, `if let`, `is`/`as`, and `!!`) box `!!U` so generic IL remains
+  verifier-clean for both reference and value instantiations.
 - **`Unchanged` preserves the input's own nullability, on both type models.**
   gsc's `ApplyConcrete`/`ApplyOpenSlot` map the decision onto `TypeSymbol`:
   `Unchanged` → the input symbol exactly as given (a `string?` argument stays
@@ -1585,9 +1591,12 @@ something the plan left open:
    #4385: `NullabilityImportRule.DecideOpenSlot` returns `Platform`,
    `ApplyOpenSlotToFlags` emits byte `0` for unknown-kind CLR parameters,
    `Conversion.IsNonNullReferenceDestination` inserts ADR-0186 §4 coercion
-   checks for `U! -> U`, and emit boxes `!!U` for `!!`, `== nil`, `??`, `?.`,
-   `if let`, `is`/`as`, and patterns (throwing an attributed NRE for nil
-   reference instantiations and acting as a JIT-elided no-op for non-nullable
-   value-type instantiations).
+   checks for proven non-null destinations (`ProvesNotNullConstraint`
+   parameters such as `notnull` and non-nullable interfaces, concrete non-null
+   reference destinations, receivers, and explicit `!!`) while preserving
+   ADR-0224 nullable instantiations (`int32?`, `string?`) on unconstrained `U`,
+   literal `nil` into unknown-kind `U!` is rejected (`GS0155`), `default`
+   materializes via `initobj !!U`, and emit boxes `!!U` for `!!`, `== nil`,
+   `??`, `?.`, `if let`, `is`/`as`, and patterns.
 2. **The audit's third Layer 5 predicate** was not located. Phase 3 either finds
    it (GSA0008 will) or records that there were two.
