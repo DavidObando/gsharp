@@ -55,6 +55,32 @@ func Count(names []string, parts []int32) []int32 {
 `)
     }
 
+    @Fact
+    func Format_PadsTheUpdateListOfAWithExpression() {
+        AssertFormats(`data class Point(X int32, Y int32)
+
+func Move(p Point) Point -> p with{X = 10}
+
+func Same(p Point) Point -> p with{}
+
+func MoveFar(p Point) Point -> p with{X = p.X + 1000000000 + 1000000000 + 1000000000, Y = p.Y + 1000000000 + 1000000000 + 100}
+
+func Literal() []int32 -> []int32{1, 2}
+`, `data class Point(X int32, Y int32)
+
+func Move(p Point) Point -> p with { X = 10 }
+
+func Same(p Point) Point -> p with { }
+
+func MoveFar(p Point) Point -> p with {
+    X = p.X + 1000000000 + 1000000000 + 1000000000,
+    Y = p.Y + 1000000000 + 1000000000 + 100
+}
+
+func Literal() []int32 -> []int32{1, 2}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
