@@ -1,0 +1,277 @@
+// <copyright file="ContainerNullabilityCopyCodeFixTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.CodeFixes
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.CodeFixes
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Linq
+import Xunit
+
+/// Issue #6264: GS0155 copying-adapter CodeFix for inner container/slice element-nullability
+/// covariance mismatches (explicitly copies rather than aliasing).
+class ContainerNullabilityCopyCodeFixTests {
+    const ProviderId string = "GSharp.CodeFixes.ContainerNullabilityCopy"
+    const ExpectedTitle string = "Copy elements to match nullable element type (does not alias)"
+
+    @Fact
+    func SliceToNullableElementSlice_OffersCopyingAdapter_CompilesCleanlyAndDoesNotAlias() {
+        const source = `package P
+
+func Run() string {
+    let arr = []string{"a", "b"}
+    let copy []string? = arr
+    copy[0] = nil
+    return arr[0] + ":" + (copy[0] ?? "nil") + ":" + (copy[1] ?? "nil")
+}
+
+Run()
+`
+        let fixedText = ApplyAndVerifyClean(source, expectLinqImport: true)
+        Assert.Contains("import System.Linq", fixedText, StringComparison.Ordinal)
+        Assert.Contains(
+            "arr.Select((item string) -> cast[string?](item)).ToArray()",
+            fixedText,
+            StringComparison.Ordinal
+        )
+        let result = GSharp.Tests.EmittedOracle.Evaluate(fixedText)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal("a:nil:b", result.ValueText)
+    }
+
+    @Fact
+    func ListToNullableElementList_OffersListCopyConstructor_WithoutAddingLinqImport() {
+        const source = `package P
+
+import System.Collections.Generic
+
+func Run() string {
+    let items = List[string]{"a", "b"}
+    let copy List[string?] = items
+    copy[0] = nil
+    return items[0] + ":" + (copy[0] ?? "nil") + ":" + (copy[1] ?? "nil")
+}
+
+Run()
+`
+        let fixedText = ApplyAndVerifyClean(source, expectLinqImport: false)
+        Assert.DoesNotContain("import System.Linq", fixedText, StringComparison.Ordinal)
+        Assert.Contains("List[string?](items)", fixedText, StringComparison.Ordinal)
+        let result = GSharp.Tests.EmittedOracle.Evaluate(fixedText)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal("a:nil:b", result.ValueText)
+    }
+
+    @Fact
+    func ListOfSlicesToIEnumerableOfNullableElementSlices_OffersNestedCopyAdapter_AndExecutes() {
+        const source = `package P
+
+import System.Collections.Generic
+
+func Run() string {
+    let rows = List[[]string]{ []string{"a", "b"} }
+    let view IEnumerable[[]string?] = rows
+    var count = 0
+    for row in view {
+        row[0] = nil
+        if row[0] == nil {
+            count++
+        }
+    }
+    return rows[0][0] + ":" + count.ToString()
+}
+
+Run()
+`
+        let fixedText = ApplyAndVerifyClean(source, expectLinqImport: true)
+        Assert.Contains("import System.Linq", fixedText, StringComparison.Ordinal)
+        Assert.Contains(".Select(", fixedText, StringComparison.Ordinal)
+        Assert.Contains(".ToArray()", fixedText, StringComparison.Ordinal)
+        let result = GSharp.Tests.EmittedOracle.Evaluate(fixedText)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal("a:1", result.ValueText)
+    }
+
+    @Fact
+    func IListToNullableElementIList_OffersCopyingAdapter_AndCompilesCleanly() {
+        const source = `package P
+
+import System.Collections.Generic
+
+func Take(items IList[string]) IList[string?] {
+    return items
+}
+`
+        let fixedText = ApplyAndVerifyClean(source, expectLinqImport: false)
+        Assert.Contains("return List[string?](items)", fixedText, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func JaggedSliceAndFixedArrayAndExpressionBody_OfferCleanCopyingAdapters() {
+        const jaggedSource = `package P
+
+func Run() string {
+    let rows = [][]string{ []string{"a"} }
+    let copy [][]string? = rows
+    copy[0][0] = nil
+    return rows[0][0] + ":" + (copy[0][0] ?? "nil")
+}
+
+Run()
+`
+        let jaggedFixed = ApplyAndVerifyClean(jaggedSource, expectLinqImport: true)
+        let jaggedResult = GSharp.Tests.EmittedOracle.Evaluate(jaggedFixed)
+        Assert.Null(jaggedResult.UnhandledException)
+        Assert.Equal("a:nil", jaggedResult.ValueText)
+
+        const fixedArraySource = `package P
+
+func Run() string {
+    let fixedArr = [2]string{"x", "y"}
+    let copy []string? = fixedArr
+    copy[0] = nil
+    return fixedArr[0] + ":" + (copy[0] ?? "nil") + ":" + (copy[1] ?? "nil")
+}
+
+Run()
+`
+        let fixedArrayFixed = ApplyAndVerifyClean(fixedArraySource, expectLinqImport: true)
+        let fixedArrayResult = GSharp.Tests.EmittedOracle.Evaluate(fixedArrayFixed)
+        Assert.Null(fixedArrayResult.UnhandledException)
+        Assert.Equal("x:nil:y", fixedArrayResult.ValueText)
+
+        const arrowSource = `package P
+
+func F(arr []string) []string? -> arr
+`
+        let arrowFixed = ApplyAndVerifyClean(arrowSource, expectLinqImport: true)
+        Assert.Contains(
+            "arr.Select((item string) -> cast[string?](item)).ToArray()",
+            arrowFixed,
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func AlreadyImportedLinq_DoesNotDuplicateImport() {
+        const source = `package P
+
+import System.Linq
+
+func F(arr []string) []string? {
+    return arr
+}
+`
+        let fixedText = ApplyAndVerifyClean(source, expectLinqImport: true)
+        let firstIdx = fixedText.IndexOf("import System.Linq", StringComparison.Ordinal)
+        let lastIdx = fixedText.LastIndexOf("import System.Linq", StringComparison.Ordinal)
+        Assert.True(firstIdx >= 0 && firstIdx == lastIdx)
+    }
+
+    @Fact
+    func Narrowing_NullableElementToNonNullElement_OffersNoCopyFix() {
+        const source = `package P
+
+import System.Collections.Generic
+
+func F(arr []string?, list List[string?], rows List[[]string?]) {
+    let a []string = arr
+    let b List[string] = list
+    let c IEnumerable[[]string] = rows
+    let _ = a
+    let _ = b
+    let _ = c
+}
+`
+        VerifyNoCopyFixOffered(source)
+    }
+
+    @Fact
+    func UnrelatedTypesAndValueTypeNullable_OffersNoCopyFix() {
+        const source = `package P
+
+func F(n int32, nums []int32) {
+    let s string = n
+    let ns []int32? = nums
+    let ss []string? = nums
+    let _ = s
+    let _ = ns
+    let _ = ss
+}
+`
+        VerifyNoCopyFixOffered(source)
+    }
+
+    @Fact
+    func OuterNullableSource_OffersNoCopyFix() {
+        const source = `package P
+
+func F(arr []?string) []?string? {
+    return arr
+}
+`
+        VerifyNoCopyFixOffered(source)
+    }
+
+    @Fact
+    func RefAndOutPositions_OfferNoCopyFix() {
+        const source = `package P
+
+func TakeRef(ref items []string?) { }
+func TakeOut(out items []string?) { items = []string?{} }
+
+func F() {
+    var arr = []string{"a"}
+    TakeRef(ref arr)
+    TakeOut(out arr)
+    ref let r []string? = ref arr
+    let _ = r
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source, "ref_out.gs"))
+        let compilation = Compilation(tree)
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        let diagnostics = compilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToList()
+        Assert.NotEmpty(diagnostics)
+        for diag in diagnostics {
+            Assert.Empty(service.GetFixes(compilation, diag).Where((f CodeFix) -> f.ProviderId == ProviderId))
+        }
+    }
+
+    private func ApplyAndVerifyClean(source string, expectLinqImport bool) string {
+        let tree = SyntaxTree.Parse(SourceText.From(source, "a.gs"))
+        let compilation = Compilation(tree)
+        let target = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0155"))
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        let fix = Assert.Single(service.GetFixes(compilation, target).Where((f CodeFix) -> f.ProviderId == ProviderId))
+        Assert.Equal(ExpectedTitle, fix.Title)
+        Assert.Equal(Applicability.MaybeIncorrect, fix.Applicability)
+        let newTree = Assert.Single(service.Apply(fix))
+        let fixedText = newTree.Text.ToString()
+        let delta = service.ComputeDelta(compilation, fix)
+        Assert.True(delta.TargetRemoved)
+        Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(delta))
+        let postDiagnostics = Compilation(newTree).GetDiagnostics()
+        Assert.Empty(postDiagnostics)
+        if expectLinqImport {
+            Assert.Contains("import System.Linq", fixedText, StringComparison.Ordinal)
+        }
+        return fixedText
+    }
+
+    private func VerifyNoCopyFixOffered(source string) {
+        let tree = SyntaxTree.Parse(SourceText.From(source, "neg.gs"))
+        let compilation = Compilation(tree)
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        let targets = compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0155").ToList()
+        Assert.NotEmpty(targets)
+        for target in targets {
+            Assert.Empty(service.GetFixes(compilation, target).Where((f CodeFix) -> f.ProviderId == ProviderId))
+        }
+    }
+}
