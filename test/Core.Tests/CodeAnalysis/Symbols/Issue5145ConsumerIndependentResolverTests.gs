@@ -532,6 +532,114 @@ namespace System {
         }
     }
 
+    @Fact
+    func MapBackingTypeProjectionAndCaching_MatchStandaloneAcrossConsumers_InBothOrders() {
+        using let _mode = MetadataModel.Override(MetadataModelMode.Mlc)
+        let shadowDict = EmitCSharpLibrary(Path.Combine(directory, "ShadowDictionary.dll"), "ShadowDictionary", `
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendConsumer")]
+namespace ShadowTypes {
+    public class ImportedItem { }
+}
+namespace System.Collections.Generic {
+    internal class Dictionary<TKey, TValue> {
+        public int Count => 0;
+        public TValue this[TKey key] { get => default!; set { } }
+        public bool ContainsKey(TKey key) => false;
+        public bool TryGetValue(TKey key, out TValue value) { value = default!; return false; }
+    }
+}
+`)
+        let refs = []string{shadowDict}.Concat(RuntimeReferences()).ToArray()
+
+        // Capture standalone ground truth for both consumers.
+        var standaloneFriendAsm string? = nil
+        var standaloneStrangerAsm string? = nil
+        {
+            using let standaloneFriend = ReferenceResolver.WithReferences(refs)
+            standaloneFriend.CurrentAssemblyName = "FriendConsumer"
+            Assert.True(standaloneFriend.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+            let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+            let mapSym = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
+            Assert.NotNull(mapSym.ClrType)
+            standaloneFriendAsm = mapSym.ClrType!!.Assembly.GetName().Name
+            Assert.Equal("ShadowDictionary", standaloneFriendAsm)
+        }
+        {
+            using let standaloneStranger = ReferenceResolver.WithReferences(refs)
+            standaloneStranger.CurrentAssemblyName = "StrangerConsumer"
+            Assert.True(standaloneStranger.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+            let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+            let mapSym = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
+            Assert.NotNull(mapSym.ClrType)
+            standaloneStrangerAsm = mapSym.ClrType!!.Assembly.GetName().Name
+            Assert.NotEqual("ShadowDictionary", standaloneStrangerAsm)
+        }
+
+        // Order 1: Friend -> Stranger (keep first MapTypeSymbol rooted so no GC can hide cache bleed).
+        {
+            using let cache = WorkerReferenceResolverCache()
+            var state1 object? = nil
+            var friendMap MapTypeSymbol? = nil
+            {
+                using let friendResolver = cache.Acquire(refs)
+                friendResolver.CurrentAssemblyName = "FriendConsumer"
+                state1 = friendResolver.BorrowedStateIdentity
+                Assert.True(friendResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let resolved = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
+                Assert.Same(resolved, MapTypeSymbol.Get(TypeSymbol.String, itemSym))
+                Assert.NotNull(resolved.ClrType)
+                Assert.Equal(standaloneFriendAsm, resolved.ClrType!!.Assembly.GetName().Name)
+                friendMap = resolved
+            }
+            {
+                using let strangerResolver = cache.Acquire(refs)
+                strangerResolver.CurrentAssemblyName = "StrangerConsumer"
+                Assert.Same(state1, strangerResolver.BorrowedStateIdentity)
+                Assert.Equal(int64(1), cache.HitCount)
+                Assert.True(strangerResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let strangerMap = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
+                Assert.NotSame(friendMap, strangerMap)
+                Assert.NotNull(strangerMap.ClrType)
+                Assert.Equal(standaloneStrangerAsm, strangerMap.ClrType!!.Assembly.GetName().Name)
+            }
+            GC.KeepAlive(friendMap)
+        }
+
+        // Order 2: Stranger -> Friend (keep first MapTypeSymbol rooted so no GC can hide cache bleed).
+        {
+            using let cache = WorkerReferenceResolverCache()
+            var state2 object? = nil
+            var strangerMap MapTypeSymbol? = nil
+            {
+                using let strangerResolver = cache.Acquire(refs)
+                strangerResolver.CurrentAssemblyName = "StrangerConsumer"
+                state2 = strangerResolver.BorrowedStateIdentity
+                Assert.True(strangerResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let resolved = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
+                Assert.Same(resolved, MapTypeSymbol.Get(TypeSymbol.String, itemSym))
+                Assert.NotNull(resolved.ClrType)
+                Assert.Equal(standaloneStrangerAsm, resolved.ClrType!!.Assembly.GetName().Name)
+                strangerMap = resolved
+            }
+            {
+                using let friendResolver = cache.Acquire(refs)
+                friendResolver.CurrentAssemblyName = "FriendConsumer"
+                Assert.Same(state2, friendResolver.BorrowedStateIdentity)
+                Assert.Equal(int64(1), cache.HitCount)
+                Assert.True(friendResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let friendMap = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
+                Assert.NotSame(strangerMap, friendMap)
+                Assert.NotNull(friendMap.ClrType)
+                Assert.Equal(standaloneFriendAsm, friendMap.ClrType!!.Assembly.GetName().Name)
+            }
+            GC.KeepAlive(strangerMap)
+        }
+    }
+
     shared {
         private func RuntimeReferences()[]string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)

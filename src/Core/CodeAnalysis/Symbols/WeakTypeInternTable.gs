@@ -116,6 +116,20 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         return GetOrAddDirect(s, node, factory)
     }
 
+    /// Gets or creates the interned symbol for three key objects.
+    internal func GetOrAdd(key1 object, key2 object, key3 object, factory() -> TValue) TValue {
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, StepKey(s, StepKey(s, nil, key1), key2), key3)
+        return GetOrAddDirect(s, node, factory)
+    }
+
+    /// Gets or creates the interned symbol for two key objects and an integer discriminator.
+    internal func GetOrAddInt(key1 object, key2 object, key3 int32, factory() -> TValue) TValue {
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, StepKey(s, nil, key1), key2)
+        return GetOrAddIntCore(s, node, key3, factory)
+    }
+
     /// Gets or creates the interned symbol for a root object and a sequence of type keys.
     internal func GetOrAdd(root object, keys ImmutableArray[TypeSymbol], factory() -> TValue) TValue {
         let s = Volatile.Read(&state)

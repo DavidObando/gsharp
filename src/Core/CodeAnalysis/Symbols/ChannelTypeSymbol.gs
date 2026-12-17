@@ -85,6 +85,19 @@ class ChannelTypeSymbol : TypeSymbol {
             if elementType.OwnerImageSet is {} ownerSet {
                 return ownerSet.GetChannel(elementType, direction)
             }
+            if MapTypeSymbol.TryGetProjectionCacheScope(elementType) is {} cacheScope {
+                return Cache.GetOrAddInt(
+                    cacheScope,
+                    elementType,
+                    int32(direction),
+                    () -> ChannelTypeSymbol(
+                        elementType,
+                        direction,
+                        ownerImageSet: nil,
+                        isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                    )
+                )
+            }
             return Cache.GetOrAddInt(
                 elementType,
                 int32(direction),

@@ -44,6 +44,17 @@ class AsyncSequenceTypeSymbol : TypeSymbol {
             if elementType.OwnerImageSet is {} ownerSet {
                 return ownerSet.GetAsyncSequence(elementType)
             }
+            if MapTypeSymbol.TryGetProjectionCacheScope(elementType) is {} cacheScope {
+                return Cache.GetOrAdd(
+                    cacheScope,
+                    elementType,
+                    () -> AsyncSequenceTypeSymbol(
+                        elementType,
+                        ownerImageSet: nil,
+                        isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                    )
+                )
+            }
             return Cache.GetOrAdd(
                 elementType,
                 () -> AsyncSequenceTypeSymbol(

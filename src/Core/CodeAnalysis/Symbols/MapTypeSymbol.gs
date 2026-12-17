@@ -66,6 +66,13 @@ class MapTypeSymbol : TypeSymbol {
             (Type?) -> Type?
         ]()
 
+        // Issue #5145: worker-shared reference assemblies supply a per-request cache scope so
+        // consumer-dependent backing-type projections never bleed across requests in WeakTypeInternTable.
+        private let ReferenceProjectionScopes ConditionalWeakTable[Assembly, () -> object?] = ConditionalWeakTable[
+            Assembly,
+            () -> object?
+        ]()
+
         /// Gets or creates the map type symbol for the given key and value types.
         /// @param keyType The key type.
         /// @param valueType The value type.
@@ -80,6 +87,14 @@ class MapTypeSymbol : TypeSymbol {
             let (ownerSet, isBuiltInOnly) = TypeSymbol.CombineOwnership(keyType, valueType)
             if ownerSet != nil {
                 return ownerSet.GetMap(keyType, valueType)
+            }
+            if TryGetProjectionCacheScope(keyType, valueType) is {} cacheScope {
+                return Cache.GetOrAdd(
+                    cacheScope,
+                    keyType,
+                    valueType,
+                    () -> MapTypeSymbol(keyType, valueType, ownerImageSet: nil, isBuiltInOnly)
+                )
             }
             return Cache.GetOrAdd(
                 keyType,
@@ -213,6 +228,29 @@ class MapTypeSymbol : TypeSymbol {
                 return
             }
             ReferenceProjectors.AddOrUpdate(assembly, project)
+        }
+
+        internal func RegisterReferenceProjectionScope(assembly Assembly?, getScope(() -> object?)?) {
+            if assembly == nil || getScope == nil {
+                return
+            }
+            ReferenceProjectionScopes.AddOrUpdate(assembly, getScope)
+        }
+
+        internal func TryGetProjectionCacheScope(first TypeSymbol, second TypeSymbol? = nil) object? {
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(first, out var firstClr) &&
+                FindReferenceCarrierAssembly(firstClr) is {} firstAssembly &&
+                ReferenceProjectionScopes.TryGetValue(firstAssembly, out var firstScope) &&
+                firstScope() is {} resolvedFirst {
+                return resolvedFirst
+            }
+            if second != nil && MetadataTypeSymbolQueries.TryGetLegacyClrType(second, out var secondClr) &&
+                FindReferenceCarrierAssembly(secondClr) is {} secondAssembly &&
+                ReferenceProjectionScopes.TryGetValue(secondAssembly, out var secondScope) &&
+                secondScope() is {} resolvedSecond {
+                return resolvedSecond
+            }
+            return nil
         }
 
         /// Issue #4023: the erasure counterpart of (cref:MakeClrType), for

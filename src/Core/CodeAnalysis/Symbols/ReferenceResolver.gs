@@ -926,6 +926,7 @@ class ReferenceResolver : IDisposable {
             () -> BuildEmittedTypeNameIndex(this.CurrentNameIndex()),
             LazyThreadSafetyMode.ExecutionAndPublication
         )
+        borrowedState.AttachRequestResolver(this)
     }
 
     private class NotFoundSentinel { }
@@ -1452,7 +1453,7 @@ class ReferenceResolver : IDisposable {
             // Borrowed per-request view (#5145): release only compilation-owned state.
             // The worker cache owns the MetadataLoadContext, ImageSet, and shared caches.
             Volatile.Write(&imageSet, default(ReferenceImageSet?))
-            state.ReleaseBorrower()
+            state.ReleaseBorrower(this)
             return
         }
         resolveCache.Clear()
@@ -7551,6 +7552,7 @@ internal sealed class MetadataContextClosure {
 /// `semanticAggregateCache`, or negative user-identifier lookup misses.
 internal sealed class ConsumerIndependentReferenceState {
     private let lifetimeGate object = SystemObject()
+    private let activeRequestResolvers List[WeakReference[ReferenceResolver]] = List[WeakReference[ReferenceResolver]]()
     private var activeBorrowers int32 = 0
     private var evicted bool = false
     private var disposed bool = false
@@ -7601,6 +7603,7 @@ internal sealed class ConsumerIndependentReferenceState {
         TypeNameIndex = typeNameIndex
         for assembly in assemblies {
             MapTypeSymbol.RegisterReferenceProjector(assembly, this.ProjectHostType)
+            MapTypeSymbol.RegisterReferenceProjectionScope(assembly, this.TryGetActiveRequestScope)
         }
     }
 
@@ -7623,9 +7626,24 @@ internal sealed class ConsumerIndependentReferenceState {
         }
     }
 
-    internal func ReleaseBorrower() {
+    internal func AttachRequestResolver(resolver ReferenceResolver) {
+        lock lifetimeGate {
+            PruneDeadRequestResolvers_Locked()
+            activeRequestResolvers.Add(WeakReference[ReferenceResolver](resolver))
+        }
+    }
+
+    internal func ReleaseBorrower(resolver ReferenceResolver) {
         var shouldDispose = false
         lock lifetimeGate {
+            for var i = activeRequestResolvers.Count - 1; i >= 0; i-- {
+                if !activeRequestResolvers[i].TryGetTarget(out var candidate) || object.ReferenceEquals(
+                    candidate,
+                    resolver
+                ) {
+                    activeRequestResolvers.RemoveAt(i)
+                }
+            }
             if activeBorrowers > 0 {
                 activeBorrowers--
             }
@@ -7653,12 +7671,34 @@ internal sealed class ConsumerIndependentReferenceState {
         }
     }
 
-    private func ProjectHostType(hostType Type?) Type? -> ReferenceResolver.ProjectClrTypeCore(
-        hostType,
-        MetadataContext,
-        OwnAssemblies,
-        TryResolveForProjection
-    )
+    private func TryGetActiveRequestResolver() ReferenceResolver? {
+        lock lifetimeGate {
+            for var i = activeRequestResolvers.Count - 1; i >= 0; i-- {
+                if activeRequestResolvers[i].TryGetTarget(out var active) {
+                    return active
+                }
+                activeRequestResolvers.RemoveAt(i)
+            }
+            return nil
+        }
+    }
+
+    private func TryGetActiveRequestScope() object? -> TryGetActiveRequestResolver()
+
+    private func PruneDeadRequestResolvers_Locked() {
+        for var i = activeRequestResolvers.Count - 1; i >= 0; i-- {
+            if !activeRequestResolvers[i].TryGetTarget(out _) {
+                activeRequestResolvers.RemoveAt(i)
+            }
+        }
+    }
+
+    private func ProjectHostType(hostType Type?) Type? {
+        if TryGetActiveRequestResolver() is {} active {
+            return active.MapClrTypeToReferences(hostType)
+        }
+        return ReferenceResolver.ProjectClrTypeCore(hostType, MetadataContext, OwnAssemblies, TryResolveForProjection)
+    }
 
     private func TryResolveForProjection(fullName string) Type? {
         if string.IsNullOrEmpty(fullName) {

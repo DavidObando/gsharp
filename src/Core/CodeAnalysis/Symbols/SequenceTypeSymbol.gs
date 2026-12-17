@@ -41,6 +41,17 @@ class SequenceTypeSymbol : TypeSymbol {
             if elementType.OwnerImageSet is {} ownerSet {
                 return ownerSet.GetSequence(elementType)
             }
+            if MapTypeSymbol.TryGetProjectionCacheScope(elementType) is {} cacheScope {
+                return Cache.GetOrAdd(
+                    cacheScope,
+                    elementType,
+                    () -> SequenceTypeSymbol(
+                        elementType,
+                        ownerImageSet: nil,
+                        isBuiltInOnly: elementType.IsBuiltInOnlyOwnership
+                    )
+                )
+            }
             return Cache.GetOrAdd(
                 elementType,
                 () -> SequenceTypeSymbol(
