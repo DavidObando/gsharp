@@ -203,11 +203,22 @@ open class Issue5134WorkerRequestCapTests : IDisposable {
                 throw InvalidOperationException("Cannot start standalone compiler.")
             let stdout = child.StandardOutput.ReadToEndAsync(deadline.Token)
             let stderr = child.StandardError.ReadToEndAsync(deadline.Token)
-            child.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult()
-            let output = stdout.GetAwaiter().GetResult()
-            let errors = stderr.GetAwaiter().GetResult()
-            let lines = (output + errors).Replace("\r\n", "\n").TrimEnd('\n')
-            return (child.ExitCode, lines)
+            var completed = false
+            try {
+                child.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult()
+                let output = stdout.GetAwaiter().GetResult()
+                let errors = stderr.GetAwaiter().GetResult()
+                completed = true
+                let lines = (output + errors).Replace("\r\n", "\n").TrimEnd('\n')
+                return (child.ExitCode, lines)
+            } catch (ex OperationCanceledException) when deadline.IsCancellationRequested {
+                throw TimeoutException("Standalone compiler ${child.Id} exceeded its 30000 ms deadline.", ex)
+            } finally {
+                if !completed {
+                    WorkerProcessClient.Kill(child)
+                    child.WaitForExit(1000)
+                }
+            }
         }
     }
 }
