@@ -709,7 +709,7 @@ internal partial class MethodBodyEmitter {
             if object.ReferenceEquals(receiver.Definition ?? receiver, declaringDefinition) {
                 return receiver
             }
-            if !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaring) {
+            if !declaring.IsConstructedNestedType && !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaring) {
                 return declaring
             }
             return receiver.FindConstructedGenericBase(

@@ -1052,10 +1052,7 @@ internal shared class CaptureBoxingRewriter {
                 out var rewrittenArguments,
                 out var prologue
             )
-            if argumentsChanged || !object.ReferenceEquals(body, plan.Body) || !object.ReferenceEquals(
-                rewrittenArguments,
-                arguments
-            ) ||
+            if argumentsChanged || !object.ReferenceEquals(body, plan.Body) || !rewrittenArguments.Equals(arguments) ||
                 !prologue.IsEmpty ||
                 !plan.Prologue.Statements.IsEmpty {
                 initializers ??= program.Initializers.ToBuilder()

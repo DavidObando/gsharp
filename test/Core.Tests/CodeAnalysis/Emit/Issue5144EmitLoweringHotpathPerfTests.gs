@@ -280,6 +280,106 @@ public func Exercise(
         Assert.Equal(first, second)
     }
 
+    @Fact
+    func Emit_NonGenericDerivedClass_ResolvesConstructedGenericBasePropertyAndFieldTokens() {
+        let source = `
+package DerivedGenericBase
+public open class GenericRoot[T] {
+    public prop Item T { get; set; }
+    public var Stored T
+    public init(value T) {
+        Item = value
+        Stored = value
+    }
+    public func Read() T -> Item
+}
+
+public class Leaf : GenericRoot[string] {
+    public init(value string) : base(value) {}
+}
+
+public func Exercise(leaf Leaf) string {
+    leaf.Item = "updated"
+    let fromProp = leaf.Item
+    let fromField = leaf.Stored
+    let fromMethod = leaf.Read()
+    return fromProp + fromField + fromMethod
+}
+`
+        let bytes = EmitDeterministicBytes(source, "derived_generic_base.gs")
+        using let pe = PEReader(ImmutableArray.Create(bytes))
+        let md = pe.GetMetadataReader()
+        var foundGetterMemberRefOnTypeSpec = false
+        var foundSetterMemberRefOnTypeSpec = false
+        var foundFieldMemberRefOnTypeSpec = false
+        for handle in md.MemberReferences {
+            let mr = md.GetMemberReference(handle)
+            if mr.Parent.Kind != HandleKind.TypeSpecification {
+                continue
+            }
+            let name = md.GetString(mr.Name)
+            if name == "get_Item" {
+                foundGetterMemberRefOnTypeSpec = true
+            } else if name == "set_Item" {
+                foundSetterMemberRefOnTypeSpec = true
+            } else if name == "Stored" {
+                foundFieldMemberRefOnTypeSpec = true
+            }
+        }
+        Assert.True(foundGetterMemberRefOnTypeSpec)
+        Assert.True(foundSetterMemberRefOnTypeSpec)
+        Assert.True(foundFieldMemberRefOnTypeSpec)
+    }
+
+    @Fact
+    func CaptureBoxingRewriter_NoOpInitializerWithArguments_PreservesBoundProgram() {
+        let source = `
+package NoOpInitArgs
+public open class Base {
+    public var X int32
+    public init(x int32) { X = x }
+}
+public class Derived : Base {
+    public init(x int32) : base(x) {}
+}
+`
+        let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, "noop_init_args.gs")))
+        let baseProgram = compilation.BoundProgram
+        let derived = Assert.Single(baseProgram.Structs, (s StructSymbol) -> s.Name == "Derived")
+        let ctor = Assert.Single(derived.ExplicitConstructors)
+        let plan = BoundInitializationPlan(
+            ctor.Function,
+            ImmutableArray.Create[BoundExpression](BoundLiteralExpression(nil, 42)),
+            BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+            BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty)
+        )
+        let initializers = ImmutableDictionary.CreateBuilder[(Owner Symbol, Static bool), BoundInitializationPlan]()
+        initializers[(cast[Symbol](ctor.Function), false)] = plan
+        let programWithInit = BoundProgram(
+            baseProgram.EntryPointPackage,
+            baseProgram.Packages,
+            baseProgram.Diagnostics,
+            baseProgram.Functions,
+            baseProgram.EntryPoint,
+            baseProgram.Statement,
+            baseProgram.Structs,
+            baseProgram.Interfaces,
+            baseProgram.Enums,
+            baseProgram.Globals,
+            baseProgram.Delegates
+        ){
+            Initializers = initializers.ToImmutable(),
+            Imports = baseProgram.Imports,
+            FriendAssemblies = baseProgram.FriendAssemblies,
+            AssemblyAttributes = baseProgram.AssemblyAttributes,
+            ModuleAttributes = baseProgram.ModuleAttributes,
+            ConsumerAssemblyName = baseProgram.ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = baseProgram.HasExplicitConsumerAssemblyName,
+            NativeProtocols = baseProgram.NativeProtocols
+        }
+        Assert.Same(programWithInit, CaptureBoxingRewriter.Lower(programWithInit))
+    }
+
     shared {
         private func EmitDeterministicBytes(source string, path string)[]uint8 {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, path))){

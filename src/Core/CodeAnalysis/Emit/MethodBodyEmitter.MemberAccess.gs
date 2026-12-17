@@ -2131,11 +2131,29 @@ internal partial class MethodBodyEmitter {
         // accessor must be referenced via a MemberRef parented at the CONSTRUCTED
         // base TypeSpec. Returns that constructed base, or null when the property is
         // not inherited from a generic base.
+        private func HasGenericTypeInHierarchy(structSym StructSymbol?) bool {
+            if structSym == nil {
+                return false
+            }
+            if structSym.IsConstructedNestedType || ReflectionMetadataEmitter.IsUserGenericTypeReference(structSym) {
+                return true
+            }
+            if structSym.BaseClass == nil {
+                return false
+            }
+            for level in structSym.GetHierarchy() {
+                if level.IsConstructedNestedType || ReflectionMetadataEmitter.IsUserGenericTypeReference(level) {
+                    return true
+                }
+            }
+            return false
+        }
+
         private func ResolveInheritedGenericBaseForProperty(
             receiver StructSymbol?,
             property PropertySymbol?
         ) StructSymbol? {
-            if receiver == nil || property == nil {
+            if receiver == nil || property == nil || !HasGenericTypeInHierarchy(receiver) {
                 return nil
             }
             // Issue #4481: the bound expression carries the exact PropertySymbol,
@@ -2217,7 +2235,7 @@ internal partial class MethodBodyEmitter {
 
         // Issue #1254: the field analogue of ResolveInheritedGenericBaseForProperty.
         private func ResolveInheritedGenericBaseForField(receiver StructSymbol?, field FieldSymbol?) StructSymbol? {
-            if receiver == nil || field == nil {
+            if receiver == nil || field == nil || !HasGenericTypeInHierarchy(receiver) {
                 return nil
             }
             return receiver.FindConstructedGenericBase(
@@ -2260,9 +2278,6 @@ internal partial class MethodBodyEmitter {
             if declaringType == nil {
                 return nil
             }
-            if !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaringType) {
-                return declaringType
-            }
             // Prefer the constructed base instantiation reachable from the receiver.
             // FindConstructedGenericBase walks the receiver's hierarchy (including
             // itself) resolving type arguments through the running substitution, so
@@ -2285,9 +2300,6 @@ internal partial class MethodBodyEmitter {
             property PropertySymbol
         ) StructSymbol? {
             if declaringType == nil {
-                return nil
-            }
-            if !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaringType) {
                 return nil
             }
             let constructed StructSymbol? = ResolveInheritedGenericBaseForProperty(receiver, property)
