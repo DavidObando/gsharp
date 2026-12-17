@@ -1863,6 +1863,20 @@ public static class Use
         if (flag) { return Node.Holes(p); }
         return ContravariantAction(fixedElem);
     }
+}`, `using ObLib;
+
+public static class Use
+{
+    sealed class NeedsClass<U> where U : class { }
+
+    unsafe static T[] FnPtrConstrained<T>(T[] xs, delegate*<NeedsClass<T>, void> unused) where T : class => xs;
+
+    unsafe static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return FnPtrConstrained(fixedElem, null);
+    }
 }`} {
             let tree = CSharpSyntaxTree.ParseText(
                 source,
@@ -1879,6 +1893,7 @@ public static class Use
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
                     NullableContextOptions.Enable
                 )
+                    .WithAllowUnsafe(true)
             )
             let model = consumer.GetSemanticModel(tree)
             let document = LoadedDocument("Snippet.cs", tree, model)
@@ -2173,6 +2188,87 @@ public static class Use
                 StringComparison.Ordinal
             )
         )
+
+        // A private generic helper called with a local initialized from an external strict
+        // `string[]` method must neither relax `where T : class` nor promote `xs` to `[]string?`.
+        const unadaptableArgSource = `public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static T[] Keep<T>(T[] xs) where T : class => xs;
+
+    public static string?[] Run()
+    {
+        string[] xs = External.Strict();
+        string?[] ys = Keep(xs);
+        return ys;
+    }
+}`
+        let argTree = CSharpSyntaxTree.ParseText(
+            unadaptableArgSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "UnadaptableArg.cs"
+        )
+        let argComp = CSharpCompilation.Create(
+            "Use6264UnadaptableArg",
+            []SyntaxTree{argTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let argModel = argComp.GetSemanticModel(argTree)
+        let argDoc = LoadedDocument("UnadaptableArg.cs", argTree, argModel)
+        let argPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(argDoc, TranslationContext(argComp, argModel, argDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.DoesNotContain("class?", argPrinted, StringComparison.Ordinal)
+        Assert.Contains("let xs = External.Strict()", argPrinted, StringComparison.Ordinal)
+
+        // A returned local mutated via `xs.Add(External.Strict())` cannot adapt its added element,
+        // so `Rows()` must remain `List[[]string]`.
+        const mutatedLocalSource = `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static List<string[]> Rows()
+    {
+        var xs = new List<string[]>();
+        xs.Add(External.Strict());
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`
+        let mutTree = CSharpSyntaxTree.ParseText(
+            mutatedLocalSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "MutatedLocal.cs"
+        )
+        let mutComp = CSharpCompilation.Create(
+            "Use6264MutatedLocal",
+            []SyntaxTree{mutTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let mutModel = mutComp.GetSemanticModel(mutTree)
+        let mutDoc = LoadedDocument("MutatedLocal.cs", mutTree, mutModel)
+        let mutPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(mutDoc, TranslationContext(mutComp, mutModel, mutDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Rows() List[[]string]", mutPrinted, StringComparison.Ordinal)
     }
 
     /// PR #6265 review (Copilot 3): by-ref type-parameter detection uses

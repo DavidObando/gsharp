@@ -315,6 +315,41 @@ func F(arr []Dictionary[string, int32].KeyCollection) []Dictionary[string, int32
     }
 
     @Fact
+    func CrossPackageShadowedDelegate_AndSamePackageTypeParameterShadow_PreserveQualification() {
+        let treeA = SyntaxTree.Parse(SourceText.From("package A\n\ndelegate D(x int32) string;\n", "a_del.gs"))
+        let treeB = SyntaxTree.Parse(
+            SourceText.From(
+                "package B\n\nimport A\n\ndelegate D() int32;\n\nfunc F(arr []A.D) []A.D? {\n    return arr\n}\n",
+                "b_del.gs"
+            )
+        )
+        let delComp = Compilation(treeA, treeB)
+        let delTarget = Assert.Single(delComp.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0155"))
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        let delFix = Assert.Single(
+            service.GetFixes(delComp, delTarget).Where((f CodeFix) -> f.ProviderId == ProviderId)
+        )
+        let newTreeB = Assert.Single(service.Apply(delFix))
+        Assert.Contains(
+            "System.Collections.Generic.List[A.D?](arr).ToArray()",
+            newTreeB.Text.ToString(),
+            StringComparison.Ordinal
+        )
+        Assert.Empty(Compilation(treeA, newTreeB).GetDiagnostics())
+
+        const shadowedByTp = `package P
+
+class C {
+    let Tag string = "p"
+}
+
+func F[C](arr []P.C) []P.C? -> arr
+`
+        let shadowedFixed = ApplyAndVerifyClean(shadowedByTp, expectLinqImport: true)
+        Assert.Contains("(item P.C) -> cast[P.C?](item)", shadowedFixed, StringComparison.Ordinal)
+    }
+
+    @Fact
     func IListToNullableElementIList_OffersCopyingAdapter_AndCompilesCleanly() {
         const source = `package P
 
