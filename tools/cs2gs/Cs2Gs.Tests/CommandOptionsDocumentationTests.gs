@@ -126,7 +126,7 @@ class CommandOptionsDocumentationTests {
         let fakeRoot = Path.Combine(Path.GetTempPath(), "gs_fake_cs2gs_root_" + Guid.NewGuid().ToString("N"))
         let fakeToolingDir = Path.Combine(fakeRoot, "website", "docs", "tooling")
         Directory.CreateDirectory(fakeToolingDir)
-        File.WriteAllText(Path.Combine(fakeRoot, "GSharp.sln"), "")
+        File.WriteAllText(Path.Combine(fakeRoot, RepositoryRootMarker.SolutionFileNames[0]), "")
         File.WriteAllText(
             Path.Combine(fakeToolingDir, "cs2gs.md"),
             "Useful `migrate` options:\n\n| Option | Effect |\n| --- | --- |\n| `--stale-only` | From frozen csharp-source. |\n"

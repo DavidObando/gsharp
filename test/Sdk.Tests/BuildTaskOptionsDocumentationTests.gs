@@ -57,7 +57,12 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
                 .Select(SwitchName)
                 .ToArray()
             for property in DocumentationOptionTable.CodeSpans(cells[0]).Where(IsTaskProperty) {
-                let emitted = Arguments(Set(BaseTask(), property, "true")).Select(SwitchName).ToHashSet()
+                let sample = if property == "Features" {
+                    "runtime-async=on"
+                } else {
+                    "true"
+                }
+                let emitted = Arguments(Set(BaseTask(), property, sample)).Select(SwitchName).ToHashSet()
                 for name in documentedSwitches {
                     Assert.True(
                         emitted.Contains(name),
