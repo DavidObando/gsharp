@@ -87,6 +87,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         } else {
             "System.Collections.Generic.List"
         }
+        let currentPackage = GetDeclaredPackageName(context.Tree)
         let originalText = context.Tree.Text.ToString(expression.Span)
         var needsLinq = false
         if !TryBuildCopyAdapter(
@@ -95,6 +96,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             sourceType,
             targetType,
             listName,
+            currentPackage,
             usedNames,
             0,
             ref needsLinq,
@@ -126,6 +128,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         sourceType TypeSymbol,
         targetType TypeSymbol,
         listName string,
+        currentPackage string?,
         usedNames HashSet[string],
         depth int32,
         ref needsLinq bool,
@@ -193,6 +196,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 directElementWidening,
                 listName,
+                currentPackage,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -212,7 +216,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
             if directElementWidening {
-                if !TryFormatSourceType(dstElem, out var dstElemDisplay) {
+                if !TryFormatSourceType(dstElem, currentPackage, out var dstElemDisplay) {
                     return false
                 }
                 replacement = "${listName}[${dstElemDisplay}](${exprText})"
@@ -224,6 +228,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 false,
                 listName,
+                currentPackage,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -246,6 +251,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                     dstElem,
                     directElementWidening,
                     listName,
+                    currentPackage,
                     usedNames,
                     depth,
                     ref needsLinq,
@@ -261,7 +267,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 srcDefName == "System.Collections.Generic.IList`1" ||
                 srcDefName == "System.Collections.Generic.ICollection`1" {
                 if directElementWidening {
-                    if !TryFormatSourceType(dstElem, out var dstElemDisplay) {
+                    if !TryFormatSourceType(dstElem, currentPackage, out var dstElemDisplay) {
                         return false
                     }
                     replacement = "${listName}[${dstElemDisplay}](${exprText})"
@@ -272,6 +278,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                     dstElem,
                     false,
                     listName,
+                    currentPackage,
                     usedNames,
                     depth,
                     ref needsLinq,
@@ -298,6 +305,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 directElementWidening,
                 listName,
+                currentPackage,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -321,6 +329,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 dstElem,
                 directElementWidening,
                 listName,
+                currentPackage,
                 usedNames,
                 depth,
                 ref needsLinq,
@@ -341,6 +350,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         dstElem TypeSymbol,
         directElementWidening bool,
         listName string,
+        currentPackage string?,
         usedNames HashSet[string],
         depth int32,
         ref needsLinq bool,
@@ -348,11 +358,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
     ) bool {
         lambdaText = string.Empty
         let paramName = AllocateFreshParameterName(usedNames)
-        if !TryFormatSourceType(srcElem, out var srcElemDisplay) {
+        if !TryFormatSourceType(srcElem, currentPackage, out var srcElemDisplay) {
             return false
         }
         if directElementWidening {
-            if !TryFormatSourceType(dstElem, out var dstElemDisplay) {
+            if !TryFormatSourceType(dstElem, currentPackage, out var dstElemDisplay) {
                 return false
             }
             let bareDstElem = dstElem.StripToBareShape()
@@ -369,6 +379,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             srcElem,
             dstElem,
             listName,
+            currentPackage,
             usedNames,
             depth + 1,
             ref needsLinq,
@@ -381,7 +392,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             lambdaText = "(${paramName} ${srcElemDisplay}) -> ${innerCopy}"
             return true
         }
-        if !TryFormatSourceType(dstElem, out var exactDstDisplay) {
+        if !TryFormatSourceType(dstElem, currentPackage, out var exactDstDisplay) {
             return false
         }
         lambdaText = "(${paramName} ${srcElemDisplay}) -> cast[${exactDstDisplay}](${innerCopy})"
@@ -465,13 +476,13 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
     // Renders a `TypeSymbol` directly from its symbol structure into source-valid G# type
     // syntax (escaping reserved keyword identifiers and preserving built-in forms such as
     // `chan[T]` and `async sequence[T]`). Returns `false` if the type cannot be spelled in source.
-    private func TryFormatSourceType(type TypeSymbol?, out formatted string) bool {
+    private func TryFormatSourceType(type TypeSymbol?, currentPackage string?, out formatted string) bool {
         formatted = string.Empty
         if type == nil || IsSpecialUnusableType(type) {
             return false
         }
         if type.TryGetValueNullableUnderlying(out var underlyingValue) {
-            if !TryFormatSourceType(underlyingValue, out var innerVal) {
+            if !TryFormatSourceType(underlyingValue, currentPackage, out var innerVal) {
                 return false
             }
             formatted = "${innerVal}?"
@@ -501,7 +512,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             } else {
                 nativeSliceElem
             }
-            if !TryFormatSourceType(elem, out var elemText) {
+            if !TryFormatSourceType(elem, currentPackage, out var elemText) {
                 return false
             }
             let prefix = if readOnlySlice {
@@ -518,7 +529,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             } else {
                 managedElem
             }
-            if !TryFormatSourceType(elem, out var elemText) {
+            if !TryFormatSourceType(elem, currentPackage, out var elemText) {
                 return false
             }
             let prefix = if readOnlyManaged {
@@ -533,7 +544,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var elemText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var elemText) {
                 return false
             }
             formatted = "[${fixedArr.Length}]${nullSuffix}${elemText}"
@@ -543,7 +554,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var elemText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var elemText) {
                 return false
             }
             formatted = "[]${nullSuffix}${elemText}"
@@ -553,7 +564,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var elemText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var elemText) {
                 return false
             }
             let commas = String(',', rectArr.Rank - 1)
@@ -564,7 +575,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var elemText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var elemText) {
                 return false
             }
             formatted = "async sequence[${elemText}]${nullSuffix}"
@@ -574,7 +585,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var elemText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var elemText) {
                 return false
             }
             formatted = "sequence[${elemText}]${nullSuffix}"
@@ -584,7 +595,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var elemText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var elemText) {
                 return false
             }
             formatted = "${ChannelTypeSymbol.FormatName(elemText, channel.Direction)}${nullSuffix}"
@@ -594,15 +605,15 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if positions.IsDefaultOrEmpty || positions.Length != 2 {
                 return false
             }
-            if !TryFormatSourceType(positions[0], out var keyText) ||
-                !TryFormatSourceType(positions[1], out var valText) {
+            if !TryFormatSourceType(positions[0], currentPackage, out var keyText) ||
+                !TryFormatSourceType(positions[1], currentPackage, out var valText) {
                 return false
             }
             formatted = "map[${keyText},${valText}]${nullSuffix}"
             return true
         }
         if bare is PointerTypeSymbol ptr {
-            if !TryFormatSourceType(ptr.PointeeType, out var pointeeText) {
+            if !TryFormatSourceType(ptr.PointeeType, currentPackage, out var pointeeText) {
                 return false
             }
             formatted = "*${pointeeText}"
@@ -616,7 +627,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             }
             let parts = List[string](elemTypes.Length)
             for var i = 0; i < elemTypes.Length; i++ {
-                if !TryFormatSourceType(elemTypes[i], out var elemText) {
+                if !TryFormatSourceType(elemTypes[i], currentPackage, out var elemText) {
                     return false
                 }
                 if tuple.HasNames && i < tuple.ElementNames.Length && tuple.ElementNames[i] is {} elemName {
@@ -634,14 +645,14 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         if bare is FunctionTypeSymbol fnType {
             let paramParts = List[string](fnType.ParameterTypes.Length)
             for p in fnType.ParameterTypes {
-                if !TryFormatSourceType(p, out var pText) {
+                if !TryFormatSourceType(p, currentPackage, out var pText) {
                     return false
                 }
                 paramParts.Add(pText)
             }
             var retText = "void"
             if !object.ReferenceEquals(fnType.ReturnType, TypeSymbol.Void) {
-                if !TryFormatSourceType(fnType.ReturnType, out var formattedRet) {
+                if !TryFormatSourceType(fnType.ReturnType, currentPackage, out var formattedRet) {
                     return false
                 }
                 retText = formattedRet
@@ -675,9 +686,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             )
             if !TryFormatSourceAggregate(
                 aggregate.Definition?.Name ?? aggregate.Name,
+                aggregate.ContainingNamespace,
                 aggregate.ContainingType,
                 enclosingArgs,
                 ownArgs,
+                currentPackage,
                 out var namedText
             ) {
                 return false
@@ -696,9 +709,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             )
             if !TryFormatSourceAggregate(
                 iface.Definition?.Name ?? iface.Name,
+                iface.ContainingNamespace,
                 iface.ContainingType,
                 enclosingArgs,
                 ownArgs,
+                currentPackage,
                 out var ifaceText
             ) {
                 return false
@@ -714,9 +729,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             }
             if !TryFormatSourceAggregate(
                 enumSym.Definition?.Name ?? enumSym.Name,
+                enumSym.ContainingNamespace,
                 enumSym.ContainingType,
                 enclosingArgs,
                 ImmutableArray[TypeSymbol].Empty,
+                currentPackage,
                 out var enumText
             ) {
                 return false
@@ -734,9 +751,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             }
             if !TryFormatSourceAggregate(
                 del.Definition?.Name ?? del.Name,
+                del.ContainingNamespace,
                 nil,
                 ImmutableArray[TypeSymbol].Empty,
                 ownArgs,
+                currentPackage,
                 out var delText
             ) {
                 return false
@@ -753,7 +772,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         } else {
             nil
         }
-        if rawName != nil && TryFormatQualifiedClrTypeName(rawName, positions, out var clrFormatted) {
+        if rawName != nil && TryFormatQualifiedClrTypeName(rawName, positions, currentPackage, out var clrFormatted) {
             formatted = "${clrFormatted}${nullSuffix}"
             return true
         }
@@ -831,9 +850,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
 
     private func TryFormatSourceAggregate(
         rawName string,
+        declaringPackage string?,
         containingType TypeSymbol?,
         enclosingArgs ImmutableArray[TypeSymbol],
         ownArgs ImmutableArray[TypeSymbol],
+        currentPackage string?,
         out formatted string
     ) bool {
         formatted = string.Empty
@@ -852,9 +873,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             )
             if !TryFormatSourceAggregate(
                 parentStruct.Definition?.Name ?? parentStruct.Name,
+                parentStruct.ContainingNamespace,
                 parentStruct.ContainingType,
                 grandParentArgs,
                 parentOwnArgs,
+                currentPackage,
                 out var parentText
             ) {
                 return false
@@ -871,19 +894,30 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             )
             if !TryFormatSourceAggregate(
                 parentIface.Definition?.Name ?? parentIface.Name,
+                parentIface.ContainingNamespace,
                 parentIface.ContainingType,
                 grandParentArgs,
                 parentOwnArgs,
+                currentPackage,
                 out var parentText
             ) {
                 return false
             }
             prefix = "${parentText}."
         } else if containingType != nil {
-            if !TryFormatSourceType(containingType, out var parentText) {
+            if !TryFormatSourceType(containingType, currentPackage, out var parentText) {
                 return false
             }
             prefix = "${parentText}."
+        } else if !string.IsNullOrEmpty(declaringPackage) && !string.Equals(
+            declaringPackage,
+            currentPackage,
+            StringComparison.Ordinal
+        ) {
+            if !TryEscapeQualifiedNamespace(declaringPackage, out var escapedPkg) {
+                return false
+            }
+            prefix = "${escapedPkg}."
         }
         if ownArgs.IsDefaultOrEmpty {
             formatted = "${prefix}${escapedName}"
@@ -891,7 +925,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         }
         let argTexts = List[string](ownArgs.Length)
         for arg in ownArgs {
-            if !TryFormatSourceType(arg, out var argText) {
+            if !TryFormatSourceType(arg, currentPackage, out var argText) {
                 return false
             }
             argTexts.Add(argText)
@@ -903,6 +937,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
     private func TryFormatQualifiedClrTypeName(
         rawFullName string,
         typeArguments ImmutableArray[TypeSymbol],
+        currentPackage string?,
         out formatted string
     ) bool {
         formatted = string.Empty
@@ -953,7 +988,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             }
             let segArgs = List[string](arity)
             for var i = 0; i < arity; i++ {
-                if !TryFormatSourceType(typeArguments[argOffset + i], out var argText) {
+                if !TryFormatSourceType(typeArguments[argOffset + i], currentPackage, out var argText) {
                     return false
                 }
                 segArgs.Add(argText)
@@ -963,6 +998,32 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         }
         formatted = string.Join(".", renderedSegments)
         return true
+    }
+
+    private func TryEscapeQualifiedNamespace(rawNamespace string, out escaped string) bool {
+        escaped = string.Empty
+        let segments = rawNamespace.Split('.')
+        if segments.Length == 0 {
+            return false
+        }
+        let escapedSegments = List[string](segments.Length)
+        for segment in segments {
+            if !TryEscapeSourceIdentifier(segment, out var escapedSeg) {
+                return false
+            }
+            escapedSegments.Add(escapedSeg)
+        }
+        escaped = string.Join(".", escapedSegments)
+        return true
+    }
+
+    private func GetDeclaredPackageName(tree SyntaxTree) string? {
+        for member in tree.Root.Members {
+            if member is PackageSyntax pkg && !pkg.Identifiers.IsDefaultOrEmpty {
+                return string.Join(".", pkg.Identifiers.Select((t SyntaxToken) -> t.ValueText))
+            }
+        }
+        return nil
     }
 
     private func TryEscapeSourceIdentifier(name string, out escaped string) bool {

@@ -10234,8 +10234,9 @@ partial class CSharpToGSharpTranslator {
                             convOp.Operand,
                             RawRoslynTypeReason.PrePassAnalysis
                         )
-                        if operandType != nil &&
-                            MentionsSpecificTypeParameter(operandType, tp) &&
+                        let srcMentions = operandType != nil && MentionsSpecificTypeParameter(operandType, tp)
+                        let dstMentions = opType != nil && MentionsSpecificTypeParameter(opType, tp)
+                        if (srcMentions || dstMentions) &&
                             !IsSafeConversionForRelaxedTypeParameter(convOp, operandType, opType, tp) {
                             return false
                         }
@@ -10415,14 +10416,25 @@ partial class CSharpToGSharpTranslator {
             childRequired.Remove("")
             let childType ITypeSymbol? = PositionType(expectedType, "0")
             if expr is BaseObjectCreationExpressionSyntax creation {
-                // Only allow parameterless or collection-initializer constructions (not wrapping
-                // an existing unadapted container passed to a copy constructor).
+                // Only allow parameterless or verified collection-initializer constructions
+                // (not wrapping an existing unadapted container passed to a copy constructor).
                 if creation.ArgumentList is {} argList && argList.Arguments.Count > 0 {
                     return false
                 }
-                if creation.Initializer is {} creationInit && childRequired.Count > 0 {
+                if creation.Initializer is not{} creationInit || creationInit.Expressions.Count == 0 {
+                    return true
+                }
+                if IsSingleElementGenericContainerType(expectedType) {
+                    for pos in required {
+                        if pos != "0" && !pos.StartsWith("0.", System.StringComparison.Ordinal) {
+                            return false
+                        }
+                    }
                     for initExpr in creationInit.Expressions {
-                        if !this.IsExpressionAdaptableToWidenedPositions(
+                        if initExpr is InitializerExpressionSyntax || initExpr is AssignmentExpressionSyntax {
+                            return false
+                        }
+                        if childRequired.Count > 0 && !this.IsExpressionAdaptableToWidenedPositions(
                             initExpr,
                             model,
                             childType,
@@ -10435,8 +10447,89 @@ partial class CSharpToGSharpTranslator {
                             return false
                         }
                     }
+                    return true
                 }
-                return true
+                if expectedType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 2}} dictNamed &&
+                    dictNamed.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
+                    dictNamed.OriginalDefinition.Name == "Dictionary" {
+                    for pos in required {
+                        if pos != "0" && !pos.StartsWith("0.", System.StringComparison.Ordinal) &&
+                            pos != "1" &&
+                            !pos.StartsWith("1.", System.StringComparison.Ordinal) {
+                            return false
+                        }
+                    }
+                    let keyRequired = HashSet[string](System.StringComparer.Ordinal)
+                    SubtreeInto(required, "0", keyRequired)
+                    keyRequired.Remove("")
+                    let valRequired = HashSet[string](System.StringComparer.Ordinal)
+                    SubtreeInto(required, "1", valRequired)
+                    valRequired.Remove("")
+                    let keyType = PositionType(expectedType, "0")
+                    let valType = PositionType(expectedType, "1")
+                    for initExpr in creationInit.Expressions {
+                        if initExpr is InitializerExpressionSyntax pairInit && pairInit.Expressions.Count == 2 {
+                            if keyRequired.Count > 0 && !this.IsExpressionAdaptableToWidenedPositions(
+                                pairInit.Expressions[0],
+                                model,
+                                keyType,
+                                keyRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            ) {
+                                return false
+                            }
+                            if valRequired.Count > 0 && !this.IsExpressionAdaptableToWidenedPositions(
+                                pairInit.Expressions[1],
+                                model,
+                                valType,
+                                valRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            ) {
+                                return false
+                            }
+                            continue
+                        }
+                        if initExpr is AssignmentExpressionSyntax indexAssign &&
+                            indexAssign.Left is ImplicitElementAccessSyntax{
+                            ArgumentList: {Arguments: {Count: 1}}
+                        } elemAccess {
+                            if keyRequired.Count > 0 && !this.IsExpressionAdaptableToWidenedPositions(
+                                elemAccess.ArgumentList.Arguments[0].Expression,
+                                model,
+                                keyType,
+                                keyRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            ) {
+                                return false
+                            }
+                            if valRequired.Count > 0 && !this.IsExpressionAdaptableToWidenedPositions(
+                                indexAssign.Right,
+                                model,
+                                valType,
+                                valRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            ) {
+                                return false
+                            }
+                            continue
+                        }
+                        return false
+                    }
+                    return true
+                }
+                return false
             }
             if expr is ArrayCreationExpressionSyntax arrayCreation {
                 if arrayCreation.Initializer is {} arrayInit && childRequired.Count > 0 {
@@ -13274,7 +13367,7 @@ partial class CSharpToGSharpTranslator {
 
             private func IsSafeConversionForRelaxedTypeParameter(
                 convOp IConversionOperation,
-                operandType ITypeSymbol,
+                operandType ITypeSymbol?,
                 targetType ITypeSymbol?,
                 tp ITypeParameterSymbol
             ) bool {
@@ -13284,15 +13377,30 @@ partial class CSharpToGSharpTranslator {
                 if targetType == nil {
                     return false
                 }
+                if operandType == nil {
+                    return (
+                        convOp.Operand is ILiteralOperation lit &&
+                            lit.ConstantValue.HasValue &&
+                            lit.ConstantValue.Value == nil
+                    ) ||
+                        convOp.Operand is IDefaultValueOperation
+                }
                 // Direct `T` value converting to `T` or a declared-nullable reference type (`object?`).
                 if SymbolEqualityComparer.Default.Equals(operandType, tp) {
                     return SymbolEqualityComparer.Default.Equals(targetType, tp) ||
                         NullabilityImportAdapter.IsDeclaredNullable(targetType)
                 }
-                // Any container/composite type containing `tp` is safe only when every
-                // occurrence of `tp` in `operandType` is preserved structurally in `targetType`
-                // (rejecting mixed substitutions such as `Func<T, T> -> Func<T, object>` and
-                // covariant drops such as `T[] -> IEnumerable<object>`).
+                if SymbolEqualityComparer.Default.Equals(targetType, tp) {
+                    return (
+                        convOp.Operand is ILiteralOperation lit &&
+                            lit.ConstantValue.HasValue &&
+                            lit.ConstantValue.Value == nil
+                    ) ||
+                        convOp.Operand is IDefaultValueOperation
+                }
+                // Any composite conversion involving `tp` (on either source or target side, e.g.
+                // `Func<T, T> -> Func<T, object>`, `Action<object> -> Action<T>`, `T[] -> IEnumerable<object>`)
+                // is safe only when every occurrence of `tp` is preserved symmetrically.
                 return !TypeUsesTypeParameterInForbiddingConstraint(targetType, tp) &&
                     PreservesEveryOccurrenceOfTypeParameter(operandType, targetType, tp)
             }
@@ -13302,11 +13410,16 @@ partial class CSharpToGSharpTranslator {
                 dst ITypeSymbol,
                 tp ITypeParameterSymbol
             ) bool {
-                if !MentionsSpecificTypeParameter(src, tp) {
+                let srcMentions = MentionsSpecificTypeParameter(src, tp)
+                let dstMentions = MentionsSpecificTypeParameter(dst, tp)
+                if !srcMentions && !dstMentions {
                     return true
                 }
-                if SymbolEqualityComparer.Default.Equals(src, tp) {
-                    return SymbolEqualityComparer.Default.Equals(dst, tp)
+                if SymbolEqualityComparer.Default.Equals(src, tp) || SymbolEqualityComparer.Default.Equals(dst, tp) {
+                    return SymbolEqualityComparer.Default.Equals(src, tp) && SymbolEqualityComparer.Default.Equals(
+                        dst,
+                        tp
+                    )
                 }
                 if src is IArrayTypeSymbol srcArr {
                     if dst is IArrayTypeSymbol dstArr && srcArr.Rank == dstArr.Rank {
@@ -13652,8 +13765,15 @@ partial class CSharpToGSharpTranslator {
                 ) &&
                     !(member.Parent is InvocationExpressionSyntax) &&
                     member.Name.Identifier.ValueText is ("Count" or "Length") &&
-                    model.GetSymbolInfo(member).Symbol is IPropertySymbol {
-                    return true
+                    model.GetSymbolInfo(member).Symbol is IPropertySymbol countProp {
+                    let countPropType = TranslationContext.GetRawCSharpPropertyType(
+                        countProp,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    if countPropType.SpecialType == SpecialType.System_Int32 ||
+                        countPropType.SpecialType == SpecialType.System_Int64 {
+                        return true
+                    }
                 }
                 if edgeByValue.TryGetValue(current, out var matchingEdges) && matchingEdges.Count > 0 {
                     var allMatch = true

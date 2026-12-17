@@ -1850,6 +1850,19 @@ public static class Use
         if (flag) { return Node.Holes(p); }
         return MixedFuncView(fixedElem);
     }
+}`, `using System;
+using ObLib;
+
+public static class Use
+{
+    static T[] ContravariantAction<T>(T[] xs) where T : class { Action<object> a = _ => { }; Action<T> b = a; _ = b; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return ContravariantAction(fixedElem);
+    }
 }`} {
             let tree = CSharpSyntaxTree.ParseText(
                 source,
@@ -2059,6 +2072,106 @@ public static class Use
                 StringComparison.Ordinal
             ) &&
                 d.Message.Contains("List[string?]", StringComparison.Ordinal)
+        )
+
+        // Nested dictionary value initialized from an external strict `string[]` method must
+        // not widen `Rows()` (the dictionary value at position `0.1.0` cannot be adapted).
+        const dictStrictSource = `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static List<Dictionary<int, string[]>> Rows() => new List<Dictionary<int, string[]>> { new Dictionary<int, string[]> { { 1, External.Strict() } } };
+    public static IEnumerable<Dictionary<int, string?[]>> View() => Rows();
+}`
+        let dictTree = CSharpSyntaxTree.ParseText(
+            dictStrictSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "DictStrict.cs"
+        )
+        let dictComp = CSharpCompilation.Create(
+            "Use6264DictStrict",
+            []SyntaxTree{dictTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let dictModel = dictComp.GetSemanticModel(dictTree)
+        let dictDoc = LoadedDocument("DictStrict.cs", dictTree, dictModel)
+        let dictPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                dictDoc,
+                TranslationContext(dictComp, dictModel, dictDoc.FilePath)
+            )
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Rows() List[Dictionary[int32, []string]]", dictPrinted, StringComparison.Ordinal)
+        using let dictResolver = ReferenceResolver.WithReferences([]string{})
+        let dictGComp = GCompilation(dictResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(dictPrinted))})
+        dictGComp.IsLibrary = true
+        using let dictPe = MemoryStream()
+        let dictEmit = dictGComp.Emit(dictPe, pdbStream: nil, refStream: nil, assemblyName: "Use6264DictStrict")
+        Assert.False(dictEmit.Success)
+        Assert.Contains(dictEmit.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155")
+
+        // A non-scalar `.Count` property (`Box<T>.Count` returning `T`) must not take the
+        // scalar-property shortcut and widen `Rows()` when a strict caller consumes `Rows().Count`.
+        const nonScalarCountSource = `public sealed class Box<T>
+{
+    public T Count { get; }
+    public Box(T value) { Count = value; }
+}
+
+public static class External
+{
+    public static int Take(string[] xs) => xs.Length;
+}
+
+public static class Use
+{
+    static Box<string[]> Rows() => new Box<string[]>(new[] { "x" });
+    public static int ReadStrict() => External.Take(Rows().Count);
+    public static Box<string?[]> AsWidened() => Rows();
+}`
+        let boxTree = CSharpSyntaxTree.ParseText(
+            nonScalarCountSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "NonScalarCount.cs"
+        )
+        let boxComp = CSharpCompilation.Create(
+            "Use6264NonScalarCount",
+            []SyntaxTree{boxTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let boxModel = boxComp.GetSemanticModel(boxTree)
+        let boxDoc = LoadedDocument("NonScalarCount.cs", boxTree, boxModel)
+        let boxPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(boxDoc, TranslationContext(boxComp, boxModel, boxDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Rows() Box[[]string]", boxPrinted, StringComparison.Ordinal)
+        using let boxResolver = ReferenceResolver.WithReferences([]string{})
+        let boxGComp = GCompilation(boxResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(boxPrinted))})
+        boxGComp.IsLibrary = true
+        using let boxPe = MemoryStream()
+        let boxEmit = boxGComp.Emit(boxPe, pdbStream: nil, refStream: nil, assemblyName: "Use6264NonScalarCount")
+        Assert.False(boxEmit.Success)
+        Assert.Contains(
+            boxEmit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError &&
+                (d.Id == "GS0155" || d.Id == "GS0490") &&
+                d.Message.Contains("Box[[]string]", StringComparison.Ordinal) && d.Message.Contains(
+                "Box[[]string?]",
+                StringComparison.Ordinal
+            )
         )
     }
 

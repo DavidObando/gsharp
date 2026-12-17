@@ -292,6 +292,29 @@ func F(arr []Dictionary[string, int32].KeyCollection) []Dictionary[string, int32
     }
 
     @Fact
+    func CrossPackageShadowedType_PreservesDeclaringPackageQualification() {
+        let treeA = SyntaxTree.Parse(SourceText.From("package A\n\nclass C {\n    let Tag string = \"a\"\n}\n", "a.gs"))
+        let treeB = SyntaxTree.Parse(
+            SourceText.From(
+                "package B\n\nimport A\n\nclass C {\n    let Other int32 = 1\n}\n\nfunc F(arr []A.C) []A.C? {\n    return arr\n}\n",
+                "b.gs"
+            )
+        )
+        let compilation = Compilation(treeA, treeB)
+        let target = Assert.Single(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Id == "GS0155"))
+        let service = CodeFixService(CodeFixRegistry.CreateDefault())
+        let fix = Assert.Single(service.GetFixes(compilation, target).Where((f CodeFix) -> f.ProviderId == ProviderId))
+        let updatedTrees = service.Apply(fix)
+        let newTreeB = Assert.Single(updatedTrees)
+        let fixedText = newTreeB.Text.ToString()
+        Assert.Contains("(item A.C) -> cast[A.C?](item)", fixedText, StringComparison.Ordinal)
+        let delta = service.ComputeDelta(compilation, fix)
+        Assert.True(delta.TargetRemoved)
+        Assert.True(DeltaPolicy.NoNewDiagnostics.Accepts(delta))
+        Assert.Empty(Compilation(treeA, newTreeB).GetDiagnostics())
+    }
+
+    @Fact
     func IListToNullableElementIList_OffersCopyingAdapter_AndCompilesCleanly() {
         const source = `package P
 
