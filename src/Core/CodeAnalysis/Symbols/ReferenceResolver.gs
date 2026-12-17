@@ -20,6 +20,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
 import System.Runtime.CompilerServices
+import System.Runtime.ExceptionServices
 import System.Runtime.InteropServices
 import System.Runtime.Loader
 import System.Security.Cryptography
@@ -5885,18 +5886,27 @@ class ReferenceResolver : IDisposable {
                 StringComparer.OrdinalIgnoreCase
             )
             let defaultScopeKey = "alc:" + RuntimeHelpers.GetHashCode(AssemblyLoadContext.Default).ToString()
-            // Read independent assembly metadata into indexed slots so parallelism never changes assembly order (#5167).
+            // Read independent assembly metadata into indexed slots so parallelism never changes
+            // assembly order or wraps worker exceptions in AggregateException (#5167).
             let rawResults = [count]AssemblyTypeNames
             if count >= 8 && Environment.ProcessorCount > 1 {
+                let rawFailures = [count]ExceptionDispatchInfo?
                 let options = ParallelOptions(){MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8)}
                 Parallel.For(
                     0,
                     count,
                     options,
                     (i int32) -> {
-                        rawResults[i] = ReadAssemblyTypeNames(assemblies[i], externalDirLookups)
+                        try {
+                            rawResults[i] = ReadAssemblyTypeNames(assemblies[i], externalDirLookups)
+                        } catch (ex Exception) {
+                            rawFailures[i] = ExceptionDispatchInfo.Capture(ex)
+                        }
                     }
                 )
+                for var i = 0; i < count; i++ {
+                    rawFailures[i]?.Throw()
+                }
             } else {
                 for var i = 0; i < count; i++ {
                     rawResults[i] = ReadAssemblyTypeNames(assemblies[i], externalDirLookups)

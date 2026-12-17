@@ -9,6 +9,7 @@ import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection.Metadata
+import System.Runtime.ExceptionServices
 import System.Runtime.InteropServices
 import System.Text
 import System.Threading
@@ -977,15 +978,24 @@ internal class ReferenceImageSet {
     }
 
     private func BuildIndexedNames() IndexedNames {
-        // Warm per-module type-name tables in parallel while merging in fixed reference order (#5167).
+        // Warm per-module type-name tables in parallel while capturing per-slot failures so
+        // the ordered pass below deterministically rethrows the first failing module's exact
+        // exception without Parallel.For wrapping it in AggregateException (#5167).
+        var prewarmFailures([]ExceptionDispatchInfo?)? = nil
         if SearchedCount >= 8 && Environment.ProcessorCount > 1 {
+            let failures = [SearchedCount]ExceptionDispatchInfo?
+            prewarmFailures = failures
             let options = ParallelOptions(){MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8)}
             Parallel.For(
                 0,
                 SearchedCount,
                 options,
                 (i int32) -> {
-                    let _ = Modules[i].DefinedNames
+                    try {
+                        let _ = Modules[i].DefinedNames
+                    } catch (ex Exception) {
+                        failures[i] = ExceptionDispatchInfo.Capture(ex)
+                    }
                 }
             )
         }
@@ -993,6 +1003,7 @@ internal class ReferenceImageSet {
         let forwarded = List[Dictionary[string, ResolvedTypeReference]](SearchedCount)
         var totalNames = 0
         for var i = 0; i < SearchedCount; i++ {
+            prewarmFailures?[i]?.Throw()
             let module = Modules[i]
             let names = List[string](module.DefinedNames)
             let resolutions = Dictionary[string, ResolvedTypeReference](StringComparer.Ordinal)
