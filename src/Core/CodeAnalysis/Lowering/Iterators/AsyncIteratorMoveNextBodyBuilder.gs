@@ -13,6 +13,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Threading
 import System.Threading.Tasks.Sources
 
 /// Builds the `MoveNext()` body for an async iterator state machine.
@@ -29,6 +30,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
         private let disposeModeField FieldSymbol
         private let disposeExceptionField FieldSymbol
         private let builderField FieldSymbol
+        private let combinedTokensField FieldSymbol?
         private let fieldMap Dictionary[VariableSymbol, FieldSymbol]
         private let awaiterPoolFields Dictionary[Type, FieldSymbol]
         private let symbolicAwaiterPoolFields Dictionary[string, FieldSymbol] = Dictionary[string, FieldSymbol](
@@ -66,7 +68,8 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             disposeExceptionField FieldSymbol,
             builderField FieldSymbol,
             fieldMap Dictionary[VariableSymbol, FieldSymbol],
-            awaiterPoolFields Dictionary[Type, FieldSymbol]
+            awaiterPoolFields Dictionary[Type, FieldSymbol],
+            combinedTokensField FieldSymbol? = nil
         ) {
             this.plan = plan
             this.smClass = smClass
@@ -77,6 +80,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             this.disposeModeField = disposeModeField
             this.disposeExceptionField = disposeExceptionField
             this.builderField = builderField
+            this.combinedTokensField = combinedTokensField
             this.fieldMap = fieldMap
             this.awaiterPoolFields = awaiterPoolFields
             // Recover all synthesized `<>u__N` awaiter pool fields in declaration order from `smClass.Fields`
@@ -168,9 +172,10 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             } else {
                 stmts.Add(rewrittenBody)
             }
-            // End of body: state = -2; promise.SetResult(false);
+            // End of body: state = -2; dispose linked tokens; promise.SetResult(false);
             stmts.Add(BoundLabelStatement(nil, endOfBodyLabel))
             stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
+            EmitDisposeCombinedTokens(stmts, "end")
             stmts.Add(Stmt(EmitPromiseSetResult(false)))
             // Exit label for await suspension.
             stmts.Add(BoundLabelStatement(nil, exitLabel))
@@ -233,8 +238,9 @@ shared class AsyncIteratorMoveNextBodyBuilder {
 
         private func BuildCatchBody(exLocal LocalVariableSymbol) BoundBlockStatement {
             let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
-            // state = -2;
+            // state = -2; dispose linked tokens after user finally blocks unwind;
             stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
+            EmitDisposeCombinedTokens(stmts, "catch")
             let exceptionType = TypeSymbol.FromClrTypeWithoutNullability(
                 typeof(Exception),
                 NullabilityFreeReason.TypeLiteral
@@ -277,6 +283,45 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             )
             stmts.Add(BoundIfStatement(nil, completingDispose, Stmt(EmitPromiseSetResult(false)), Stmt(call)))
             return BoundBlockStatement(nil, stmts.ToImmutable())
+        }
+
+        private func EmitDisposeCombinedTokens(stmts ImmutableArray[BoundStatement].Builder, localSuffix string) {
+            if combinedTokensField is not{} combinedField {
+                return
+            }
+            let ctsType = TypeSymbol.FromClrTypeWithoutNullability(
+                typeof(CancellationTokenSource),
+                NullabilityFreeReason.TypeLiteral
+            )
+            let ctsLocal = LocalVariableSymbol("<>combinedTokens_" + localSuffix, isReadOnly: false, ctsType)
+            stmts.Add(BoundVariableDeclaration(nil, ctsLocal, ReadField(combinedField)))
+            let notNull = BoundBinaryExpression(
+                nil,
+                BoundVariableExpression(nil, ctsLocal),
+                BoundBinaryOperator.MakeReferenceEquality(SyntaxKind.BangEqualsToken, ctsType, ctsType),
+                BoundDefaultExpression(nil, ctsType)
+            )
+            let disposeMethod = Invariant.Required(
+                typeof(CancellationTokenSource).GetMethod("Dispose", Type.EmptyTypes),
+                "CancellationTokenSource declares parameterless Dispose",
+                expression: "typeof(CancellationTokenSource).GetMethod(\"Dispose\", Type.EmptyTypes)"
+            )
+            let clearAndDispose = BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](
+                    Stmt(WriteField(combinedField, BoundDefaultExpression(nil, ctsType))),
+                    Stmt(
+                        BoundImportedInstanceCallExpression(
+                            nil,
+                            BoundVariableExpression(nil, ctsLocal),
+                            disposeMethod,
+                            TypeSymbol.Void,
+                            ImmutableArray[BoundExpression].Empty
+                        )
+                    )
+                )
+            )
+            stmts.Add(BoundIfStatement(nil, notNull, clearAndDispose, elseStatement: nil))
         }
 
         private func EmitPromiseSetResult(value bool) BoundExpression {
@@ -752,6 +797,34 @@ shared class AsyncIteratorMoveNextBodyBuilder {
         builderField FieldSymbol,
         fieldMap Dictionary[VariableSymbol, FieldSymbol],
         awaiterPoolFields Dictionary[Type, FieldSymbol]
+    ) BoundBlockStatement -> Build(
+        plan,
+        smClass,
+        thisParameter,
+        stateField,
+        currentField,
+        promiseField,
+        disposeModeField,
+        disposeExceptionField,
+        builderField,
+        fieldMap,
+        awaiterPoolFields,
+        combinedTokensField: nil
+    )
+
+    internal func Build(
+        plan AsyncIteratorPlan,
+        smClass StructSymbol,
+        thisParameter ParameterSymbol,
+        stateField FieldSymbol,
+        currentField FieldSymbol,
+        promiseField FieldSymbol,
+        disposeModeField FieldSymbol,
+        disposeExceptionField FieldSymbol,
+        builderField FieldSymbol,
+        fieldMap Dictionary[VariableSymbol, FieldSymbol],
+        awaiterPoolFields Dictionary[Type, FieldSymbol],
+        combinedTokensField FieldSymbol?
     ) BoundBlockStatement {
         let ctx = BuildContext(
             plan,
@@ -764,7 +837,8 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             disposeExceptionField,
             builderField,
             fieldMap,
-            awaiterPoolFields
+            awaiterPoolFields,
+            combinedTokensField
         )
         return ctx.BuildBody()
     }
