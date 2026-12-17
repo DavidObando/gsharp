@@ -280,6 +280,44 @@ func Main() {
         )
     }
 
+    @Fact
+    func ContainerNullabilityCopyQuickFix_OfferedOnGS0155AndClearsError() {
+        const source = `package Repro
+
+import System.Collections.Generic
+
+func Run() int32 {
+    let rows = List[[]string]{ []string{"a", "b"} }
+    let view IEnumerable[[]string?] = rows
+    var count = 0
+    for row in view {
+        count += row.Length
+    }
+    return count
+}
+`
+        let content = LanguageServerTestHelpers.Content(source)
+        let uri = DocumentUri.From("file:///repro6264.gs")!!
+        let linePos = LanguageServerTestHelpers.PositionOf(source, "= rows")
+        let exprPos = Position(linePos.Line, linePos.Character + 2)
+        let actions = CodeActionComputer.ComputeCodeActions(uri, content, Range(exprPos, exprPos)).ToList()
+        let quickFix = Assert.Single(
+            actions,
+            (a CommandOrCodeAction) -> a.CodeAction.Title ==
+            "Copy elements to match nullable element type (does not alias)"
+        )
+        Assert.Equal(CodeActionKind.QuickFix, quickFix.CodeAction.Kind)
+        let edits = quickFix.CodeAction.Edit!!.Changes!![uri].ToList()
+        Assert.NotEmpty(edits)
+        var rewritten = source
+        for edit in edits.OrderByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Line)
+            .ThenByDescending((e GSharp.LanguageServer.Protocol.TextEdit) -> e.Range.Start.Character) {
+            rewritten = ApplyEdit(rewritten, edit)
+        }
+        let rebound = Compilation(SyntaxTree.Parse(rewritten))
+        Assert.Empty(rebound.GetDiagnostics())
+    }
+
     shared {
         private func ApplyEdit(source string, edit GSharp.LanguageServer.Protocol.TextEdit) string {
             // Convert the LSP-range back to an offset pair and splice in the replacement text.

@@ -1706,26 +1706,14 @@ public static class Use
             })
     }
 
-    /// Issue #4321 / #5541 witness: returning a `where T : class`-constrained
-    /// whole array `KeepElement(fixedElem)` (`[]string`) directly from a method
-    /// that also returns `Node.Holes(p)` (`[]string?`) preserves the original
-    /// storage and alias (no copy), and `gsc` explicitly rejects the mutable
-    /// `[]string -> []string?` alias with `GS0155`.
+    /// Issue #6264: a private compilation-local generic helper (`KeepElement<T> where T : class`)
+    /// whose body never dereferences `T` as non-null safely relaxes `class` -> `class?` so
+    /// `KeepElement(fixedElem)` compiles cleanly and preserves exact C# alias identity.
+    /// An exported `public` helper (`PublicKeepElement`) and a private helper whose body
+    /// dereferences `T` (`DerefElement`) remain signature-preserving and report explicit `GS0155`.
     @Fact
-    func Constrained_Generic_Array_Return_Into_Promoted_Slice_Preserves_Alias_And_Reports_GS0155() {
-        Directory.CreateDirectory(this.directory)
-        let libraryPath = Path.Combine(this.directory, "Lib5541ConstrainedAlias.dll")
-        let library = CSharpCompilation.Create(
-            "Lib5541ConstrainedAlias",
-            []SyntaxTree{CSharpSyntaxTree.ParseText(LibrarySource, CSharpParseOptions(LanguageVersion.Latest))},
-            CSharpProjectLoader.RuntimeReferences(),
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Disable
-            )
-        )
-        let libraryEmit = library.Emit(libraryPath)
-        Assert.True(libraryEmit.Success, string.Join(Environment.NewLine, libraryEmit.Diagnostics))
-        const source = `using ObLib;
+    func Constrained_Generic_Array_Return_Into_Promoted_Slice_Relaxes_Private_Helper_And_Preserves_Public_Contract() {
+        this.Check("ConstrainedPrivateRelax", `using ObLib;
 
 public static class Use
 {
@@ -1740,45 +1728,656 @@ public static class Use
         if (p.Length == 0) { return KeepElement(fixedElem); }
         return Keep(kept);
     }
+
+    public static int Run(string p)
+    {
+        string[] fixedElem = new string[] { p };
+        var aliased = KeepElement(fixedElem);
+        int sameAlias = object.ReferenceEquals(aliased, fixedElem) ? 1 : 0;
+        return PickConstrained("", false)[0].Length + (PickConstrained(p, true)[1] == null ? 10 : 0) + PickConstrained(p, false)[0].Length + sameAlias;
+    }
+}`, []string{
+                "private func Keep[T class](x T) T",
+                "private func KeepElement[T class?](x []T) []T",
+                "let kept []string? = []string?{\"c\"}",
+                "let fixedElem []string? = []string?{\"d\"}",
+                "return KeepElement[string?](fixedElem)"
+            }, []string{"Run", "13"})
+
+        // Exported `public` generic helper and dereferencing private helper keep `where T : class`
+        // and report explicit `GS0155`.
+        Directory.CreateDirectory(this.directory)
+        let libraryPath = Path.Combine(this.directory, "Lib5541ConstrainedAlias.dll")
+        let library = CSharpCompilation.Create(
+            "Lib5541ConstrainedAlias",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(LibrarySource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Disable
+            )
+        )
+        let libraryEmit = library.Emit(libraryPath)
+        Assert.True(libraryEmit.Success, string.Join(Environment.NewLine, libraryEmit.Diagnostics))
+
+        for source in[]string{`using ObLib;
+
+public static class Use
+{
+    public static T[] PublicKeepElement<T>(T[] x) where T : class => x;
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return PublicKeepElement(fixedElem);
+    }
+}`, `using ObLib;
+
+public static class Use
+{
+    static T[] DerefElement<T>(T[] x) where T : class { _ = x[0].ToString(); return x; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return DerefElement(fixedElem);
+    }
+}`, `using ObLib;
+
+public static class Use
+{
+    static T[] ForEachConvertElement<T>(T[] xs) where T : class { foreach (object x in xs) _ = x.ToString(); return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return ForEachConvertElement(fixedElem);
+    }
+}`, `using ObLib;
+
+public static class Use
+{
+    sealed class NeedsClass<U> where U : class { }
+
+    static T[] TypeOfConstrained<T>(T[] xs) where T : class { _ = typeof(NeedsClass<T>); return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return TypeOfConstrained(fixedElem);
+    }
+}`, `using System;
+using ObLib;
+
+public static class Use
+{
+    static void NeedsClass<U>(U value) where U : class { _ = value.ToString(); }
+
+    static T[] MethodGroupConstrained<T>(T[] xs) where T : class { Action<T> f = NeedsClass<T>; _ = f; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return MethodGroupConstrained(fixedElem);
+    }
+}`, `using System.Collections.Generic;
+using ObLib;
+
+public static class Use
+{
+    static T[] CovariantObjectView<T>(T[] xs) where T : class { IEnumerable<object> view = xs; _ = view; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return CovariantObjectView(fixedElem);
+    }
+}`, `using System;
+using ObLib;
+
+public static class Use
+{
+    static T[] MixedFuncView<T>(T[] xs) where T : class { Func<T, T> id = x => x; Func<T, object> view = id; _ = view; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return MixedFuncView(fixedElem);
+    }
+}`, `using System;
+using ObLib;
+
+public static class Use
+{
+    static T[] ContravariantAction<T>(T[] xs) where T : class { Action<object> a = _ => { }; Action<T> b = a; _ = b; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return ContravariantAction(fixedElem);
+    }
+}`, `using ObLib;
+
+public static class Use
+{
+    sealed class NeedsClass<U> where U : class { }
+
+    unsafe static T[] FnPtrConstrained<T>(T[] xs, delegate*<NeedsClass<T>, void> unused) where T : class => xs;
+
+    unsafe static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return FnPtrConstrained(fixedElem, null);
+    }
+}`} {
+            let tree = CSharpSyntaxTree.ParseText(
+                source,
+                CSharpParseOptions(LanguageVersion.Latest),
+                path: "Snippet.cs"
+            )
+            let consumer = CSharpCompilation.Create(
+                "Use5541ConstrainedAlias",
+                []SyntaxTree{tree},
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Append(MetadataReference.CreateFromFile(libraryPath))
+                    .ToImmutableArray(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+                    .WithAllowUnsafe(true)
+            )
+            let model = consumer.GetSemanticModel(tree)
+            let document = LoadedDocument("Snippet.cs", tree, model)
+            let printed = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    document,
+                    TranslationContext(consumer, model, document.FilePath)
+                )
+            )
+                .Replace("\r\n", "\n")
+            Assert.DoesNotContain("class?", printed, StringComparison.Ordinal)
+            Assert.Contains("let fixedElem = []string{\"d\"}", printed, StringComparison.Ordinal)
+            using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
+            let compilation = GCompilation(resolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
+            compilation.IsLibrary = true
+            using let peStream = MemoryStream()
+            let emit = compilation.Emit(
+                peStream,
+                pdbStream: nil,
+                refStream: nil,
+                assemblyName: "Use5541ConstrainedAlias"
+            )
+            Assert.False(emit.Success)
+            Assert.Contains(
+                emit.Diagnostics,
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
+                    "[]string",
+                    StringComparison.Ordinal
+                ) &&
+                    d.Message.Contains("[]string?", StringComparison.Ordinal)
+            )
+        }
+    }
+
+    /// Issue #6264: a compilation-local private helper returning `List<string[]>` whose
+    /// callers all accept `List[[]string?]` (including covariant `IEnumerable<string?[]>`
+    /// sinks and conditional/switch arms) widens its return type and initializer cleanly
+    /// while preserving reference aliasing. Public helpers and helpers with strict
+    /// non-null callers remain signature-preserving and report explicit `GS0155`.
+    @Fact
+    func Private_Helper_Return_Widens_For_Covariant_Nested_Invariance_While_Public_And_Strict_Callers_Stay_Preserved() {
+        this.Check("Issue6264Rows", `using System.Collections.Generic;
+using System.Linq;
+
+public static class Use
+{
+    static int Count(IEnumerable<string?[]> xs)
+    {
+        int total = 0;
+        foreach (var row in xs) { row[0] = null; total += row.Length + (row[0] == null ? 10 : 0); }
+        return total;
+    }
+
+    static List<string[]> Rows(string p) => new List<string[]> { new[] { p } };
+
+    public static int DirectMethod(string p) { IEnumerable<string?[]> xs = Rows(p); return Count(xs); }
+    public static int DirectArg(string p) => Count(Rows(p));
+    public static int MethodResult(string p) { IEnumerable<string?[]> xs = p.Length > 0 ? Rows(p) : Enumerable.Empty<string[]>(); return Count(xs); }
+    public static int MethodResultEmpty(string p) { IEnumerable<string?[]> xs = p.Length == 0 ? Rows(p) : Enumerable.Empty<string[]>(); return Count(xs) + 100; }
+    public static int SwitchResult(string p) { IEnumerable<string?[]> xs = p.Length switch { 0 => Enumerable.Empty<string[]>(), _ => Rows(p) }; return Count(xs); }
+}`, []string{
+                "private func Rows(p string) List[[]string?]",
+                "List[[]string?]{ []string?{p} }",
+                "let xs IEnumerable[[]string?] = Rows(p)"
+            }, []string{
+                "DirectMethod",
+                "11",
+                "DirectArg",
+                "11",
+                "MethodResult",
+                "11",
+                "MethodResultEmpty",
+                "100",
+                "SwitchResult",
+                "11"
+            })
+
+        // Public helper and private helper with a strict exported caller remain unwidened
+        // and report explicit `GS0155`.
+        for source in[]string{`using System.Collections.Generic;
+
+public static class Use
+{
+    public static List<string[]> PublicRows(string p) => new List<string[]> { new[] { p } };
+    public static IEnumerable<string?[]> ReadPublic(string p) => PublicRows(p);
+}`, `using System.Collections.Generic;
+
+public static class Use
+{
+    static List<string[]> SharedRows(string p) => new List<string[]> { new[] { p } };
+    public static List<string[]> ExportStrict(string p) => SharedRows(p);
+    public static IEnumerable<string?[]> AlsoCovariant(string p) => SharedRows(p);
+}`, `using System.Collections.Generic;
+
+public static class Use
+{
+    public static List<string[]> PublicRows(string p) => new List<string[]> { new[] { p } };
+    static List<string[]> WrapPublic(string p) => PublicRows(p);
+    public static IEnumerable<string?[]> UseWrap(string p) => WrapPublic(p);
+}`, `using System.Collections.Generic;
+
+public static class ListExt
+{
+    public static int Count(this List<string[]> xs) => xs.Count;
+}
+
+public static class Use
+{
+    static List<string[]> ExtRows(string p) => new List<string[]> { new[] { p } };
+    public static int UseExt(string p) => ExtRows(p).Count();
+    public static IEnumerable<string?[]> AlsoCovariant(string p) => ExtRows(p);
+}`} {
+            let tree = CSharpSyntaxTree.ParseText(
+                source,
+                CSharpParseOptions(LanguageVersion.Latest),
+                path: "Snippet.cs"
+            )
+            let consumer = CSharpCompilation.Create(
+                "Use6264RowsBoundary",
+                []SyntaxTree{tree},
+                CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let model = consumer.GetSemanticModel(tree)
+            let document = LoadedDocument("Snippet.cs", tree, model)
+            let printed = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    document,
+                    TranslationContext(consumer, model, document.FilePath)
+                )
+            )
+                .Replace("\r\n", "\n")
+            using let resolver = ReferenceResolver.WithReferences([]string{})
+            let compilation = GCompilation(resolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
+            compilation.IsLibrary = true
+            using let peStream = MemoryStream()
+            let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use6264RowsBoundary")
+            Assert.False(emit.Success)
+            Assert.Contains(
+                emit.Diagnostics,
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
+                    "List[[]string]",
+                    StringComparison.Ordinal
+                ) &&
+                    d.Message.Contains("IEnumerable[[]string?]", StringComparison.Ordinal)
+            )
+        }
+
+        // A private `List<string>` helper with an `IEnumerable<object>` caller must stay
+        // `List[string]` rather than widening to `List[string?]` and breaking `IEnumerable[object]`.
+        const objCallerSource = `using System.Collections.Generic;
+
+public static class Use
+{
+    static List<string> Items() => new List<string> { "x" };
+    public static IEnumerable<object> AsObjects() => Items();
+    public static List<string?> AsNullableList() => Items();
 }`
-        let tree = CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest), path: "Snippet.cs")
-        let consumer = CSharpCompilation.Create(
-            "Use5541ConstrainedAlias",
-            []SyntaxTree{tree},
-            CSharpProjectLoader
-                .RuntimeReferences()
-                .Append(MetadataReference.CreateFromFile(libraryPath))
-                .ToImmutableArray(),
+        let objTree = CSharpSyntaxTree.ParseText(
+            objCallerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "ObjCaller.cs"
+        )
+        let objComp = CSharpCompilation.Create(
+            "Use6264ObjCaller",
+            []SyntaxTree{objTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
                 NullableContextOptions.Enable
             )
         )
-        let model = consumer.GetSemanticModel(tree)
-        let document = LoadedDocument("Snippet.cs", tree, model)
-        let printed = GSharpPrinter.Print(
+        let objModel = objComp.GetSemanticModel(objTree)
+        let objDoc = LoadedDocument("ObjCaller.cs", objTree, objModel)
+        let objPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(objDoc, TranslationContext(objComp, objModel, objDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Items() List[string]", objPrinted, StringComparison.Ordinal)
+        using let objResolver = ReferenceResolver.WithReferences([]string{})
+        let objGComp = GCompilation(objResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(objPrinted))})
+        objGComp.IsLibrary = true
+        using let objPe = MemoryStream()
+        let objEmit = objGComp.Emit(objPe, pdbStream: nil, refStream: nil, assemblyName: "Use6264ObjCaller")
+        Assert.False(objEmit.Success)
+        Assert.Contains(
+            objEmit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
+                "List[string]",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("List[string?]", StringComparison.Ordinal)
+        )
+
+        // Nested dictionary value initialized from an external strict `string[]` method must
+        // not widen `Rows()` (the dictionary value at position `0.1.0` cannot be adapted).
+        const dictStrictSource = `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static List<Dictionary<int, string[]>> Rows() => new List<Dictionary<int, string[]>> { new Dictionary<int, string[]> { { 1, External.Strict() } } };
+    public static IEnumerable<Dictionary<int, string?[]>> View() => Rows();
+}`
+        let dictTree = CSharpSyntaxTree.ParseText(
+            dictStrictSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "DictStrict.cs"
+        )
+        let dictComp = CSharpCompilation.Create(
+            "Use6264DictStrict",
+            []SyntaxTree{dictTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let dictModel = dictComp.GetSemanticModel(dictTree)
+        let dictDoc = LoadedDocument("DictStrict.cs", dictTree, dictModel)
+        let dictPrinted = GSharpPrinter.Print(
             CSharpToGSharpTranslator().TranslateDocument(
-                document,
-                TranslationContext(consumer, model, document.FilePath)
+                dictDoc,
+                TranslationContext(dictComp, dictModel, dictDoc.FilePath)
             )
         )
             .Replace("\r\n", "\n")
-        Assert.Contains("let kept []string? = []string?{\"c\"}", printed, StringComparison.Ordinal)
-        Assert.Contains("let fixedElem = []string{\"d\"}", printed, StringComparison.Ordinal)
-        Assert.Contains("return KeepElement(fixedElem)", printed, StringComparison.Ordinal)
-        using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
-        let compilation = GCompilation(resolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
-        compilation.IsLibrary = true
-        using let peStream = MemoryStream()
-        let emit = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Use5541ConstrainedAlias")
-        Assert.False(emit.Success)
-        Assert.Contains(
-            emit.Diagnostics,
-            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
-                "[]string",
-                StringComparison.Ordinal
-            ) &&
-                d.Message.Contains("[]string?", StringComparison.Ordinal)
+        Assert.Contains("private func Rows() List[Dictionary[int32, []string]]", dictPrinted, StringComparison.Ordinal)
+        using let dictResolver = ReferenceResolver.WithReferences([]string{})
+        let dictGComp = GCompilation(dictResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(dictPrinted))})
+        dictGComp.IsLibrary = true
+        using let dictPe = MemoryStream()
+        let dictEmit = dictGComp.Emit(dictPe, pdbStream: nil, refStream: nil, assemblyName: "Use6264DictStrict")
+        Assert.False(dictEmit.Success)
+        Assert.Contains(dictEmit.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155")
+
+        // A non-scalar `.Count` property (`Box<T>.Count` returning `T`) must not take the
+        // scalar-property shortcut and widen `Rows()` when a strict caller consumes `Rows().Count`.
+        const nonScalarCountSource = `public sealed class Box<T>
+{
+    public T Count { get; }
+    public Box(T value) { Count = value; }
+}
+
+public static class External
+{
+    public static int Take(string[] xs) => xs.Length;
+}
+
+public static class Use
+{
+    static Box<string[]> Rows() => new Box<string[]>(new[] { "x" });
+    public static int ReadStrict() => External.Take(Rows().Count);
+    public static Box<string?[]> AsWidened() => Rows();
+}`
+        let boxTree = CSharpSyntaxTree.ParseText(
+            nonScalarCountSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "NonScalarCount.cs"
         )
+        let boxComp = CSharpCompilation.Create(
+            "Use6264NonScalarCount",
+            []SyntaxTree{boxTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let boxModel = boxComp.GetSemanticModel(boxTree)
+        let boxDoc = LoadedDocument("NonScalarCount.cs", boxTree, boxModel)
+        let boxPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(boxDoc, TranslationContext(boxComp, boxModel, boxDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Rows() Box[[]string]", boxPrinted, StringComparison.Ordinal)
+        using let boxResolver = ReferenceResolver.WithReferences([]string{})
+        let boxGComp = GCompilation(boxResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(boxPrinted))})
+        boxGComp.IsLibrary = true
+        using let boxPe = MemoryStream()
+        let boxEmit = boxGComp.Emit(boxPe, pdbStream: nil, refStream: nil, assemblyName: "Use6264NonScalarCount")
+        Assert.False(boxEmit.Success)
+        Assert.Contains(
+            boxEmit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError &&
+                (d.Id == "GS0155" || d.Id == "GS0490") &&
+                d.Message.Contains("Box[[]string]", StringComparison.Ordinal) && d.Message.Contains(
+                "Box[[]string?]",
+                StringComparison.Ordinal
+            )
+        )
+
+        // A private generic helper called with a local initialized from an external strict
+        // `string[]` method must neither relax `where T : class` nor promote `xs` to `[]string?`.
+        const unadaptableArgSource = `public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static T[] Keep<T>(T[] xs) where T : class => xs;
+
+    public static string?[] Run()
+    {
+        string[] xs = External.Strict();
+        string?[] ys = Keep(xs);
+        return ys;
+    }
+}`
+        let argTree = CSharpSyntaxTree.ParseText(
+            unadaptableArgSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "UnadaptableArg.cs"
+        )
+        let argComp = CSharpCompilation.Create(
+            "Use6264UnadaptableArg",
+            []SyntaxTree{argTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let argModel = argComp.GetSemanticModel(argTree)
+        let argDoc = LoadedDocument("UnadaptableArg.cs", argTree, argModel)
+        let argPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(argDoc, TranslationContext(argComp, argModel, argDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.DoesNotContain("class?", argPrinted, StringComparison.Ordinal)
+        Assert.Contains("let xs = External.Strict()", argPrinted, StringComparison.Ordinal)
+
+        // A returned local mutated via `xs.Add(External.Strict())` cannot adapt its added element,
+        // so `Rows()` must remain `List[[]string]`.
+        const mutatedLocalSource = `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static List<string[]> Rows()
+    {
+        var xs = new List<string[]>();
+        xs.Add(External.Strict());
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`
+        let mutTree = CSharpSyntaxTree.ParseText(
+            mutatedLocalSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "MutatedLocal.cs"
+        )
+        let mutComp = CSharpCompilation.Create(
+            "Use6264MutatedLocal",
+            []SyntaxTree{mutTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let mutModel = mutComp.GetSemanticModel(mutTree)
+        let mutDoc = LoadedDocument("MutatedLocal.cs", mutTree, mutModel)
+        let mutPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(mutDoc, TranslationContext(mutComp, mutModel, mutDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Rows() List[[]string]", mutPrinted, StringComparison.Ordinal)
+
+        // Derived list subclass (`class RowsList : List<string[]> {}`), nested-lambda return
+        // capture, extension `Add` method, and named-argument `Insert`/`Dictionary.Add` must all
+        // stay unwidened.
+        for source in[]string{`using System.Collections.Generic;
+
+public sealed class RowsList : List<string[]> { }
+
+public static class Use
+{
+    static List<string[]> Rows() => new RowsList();
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System;
+using System.Collections.Generic;
+
+public static class Use
+{
+    static Func<List<string[]>>? Saved;
+
+    static List<string[]> Rows()
+    {
+        var xs = new List<string[]>();
+        Saved = () => { return xs; };
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System.Collections.Generic;
+
+public static class ArrayExt
+{
+    public static void Add(this string[][] xs, string[] row) { }
+}
+
+public static class Use
+{
+    static string[][] Rows()
+    {
+        var xs = new string[][] { new[] { "a" } };
+        xs.Add(new[] { "b" });
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static List<string[]> Rows()
+    {
+        var xs = new List<string[]>();
+        xs.Insert(item: External.Strict(), index: 0);
+        return xs;
+    }
+
+    public static IEnumerable<string?[]> View() => Rows();
+}`, `using System.Collections.Generic;
+
+public static class External
+{
+    public static string[] Strict() => new[] { "x" };
+}
+
+public static class Use
+{
+    static Dictionary<int, string[]> Rows()
+    {
+        var xs = new Dictionary<int, string[]>();
+        xs.Add(value: External.Strict(), key: 1);
+        return xs;
+    }
+
+    public static Dictionary<int, string?[]> View() => Rows();
+}`} {
+            let guardTree = CSharpSyntaxTree.ParseText(
+                source,
+                CSharpParseOptions(LanguageVersion.Latest),
+                path: "GuardSnippet.cs"
+            )
+            let guardComp = CSharpCompilation.Create(
+                "Use6264Guards",
+                []SyntaxTree{guardTree},
+                CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Enable
+                )
+            )
+            let guardModel = guardComp.GetSemanticModel(guardTree)
+            let guardDoc = LoadedDocument("GuardSnippet.cs", guardTree, guardModel)
+            let guardPrinted = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    guardDoc,
+                    TranslationContext(guardComp, guardModel, guardDoc.FilePath)
+                )
+            )
+                .Replace("\r\n", "\n")
+            Assert.DoesNotContain("private func Rows() List[[]string?]", guardPrinted, StringComparison.Ordinal)
+            Assert.DoesNotContain("private func Rows() [][]string?", guardPrinted, StringComparison.Ordinal)
+            Assert.DoesNotContain(
+                "private func Rows() Dictionary[int32, []string?]",
+                guardPrinted,
+                StringComparison.Ordinal
+            )
+        }
     }
 
     /// PR #6265 review (Copilot 3): by-ref type-parameter detection uses
