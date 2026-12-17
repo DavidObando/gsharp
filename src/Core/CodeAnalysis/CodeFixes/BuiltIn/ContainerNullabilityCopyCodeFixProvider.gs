@@ -163,7 +163,8 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         let isSourceArray = bareSource is SliceTypeSymbol ||
             bareSource is ArrayTypeSymbol ||
             ConversionMetadataHelpers.IsSzArrayType(bareSource)
-        let isTargetSlice = bareTarget is SliceTypeSymbol || ConversionMetadataHelpers.IsSzArrayType(bareTarget)
+        let isTargetSlice = bareTarget is SliceTypeSymbol ||
+            (!(bareTarget is ArrayTypeSymbol) && ConversionMetadataHelpers.IsSzArrayType(bareTarget))
         let srcDefName = if isSourceArray {
             nil
         } else {
@@ -528,16 +529,6 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             formatted = "${prefix}[${elemText}]${nullSuffix}"
             return true
         }
-        if bare is SliceTypeSymbol || ConversionMetadataHelpers.IsSzArrayType(bare) {
-            if positions.IsDefaultOrEmpty {
-                return false
-            }
-            if !TryFormatSourceType(positions[0], out var elemText) {
-                return false
-            }
-            formatted = "[]${nullSuffix}${elemText}"
-            return true
-        }
         if bare is ArrayTypeSymbol fixedArr {
             if positions.IsDefaultOrEmpty {
                 return false
@@ -546,6 +537,16 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
             formatted = "[${fixedArr.Length}]${nullSuffix}${elemText}"
+            return true
+        }
+        if bare is SliceTypeSymbol || ConversionMetadataHelpers.IsSzArrayType(bare) {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            formatted = "[]${nullSuffix}${elemText}"
             return true
         }
         if bare is RectangularArrayTypeSymbol rectArr {
@@ -664,17 +665,18 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             if aggregate.Declaration == nil {
                 return false
             }
-            let ownArgs = if !positions.IsDefaultOrEmpty {
-                positions
-            } else if !aggregate.TypeArguments.IsDefaultOrEmpty {
-                aggregate.TypeArguments
-            } else {
-                aggregate.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()
-            }
+            let ownParamCount = (aggregate.Definition ?? aggregate).TypeParameters.Length
+            let (enclosingArgs, ownArgs) = SplitSourceAggregateTypeArguments(
+                positions,
+                aggregate.EnclosingTypeArguments,
+                aggregate.TypeArguments,
+                aggregate.TypeParameters,
+                ownParamCount
+            )
             if !TryFormatSourceAggregate(
                 aggregate.Definition?.Name ?? aggregate.Name,
                 aggregate.ContainingType,
-                aggregate.EnclosingTypeArguments,
+                enclosingArgs,
                 ownArgs,
                 out var namedText
             ) {
@@ -684,17 +686,18 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             return true
         }
         if bare is InterfaceSymbol iface {
-            let ownArgs = if !positions.IsDefaultOrEmpty {
-                positions
-            } else if !iface.TypeArguments.IsDefaultOrEmpty {
-                iface.TypeArguments
-            } else {
-                iface.DeclaredTypeParameters.Cast[TypeSymbol]().ToImmutableArray()
-            }
+            let ownParamCount = (iface.Definition ?? iface).DeclaredTypeParameters.Length
+            let (enclosingArgs, ownArgs) = SplitSourceAggregateTypeArguments(
+                positions,
+                iface.EnclosingTypeArguments,
+                iface.TypeArguments,
+                iface.DeclaredTypeParameters,
+                ownParamCount
+            )
             if !TryFormatSourceAggregate(
                 iface.Definition?.Name ?? iface.Name,
                 iface.ContainingType,
-                iface.EnclosingTypeArguments,
+                enclosingArgs,
                 ownArgs,
                 out var ifaceText
             ) {
@@ -704,10 +707,15 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             return true
         }
         if bare is EnumSymbol enumSym {
+            let enclosingArgs = if !positions.IsDefaultOrEmpty {
+                positions
+            } else {
+                enumSym.EnclosingTypeArguments
+            }
             if !TryFormatSourceAggregate(
                 enumSym.Definition?.Name ?? enumSym.Name,
                 enumSym.ContainingType,
-                enumSym.EnclosingTypeArguments,
+                enclosingArgs,
                 ImmutableArray[TypeSymbol].Empty,
                 out var enumText
             ) {
@@ -794,6 +802,33 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         return true
     }
 
+    private func SplitSourceAggregateTypeArguments(
+        flattenedPositions ImmutableArray[TypeSymbol],
+        fallbackEnclosing ImmutableArray[TypeSymbol],
+        fallbackOwn ImmutableArray[TypeSymbol],
+        ownParameters ImmutableArray[TypeParameterSymbol],
+        ownParamCount int32
+    )(Enclosing ImmutableArray[TypeSymbol], Own ImmutableArray[TypeSymbol]) {
+        if !flattenedPositions.IsDefaultOrEmpty && flattenedPositions.Length >= ownParamCount {
+            let enclosingCount = flattenedPositions.Length - ownParamCount
+            let encBuilder = ImmutableArray.CreateBuilder[TypeSymbol](enclosingCount)
+            for var i = 0; i < enclosingCount; i++ {
+                encBuilder.Add(flattenedPositions[i])
+            }
+            let ownBuilder = ImmutableArray.CreateBuilder[TypeSymbol](ownParamCount)
+            for var i = enclosingCount; i < flattenedPositions.Length; i++ {
+                ownBuilder.Add(flattenedPositions[i])
+            }
+            return (encBuilder.ToImmutable(), ownBuilder.ToImmutable())
+        }
+        let own = if !fallbackOwn.IsDefaultOrEmpty {
+            fallbackOwn
+        } else {
+            ownParameters.Cast[TypeSymbol]().ToImmutableArray()
+        }
+        return (fallbackEnclosing, own)
+    }
+
     private func TryFormatSourceAggregate(
         rawName string,
         containingType TypeSymbol?,
@@ -807,32 +842,38 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         }
         var prefix = string.Empty
         if containingType is StructSymbol parentStruct {
-            let parentArgs = if !enclosingArgs.IsDefaultOrEmpty {
-                enclosingArgs
-            } else {
-                parentStruct.TypeArguments
-            }
+            let parentOwnCount = (parentStruct.Definition ?? parentStruct).TypeParameters.Length
+            let (grandParentArgs, parentOwnArgs) = SplitSourceAggregateTypeArguments(
+                enclosingArgs,
+                parentStruct.EnclosingTypeArguments,
+                parentStruct.TypeArguments,
+                parentStruct.TypeParameters,
+                parentOwnCount
+            )
             if !TryFormatSourceAggregate(
                 parentStruct.Definition?.Name ?? parentStruct.Name,
                 parentStruct.ContainingType,
-                parentStruct.EnclosingTypeArguments,
-                parentArgs,
+                grandParentArgs,
+                parentOwnArgs,
                 out var parentText
             ) {
                 return false
             }
             prefix = "${parentText}."
         } else if containingType is InterfaceSymbol parentIface {
-            let parentArgs = if !enclosingArgs.IsDefaultOrEmpty {
-                enclosingArgs
-            } else {
-                parentIface.TypeArguments
-            }
+            let parentOwnCount = (parentIface.Definition ?? parentIface).DeclaredTypeParameters.Length
+            let (grandParentArgs, parentOwnArgs) = SplitSourceAggregateTypeArguments(
+                enclosingArgs,
+                parentIface.EnclosingTypeArguments,
+                parentIface.TypeArguments,
+                parentIface.DeclaredTypeParameters,
+                parentOwnCount
+            )
             if !TryFormatSourceAggregate(
                 parentIface.Definition?.Name ?? parentIface.Name,
                 parentIface.ContainingType,
-                parentIface.EnclosingTypeArguments,
-                parentArgs,
+                grandParentArgs,
+                parentOwnArgs,
                 out var parentText
             ) {
                 return false
@@ -870,32 +911,57 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         if rawSegments.Length == 0 {
             return false
         }
-        let escapedSegments = List[string](rawSegments.Length)
+        let parsedSegments = List[(Name string, Arity int32)](rawSegments.Length)
+        var totalArity = 0
         for segment in rawSegments {
             let tick = segment.IndexOf('`')
-            let clean = if tick >= 0 {
-                segment.Substring(0, tick)
-            } else {
-                segment
+            var clean = segment
+            var arity = 0
+            if tick >= 0 {
+                clean = segment.Substring(0, tick)
+                let arityText = segment.Substring(tick + 1)
+                if !int32.TryParse(
+                    arityText,
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out arity
+                ) ||
+                    arity < 0 {
+                    return false
+                }
             }
             if !TryEscapeSourceIdentifier(clean, out var escaped) {
                 return false
             }
-            escapedSegments.Add(escaped)
+            parsedSegments.Add((escaped, arity))
+            totalArity += arity
         }
-        let joined = string.Join(".", escapedSegments)
-        if typeArguments.IsDefaultOrEmpty {
-            formatted = joined
-            return true
+        let actualArgCount = if typeArguments.IsDefaultOrEmpty {
+            0
+        } else {
+            typeArguments.Length
         }
-        let argTexts = List[string](typeArguments.Length)
-        for arg in typeArguments {
-            if !TryFormatSourceType(arg, out var argText) {
-                return false
+        if totalArity != actualArgCount {
+            return false
+        }
+        let renderedSegments = List[string](parsedSegments.Count)
+        var argOffset = 0
+        for (name, arity) in parsedSegments {
+            if arity == 0 {
+                renderedSegments.Add(name)
+                continue
             }
-            argTexts.Add(argText)
+            let segArgs = List[string](arity)
+            for var i = 0; i < arity; i++ {
+                if !TryFormatSourceType(typeArguments[argOffset + i], out var argText) {
+                    return false
+                }
+                segArgs.Add(argText)
+            }
+            argOffset += arity
+            renderedSegments.Add("${name}[${string.Join(", ", segArgs)}]")
         }
-        formatted = "${joined}[${string.Join(", ", argTexts)}]"
+        formatted = string.Join(".", renderedSegments)
         return true
     }
 

@@ -221,6 +221,77 @@ func F(set HashSet[string], iset ISet[string], nested HashSet[[]string]) {
     }
 
     @Fact
+    func FixedArrayTargetDeclined_AndFixedArrayElementPreservesLength() {
+        const declinedTargetSource = `package P
+
+func F(arr [2]string) [2]string? {
+    return arr
+}
+`
+        VerifyNoCopyFixOffered(declinedTargetSource)
+
+        const listOfFixedSource = `package P
+
+import System.Collections.Generic
+
+func Run() string {
+    let items = List[[2]string]{ [2]string{"a", "b"} }
+    let copy List[[2]?string] = items
+    copy[0] = nil
+    return items[0][0] + ":" + (if copy[0] == nil { "nil" } else { "non-nil" })
+}
+
+Run()
+`
+        let listOfFixed = ApplyAndVerifyClean(listOfFixedSource, expectLinqImport: false)
+        Assert.Contains("List[[2]?string](items)", listOfFixed, StringComparison.Ordinal)
+        let listOfFixedResult = GSharp.Tests.EmittedOracle.Evaluate(listOfFixed)
+        Assert.Null(listOfFixedResult.UnhandledException)
+        Assert.Equal("a:nil", listOfFixedResult.ValueText)
+    }
+
+    @Fact
+    func NestedGenericSourceAndClrElementTypes_DistributeTypeArgumentsCorrectly() {
+        const sourceNested = `package P
+
+class Outer[T] {
+    class Inner {
+        let Tag string
+
+        init(tag string) {
+            Tag = tag
+        }
+    }
+}
+
+func F(arr []Outer[int32].Inner) []Outer[int32].Inner? {
+    return arr
+}
+`
+        let sourceNestedFixed = ApplyAndVerifyClean(sourceNested, expectLinqImport: true)
+        Assert.Contains(
+            "(item Outer[int32].Inner) -> cast[Outer[int32].Inner?](item)",
+            sourceNestedFixed,
+            StringComparison.Ordinal
+        )
+
+        const clrNested = `package P
+
+import System.Collections.Generic
+
+func F(arr []Dictionary[string, int32].KeyCollection) []Dictionary[string, int32].KeyCollection? {
+    return arr
+}
+`
+        let clrNestedFixed = ApplyAndVerifyClean(clrNested, expectLinqImport: true)
+        Assert.Contains(
+            "(item System.Collections.Generic.Dictionary[string, int32].KeyCollection) -> cast[System.Collections.Generic.Dictionary[string, int32].KeyCollection?](item)",
+            clrNestedFixed,
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
     func IListToNullableElementIList_OffersCopyingAdapter_AndCompilesCleanly() {
         const source = `package P
 

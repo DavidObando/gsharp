@@ -10273,7 +10273,7 @@ partial class CSharpToGSharpTranslator {
                     if sym == nil || !SymbolEqualityComparer.Default.Equals(sym, targetDef) {
                         continue
                     }
-                    if !CallerSiteAcceptsWidenedReturn(call, retType, required, edgeByValue, flow, compilation) {
+                    if !CallerSiteAcceptsWidenedReturn(call, model, retType, required, edgeByValue, flow, compilation) {
                         return false
                     }
                 }
@@ -13289,12 +13289,71 @@ partial class CSharpToGSharpTranslator {
                     return SymbolEqualityComparer.Default.Equals(targetType, tp) ||
                         NullabilityImportAdapter.IsDeclaredNullable(targetType)
                 }
-                // Any container/composite type containing `tp` (e.g. `T[] -> IEnumerable<T>`,
-                // `List<T> -> IReadOnlyList<T>`) is only safe if the conversion preserves `tp`
-                // in the destination type rather than substituting a non-nullable reference type
-                // like `IEnumerable<object>` or `object[]`.
-                return MentionsSpecificTypeParameter(targetType, tp) &&
-                    !TypeUsesTypeParameterInForbiddingConstraint(targetType, tp)
+                // Any container/composite type containing `tp` is safe only when every
+                // occurrence of `tp` in `operandType` is preserved structurally in `targetType`
+                // (rejecting mixed substitutions such as `Func<T, T> -> Func<T, object>` and
+                // covariant drops such as `T[] -> IEnumerable<object>`).
+                return !TypeUsesTypeParameterInForbiddingConstraint(targetType, tp) &&
+                    PreservesEveryOccurrenceOfTypeParameter(operandType, targetType, tp)
+            }
+
+            private func PreservesEveryOccurrenceOfTypeParameter(
+                src ITypeSymbol,
+                dst ITypeSymbol,
+                tp ITypeParameterSymbol
+            ) bool {
+                if !MentionsSpecificTypeParameter(src, tp) {
+                    return true
+                }
+                if SymbolEqualityComparer.Default.Equals(src, tp) {
+                    return SymbolEqualityComparer.Default.Equals(dst, tp)
+                }
+                if src is IArrayTypeSymbol srcArr {
+                    if dst is IArrayTypeSymbol dstArr && srcArr.Rank == dstArr.Rank {
+                        return PreservesEveryOccurrenceOfTypeParameter(srcArr.ElementType, dstArr.ElementType, tp)
+                    }
+                    if srcArr.Rank == 1 &&
+                        dst is INamedTypeSymbol{TypeArguments: {Length: 1}} dstNamed &&
+                        dstNamed
+                        .OriginalDefinition
+                        .SpecialType is (
+                        SpecialType.System_Collections_Generic_IEnumerable_T or
+                            SpecialType.System_Collections_Generic_IReadOnlyList_T or
+                            SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
+                            SpecialType.System_Collections_Generic_IList_T or
+                            SpecialType.System_Collections_Generic_ICollection_T
+                    ) {
+                        return PreservesEveryOccurrenceOfTypeParameter(
+                            srcArr.ElementType,
+                            dstNamed.TypeArguments[0],
+                            tp
+                        )
+                    }
+                    return false
+                }
+                if src is INamedTypeSymbol srcNamed && dst is INamedTypeSymbol dstNamed {
+                    if SymbolEqualityComparer.Default.Equals(srcNamed.OriginalDefinition, dstNamed.OriginalDefinition) {
+                        let srcArgs = FlatTypeArguments(srcNamed)
+                        let dstArgs = FlatTypeArguments(dstNamed)
+                        if srcArgs.Count != dstArgs.Count {
+                            return false
+                        }
+                        for var i = 0; i < srcArgs.Count; i++ {
+                            if !PreservesEveryOccurrenceOfTypeParameter(srcArgs[i], dstArgs[i], tp) {
+                                return false
+                            }
+                        }
+                        return true
+                    }
+                    if IsSingleElementGenericContainerType(srcNamed) && IsCovariantOneArgSequenceInterface(dstNamed) {
+                        return PreservesEveryOccurrenceOfTypeParameter(
+                            srcNamed.TypeArguments[0],
+                            dstNamed.TypeArguments[0],
+                            tp
+                        )
+                    }
+                }
+                return false
             }
 
             private func TypeMentionsAnnotatedTypeParameter(type ITypeSymbol?, target ITypeParameterSymbol) bool {
@@ -13492,7 +13551,7 @@ partial class CSharpToGSharpTranslator {
                     let srcElem = PositionType(sourceType, "0")
                     let dstElem = PositionType(sinkType, "0")
                     if dstElem?.SpecialType == SpecialType.System_Object {
-                        return true
+                        return !required.Contains("0") || sinkPositions.Contains("0")
                     }
                     if srcElem == nil || dstElem == nil {
                         return false
@@ -13519,6 +13578,7 @@ partial class CSharpToGSharpTranslator {
 
             private func CallerSiteAcceptsWidenedReturn(
                 call InvocationExpressionSyntax,
+                model SemanticModel,
                 retType ITypeSymbol,
                 required HashSet[string],
                 edgeByValue Dictionary[
@@ -13590,7 +13650,9 @@ partial class CSharpToGSharpTranslator {
                     member.Expression,
                     current
                 ) &&
-                    member.Name.Identifier.ValueText is ("Count" or "Length") {
+                    !(member.Parent is InvocationExpressionSyntax) &&
+                    member.Name.Identifier.ValueText is ("Count" or "Length") &&
+                    model.GetSymbolInfo(member).Symbol is IPropertySymbol {
                     return true
                 }
                 if edgeByValue.TryGetValue(current, out var matchingEdges) && matchingEdges.Count > 0 {
@@ -13607,12 +13669,6 @@ partial class CSharpToGSharpTranslator {
                             break
                         }
                         if destType.SpecialType == SpecialType.System_Object {
-                            continue
-                        }
-                        if IsCovariantOneArgSequenceInterface(destType) && PositionType(
-                            destType,
-                            "0"
-                        )?.SpecialType == SpecialType.System_Object {
                             continue
                         }
                         let destNullable = HashSet[string](System.StringComparer.Ordinal)

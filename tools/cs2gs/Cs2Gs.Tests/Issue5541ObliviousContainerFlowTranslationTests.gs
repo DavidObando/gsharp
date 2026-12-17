@@ -1837,6 +1837,19 @@ public static class Use
         if (flag) { return Node.Holes(p); }
         return CovariantObjectView(fixedElem);
     }
+}`, `using System;
+using ObLib;
+
+public static class Use
+{
+    static T[] MixedFuncView<T>(T[] xs) where T : class { Func<T, T> id = x => x; Func<T, object> view = id; _ = view; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return MixedFuncView(fixedElem);
+    }
 }`} {
             let tree = CSharpSyntaxTree.ParseText(
                 source,
@@ -1952,6 +1965,18 @@ public static class Use
     public static List<string[]> PublicRows(string p) => new List<string[]> { new[] { p } };
     static List<string[]> WrapPublic(string p) => PublicRows(p);
     public static IEnumerable<string?[]> UseWrap(string p) => WrapPublic(p);
+}`, `using System.Collections.Generic;
+
+public static class ListExt
+{
+    public static int Count(this List<string[]> xs) => xs.Count;
+}
+
+public static class Use
+{
+    static List<string[]> ExtRows(string p) => new List<string[]> { new[] { p } };
+    public static int UseExt(string p) => ExtRows(p).Count();
+    public static IEnumerable<string?[]> AlsoCovariant(string p) => ExtRows(p);
 }`} {
             let tree = CSharpSyntaxTree.ParseText(
                 source,
@@ -1990,6 +2015,51 @@ public static class Use
                     d.Message.Contains("IEnumerable[[]string?]", StringComparison.Ordinal)
             )
         }
+
+        // A private `List<string>` helper with an `IEnumerable<object>` caller must stay
+        // `List[string]` rather than widening to `List[string?]` and breaking `IEnumerable[object]`.
+        const objCallerSource = `using System.Collections.Generic;
+
+public static class Use
+{
+    static List<string> Items() => new List<string> { "x" };
+    public static IEnumerable<object> AsObjects() => Items();
+    public static List<string?> AsNullableList() => Items();
+}`
+        let objTree = CSharpSyntaxTree.ParseText(
+            objCallerSource,
+            CSharpParseOptions(LanguageVersion.Latest),
+            path: "ObjCaller.cs"
+        )
+        let objComp = CSharpCompilation.Create(
+            "Use6264ObjCaller",
+            []SyntaxTree{objTree},
+            CSharpProjectLoader.RuntimeReferences().ToImmutableArray(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                NullableContextOptions.Enable
+            )
+        )
+        let objModel = objComp.GetSemanticModel(objTree)
+        let objDoc = LoadedDocument("ObjCaller.cs", objTree, objModel)
+        let objPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(objDoc, TranslationContext(objComp, objModel, objDoc.FilePath))
+        )
+            .Replace("\r\n", "\n")
+        Assert.Contains("private func Items() List[string]", objPrinted, StringComparison.Ordinal)
+        using let objResolver = ReferenceResolver.WithReferences([]string{})
+        let objGComp = GCompilation(objResolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(objPrinted))})
+        objGComp.IsLibrary = true
+        using let objPe = MemoryStream()
+        let objEmit = objGComp.Emit(objPe, pdbStream: nil, refStream: nil, assemblyName: "Use6264ObjCaller")
+        Assert.False(objEmit.Success)
+        Assert.Contains(
+            objEmit.Diagnostics,
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0155" && d.Message.Contains(
+                "List[string]",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("List[string?]", StringComparison.Ordinal)
+        )
     }
 
     /// PR #6265 review (Copilot 3): by-ref type-parameter detection uses
