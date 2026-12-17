@@ -611,6 +611,148 @@ Console.Write("${gm}/${gp}/${ilm}/${ilp}/${ilRefNil}|${lm}/${lp}/${am}/${ap}|${r
     }
 
     @Fact
+    func OpenNullable2_ConstrainedReceiverWithSideEffectingArgument_SnapshotsRefAndRetainsStructStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable enable
+namespace Imports4385ArgReplace;
+public interface IAdder {
+    int Total { get; }
+    int Value { get; set; }
+    void Add(int amount);
+}
+public sealed class ElemBox<T> {
+    public T?[] Items;
+    public ElemBox(T? initial) {
+        Items = new T?[] { initial };
+    }
+}
+`, "Imports4385ArgReplace")
+        let source = `import Imports4385ArgReplace
+import System
+
+struct MutableAdder : IAdder {
+    var total int32
+    var stored int32
+    prop Total int32 -> total
+    prop Value int32 {
+        get { return stored }
+        set { stored = value }
+    }
+    func Add(amount int32) {
+        total += amount
+    }
+}
+
+class RefAdder : IAdder {
+    var total int32
+    var stored int32
+    prop Total int32 -> total
+    prop Value int32 {
+        get { return stored }
+        set { stored = value }
+    }
+    func Add(amount int32) {
+        total += amount
+    }
+}
+
+class ReplaceState {
+    shared {
+        var ReplaceCalls int32 = 0
+        var IndexCalls int32 = 0
+        func NextIndex() int32 {
+            IndexCalls += 1
+            return 0
+        }
+    }
+}
+
+func ReplaceElement[U](box ElemBox[U], replacement U, amount int32) int32 {
+    ReplaceState.ReplaceCalls += 1
+    box.Items[0] = replacement
+    return amount
+}
+
+func CallAddWithReplacement[U IAdder](box ElemBox[U], replacement U, amount int32) {
+    box.Items[ReplaceState.NextIndex()].Add(ReplaceElement[U](box, replacement, amount))
+}
+
+func CallAddNoReplace[U IAdder](box ElemBox[U], amount int32) {
+    box.Items[ReplaceState.NextIndex()].Add(ComputeAmount(amount))
+}
+
+func ComputeAmount(amount int32) int32 {
+    ReplaceState.ReplaceCalls += 1
+    return amount
+}
+
+func SetPropWithReplacement[U IAdder](box ElemBox[U], replacement U, next int32) {
+    box.Items[ReplaceState.NextIndex()].Value = ReplaceElement[U](box, replacement, next)
+}
+
+// 1. Reference instantiation: Add must mutate ORIGINAL object, NOT replacement.
+let origAdd = RefAdder()
+let replAdd = RefAdder()
+let refAddBox = ElemBox[RefAdder](origAdd)
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+CallAddWithReplacement[RefAdder](refAddBox, replAdd, 17)
+let refAddRes = "${origAdd.Total}:${replAdd.Total}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+
+// 2. Reference instantiation: property setter must mutate ORIGINAL object, NOT replacement.
+let origProp = RefAdder()
+let replProp = RefAdder()
+let refPropBox = ElemBox[RefAdder](origProp)
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+SetPropWithReplacement[RefAdder](refPropBox, replProp, 99)
+let refPropRes = "${origProp.Value}:${replProp.Value}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+
+// 3. Mutable struct instantiation: retains original array element storage and evaluates index once.
+let structBox = ElemBox[MutableAdder](MutableAdder{})
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+CallAddNoReplace[MutableAdder](structBox, 23)
+let structAddRes = "${structBox.Items[0].Total}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+
+// 4. Nil reference instantiation: throws NRE before argument evaluation when checks are on.
+let nilBox = ElemBox[RefAdder](nil)
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+var nilAddRes = "NO_THROW"
+try {
+    CallAddWithReplacement[RefAdder](nilBox, RefAdder(), 5)
+} catch (e NullReferenceException) {
+    nilAddRes = if e.Message.Contains("was nil") && e.Message.Contains("U!") {
+        "ATTR:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+    } else {
+        "PLAIN:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+    }
+}
+
+Console.Write("${refAddRes}|${refPropRes}|${structAddRes}|${nilAddRes}")
+`
+        let (codeOn, diagOn) = fixture.TryCompile(source, "Probe4385ArgRepOn", true, "/warnaserror+", "/r:" + library)
+        Assert.True(codeOn == 0, diagOn)
+        let appOn = Path.Combine(fixture.Directory, "Probe4385ArgRepOn.dll")
+        IlVerifier.Verify(appOn, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("17:0:1:1|99:0:1:1|23:1:1|ATTR:1:0"), fixture.RunBytes(appOn))
+
+        let (codeOff, diagOff) = fixture.TryCompile(
+            source,
+            "Probe4385ArgRepOff",
+            true,
+            "/warnaserror+",
+            "/platform-nil-checks:off",
+            "/r:" + library
+        )
+        Assert.True(codeOff == 0, diagOff)
+        let appOff = Path.Combine(fixture.Directory, "Probe4385ArgRepOff.dll")
+        IlVerifier.Verify(appOff, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("17:0:1:1|99:0:1:1|23:1:1|PLAIN:1:1"), fixture.RunBytes(appOff))
+    }
+
+    @Fact
     func OpenNullable2_ClassConstrainedStillStatedNullable_RejectsDirectNonNullReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System.Collections.Generic

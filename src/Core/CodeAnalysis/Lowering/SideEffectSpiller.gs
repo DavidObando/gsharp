@@ -217,6 +217,95 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
+    protected override func RewriteImportedInstanceCallExpression(
+        node BoundImportedInstanceCallExpression
+    ) BoundExpression {
+        let rewritten = cast[BoundImportedInstanceCallExpression](base.RewriteImportedInstanceCallExpression(node))
+        if !rewritten.IsConstrainedTypeParameterCall ||
+            !HasObservableSideEffectArgument(rewritten.Arguments) ||
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver) {
+            return rewritten
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let capturedReceiver = this.CapturePropertyStorageReceiver(
+            rewritten.Receiver,
+            statements,
+            captureComponents: true
+        )
+        let call = BoundImportedInstanceCallExpression(
+            rewritten.Syntax,
+            capturedReceiver,
+            rewritten.Method,
+            rewritten.SignatureReturnType,
+            rewritten.Arguments,
+            rewritten.ArgumentRefKinds,
+            rewritten.TypeArgumentSymbols,
+            rewritten.ConstrainedReceiverTypeParameter,
+            rewritten.ConstrainedInterfaceType,
+            rewritten.IsNonVirtualBaseCall
+        ){
+            NonVirtualBaseTargetType = rewritten.NonVirtualBaseTargetType,
+            AssociatedProperty = rewritten.AssociatedProperty
+        }
+        rewritten.CopySignatureReturnTypeTo(call)
+        return BoundBlockExpression(rewritten.Syntax, statements.ToImmutable(), call)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
+    protected override func RewriteUserInstanceCallExpression(node BoundUserInstanceCallExpression) BoundExpression {
+        let rewritten = cast[BoundUserInstanceCallExpression](base.RewriteUserInstanceCallExpression(node))
+        if !rewritten.IsConstrainedTypeParameterCall ||
+            !HasObservableSideEffectArgument(rewritten.Arguments) ||
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver) {
+            return rewritten
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let capturedReceiver = this.CapturePropertyStorageReceiver(
+            rewritten.Receiver,
+            statements,
+            captureComponents: true
+        )
+        let call = BoundUserInstanceCallExpression(
+            rewritten.Syntax,
+            capturedReceiver,
+            rewritten.Method,
+            rewritten.Arguments,
+            rewritten.Type,
+            rewritten.ConstrainedReceiverTypeParameter,
+            rewritten.ConstrainedInterfaceType
+        ){MethodTypeArguments = rewritten.MethodTypeArguments}
+        return BoundBlockExpression(rewritten.Syntax, statements.ToImmutable(), call)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
+    protected override func RewriteClrIndexExpression(node BoundClrIndexExpression) BoundExpression {
+        let rewritten = cast[BoundClrIndexExpression](base.RewriteClrIndexExpression(node))
+        if !rewritten.IsConstrainedTypeParameterAccess ||
+            !HasObservableSideEffectArgument(rewritten.Arguments) ||
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Target) {
+            return rewritten
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let capturedTarget = this.CapturePropertyStorageReceiver(rewritten.Target, statements, captureComponents: true)
+        let index = BoundClrIndexExpression(
+            rewritten.Syntax,
+            capturedTarget,
+            rewritten.Indexer,
+            rewritten.Arguments,
+            rewritten.Type,
+            rewritten.ConstrainedReceiverTypeParameter,
+            rewritten.ConstrainedInterfaceType
+        )
+        return BoundBlockExpression(rewritten.Syntax, statements.ToImmutable(), index)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
     protected override func RewriteClrIndexAssignmentExpression(
         node BoundClrIndexAssignmentExpression
     ) BoundExpression {
@@ -230,6 +319,18 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return rewritten
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        var targetExpression = rewritten.TargetExpression
+        if rewritten.IsConstrainedTypeParameterAccess {
+            let candidateTarget = targetExpression ??
+                BoundVariableExpression(nil, BoundNodeForm.VariableTarget(rewritten))
+            if ShouldCaptureConstrainedCallReceiver(candidateTarget) {
+                targetExpression = this.CapturePropertyStorageReceiver(
+                    candidateTarget,
+                    statements,
+                    captureComponents: true
+                )
+            }
+        }
         let argsBuilder = ImmutableArray.CreateBuilder[BoundExpression](rewritten.Arguments.Length)
         for var i = 0; i < rewritten.Arguments.Length; i++ {
             let arg = rewritten.Arguments[i]
@@ -238,10 +339,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         }
         let value = this.MaybeSpill(rewritten.Value, spillValue, "val", statements)
         // Same form preservation as the slice/array path above.
-        let assignment = if rewritten.TargetExpression != nil {
+        let assignment = if targetExpression != nil {
             BoundClrIndexAssignmentExpression.WithExpressionTarget(
                 rewritten.Syntax,
-                rewritten.TargetExpression,
+                targetExpression,
                 rewritten.Indexer,
                 argsBuilder.ToImmutable(),
                 value,
@@ -333,7 +434,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     "an element write has a receiver",
                     expression: "rewritten.Receiver"
                 ),
-                statements
+                statements,
+                captureComponents: SideEffectAnalyzer.HasObservableSideEffect(value)
             )
             if !object.ReferenceEquals(receiver, rewritten.Receiver) {
                 value = ReceiverSubstitutionRewriter.Replace(value, rewritten.Receiver!!, receiver)
@@ -394,7 +496,11 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         } else if original != nil && IsInPlaceStorageWriteReceiver(original) {
             // Once-only evaluation for the storage chain (see
             // RewritePropertyAssignmentExpression).
-            receiver = this.CapturePropertyStorageReceiver(original, statements)
+            receiver = this.CapturePropertyStorageReceiver(
+                original,
+                statements,
+                captureComponents: SideEffectAnalyzer.HasObservableSideEffect(value)
+            )
             if !object.ReferenceEquals(receiver, original) {
                 value = ReceiverSubstitutionRewriter.Replace(value, original, receiver)
             }
@@ -1145,6 +1251,22 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             case {} expression: RefCapabilities.IsRefReturningAccess(expression)
             default: false
         }
+
+        private func HasObservableSideEffectArgument(arguments ImmutableArray[BoundExpression]) bool {
+            for argument in arguments {
+                if SideEffectAnalyzer.HasObservableSideEffect(argument) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ShouldCaptureConstrainedCallReceiver(receiver BoundExpression) bool ->
+        !IsBoxedTypeParameterReceiver(receiver) &&
+            !IsCapturedRuntimeGenericStorageReceiver(receiver) &&
+            receiver.Type is TypeParameterSymbol parameter &&
+            !parameter.HasValueTypeConstraint &&
+            !BindingBinder.IsReferenceTypeForConstraint(parameter) && IsInPlaceStorageWriteReceiver(receiver)
 
         /// Issue #4385: peels a representation-preserving `U! -> U` receiver
         /// wrapper — either an inserted/explicit `!!` platform nil check
