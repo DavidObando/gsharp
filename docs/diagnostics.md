@@ -296,7 +296,7 @@ Selected binding diagnostics populate `Diagnostic.Properties` with stable string
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0190 | Error | Async state machine unavailable for this function. | An `async func` uses a language feature that the GSharp async emitter does not yet support (e.g. `await` inside a nested `try` block). |
+| GS0190 | Error | Async state machine unavailable for this function. | State-machine synthesis failed for an `async` or `suspend` function — for example, the awaitable's method-builder type could not be resolved. (Ordinary `await` inside `try`, `catch`, and `finally` blocks is supported.) |
 
 ### Character literal diagnostics (GS0191–GS0195)
 

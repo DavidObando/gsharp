@@ -37,17 +37,7 @@ Attribute names below omit the `Attribute` suffix.
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
-<span id="persistent-managed-references-adr-0188"></span>
-
-## Persistent managed references
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0604 | Error | Invalid persistent-reference type, origin, permission, initialization, scoped escape, or suspension of a temporary borrow. | Use an admitted GC-owned location and compatible runtime; initialize non-null handles on every path, weaken permissions explicitly, and evaluate suspending values before borrowing. Unknown borrowed storage is never copied into a replacement location. |
-| GS0605 | Error | A rich anonymous field with an omitted type has no unambiguous heap-storable inferred type. | Add an explicit field type; `nil`, untyped lambdas/method groups, cycles, and ref-like values are not widened to `object`. |
-| GS0606 | Error | `adapt[I](source)` cannot produce a complete exact forwarding plan. | Supply an interface target and a non-null admitted source whose accessible public instance members exactly match every required slot. Static abstract/virtual members and operators require a separate design. |
-
-## Fixed-array ABI imports
+## Fixed-array ABI imports {/* #fixed-array-abi-imports-next-adr-0210-f1 */}
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
@@ -56,19 +46,54 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 This validates explicitly marked CLR contracts; it does not enable the planned
 value lowering of ordinary source `[N]T`.
 
-## Native protocols
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0629 | Error | Unsupported native protocol declaration, payload/signature/escape, absent required initialization, or unknown/invalid/incompatible canonical evidence. | Use the admitted nongeneric synchronous by-value core and exact accessible witnesses; initialize required storage, reference the canonical origin/contracts and matching implementation/ref metadata. Unknown evidence is not negative conformance. |
-
-## Native CLR span aliases
+## Native CLR span aliases {/* #native-clr-span-aliases-next-adr-0211 */}
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
 | GS0631 | Error | Invalid native CLR span alias: wrong arity or element type, a shadowed readonly form, unavailable core-library span types, a nullable constructor target, or an unsupported allocation literal. | Use one heap-storable element type and a target core library providing CLR spans. If `span` is shadowed, use `System.ReadOnlySpan[T]` explicitly. Construct a non-nullable CLR span; use existing CLR span constructors, not native collection allocation syntax. |
 | GS0632 | Error | Invalid UTF-8 span literal, unsupported literal form, invalid decoded Unicode scalar, lossy source decoding, unavailable target span helpers, or a constant initializer. | Use adjacent lowercase `u8"..."`, valid text escapes, and a target core library with `RuntimeHelpers.CreateSpan` and readonly span slicing. Use literal-only `+` explicitly; the span value is not a metadata constant. |
 | GS0633 | Error | `'ref'` or `'out'` modifier on an indexer parameter. | Use `'in'` for a readonly-by-reference indexer parameter, or pass the parameter by value; `'ref'` and `'out'` are not valid on indexer parameters. |
+
+## Native protocols {/* #native-protocols-next-adr-0205 */}
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0629 | Error | Unsupported native protocol declaration, payload/signature/escape, absent required initialization, or unknown/invalid/incompatible canonical evidence. | Use the admitted nongeneric synchronous by-value core and exact accessible witnesses; initialize required storage, reference the canonical origin/contracts and matching implementation/ref metadata. Unknown evidence is not negative conformance. |
+
+<span id="immutable-byte-string-diagnostics-gs0627gs0628"></span>
+
+## Immutable byte strings
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0627 | Error | Native byte strings require a matching immutable `Gsharp.Runtime.Values` runtime. | Reference the matching SDK runtime; CLR text and mutable arrays are never fallback representations. |
+| GS0628 | Error | A byte literal has a malformed escape/scalar, or its source file was decoded with replacement. | Use exact `\xHH` byte escapes or valid scalar escapes and save source in a valid BOM-selected Unicode encoding. |
+
+<span id="native-slice-diagnostics-gs0600gs0603"></span>
+
+## Native slices
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
+| GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
+| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
+| GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
+
+<span id="persistent-managed-references-adr-0188"></span>
+
+## Persistent managed references
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0604 | Error | Invalid persistent-reference type, origin, permission, initialization, scoped escape, or suspension of a temporary borrow. | Use an admitted GC-owned location and compatible runtime; initialize non-null handles on every path, weaken permissions explicitly, and evaluate suspending values before borrowing. Unknown borrowed storage is never copied into a replacement location. |
+
+## Capturing rich objects and structural adaptation
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0605 | Error | A rich anonymous field with an omitted type has no unambiguous heap-storable inferred type. | Add an explicit field type; `nil`, untyped lambdas/method groups, cycles, and ref-like values are not widened to `object`. |
+| GS0606 | Error | `adapt[I](source)` cannot produce a complete exact forwarding plan. | Supply an interface target and a non-null admitted source whose accessible public instance members exactly match every required slot. Static abstract/virtual members and operators require a separate design. |
 
 ## Severity levels
 
@@ -280,7 +305,7 @@ Selected binding diagnostics populate `Diagnostic.Properties` with stable string
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0190 | Error | Async state machine unavailable for this function. | An `async func` uses a language feature that the GSharp async emitter does not yet support (e.g. `await` inside a nested `try` block). |
+| GS0190 | Error | Async state machine unavailable for this function. | State-machine synthesis failed for an `async` or `suspend` function — for example, the awaitable's method-builder type could not be resolved. (Ordinary `await` inside `try`, `catch`, and `finally` blocks is supported.) |
 
 ### Character literal diagnostics (GS0191–GS0195)
 
@@ -443,23 +468,6 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS0411 | Error | A count-inferred `stackalloc []T` requires an initializer. | A count-inferred `stackalloc []T` written without a brace-delimited initializer, so its length is undeterminable (e.g. `stackalloc []int32`). Supply an initializer (`stackalloc []int32{1, 2, 3}`) or spell the count explicitly (`stackalloc [n]T`). |
 | GS0412 | Error | A `stackalloc [n]T{…}` initializer length must match the explicit count. | A `stackalloc [n]T{…}` whose explicit constant count `n` disagrees with the number of initializer elements (e.g. `stackalloc [2]int32{1, 2, 3}`). As in C#, the two must match; use the count-inferred `stackalloc []T{…}` to avoid repeating the length. |
 | GS9007 | Error | A type may contain at most one `shared` block. | A class or struct with two `shared { ... }` blocks; merge them into one. |
-
-### Immutable byte-string diagnostics (GS0627–GS0628)
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0627 | Error | Native byte strings require a matching immutable `Gsharp.Runtime.Values` runtime. | Reference the matching SDK runtime; CLR text and mutable arrays are never fallback representations. |
-| GS0628 | Error | A byte literal has a malformed escape/scalar, or its source file was decoded with replacement. | Use exact `\xHH` byte escapes or valid scalar escapes and save source in a valid BOM-selected Unicode encoding. |
-
-### Native slice diagnostics (GS0600–GS0603)
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
-| GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
-| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
-| GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
-
 
 ### Reference closure diagnostics (GS9100)
 
@@ -2117,7 +2125,7 @@ shape `(T1, ...T2) -> R`; other declaration sites report `GS0146`
 
 Cause/fix:
 
-- **GS0363 — `params` keyword.** Replace `params values []T` with `values...T`. The lowering and call-site behaviour are identical; this is purely a spelling decision.
+- **GS0363 — `params` keyword.** Replace `params values []T` with `values...T`. The lowering and call-site behaviour are identical; this is purely a spelling decision ( §"Structural rules" explains why the alias was rejected).
 - **GS0364 — multiple variadic parameters.** Pick the one parameter that should accept the parameter pack and drop the `...` from the others. The remaining variadic must be the last parameter (`GS0145`).
 - **GS0365 — variadic slot in `(...)-> R` is not a slice.** In an
   anonymous function-type clause the `...` marker turns the parameter
