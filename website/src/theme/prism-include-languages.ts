@@ -430,6 +430,124 @@ function hasTopLevelComma(source: string, openIndex: number, endIndex: number): 
   return false;
 }
 
+function lineCommentStart(source: string, index: number): number {
+  let lineStart = index;
+  while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1])) lineStart--;
+  let inQuote = '';
+  for (let i = lineStart; i <= index; i++) {
+    const c = source[i];
+    if (inQuote) {
+      if (inQuote !== '`' && c === '\\') i++;
+      else if (c === inQuote) inQuote = '';
+    } else if (c === '"' || c === "'" || c === '`') {
+      inQuote = c;
+    } else if (c === '/' && source[i + 1] === '/') {
+      return i;
+    } else if (c === '/' && source[i + 1] === '*') {
+      const close = source.indexOf('*/', i + 2);
+      if (close < 0 || close + 1 > index) return -1;
+      i = close + 1;
+    }
+  }
+  return -1;
+}
+
+function isDeclarationContext(source: string, index: number): boolean {
+  let i = index - 1;
+  while (i >= 0) {
+    while (i >= 0 && /\s/.test(source[i])) i--;
+    if (i < 0) return true;
+    const commentStart = lineCommentStart(source, i);
+    if (commentStart >= 0) {
+      i = commentStart - 1;
+      continue;
+    }
+    if (source[i] === '/' && source[i - 1] === '*') {
+      const open = source.lastIndexOf('/*', i - 2);
+      if (open < 0) return true;
+      i = open - 1;
+      continue;
+    }
+    break;
+  }
+  if (i < 0) return true;
+  if (source.startsWith('->', i - 1) || '=([,:?+-*/%&|^!~<>'.includes(source[i])) return false;
+  if (/[\p{L}\p{Nd}_]/u.test(source[i])) {
+    let start = i;
+    while (start > 0 && /[\p{L}\p{Nd}_$]/u.test(source[start - 1])) start--;
+    const prev = source.slice(start, i + 1);
+    if (['return', 'yield', 'throw', 'case', 'await', 'go'].includes(prev)) return false;
+    if (['async', 'suspend', 'unsafe'].includes(prev)) return isDeclarationContext(source, start);
+  }
+  return true;
+}
+
+function isMethodParameterList(source: string, openParen: number, afterParams: number): boolean {
+  let cursor = skipTrivia(source, openParen + 1);
+  const closeParen = afterParams - 1;
+  if (cursor >= closeParen) return true;
+  while (cursor < closeParen) {
+    while (source[cursor] === '@') {
+      cursor = skipTrivia(source, cursor + 1);
+      const seg = wordAt(source, cursor);
+      if (!seg) return false;
+      cursor = skipTrivia(source, cursor + seg.length);
+      if (source[cursor] === ':') {
+        cursor = skipTrivia(source, cursor + 1);
+        const targetSeg = wordAt(source, cursor);
+        if (!targetSeg) return false;
+        cursor = skipTrivia(source, cursor + targetSeg.length);
+      }
+      while (source[cursor] === '.') {
+        cursor = skipTrivia(source, cursor + 1);
+        const nextSeg = wordAt(source, cursor);
+        if (!nextSeg) return false;
+        cursor = skipTrivia(source, cursor + nextSeg.length);
+      }
+      if (source[cursor] === '(') {
+        const afterArgs = groupEnd(source, cursor);
+        if (afterArgs <= cursor || afterArgs > closeParen) return false;
+        cursor = skipTrivia(source, afterArgs);
+      }
+    }
+    let word = wordAt(source, cursor);
+    if (word === 'scoped') {
+      cursor = skipTrivia(source, cursor + word.length);
+      word = wordAt(source, cursor);
+    }
+    if (['ref', 'out', 'in', 'params'].includes(word)) {
+      const afterMod = skipTrivia(source, cursor + word.length);
+      const nextWord = wordAt(source, afterMod);
+      if (typeName(nextWord)) {
+        cursor = afterMod;
+        word = nextWord;
+      }
+    }
+    if (!typeName(word)) return false;
+    cursor = skipTrivia(source, cursor + word.length);
+    if (source.startsWith('...', cursor)) cursor = skipTrivia(source, cursor + 3);
+    const paramTypeEnd = typeEnd(source, cursor);
+    if (paramTypeEnd <= cursor || paramTypeEnd > closeParen) return false;
+    cursor = skipTrivia(source, paramTypeEnd);
+    if (source[cursor] === '=') {
+      cursor = skipTrivia(source, cursor + 1);
+      while (cursor < closeParen && source[cursor] !== ',') {
+        if ('"\'`([{'.includes(source[cursor])) {
+          const end = groupEnd(source, cursor);
+          if (end <= cursor || end > closeParen) return false;
+          cursor = skipTrivia(source, end);
+        } else {
+          cursor = skipTrivia(source, cursor + 1);
+        }
+      }
+    }
+    if (cursor === closeParen) return true;
+    if (source[cursor] !== ',') return false;
+    cursor = skipTrivia(source, cursor + 1);
+  }
+  return true;
+}
+
 function extensionFunctionDeclarationPattern(): RegExp {
   const head = /(?<![\p{L}\p{Nd}_$])(?:func|sequence)(?![\p{L}\p{Nd}_])/gu;
   const pattern = new RegExp(head.source, 'gu');
@@ -437,6 +555,7 @@ function extensionFunctionDeclarationPattern(): RegExp {
     head.lastIndex = this.lastIndex;
     let match: RegExpExecArray | null;
     while ((match = head.exec(source))) {
+      if (!isDeclarationContext(source, match.index)) continue;
       const openParen = skipTrivia(source, match.index + match[0].length);
       if (source[openParen] !== '(') continue;
       const afterReceiver = groupEnd(source, openParen);
@@ -459,28 +578,28 @@ function extensionFunctionDeclarationPattern(): RegExp {
       if (source[cursor] !== '(') continue;
       const afterParams = groupEnd(source, cursor);
       if (afterParams <= cursor) continue;
+      if (!isMethodParameterList(source, cursor, afterParams)) continue;
 
       if (name === 'unmanaged') {
         const afterCall = skipTrivia(source, afterParams);
         if (source.startsWith('->', afterCall)) {
           const retStart = skipTrivia(source, afterCall + 2);
+          const retWord = wordAt(source, retStart);
           const retEnd = typeEnd(source, retStart);
           const afterRet = skipTrivia(source, retEnd);
-          if (retEnd > retStart && (afterRet >= source.length || '{;,)'.includes(source[afterRet]))) {
+          // Exclude function-pointer returns (`unmanaged[Cdecl]() -> int32 { ... }`),
+          // while preserving arrow-bodied extensions returning anonymous objects (`-> object {}`).
+          if (retEnd > retStart && retWord !== 'object' && source[afterRet] === '{') {
             continue;
           }
         }
       }
 
       const nameEnd = nameStart + name.length;
-      const result = [
-        source.slice(match.index, nameEnd),
-        source.slice(match.index, nameStart),
-      ] as RegExpExecArray;
-      result.index = match.index;
-      result.input = source;
+      match[0] = source.slice(match.index, nameEnd);
+      match[1] = source.slice(match.index, nameStart);
       this.lastIndex = nameEnd;
-      return result;
+      return match;
     }
     this.lastIndex = 0;
     return null;
