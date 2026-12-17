@@ -189,12 +189,43 @@ ALLOWED_PROJECT_TARGETS = {
         "4a5f332b47ec810147c105b412a83cc5445cff3303d9a2d58ea72a845ac3cf03",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpExtensions"):
         "d8fd2949a5d6843e43538118b10b2fed19b9c24764ed40891bbc661271b14e06",
+    ("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj",
+     "GsharpPackCompilerRids"):
+        "1cb7e971e380b3ac62a4d774d0a9eba879eb9adb7ff1cc05b79adad72fdbb9a6",
+    ("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj",
+     "_GsharpStageCompilerRid"):
+        "a3a0bc7f2e88dcefa3b0501a67fccc131fce771fbf2248bdee8e086d9e1e5c07",
+}
+ALLOWED_PROJECT_TASKS = {
+    ("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj",
+     "GsharpAssertImages"):
+        "c8c598e349d6d18296db9f032a9e90cab0340653dbd3c9e2f8bddb3c8dcffea4",
 }
 ALLOWED_IMPORT_TARGETS = {
+    ("build/gsharp.build.targets", "_GsharpInitializeRepositoryVersion"):
+        "97487315484ec4e30f3b8179b829d7f3ab549f8148d3fcea756a6c42c2615c3f",
+    ("build/gsharp.build.targets", "_GsharpTrackRepositoryBuildTools"):
+        "dc717ecd12f121cd97cefd918ae846a0542ced1bcc57a07219dab2ab36e73e40",
+    ("build/gsharp.build.targets", "_GsharpValidateInTreeRuntimeReferences"):
+        "549bca0946ad9ed442449795c1afad08338388ef5a7cf23e6e69a8c70e8a38ae",
     ("build/gsharp.props", "InitGsharpProps"):
         "10a03c89258f8cf3691c70153f7f5a0d2d84b96d066db2393fcff50dedfe6988",
     ("build/notest.targets", "VSTest"):
         "bfddf78318f0ff1f89b6129a527838031625d098b450ac6729040b440d9b67cb",
+    ("build/sdk-publish.targets", "_GsharpPrepareSdkPublish"):
+        "83c567674ed7c5682923cb078a3398855918ceb0592bcf8795d5a1f6fc3663c8",
+    ("build/sdk-publish.targets", "_GsharpSetSdkPublishDir"):
+        "03eb395d8c4013d653fa562f1c4fc9ca1448cc690156b31e8f138354ae41e698",
+    ("build/sdk-publish.targets", "_GsharpPublishSdkPayload"):
+        "6f5931c794e4c15579dfd897c341b9baeb46d440ec2eb539a99f0a86d6108deb",
+    ("build/sdk-publish.targets", "_GsharpGetSdkPublishPayload"):
+        "ef8911e9397ab9e3bdb5ca819b84b33025f17376d21056bd47d3c693ed441cd8",
+    ("src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.SourceLink.targets",
+     "_GsharpGenerateSourceLink"):
+        "92790d4c86b060895e50ff23903597ca2f9fc80f78e35c54534d83e807bb6ed7",
+    ("src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.SourceLink.targets",
+     "_GsharpPrepareSourceLink"):
+        "135bf2d1548ccc7bf55487656b340d47b8874f097330acecea287578ca472640",
     ("src/Sdk/Gsharp.NET.Sdk.Bootstrap/build/Gsharp.NET.Sdk.Bootstrap.targets",
      "_GsharpCreateCoreCompileInputsCache"):
         "5f59c8d22354a5e7dd5b40f22ec3ec63f41a21c56cacc9c28bb1ceb188f1f396",
@@ -1536,7 +1567,11 @@ def inspect_project_xml(tree: Path, path: Path) -> None:
     for element in root.iter():
         tag = element.tag.rsplit("}", 1)[-1]
         if tag == "UsingTask":
-            raise CertificationError(f"unmodeled project task in {relative}")
+            task = element.attrib.get("TaskName", "")
+            expected = ALLOWED_PROJECT_TASKS.get((relative, task))
+            if expected is None or xml_definition_hash(element) != expected:
+                raise CertificationError(
+                    f"unmodeled project task definition {task!r} in {relative}")
         if tag == "Target":
             target = element.attrib.get("Name", "")
             expected = ALLOWED_PROJECT_TARGETS.get((relative, target))

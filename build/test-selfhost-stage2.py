@@ -3943,6 +3943,95 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         self.assertIn("--require-dotnet-archive", text)
         self.assertNotIn("run-selfhost-stage2-certification.sh", text)
 
+    def test_real_repository_stage2_projects_and_imports_pass_validation(self) -> None:
+        # Walk the real repository's stage-2 participating project closure and validate
+        # every project and evaluated repository import against the controller's allowlists.
+        root_projects = [
+            REPO / "src/Core/Core.gsproj",
+            REPO / "src/Compiler/Compiler.gsproj",
+            REPO / "test/Core.Tests/Core.Tests.gsproj",
+            REPO / "test/Compiler.Tests/Compiler.Tests.gsproj",
+            *(REPO / path for path in stage2.PACK_DEPENDENCIES if (REPO / path).is_file()),
+        ]
+        closure: set[Path] = set()
+        queue = list(root_projects)
+        while queue:
+            proj = queue.pop(0).resolve()
+            if proj in closure or not proj.is_file():
+                continue
+            closure.add(proj)
+            root_xml = ET.parse(proj).getroot()
+            for element in root_xml.iter():
+                if element.tag.rsplit("}", 1)[-1] == "ProjectReference":
+                    include = element.attrib.get("Include", "").replace("\\", "/")
+                    if include:
+                        queue.append((proj.parent / include).resolve())
+        self.assertGreaterEqual(len(closure), len(root_projects))
+        for proj in sorted(closure):
+            with self.subTest(project=proj.relative_to(REPO).as_posix()):
+                stage2.inspect_project_xml(REPO, proj)
+
+        evaluated_imports: set[Path] = {
+            REPO / "Directory.Build.props",
+            REPO / "Directory.Build.targets",
+            REPO / "build/gsharp.build.props",
+            REPO / "build/gsharp.build.targets",
+            REPO / "build/gsharp.props",
+            REPO / "build/notest.targets",
+            REPO / "build/sdk-publish.targets",
+            REPO / "src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.SourceLink.targets",
+            REPO / "test/Directory.Build.props",
+            REPO / "test/Directory.Build.targets",
+            REPO / "tools/Directory.Build.props",
+        }
+        preprocess_out = self.root / "preprocess.xml"
+        for proj in root_projects:
+            result = subprocess.run(
+                [
+                    "dotnet", "msbuild", str(proj),
+                    f"-preprocess:{preprocess_out}", "-nologo",
+                    "-p:Configuration=Release", "-nodeReuse:false",
+                ],
+                cwd=REPO, capture_output=True,
+                env={**os.environ, "MSBUILDDISABLENODEREUSE": "1",
+                     "DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER": "1"},
+            )
+            self.assertEqual(
+                0, result.returncode,
+                f"msbuild -preprocess failed for {proj.relative_to(REPO)}: "
+                + result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace"),
+            )
+            for path_text in stage2.preprocessed_import_paths(preprocess_out.read_bytes()):
+                candidate = Path(path_text).resolve()
+                if stage2.contains(REPO, candidate) and candidate != proj.resolve():
+                    evaluated_imports.add(candidate)
+
+        self.assertIn(REPO / "build/gsharp.build.targets", evaluated_imports)
+        self.assertIn(REPO / "build/sdk-publish.targets", evaluated_imports)
+        for imp in sorted(evaluated_imports):
+            with self.subTest(repo_import=imp.relative_to(REPO).as_posix()):
+                stage2.inspect_repository_import(REPO, imp, external=False)
+
+        # Negative witness: tampering one byte of _GsharpInitializeRepositoryVersion MUST fail closed.
+        tampered_tree = self.root / "tampered-repo"
+        tampered_targets = tampered_tree / "build/gsharp.build.targets"
+        tampered_targets.parent.mkdir(parents=True)
+        original_targets = (REPO / "build/gsharp.build.targets").read_text(encoding="utf-8")
+        self.assertIn("_GsharpInitializeRepositoryVersion", original_targets)
+        tampered_targets.write_text(
+            original_targets.replace(
+                'BeforeTargets="PrepareForBuild"',
+                'BeforeTargets="CoreCompile"',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            stage2.CertificationError,
+            "unmodeled imported target definition '_GsharpInitializeRepositoryVersion'",
+        ):
+            stage2.inspect_repository_import(tampered_tree, tampered_targets, external=False)
+
 
 if __name__ == "__main__":
     unittest.main()
