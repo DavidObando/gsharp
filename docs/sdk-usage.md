@@ -80,7 +80,7 @@ threads or process events; compiler reuse does not yet assume those contexts
 unload safely. Roslyn source generators continue to run in the separate
 generator tool.
 
-Workers retire after 16 requests, after 60 idle seconds, or when a full
+Workers retire after 64 requests, after 60 idle seconds, or when a full
 collection reports at least 256 MiB of retained managed memory, or the
 post-request working set reaches 1 GiB. These are
 retained-memory and request-count bounds, not limits on a compilation's

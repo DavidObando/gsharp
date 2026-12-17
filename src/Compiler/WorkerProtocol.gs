@@ -12,7 +12,7 @@ import SystemObject = System.Object
 internal shared class WorkerProtocol {
     internal const Version int32 = 3
     internal const MaxFrameBytes int32 = 16 * 1024 * 1024
-    internal const MaxRequests int32 = 16
+    internal const MaxRequests int32 = 64
     internal const MaxRetainedBytes int64 = 256 * 1024 * 1024
     internal const MaxWorkingSetBytes int64 = 1024 * 1024 * 1024
     internal const IdleMilliseconds int32 = 60000

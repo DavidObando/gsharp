@@ -84,7 +84,7 @@ open class Issue5134WorkerRequestCapTests : IDisposable {
             }
             Assert.Equal(expectedExit, workerExit)
 
-            // Spot-check byte-identical output and diagnostics against standalone gsc across worker epochs.
+            // Spot-check byte-identical output and diagnostics against standalone gsc across the single worker lifetime.
             if i == 0 || i == 9 || i == 25 || i == 49 {
                 let workerDiagnostics = string.Join("\n", output.Concat(errors))
                 let workerBytes = if workerExit == 0 {
@@ -112,35 +112,43 @@ open class Issue5134WorkerRequestCapTests : IDisposable {
         }
 
         Assert.Equal(totalRequests, retainedSamples.Count)
+        Assert.Equal(totalRequests, pids.Count)
+        Assert.Equal(totalRequests, retireFlags.Count)
 
-        // Verify worker reuse matches WorkerProtocol.MaxRequests exactly and no premature memory retirements occur.
-        let maxRequests = WorkerProtocol.MaxRequests
-        for var i = 0; i < totalRequests; i++ {
-            let expectedRetire = ((i + 1) % maxRequests) == 0
-            Assert.Equal(expectedRetire, retireFlags[i])
-            if (i % maxRequests) > 0 {
-                Assert.Equal(pids[i - 1], pids[i])
-            } else if i > 0 {
-                Assert.NotEqual(pids[i - 1], pids[i])
-            }
-        }
+        // All 50 consecutive requests must reuse one single worker PID without retiring (#5134).
+        let workerPid = pids[0]
+        Assert.NotEmpty(retireFlags)
+        Assert.All(retireFlags, (retire bool) -> Assert.False(retire))
+        Assert.NotEmpty(pids)
+        Assert.All(pids, (pid int32) -> Assert.Equal(workerPid, pid))
+        Assert.Equal(1, pids.Distinct().Count())
 
-        // Verify retained heap stays flat and well below MaxRetainedBytes across all 50 requests.
+        // Verify retained heap stays flat and well below MaxRetainedBytes across requests 10..50.
         let maxRetained = retainedSamples.Max()
         Assert.True(
             maxRetained < WorkerProtocol.MaxRetainedBytes,
             "Max retained heap $maxRetained exceeded worker budget ${WorkerProtocol.MaxRetainedBytes}."
         )
-        let earlyWindow = retainedSamples.Skip(2).Take(12).ToArray()
-        let lateWindow = retainedSamples.Skip(36).Take(12).ToArray()
+        let steadySamples = retainedSamples.Skip(9).ToArray()
+        Assert.Equal(totalRequests - 9, steadySamples.Length)
+        let steadyMin = steadySamples.Min()
+        let steadyMax = steadySamples.Max()
+        let steadyDelta = steadyMax - steadyMin
+        let steadyDeltaLimit = 32L * 1024L * 1024L
+        Assert.True(
+            steadyDelta <= steadyDeltaLimit,
+            "Retained heap spread across requests 10..50 was $steadyDelta bytes (min=$steadyMin, max=$steadyMax, limit=$steadyDeltaLimit)."
+        )
+        let earlyWindow = retainedSamples.Skip(9).Take(10).ToArray()
+        let lateWindow = retainedSamples.Skip(totalRequests - 10).Take(10).ToArray()
         Assert.NotEmpty(earlyWindow)
         Assert.NotEmpty(lateWindow)
         let earlyAvg = earlyWindow.Average((v int64) -> float64(v))
         let lateAvg = lateWindow.Average((v int64) -> float64(v))
-        let driftLimit = float64(32L * 1024L * 1024L)
+        let driftLimit = float64(16L * 1024L * 1024L)
         Assert.True(
             lateAvg <= earlyAvg + driftLimit,
-            "Retained heap drifted upward from earlyAvg=$earlyAvg to lateAvg=$lateAvg bytes."
+            "Retained heap drifted upward across requests 10..50 from earlyAvg=$earlyAvg to lateAvg=$lateAvg bytes."
         )
     }
 
