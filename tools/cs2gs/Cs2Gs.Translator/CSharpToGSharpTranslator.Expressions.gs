@@ -14530,11 +14530,7 @@ partial class CSharpToGSharpTranslator {
                 case binary is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax when binary.IsKind(
                     Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression
                 ) {
-                    // Issue #5541: gsc gives `a ?? b` a non-null top level when `b` is a
-                    // platform-typed (`T!`) read of frozen oblivious metadata.
-                    if this.ReadsPlatformTypedImportTopLevel(binary.Right) {
-                        return true
-                    }
+                    // Option B (#4364, #5955): a platform-typed fallback propagates `T!`, not bare `T`.
                     return if UnwrapTranslatedValue(translated) is BinaryExpression{Operator: "??"} translatedBinary {
                         this.GSharpExpressionIsStaticallyNonNull(binary.Right, translatedBinary.Right)
                     } else {

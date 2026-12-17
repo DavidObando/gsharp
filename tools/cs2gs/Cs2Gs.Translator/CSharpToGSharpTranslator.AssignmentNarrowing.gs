@@ -1598,6 +1598,10 @@ partial class CSharpToGSharpTranslator {
                     this.GSharpExpressionIsStaticallyNonNull(suppression)
                 }
             }
+            if unwrapped is CheckedExpressionSyntax checkedExpression {
+                // gsc erases checked/unchecked wrappers without changing platform narrowing.
+                return this.GSharpValueHasNonNullType(checkedExpression.Expression, allowPlatform)
+            }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
                 // Option B (#4364, #5955): a platform fallback propagates `T!`, and
                 // ExpressionBinder.GetAssignedValueType never narrows a nullable target

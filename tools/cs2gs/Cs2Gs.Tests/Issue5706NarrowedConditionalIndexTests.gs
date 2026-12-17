@@ -1700,6 +1700,73 @@ public static class Lib
     }
 
     @Fact
+    func Issue5955_InferredLocalPlatformCoalesce_KeepsConditionalIndexOnFallbackStore() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using ObLib5936;
+public static class Demo
+{
+    static string InferredLocal(string? seed, string? other, bool nil)
+    {
+        var p = seed ?? Lib.Value(nil);
+        string? s = null;
+        s = other ?? p;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    public static string Run() =>
+        InferredLocal(null, null, true) + "|" + InferredLocal(null, null, false) + "|" +
+        InferredLocal(null, "k", true);
+}`, `
+#nullable disable
+namespace ObLib5936;
+public static class Lib
+{
+    public static string Value(bool nil) => nil ? null : "x";
+}`, rejectConditionalIndexWarnings: true)
+        Assert.Contains("s?[0]", printed)
+    }
+
+    @Fact
+    func Issue5955_CheckedAndUncheckedPlatformStores_MatchCompilerNarrowing() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using ObLib5936;
+public static class Demo
+{
+    static string CheckedDirect(bool nil)
+    {
+        string? s = null;
+        s = checked(Lib.Value(nil));
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string UncheckedDirect(bool nil)
+    {
+        string? s = null;
+        s = unchecked(Lib.Value(nil));
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string CheckedCoalesced(string? seed, bool nil)
+    {
+        string? s = null;
+        s = checked(seed ?? Lib.Value(nil));
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    public static string Run() =>
+        CheckedDirect(true) + "|" + CheckedDirect(false) + "|" +
+        UncheckedDirect(true) + "|" + UncheckedDirect(false) + "|" +
+        CheckedCoalesced(null, true) + "|" + CheckedCoalesced(null, false);
+}`, `
+#nullable disable
+namespace ObLib5936;
+public static class Lib
+{
+    public static string Value(bool nil) => nil ? null : "x";
+}`, rejectConditionalIndexWarnings: true)
+        Assert.Contains("s?[0]", printed)
+        Assert.Contains("object.ReferenceEquals(receiver, nil)", printed)
+    }
+
+    @Fact
     func RepeatedAssignmentPrefixes_ReuseCompletedNarrowingQueries() {
         let assignments = String.Concat(Enumerable.Repeat("s = flag ? s : \"b\";\n", 24))
         let parenthesized = String.Concat(Enumerable.Repeat("s = (flag ? s : \"b\");\n", 24))
