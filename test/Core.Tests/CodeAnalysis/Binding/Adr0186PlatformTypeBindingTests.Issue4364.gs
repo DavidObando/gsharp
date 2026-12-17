@@ -164,17 +164,36 @@ func MakeDerived() Derived -> Derived()`
         Assert.DoesNotContain(compiled.Diagnostics, (d DiagnosticLine) -> d.Id == "GS0536")
     }
 
-    @Fact
-    func Issue5955_PlatformCoalesceAssignment_DoesNotNarrowNullableTarget() {
+    @Theory
+    @InlineData("s = seed ?? Ob.Nil()", "s")
+    @InlineData("s = (seed ?? Ob.Nil())", "s")
+    @InlineData("s = ((seed ?? Ob.Nil()))", "s")
+    @InlineData("s = checked(seed ?? Ob.Nil())", "s")
+    @InlineData("s = unchecked(seed ?? Ob.Nil())", "s")
+    @InlineData("s = ({ let _ = 1\n    seed ?? Ob.Nil() })", "s")
+    @InlineData("s = (other = (seed ?? Ob.Nil()))", "s")
+    @InlineData("s = (other = (seed ?? Ob.Nil()))", "other")
+    func Issue5955_PlatformCoalesceAssignment_DoesNotNarrowNullableTarget(assignment string, checkedVar string) {
         using let world = World()
         let compiled = world.Compile(`    var seed string? = nil
     var s string? = nil
-    s = seed ?? Ob.Nil()
-    Console.WriteLine(s.Length)`, NullabilityMode.PlatformTypes)
+    var other string? = nil
+    ` + assignment + `
+    Console.WriteLine(` + checkedVar + `.Length)`, NullabilityMode.PlatformTypes)
         Assert.False(compiled.Success, Describe(compiled))
         Assert.Contains(
             compiled.Diagnostics,
             (d DiagnosticLine) -> d.Id == "GS0158" && d.Message.Contains("Length", StringComparison.Ordinal)
         )
+    }
+
+    @Fact
+    func Issue5955_ParenthesizedNonNullCoalesceAssignment_StillNarrowsNullableTarget() {
+        using let world = World()
+        let output = world.Run(`    var seed string? = nil
+    var s string? = nil
+    s = (seed ?? "ok")
+    Console.WriteLine(s.Length)`, NullabilityMode.PlatformTypes)
+        Assert.Equal("2", output.Trim())
     }
 }

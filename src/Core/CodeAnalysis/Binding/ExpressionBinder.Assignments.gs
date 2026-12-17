@@ -230,11 +230,15 @@ internal partial class ExpressionBinder {
             nil,
             variable,
             convertedExpression,
-            GetAssignedValueType(syntax.Expression, boundExpression)
+            GetAssignedValueType(syntax.Expression, boundExpression, variable.Type)
         )
     }
 
-    private func GetAssignedValueType(rhsSyntax ExpressionSyntax, boundExpression BoundExpression) TypeSymbol {
+    private func GetAssignedValueType(
+        rhsSyntax ExpressionSyntax,
+        boundExpression BoundExpression,
+        targetType TypeSymbol
+    ) TypeSymbol {
         var currentSyntax = rhsSyntax
         while true {
             if currentSyntax is ParenthesizedExpressionSyntax parenthesized {
@@ -270,9 +274,16 @@ internal partial class ExpressionBinder {
         if current is BoundConversionExpression{
             Syntax: not CallExpressionSyntax,
             Expression: BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} coalesce
-        } &&
-            coalesce.Type.ReferenceNullability != ReferenceNullabilityKind.Platform {
-            return coalesce.Type
+        } {
+            return if coalesce.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
+                targetType
+            } else {
+                coalesce.Type
+            }
+        }
+        if current is BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} directCoalesce &&
+            directCoalesce.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
+            return targetType
         }
         return current.Type
     }

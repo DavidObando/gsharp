@@ -110,9 +110,27 @@ Console.WriteLine(nonNull)
                 startInfo.ArgumentList.Add(outputPath)
                 using let process = Process.Start(startInfo) ??
                     throw InvalidOperationException("Failed to start emitted program.")
-                let stdout = process.StandardOutput.ReadToEnd()
-                let stderr = process.StandardError.ReadToEnd()
-                Assert.True(process.WaitForExit(30_000), "Emitted program timed out.")
+                let stdoutTask = process.StandardOutput.ReadToEndAsync()
+                let stderrTask = process.StandardError.ReadToEndAsync()
+                var exited bool
+                var stdout = string.Empty
+                var stderr = string.Empty
+                try {
+                    exited = process.WaitForExit(30_000)
+                } finally {
+                    if !process.HasExited {
+                        try {
+                            process.Kill(entireProcessTree: true)
+                        } catch (InvalidOperationException) { }
+                    }
+                    process.WaitForExit()
+                    try {
+                        stdout = stdoutTask.GetAwaiter().GetResult()
+                    } finally {
+                        stderr = stderrTask.GetAwaiter().GetResult()
+                    }
+                }
+                Assert.True(exited, "Emitted program timed out.")
                 return (process.ExitCode, stdout.ReplaceLineEndings(Environment.NewLine), stderr)
             } finally {
                 try {
