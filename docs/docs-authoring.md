@@ -51,6 +51,27 @@ Console.WriteLine("Hello, world!")
 
 Use `csharp`, `go`, `bash`, and `json` for other languages. When showing program output, follow the code block with a plain ```` ```text ```` block.
 
+### Diagrams
+
+Use a `mermaid` code block for a diagram, such as a UML class, sequence, or state diagram. The site renders it as an image in both themes:
+
+````md
+```mermaid
+classDiagram
+    class Shape {
+        <<interface>>
+        +Area() float64
+    }
+    class Circle {
+        +Radius float64
+        +Area() float64
+    }
+    Shape <|.. Circle
+```
+````
+
+Keep diagrams small. Say the same thing in the text, because some readers cannot see the diagram.
+
 ### Prefer checked-in samples
 
 Whenever possible, G# code shown in the docs should come from a real, compiling program checked in under the repository's `samples/` directory (each `samples/NAME.gs` may have a sibling `samples/NAME.golden` capturing its expected stdout). This guarantees the examples actually compile and run, because `SampleConformanceTests` builds every sample with `gsc`, runs it, and diffs stdout against the golden file.
