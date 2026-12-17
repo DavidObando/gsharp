@@ -93,7 +93,7 @@ Character literals are single-quoted and represent exactly one UTF-16 code unit 
 
 ### String literals
 
-Normal string literals are delimited by double quotes and interpret standard backslash escapes (`\'`, `\"`, `\\`, `\0`, `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\x` with one to four hex digits, `\u` with four hex digits, and `\U` with eight hex digits). Write `\"` for a literal double quote; doubled-quote (`""`) escaping is not supported. Raw strings are delimited by backticks, may span lines, do not process escapes or interpolation, normalize CR and CRLF to LF in their value, and cannot contain a backtick.
+Normal string literals are delimited by double quotes and interpret the same backslash escapes as character literals (`\'`, `\"`, `\\`, `\0`, `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\x` with one to four hex digits, `\u` with four hex digits, and `\U` with eight hex digits). Write `\"` for a literal double quote; doubled-quote (`""`) escaping is not supported. Raw strings are delimited by backticks, may span lines, do not process escapes or interpolation, normalize CR and CRLF to LF in their value, and cannot contain a backtick.
 
 Interpolation is sigil-free: holes live inside ordinary double-quoted strings, not behind a C#-style `$"…"` prefix. A hole is either `$name`, which captures a single identifier, or a braced `${expression}`. Use `$$` for a literal dollar sign. There is no `{{`/`}}` brace escaping; a literal brace is just a brace. Braced interpolation parses the captured expression text as a fresh expression syntax tree whose tokens carry absolute source spans, so IDE features (hover, go-to-definition, find-references, completion, signature help) work inside a hole.
 
@@ -121,7 +121,7 @@ Console.WriteLine("answer=${n *
 
 Malformed interpolation is reported by dedicated diagnostics: `GS0220` (non-constant alignment), `GS0221` (handler forwarding), `GS0222` (unterminated hole), `GS0223` (empty hole), `GS0224` (empty format specifier), and `GS0225` (newline in the literal portion of the string). By default an interpolated string lowers to `System.Runtime.CompilerServices.DefaultInterpolatedStringHandler`; when its contextual target type is `IFormattable` or `FormattableString` it instead lowers to `FormattableStringFactory.Create`, deferring formatting so the caller selects the culture. See the [CLR interop reference](./clr-interop.md#interpolated-strings-and-formatting).
 
-### UTF-8 span literals {/* #utf-8-span-literals-next */}
+### UTF-8 span literals
 
 An adjacent lowercase `u8"` starts a noninterpolating UTF-8 text literal.
 Its natural type is the target core library's `System.ReadOnlySpan[byte]`,
@@ -138,7 +138,7 @@ func ShowUtf8() {
 ShowUtf8()
 ```
 
-In executable compilations, top-level `ref struct` bindings (including `readonly span[byte]` and user-declared `ref struct` types) are stored in entry-point-local slots on `<Main>$` rather than hoisted to `<Program>` static fields. They remain usable across top-level statements in the entry point, while referencing them from declared functions, methods, local functions, or lambdas reports `GS9004`. In library compilations (`/target:library`) or other entry-point-less contexts, top-level by-ref-like bindings report `GS0219`, and interactive REPL bindings do not persist across submissions.
+In executable compilations, top-level `ref struct` bindings (including `readonly span[byte]` and user-declared `ref struct` types) are stored in entry-point-local IL slots inside `<Main>$` rather than hoisted to `<Program>` static fields. They remain usable across top-level statements in the entry point, while referencing them from declared functions, methods, local functions, or lambdas reports `GS9004`. In library compilations (`/target:library`) or other entry-point-less contexts, top-level by-ref-like bindings report `GS0219`, and interactive REPL bindings do not persist across submissions.
 
 Source scalars and decoded text escapes encode to UTF-8 without normalization
 or a BOM. Supported escapes are `\0`, `\a`, `\b`, `\f`, `\n`, `\r`,
@@ -324,7 +324,7 @@ An initializer-less `var` binds the named type's **zero value**: `0`/`false` for
 
 ### Predeclared types
 
-The predeclared primitive and special type names are `bool`, `uint8`, `int8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `nint`, `nuint`, `float32`, `float64`, `decimal`, `char`, `string`, `object`, `void`, and the special literal type `nil`. Width-bearing integer names are canonical.  /  additionally accepts the friendly numeric aliases `int` (→ `int32`), `uint` (→ `uint32`), `long` (→ `int64`), `ulong` (→ `uint64`), `short` (→ `int16`), `ushort` (→ `uint16`), `byte` (→ `uint8`), `sbyte` (→ `int8`), `float` (→ `float32`), and `double` (→ `float64`) in every type-clause position; the alias resolves to the canonical `TypeSymbol` at the binder, so diagnostics, `typeof`, `nameof`, hover, and IL always print the canonical name. Aliases are reserved type names — a `type` / `struct` / `class` / `enum` / `delegate` declaration that tries to shadow one is rejected with `GS0102`.
+The predeclared primitive and special type names are `bool`, `uint8`, `int8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `nint`, `nuint`, `float32`, `float64`, `decimal`, `char`, `string`, `object`, `void`, and the special literal type `nil`. Width-bearing integer names are canonical. G# additionally accepts the friendly numeric aliases `int` (→ `int32`), `uint` (→ `uint32`), `long` (→ `int64`), `ulong` (→ `uint64`), `short` (→ `int16`), `ushort` (→ `uint16`), `byte` (→ `uint8`), `sbyte` (→ `int8`), `float` (→ `float32`), and `double` (→ `float64`) in every type-clause position; the alias resolves to the canonical `TypeSymbol` at the binder, so diagnostics, `typeof`, `nameof`, hover, and IL always print the canonical name. Aliases are reserved type names — a `type` / `struct` / `class` / `enum` / `delegate` declaration that tries to shadow one is rejected with `GS0102`.
 
 ### Boolean types
 
@@ -811,7 +811,7 @@ protocol Auditable {
 
 **Capability tests, coverage, and overloads.** `is` and `as` capability tests consult recorded finite coverage evidence; known mismatches yield `false` or `nil`, whereas unknown or malformed evidence diagnoses or fails at an explicit runtime boundary. Overload applicability uses finite positive conformance coverage rather than a nominal hierarchy; the compiler discovers actual insertions across all bodies in the compilation (including top-level statements and later-bound factories) and rebinds against the stable closure, diagnosing if the closure is unstable. Native-discriminator `switch` statements/expressions, compound total-capture/concrete-payload patterns, and native inputs nested inside property or list patterns require an explicit `is`/`as` intermediate view.
 
-**Storage, escapes, and cross-assembly boundaries.** Required `P` storage must be initialized (`P?` permits outer absence, not a present nullable payload). Native-bearing auto-properties (including synthesized data-primary properties), imported native constructors/base initializers, `managed[P]` projections, fixed-array slot positions, aggregate equality/hash operations, method-group/function-literal captures of native state, native-bearing exception throws, and storage-erasing casts or captures to `object`, delegates, or generic containers remain gated. Public native contracts require accessible concrete payload types and emit versioned canonical assembly metadata (`GSharp.NativeProtocols.v1` / `GSharp.NativeStorage.v1`) so G#-to-G# implementation and reference assemblies preserve exact targets, nullability, origin, and finite coverage. Existing nominal `interface` declarations and `adapt[I](...)` remain unchanged. See the [native protocol contract boundary](./clr-interop.md#native-protocol-contract-boundary-next).
+**Storage, escapes, and cross-assembly boundaries.** Required `P` storage must be initialized (`P?` permits outer absence, not a present nullable payload). Native-bearing auto-properties (including synthesized data-primary properties), imported native constructors/base initializers, `managed[P]` projections, fixed-array slot positions, aggregate equality/hash operations, method-group/function-literal captures of native state, native-bearing exception throws, and storage-erasing casts or captures to `object`, delegates, or generic containers remain gated. Public native contracts require accessible concrete payload types and emit versioned canonical assembly metadata (`GSharp.NativeProtocols.v1` / `GSharp.NativeStorage.v1`) so G#-to-G# implementation and reference assemblies preserve exact targets, nullability, origin, and finite coverage. Existing nominal `interface` declarations and `adapt[I](...)` remain unchanged. See the [native protocol contract boundary](./clr-interop.md#native-protocol-contract-boundary).
 
 ### Enums
 
@@ -962,7 +962,7 @@ matching public instance `op_*Assignment` special-name method.
 ```ebnf
 FunctionDecl      = "func" ( ReceiverClause | InterfaceQualifierClause )? ( identifier | OperatorName | ConversionOperatorName ) TypeParamList? "(" Parameters? ")" RefReturnClause? FunctionBody .
 AsyncFunctionDecl = "async" FunctionDecl .
-FunctionBody      = Block | "->" Expression | ";" .  (* "->" Expression = expression-bodied member,  /  *)
+FunctionBody      = Block | "->" Expression | ";" .  (* "->" Expression = expression-bodied member *)
 ReceiverClause    = "(" Parameter ")" .
 InterfaceQualifierClause = "(" TypeClause ")" .
 OperatorName      = "operator" OperatorToken .
@@ -2101,7 +2101,7 @@ Statement = Block | Annotation* VariableDecl | IfStmt | IfLetStmt | GuardLetStmt
 
 ### Assignment and variable statements
 
-Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed /  and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`)..
+Bindings are introduced with `let` (immutable) or `var` (mutable); the legacy Go-style `name := expr` short declaration was removed and the parser now emits `GS0305` against any occurrence of `:=`. Multi-target assignment accepts existing writable locals, fields, properties, array/map/CLR-indexer elements, nested member targets, and pointer dereferences. All target receiver/index/address components are evaluated left-to-right before any RHS; RHS values are then evaluated once, and writes occur left-to-right. A single tuple-valued RHS is evaluated once and unified by element when its arity matches the target count: `a, b = Pair()`. The parallel `a, b := x, y` form is removed (use one `let`/`var` declaration per name). Increment and decrement are available both as statements and as value-producing expressions: prefix `++x`/`--x` yields the value after mutation, postfix `x++`/`x--` yields the value before mutation. The operand is evaluated once (the receiver of an indexed or member target is not re-evaluated), so they compose correctly inside short-circuit and branching expressions (e.g. `while i > 0 && i-- > 1 { }`).
 
 A `let` or `var` may carry a `ref` prefix to declare a **ref-aliasing local** ( follow-up): `let ref m = arr[i]` produces a local whose IL slot is a managed pointer (`T&`) that aliases the right-hand-side storage. The RHS must be an lvalue (`GS0256`); ref locals are illegal at top level, inside `async` / iterator bodies, and as `const` (`GS0258`). Reads and writes through the alias forward to the underlying storage.
 
