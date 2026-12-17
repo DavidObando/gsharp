@@ -237,6 +237,63 @@ import System.Linq
     }
 
     @Fact
+    func OpenNullable2_GenericRefReturnAndArrayElement_ReadWriteVerifyAndExecute() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable enable
+namespace Imports4385Ref;
+public sealed class RefBox<T> {
+    private T? _value;
+    public T?[] Items;
+    public RefBox(T? initial) {
+        _value = initial;
+        Items = new T?[] { initial };
+    }
+    public ref T? GetRef() => ref _value;
+}
+`, "Imports4385Ref")
+        let source = `import Imports4385Ref
+import System
+
+func ReadRef[U](box RefBox[U]) U -> box.GetRef()
+
+func WriteRef[U](box RefBox[U], value U) {
+    box.GetRef() = value
+}
+
+func ReadWriteArrayElem[U](box RefBox[U], next U) (U, U) {
+    let first = box.Items[0]
+    box.Items[0] = next
+    return (first, box.Items[0])
+}
+
+let intBox = RefBox[int32](11)
+let i0 = ReadRef[int32](intBox)
+WriteRef[int32](intBox, 22)
+let i1 = ReadRef[int32](intBox)
+let (ia0, ia1) = ReadWriteArrayElem[int32](intBox, 44)
+
+let strBox = RefBox[string](nil)
+let s0 = ReadRef[string](strBox) == nil
+WriteRef[string](strBox, "abc")
+let s1 = ReadRef[string](strBox)
+let (sa0, sa1) = ReadWriteArrayElem[string](strBox, "q")
+
+let nullableIntBox = RefBox[int32?](nil)
+let n0 = ReadRef[int32?](nullableIntBox).HasValue
+WriteRef[int32?](nullableIntBox, 7)
+let n1 = ReadRef[int32?](nullableIntBox) ?? -1
+let (na0, na1) = ReadWriteArrayElem[int32?](nullableIntBox, 8)
+
+Console.Write("${i0}/${i1}/${ia0}/${ia1}|${s0}/${s1}/${sa0 == nil}/${sa1}|${n0}/${n1}/${na0.HasValue}/${na1 ?? -1}")
+`
+        let (code, diagnostics) = fixture.TryCompile(source, "Probe4385Ref", true, "/warnaserror+", "/r:" + library)
+        Assert.True(code == 0, diagnostics)
+        let app = Path.Combine(fixture.Directory, "Probe4385Ref.dll")
+        IlVerifier.Verify(app, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("11/22/11/44|True/abc/True/q|False/7/False/8"), fixture.RunBytes(app))
+    }
+
+    @Fact
     func OpenNullable2_ClassConstrainedStillStatedNullable_RejectsDirectNonNullReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System.Collections.Generic

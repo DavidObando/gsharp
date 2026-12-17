@@ -833,7 +833,8 @@ internal partial class MethodBodyEmitter {
             MetadataTypeSymbolQueries.IsObjectType(expectedType) {
             return
         }
-        if expectedType is TypeParameterSymbol expectedTp {
+        let coreExpected = expectedType.StripTopLevelPlatform()
+        if coreExpected is TypeParameterSymbol expectedTp {
             this.il.OpCode(ILOpCode.Unbox_any)
             this.il.Token(this.ResolveElementTypeToken(expectedTp))
             return

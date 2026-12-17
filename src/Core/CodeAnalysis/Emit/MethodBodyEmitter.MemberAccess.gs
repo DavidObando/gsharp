@@ -411,7 +411,7 @@ internal partial class MethodBodyEmitter {
         // that yields the object reference typed as the constraint) so the
         // verifier accepts the subsequent `ldfld` against the constraint class —
         // the same shape the C# compiler emits for `t.field`.
-        if fa.Receiver.Type is TypeParameterSymbol fieldReceiverTp {
+        if fa.Receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol fieldReceiverTp {
             this.EmitExpression(fa.Receiver!!)
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.ResolveElementTypeToken(fieldReceiverTp))
@@ -547,7 +547,8 @@ internal partial class MethodBodyEmitter {
             // `!!T` value — box it (a runtime no-op for a reference-type
             // instantiation) so the subsequent `stfld` is verifiable, mirroring
             // the read/variable-receiver-write paths.
-            if addressReceiver == nil && fas.ReceiverExpression!!.Type is TypeParameterSymbol fieldExprAssnTp {
+            if addressReceiver == nil &&
+                fas.ReceiverExpression!!.Type.StripTopLevelPlatform() is TypeParameterSymbol fieldExprAssnTp {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(this.ResolveElementTypeToken(fieldExprAssnTp))
             }
@@ -612,7 +613,7 @@ internal partial class MethodBodyEmitter {
         // type is a type parameter constrained to a class (`t.F = v` with
         // `t : T`, `T : Base`). Mirrors EmitFieldAccess's read-side
         // `box !!T; ldfld` with `box !!T; stfld`.
-        if fieldReceiver.Type is TypeParameterSymbol fieldAssnTp {
+        if fieldReceiver.Type.StripTopLevelPlatform() is TypeParameterSymbol fieldAssnTp {
             this.EmitLoadVariable(fieldReceiver)
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.ResolveElementTypeToken(fieldAssnTp))
@@ -790,7 +791,7 @@ internal partial class MethodBodyEmitter {
         }
         // Issue #1235: constrained dispatch handles both reference- and
         // value-type substitutions without boxing a value-type receiver.
-        if access.Receiver.Type is TypeParameterSymbol tpReceiver {
+        if access.Receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol tpReceiver {
             this.EmitConstrainedTypeParameterReceiver(access.Receiver!!)
             this.il.OpCode(ILOpCode.Constrained)
             this.il.Token(this.ResolveElementTypeToken(tpReceiver))
@@ -887,7 +888,7 @@ internal partial class MethodBodyEmitter {
         }
         // Issue #1235 (write side): constrained dispatch preserves writes when
         // T is a value type and avoids boxing when T is a reference type.
-        if assn.Receiver.Type is TypeParameterSymbol tpAssnReceiver {
+        if assn.Receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol tpAssnReceiver {
             this.EmitConstrainedTypeParameterReceiver(assn.Receiver!!)
             this.EmitExpression(assn.Value)
             this.il.OpCode(ILOpCode.Dup)
@@ -1801,7 +1802,7 @@ internal partial class MethodBodyEmitter {
     }
 
     internal func TryEmitBoxedValueTypeReceiver(receiver BoundExpression) bool {
-        if receiver.Type is TypeParameterSymbol {
+        if receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol {
             return false
         }
         if receiver is BoundVariableExpression bve {
@@ -2041,13 +2042,14 @@ internal partial class MethodBodyEmitter {
 
     /// ADR-0039: Emits ldind.* or ldobj for loading a value through a managed pointer.
     private func EmitLoadIndirect(pointeeType TypeSymbol) {
-        if pointeeType.IsValueTypeNullable ||
-            (pointeeType.TryGetStatedNullableUnderlying(out var loadOpenTp) && loadOpenTp is TypeParameterSymbol) {
+        let corePointee = pointeeType.StripTopLevelPlatform()
+        if corePointee.IsValueTypeNullable ||
+            (corePointee.TryGetStatedNullableUnderlying(out var loadOpenTp) && loadOpenTp is TypeParameterSymbol) {
             this.il.OpCode(ILOpCode.Ldobj)
-            this.il.Token(this.ResolveElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(corePointee))
             return
         }
-        let special = MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(pointeeType)
+        let special = MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(corePointee)
         if special == SpecialType.Int32 || special == SpecialType.UInt32 {
             this.il.OpCode(ILOpCode.Ldind_i4)
         } else if special == SpecialType.Int64 || special == SpecialType.UInt64 {
@@ -2064,11 +2066,11 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ldind_i1)
         } else if special == SpecialType.Byte || special == SpecialType.Boolean {
             this.il.OpCode(ILOpCode.Ldind_u1)
-        } else if pointeeType is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
+        } else if corePointee is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             this.il.OpCode(ILOpCode.Ldind_i)
-        } else if pointeeType is TypeParameterSymbol || MethodBodyHandleQueries.IsValueType(pointeeType) {
+        } else if corePointee is TypeParameterSymbol || MethodBodyHandleQueries.IsValueType(corePointee) {
             this.il.OpCode(ILOpCode.Ldobj)
-            this.il.Token(this.ResolveElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(corePointee))
         } else {
             this.il.OpCode(ILOpCode.Ldind_ref)
         }
@@ -2076,13 +2078,14 @@ internal partial class MethodBodyEmitter {
 
     /// ADR-0056 §2: Emits stind.* or stobj to store a value through a managed pointer.
     private func EmitStoreIndirect(pointeeType TypeSymbol) {
-        if pointeeType.IsValueTypeNullable ||
-            (pointeeType.TryGetStatedNullableUnderlying(out var storeOpenTp) && storeOpenTp is TypeParameterSymbol) {
+        let corePointee = pointeeType.StripTopLevelPlatform()
+        if corePointee.IsValueTypeNullable ||
+            (corePointee.TryGetStatedNullableUnderlying(out var storeOpenTp) && storeOpenTp is TypeParameterSymbol) {
             this.il.OpCode(ILOpCode.Stobj)
-            this.il.Token(this.ResolveElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(corePointee))
             return
         }
-        let special = MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(pointeeType)
+        let special = MethodBodyHandleQueries.TryGetBuiltInPrimitiveSpecialType(corePointee)
         if special == SpecialType.Int32 || special == SpecialType.UInt32 {
             this.il.OpCode(ILOpCode.Stind_i4)
         } else if special == SpecialType.Int64 || special == SpecialType.UInt64 {
@@ -2095,11 +2098,11 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Stind_i2)
         } else if special == SpecialType.Byte || special == SpecialType.SByte || special == SpecialType.Boolean {
             this.il.OpCode(ILOpCode.Stind_i1)
-        } else if pointeeType is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
+        } else if corePointee is PointerTypeSymbol or FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
             this.il.OpCode(ILOpCode.Stind_i)
-        } else if pointeeType is TypeParameterSymbol || MethodBodyHandleQueries.IsValueType(pointeeType) {
+        } else if corePointee is TypeParameterSymbol || MethodBodyHandleQueries.IsValueType(corePointee) {
             this.il.OpCode(ILOpCode.Stobj)
-            this.il.Token(this.ResolveElementTypeToken(pointeeType))
+            this.il.Token(this.ResolveElementTypeToken(corePointee))
         } else {
             this.il.OpCode(ILOpCode.Stind_ref)
         }

@@ -6957,7 +6957,8 @@ internal class ReflectionMetadataEmitter {
     ) bool {
         // A constrained type parameter needs an address even though its
         // value/reference shape is unknown until the generic is closed.
-        if !IsValueTypeSymbol(receiver.Type) && !(receiver.Type is TypeParameterSymbol) {
+        let receiverCore = receiver.Type.StripTopLevelPlatform()
+        if !IsValueTypeSymbol(receiverCore) && !(receiverCore is TypeParameterSymbol) {
             return false
         }
         // ADR-0184 amendment: shared with the binder's ref-safe-scope walk —
@@ -6968,8 +6969,8 @@ internal class ReflectionMetadataEmitter {
         if receiver is BoundDereferenceExpression {
             return false
         }
-        if receiver.Type is not TypeParameterSymbol &&
-            IsValueTypeSymbol(receiver.Type) &&
+        if receiverCore is not TypeParameterSymbol &&
+            IsValueTypeSymbol(receiverCore) &&
             SideEffectSpiller.GetReceiverStorageView(receiver) is {} storage && !object.ReferenceEquals(
             storage,
             receiver

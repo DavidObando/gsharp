@@ -238,7 +238,9 @@ internal partial class MethodBodyEmitter {
                 outType
             }
             let loadForCompare() -> void = if compareType == TypeSymbol.Object &&
-                (MethodBodyHandleQueries.IsValueType(outType) || outType is TypeParameterSymbol) {
+                (
+                MethodBodyHandleQueries.IsValueType(outType) || outType.StripTopLevelPlatform() is TypeParameterSymbol
+            ) {
                 () -> {
                     this.il.LoadLocal(outSlot)
                     this.il.OpCode(ILOpCode.Box)
@@ -381,7 +383,7 @@ internal partial class MethodBodyEmitter {
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, tp.TargetType) {
                 if !MethodBodyHandleQueries.IsValueType(outType) {
                     this.il.LoadLocal(outSlot)
-                    if outType is TypeParameterSymbol {
+                    if outType.StripTopLevelPlatform() is TypeParameterSymbol {
                         this.il.OpCode(ILOpCode.Box)
                         this.il.Token(this.ResolveElementTypeToken(outType))
                     }
