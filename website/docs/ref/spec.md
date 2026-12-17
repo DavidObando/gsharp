@@ -2799,6 +2799,8 @@ The v1 supported `UnmanagedType` set is `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, 
 A P/Invoke declaration may override its return representation with `@return:MarshalAs(UnmanagedType.…)`:
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @DllImport("native")
 @return:MarshalAs(UnmanagedType.U1)
 func IsReady() bool;
