@@ -352,6 +352,38 @@ func NestedTupleBA(i int32) int32 {
     return x.inner.a * 100 + x.inner.b * 10 + x.Item2
 }
 
+func CallableTupleAB(i int32) int32 {
+    let f = switch i {
+        case 0: (x int32 = 0) -> (keep: x, left: 1)
+        default: (x int32 = 0) -> (keep: x, right: 2)
+    }
+    return f().keep * 10 + f(5).keep + f().Item2
+}
+
+func CallableTupleBA(i int32) int32 {
+    let f = switch i {
+        case 0: (x int32 = 0) -> (keep: x, right: 2)
+        default: (x int32 = 0) -> (keep: x, left: 1)
+    }
+    return f().keep * 10 + f(5).keep + f().Item2
+}
+
+func SwappedParamsAB(i int32) int32 {
+    let f = switch i {
+        case 0: (a int32 = 1, b int32 = 2) -> a + b
+        default: (b int32 = 1, a int32 = 2) -> a + b
+    }
+    return f(b: 3)
+}
+
+func SwappedParamsBA(i int32) int32 {
+    let f = switch i {
+        case 0: (b int32 = 1, a int32 = 2) -> a + b
+        default: (a int32 = 1, b int32 = 2) -> a + b
+    }
+    return f(b: 3)
+}
+
 func Main() {
     let m = map[string, int32]{"k": 10}
     let d = Dictionary[string, int32]()
@@ -360,12 +392,16 @@ func Main() {
     Console.WriteLine("def ${DefaultLambdaAB(0)} ${DefaultLambdaAB(1)} ${DefaultLambdaBA(0)} ${DefaultLambdaBA(1)}")
     Console.WriteLine("ref ${ContravariantRefAB(0)} ${ContravariantRefAB(1)} ${ContravariantRefBA(0)} ${ContravariantRefBA(1)}")
     Console.WriteLine("nest ${NestedTupleAB(0)} ${NestedTupleAB(1)} ${NestedTupleBA(0)} ${NestedTupleBA(1)}")
+    Console.WriteLine("ctup ${CallableTupleAB(0)} ${CallableTupleAB(1)} ${CallableTupleBA(0)} ${CallableTupleBA(1)}")
+    Console.WriteLine("swap ${SwappedParamsAB(0)} ${SwappedParamsAB(1)} ${SwappedParamsBA(0)} ${SwappedParamsBA(1)}")
 }`
         let output = CompileVerifyAndRun(source)
         Assert.Contains("map 11 22 22 11", output)
         Assert.Contains("def 6 26 26 6", output)
         Assert.Contains("ref 5 6 6 5", output)
         Assert.Contains("nest 123 456 456 123", output)
+        Assert.Contains("ctup 6 7 7 6", output)
+        Assert.Contains("swap 4 4 4 4", output)
     }
 
     shared {

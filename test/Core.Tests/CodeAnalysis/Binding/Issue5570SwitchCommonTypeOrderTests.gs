@@ -418,6 +418,48 @@ let x = switch i {
         Assert.Equal(TypeSymbol.Int64, tuple.ElementTypes[1])
     }
 
+    @Theory
+    @InlineData("case 0: (x int32 = 0) -> (keep: x, left: 1)\n default: (x int32 = 0) -> (keep: x, right: 2)")
+    @InlineData("case 0: (x int32 = 0) -> (keep: x, right: 2)\n default: (x int32 = 0) -> (keep: x, left: 1)")
+    @InlineData(
+        "case 0: (x int32 = 0) -> (keep: x, a: 1)\n case 1: (x int32 = 0) -> (keep: x, b: 2)\n default: (x int32 = 0) -> (keep: x, a: 3)"
+    )
+    @InlineData(
+        "case 0: (x int32 = 0) -> (keep: x, b: 2)\n case 1: (x int32 = 0) -> (keep: x, a: 1)\n default: (x int32 = 0) -> (keep: x, a: 3)"
+    )
+    func Switch_EquivalentCallablesReturningNamedTuples_RestoreAgreeingTupleNamesInAllOrders(arms string) {
+        let scope_ = BindGlobalScope(`
+let i = 0
+let f = switch i {
+    ` + arms + `
+}
+let v = f().keep + f(5).Item2
+`)
+        Assert.Empty(scope_.Diagnostics)
+        let fnType = Assert.IsType[FunctionTypeSymbol](
+            scope_.Variables.Single((v VariableSymbol) -> v.Name == "f").Type
+        )
+        let retTuple = Assert.IsType[TupleTypeSymbol](fnType.ReturnType)
+        Assert.True(retTuple.HasNames)
+        Assert.Equal("keep", retTuple.ElementNames[0])
+        Assert.Null(retTuple.ElementNames[1])
+    }
+
+    @Theory
+    @InlineData("case 0: (a int32 = 1, b int32 = 2) -> a + b\n default: (b int32 = 1, a int32 = 2) -> a + b")
+    @InlineData("case 0: (b int32 = 1, a int32 = 2) -> a + b\n default: (a int32 = 1, b int32 = 2) -> a + b")
+    func Switch_EquivalentCallablesWithSwappedParameterNames_PreserveUniqueParameterListInBothOrders(arms string) {
+        let diagnostics = Bind(`
+func Pick(i int32) int32 {
+    let f = switch i {
+        ` + arms + `
+    }
+    return f(b: 3) + f(a: 4)
+}
+`)
+        Assert.Empty(diagnostics)
+    }
+
     shared {
         private const InterfaceHierarchy string = `
 interface ILeft { func Left() int32; }
