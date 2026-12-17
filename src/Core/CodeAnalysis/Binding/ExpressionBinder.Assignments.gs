@@ -239,6 +239,36 @@ internal partial class ExpressionBinder {
         boundExpression BoundExpression,
         targetType TypeSymbol
     ) TypeSymbol {
+        var current = boundExpression
+        var sawBlock = false
+        while current is BoundBlockExpression block {
+            sawBlock = true
+            if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
+                resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
+                DelegateRefKindUtilities.TryFindCleanupBlockResultInitializer(
+                block.Statements,
+                resultLocal
+            ) is {} initExpr {
+                current = initExpr
+                continue
+            }
+            current = block.Expression
+        }
+        // Composed expressions (coalesce, conditional, switch, block) whose result is
+        // platform-typed `T!` preserve nil when stored into a nullable target; keep
+        // `targetType` so they do not falsely narrow the target to non-null `T`.
+        if targetType.IsStatedNullable && current.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
+            var platformSource = current
+            while platformSource is BoundConversionExpression{Syntax: not CallExpressionSyntax, Expression: {} inner} {
+                platformSource = inner
+            }
+            if sawBlock ||
+                platformSource is BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} ||
+                platformSource is BoundConditionalExpression ||
+                platformSource is BoundSwitchExpression {
+                return targetType
+            }
+        }
         var currentSyntax = rhsSyntax
         while true {
             if currentSyntax is ParenthesizedExpressionSyntax parenthesized {
@@ -258,19 +288,6 @@ internal partial class ExpressionBinder {
         if currentSyntax is not BinaryExpressionSyntax{OperatorToken: {Kind: SyntaxKind.QuestionQuestionToken}} {
             return boundExpression.Type
         }
-        var current = boundExpression
-        while current is BoundBlockExpression block {
-            if block.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
-                resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
-                DelegateRefKindUtilities.TryFindCleanupBlockResultInitializer(
-                block.Statements,
-                resultLocal
-            ) is {} initExpr {
-                current = initExpr
-                continue
-            }
-            current = block.Expression
-        }
         if current is BoundConversionExpression{
             Syntax: not CallExpressionSyntax,
             Expression: BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} coalesce
@@ -280,10 +297,6 @@ internal partial class ExpressionBinder {
             } else {
                 coalesce.Type
             }
-        }
-        if current is BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} directCoalesce &&
-            directCoalesce.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
-            return targetType
         }
         return current.Type
     }

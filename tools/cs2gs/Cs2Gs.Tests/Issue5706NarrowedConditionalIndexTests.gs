@@ -1664,9 +1664,30 @@ public static class Demo
         s = seed ?? Lib.Value(nil);
         return object.ReferenceEquals(s, null) + ":" + s?[0];
     }
+    static string Conditional(bool flag, string? seed, bool nil)
+    {
+        string? s = null;
+        s = (flag ? seed ?? Lib.Value(nil) : "ok");
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string DirectConditional(bool flag, bool nil)
+    {
+        string? s = null;
+        s = (flag ? Lib.Value(nil) : "ok");
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string Switched(bool flag, string? seed, bool nil)
+    {
+        string? s = null;
+        s = (flag switch { true => seed ?? Lib.Value(nil), _ => "ok" });
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
     public static string Run() =>
         Nested(null, true) + "|" + Nested(null, false) + "|" + Nested("k", true) + "|" +
-        Single(null, true) + "|" + Single(null, false);
+        Single(null, true) + "|" + Single(null, false) + "|" +
+        Conditional(true, null, true) + "|" + Conditional(false, null, true) + "|" +
+        DirectConditional(true, true) + "|" + DirectConditional(false, true) + "|" +
+        Switched(true, null, true) + "|" + Switched(false, null, true);
 }`, `
 #nullable disable
 namespace ObLib5936;

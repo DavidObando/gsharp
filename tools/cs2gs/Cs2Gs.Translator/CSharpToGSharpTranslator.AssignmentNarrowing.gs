@@ -1605,8 +1605,9 @@ partial class CSharpToGSharpTranslator {
                 return this.GSharpValueHasNonNullType(coalesce.Right, allowPlatform: false)
             }
             if this.ComposedValueOperands(unwrapped) is {} operands {
+                // Match ExpressionBinder.GetAssignedValueType: composed expressions with platform arms do not narrow.
                 return operands.Count > 0 && operands.All(
-                    (operand ExpressionSyntax) -> this.GSharpValueHasNonNullType(operand, allowPlatform)
+                    (operand ExpressionSyntax) -> this.GSharpValueHasNonNullType(operand, allowPlatform: false)
                 )
             }
             return this.GSharpExpressionIsStaticallyNonNull(unwrapped) ||

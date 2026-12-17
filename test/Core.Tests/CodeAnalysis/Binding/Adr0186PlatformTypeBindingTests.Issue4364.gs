@@ -173,9 +173,15 @@ func MakeDerived() Derived -> Derived()`
     @InlineData("s = ({ let _ = 1\n    seed ?? Ob.Nil() })", "s")
     @InlineData("s = (other = (seed ?? Ob.Nil()))", "s")
     @InlineData("s = (other = (seed ?? Ob.Nil()))", "other")
+    @InlineData("s = (if flag { seed ?? Ob.Nil() } else { \"ok\" })", "s")
+    @InlineData("s = (if flag { Ob.Nil() } else { \"ok\" })", "s")
+    @InlineData("s = (flag ? seed ?? Ob.Nil() : \"ok\")", "s")
+    @InlineData("s = (switch flag { case true: seed ?? Ob.Nil() default: \"ok\" })", "s")
+    @InlineData("s = (switch flag { case true: Ob.Nil() default: \"ok\" })", "s")
     func Issue5955_PlatformCoalesceAssignment_DoesNotNarrowNullableTarget(assignment string, checkedVar string) {
         using let world = World()
-        let compiled = world.Compile(`    var seed string? = nil
+        let compiled = world.Compile(`    let flag = true
+    var seed string? = nil
     var s string? = nil
     var other string? = nil
     ` + assignment + `
@@ -187,13 +193,20 @@ func MakeDerived() Derived -> Derived()`
         )
     }
 
-    @Fact
-    func Issue5955_ParenthesizedNonNullCoalesceAssignment_StillNarrowsNullableTarget() {
+    @Theory
+    @InlineData("s = (seed ?? \"ok\")", "2")
+    @InlineData("s = (if flag { seed ?? \"ok\" } else { \"a\" })", "2")
+    @InlineData("s = (switch flag { case true: seed ?? \"ok\" default: \"a\" })", "2")
+    func Issue5955_ParenthesizedNonNullCoalesceAssignment_StillNarrowsNullableTarget(
+        assignment string,
+        expected string
+    ) {
         using let world = World()
-        let output = world.Run(`    var seed string? = nil
+        let output = world.Run(`    let flag = true
+    var seed string? = nil
     var s string? = nil
-    s = (seed ?? "ok")
+    ` + assignment + `
     Console.WriteLine(s.Length)`, NullabilityMode.PlatformTypes)
-        Assert.Equal("2", output.Trim())
+        Assert.Equal(expected, output.Trim())
     }
 }
