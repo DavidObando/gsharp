@@ -52,6 +52,7 @@ open class Program {
             WarnNotAsErrorIds = HashSet[string](StringComparer.OrdinalIgnoreCase)
             ConditionalSymbols = HashSet[string](StringComparer.Ordinal)
             InvalidConditionalSymbolNames = List[string]()
+            PathMap = List[KeyValuePair[string, string]]()
         }
 
         prop ConditionalSymbols HashSet[string] {
@@ -284,6 +285,15 @@ open class Program {
         /// Gets or sets a value indicating whether the emit should be deterministic (from /deterministic,
         /// /deterministic+/-).
         prop Deterministic bool
+
+        /// Gets or sets a value indicating whether CodeView PDB paths must be directory-independent
+        /// (from /deterministic-source-paths, /deterministic-source-paths+/-).
+        prop DeterministicSourcePaths bool
+
+        /// Gets the Roslyn-compatible `/pathmap:` source prefix remappings accumulated across switches.
+        prop PathMap List[KeyValuePair[string, string]] {
+            get;
+        }
 
         /// Gets or sets a value indicating whether all primary source files are embedded in the Portable PDB
         /// (from /embed, /embed+/-).
@@ -638,6 +648,8 @@ open class Program {
                             PdbFilePath = parsed.PdbPath,
                             SourceLinkFilePath = parsed.SourceLinkPath,
                             Deterministic = parsed.Deterministic,
+                            DeterministicSourcePaths = parsed.DeterministicSourcePaths,
+                            PathMap = parsed.PathMap.ToImmutableArray(),
                             EmbedAllSources = parsed.EmbedAllSources
                         }
                     }
@@ -1709,6 +1721,15 @@ open class Program {
                 }
                 case "deterministic" {
                     result.Deterministic = BooleanValue(use.Toggle, value)
+                }
+                case "deterministic-source-paths" {
+                    result.DeterministicSourcePaths = BooleanValue(use.Toggle, value)
+                }
+                case "pathmap" {
+                    if !SourcePathMapper.TryParsePathMap(value, out var entries, out var error) {
+                        throw CommandLineException(error ?? "/pathmap requires <source>=<target> entries.")
+                    }
+                    result.PathMap.AddRange(entries)
                 }
                 case "embed" {
                     // Bare /embed embeds all primary sources in the PDB, matching csc semantics.

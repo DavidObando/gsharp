@@ -3096,6 +3096,8 @@ open class Compilation : IDisposable {
                 PdbFilePath: source.PdbFilePath,
                 SourceLinkFilePath: source.SourceLinkFilePath,
                 Deterministic: source.Deterministic,
+                DeterministicSourcePaths: source.DeterministicSourcePaths,
+                PathMap: source.PathMap,
                 EmbedAllSources: source.EmbedAllSources
             }
         }

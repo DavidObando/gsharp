@@ -73,7 +73,8 @@ internal class PortablePdbEmitter {
         if this.documentsByTree.TryGetValue(tree, out var existing) {
             return existing
         }
-        let path = tree.Text?.FileName ?? string.Empty
+        let rawPath = tree.Text?.FileName ?? string.Empty
+        let path = SourcePathMapper.MapPath(rawPath, this.options.PathMap)
         // Use the precomputed on-disk SHA-256 checksum (including any BOM) when
         // available so debuggers bind breakpoints without retaining raw file
         // bytes on every SourceText (#6323).

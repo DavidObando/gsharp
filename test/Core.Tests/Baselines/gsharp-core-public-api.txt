@@ -4342,21 +4342,27 @@ type sealed class GSharp.Core.CodeAnalysis.Documentation.DocumentationComment : 
   property public System.Collections.Immutable.ImmutableArray`1<GSharp.Core.CodeAnalysis.Documentation.DocReference> SeeAlso { get; init; }
 type sealed class GSharp.Core.CodeAnalysis.Emit.DebugInformationOptions : System.Object
   method public Boolean get_Deterministic()
+  method public Boolean get_DeterministicSourcePaths()
   method public Boolean get_EmbedAllSources()
   method public GSharp.Core.CodeAnalysis.Emit.DebugInformationFormat get_Format()
   method public String get_PdbFilePath()
   method public String get_SourceLinkFilePath()
+  method public System.Collections.Immutable.ImmutableArray`1<System.Collections.Generic.KeyValuePair`2<String, String>> get_PathMap()
   method public Void .ctor()
   method public Void set_Deterministic(Boolean value)
+  method public Void set_DeterministicSourcePaths(Boolean value)
   method public Void set_EmbedAllSources(Boolean value)
   method public Void set_Format(GSharp.Core.CodeAnalysis.Emit.DebugInformationFormat value)
+  method public Void set_PathMap(System.Collections.Immutable.ImmutableArray`1<System.Collections.Generic.KeyValuePair`2<String, String>> value)
   method public Void set_PdbFilePath(String value)
   method public Void set_SourceLinkFilePath(String value)
   property public Boolean Deterministic { get; set; }
+  property public Boolean DeterministicSourcePaths { get; set; }
   property public Boolean EmbedAllSources { get; set; }
   property public GSharp.Core.CodeAnalysis.Emit.DebugInformationFormat Format { get; set; }
   property public String PdbFilePath { get; set; }
   property public String SourceLinkFilePath { get; set; }
+  property public System.Collections.Immutable.ImmutableArray`1<System.Collections.Generic.KeyValuePair`2<String, String>> PathMap { get; set; }
 type sealed class GSharp.Core.CodeAnalysis.Execution.EmittedProgramResult : System.Object
   method public Boolean get_Success()
   method public Int32 get_ExitCode()

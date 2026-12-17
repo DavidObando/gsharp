@@ -110,6 +110,10 @@ gsc @app.rsp
 | `/deterministic`, `/deterministic+` | Enable deterministic MVID/PDB identity and the reproducible debug-directory marker. |
 | `/deterministic-` | Disable deterministic emit. |
 | `/deterministic:true`, `/deterministic:false` | Enable or disable deterministic emit. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
+| `/deterministic-source-paths`, `/deterministic-source-paths+`, `/deterministicsourcepaths` | Emit directory-independent CodeView PDB paths (bare PDB file name) even for sidecar PDBs. Off by default so local builds preserve absolute sidecar paths for debugging. `/deterministicsourcepaths` is an alias. |
+| `/deterministic-source-paths-` | Disable directory-independent CodeView PDB paths. |
+| `/deterministic-source-paths:true`, `/deterministic-source-paths:false` | Enable or disable directory-independent CodeView PDB paths. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
+| `/pathmap:<K1=V1,K2=V2>` | Remap source path prefixes in Portable PDB document names and emit a bare CodeView PDB file name. Separate entries with commas; escape literal `,` as `,,` and `=` as `==`. May be repeated; the longest matching prefix wins. |
 | `/embed`, `/embed+` | Embed every primary source file in the Portable PDB. |
 | `/embed-` | Disable source embedding. |
 | `/embed:true`, `/embed:false` | Enable or disable source embedding. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |

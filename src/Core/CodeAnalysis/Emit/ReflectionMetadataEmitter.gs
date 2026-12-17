@@ -6074,15 +6074,16 @@ internal class ReflectionMetadataEmitter {
         if pdbBlob != nil {
             debugDirectory = DebugDirectoryBuilder()
             // CodeView: identifies the PDB the runtime/debugger should fetch.
-            // For embedded format the path is conventionally just the bare
-            // pdb file name (no directory) because the consumer reads it out
-            // of the PE itself; for sidecar it must be an absolute path so
-            // vsdbg/coreclr can locate the sidecar regardless of the
-            // debugger's working directory. A relative path here would leave
-            // breakpoints unbound. Mirrors the source-path fix in 34002ff.
+            // Embedded PDBs and deterministic-source-path / pathmap builds
+            // record only the bare file name so the PE carries no checkout
+            // directory. Local sidecar builds keep the absolute path so
+            // vsdbg/coreclr locate the sidecar from any working directory.
             var codeViewPath string
             if !string.IsNullOrEmpty(this.emitCtx.DebugInformation.PdbFilePath) {
-                codeViewPath = if isEmbedded {
+                let useBarePdbFileName = isEmbedded ||
+                    this.emitCtx.DebugInformation.DeterministicSourcePaths ||
+                    !this.emitCtx.DebugInformation.PathMap.IsDefaultOrEmpty
+                codeViewPath = if useBarePdbFileName {
                     Path.GetFileName(this.emitCtx.DebugInformation.PdbFilePath)!!
                 } else {
                     Path.GetFullPath(this.emitCtx.DebugInformation.PdbFilePath!!)
