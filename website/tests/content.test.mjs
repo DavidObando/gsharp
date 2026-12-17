@@ -192,11 +192,17 @@ test('released native features avoid preview-only guidance and drop dev-only anc
   for (const directory of ['docs', `versioned_docs/version-${versions[0]}`]) {
     for (const [page, title, anchor] of sections) {
       const source = readFileSync(path.join(site, directory, page), 'utf8');
+      const cleanHeading = new RegExp(`^#{2,3} ${title}$`, 'm');
+      const legacyHeading = new RegExp(`^#{2,3} ${title} \\{/\\* #${anchor} \\*/\\}$`, 'm');
       assert.doesNotMatch(source, new RegExp(`^#{2,3} ${title}[^\\n]*Next`, 'm'), `${directory}/${page}`);
       if (directory === 'docs') {
+        assert.match(source, cleanHeading, `${directory}/${page}: clean heading for ${title}`);
         assert.ok(!source.includes(`{/* #${anchor} */}`), `${directory}/${page}: dev-only anchor ${anchor} removed`);
       } else {
-        assert.ok(source.includes(`{/* #${anchor} */}`), `${directory}/${page}: legacy ${anchor}`);
+        assert.ok(
+          cleanHeading.test(source) || legacyHeading.test(source),
+          `${directory}/${page}: expected clean or legacy heading for ${title}`,
+        );
       }
     }
     const guide = readFileSync(path.join(site, directory, 'guide/types-and-values.md'), 'utf8')
