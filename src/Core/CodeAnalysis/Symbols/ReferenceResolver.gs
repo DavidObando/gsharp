@@ -155,11 +155,7 @@ class ReferenceResolver : IDisposable {
     private var utf8LiteralResolutionCount int32
     private var disposed int32
 
-    internal prop Utf8LiteralResolutionCount int32 -> if borrowedState is {} state {
-        state.Utf8LiteralResolutionCount
-    } else {
-        Volatile.Read(&utf8LiteralResolutionCount)
-    }
+    internal prop Utf8LiteralResolutionCount int32 -> Volatile.Read(&utf8LiteralResolutionCount)
 
     internal prop IsBorrowedWorkerView bool -> borrowedState != nil
 
@@ -169,9 +165,9 @@ class ReferenceResolver : IDisposable {
         factory(ReferenceResolver) -> ClrSpanTypes.Utf8LiteralMembers
     ) ClrSpanTypes
         .Utf8LiteralMembers {
-        if borrowedState is {} state {
-            return state.GetOrResolveUtf8LiteralMembers(this, factory)
-        }
+        // ResolveUtf8LiteralCore resolves RuntimeHelpers with CurrentAssemblyName, so an internal
+        // namesake granting InternalsVisibleTo to one consumer can change the resolved helper.
+        // Keep the cache and counter strictly request-local (#5145).
         let existing = Volatile.Read(&utf8LiteralMembers)
         if existing != nil {
             return existing
@@ -944,6 +940,28 @@ class ReferenceResolver : IDisposable {
     /// when another pack lists their name. A pack with an unreadable manifest contributes no trust. The
     /// images are fingerprinted on first use, so a build that asks no effect question reads no pack image.
     internal class TargetingPackEffectImages {
+        internal struct CapturedImage {
+            internal let ExpectedName string
+            internal let Bytes[]uint8
+            internal let Sha256 string
+
+            internal init(expectedName string, bytes[]uint8, sha256 string) {
+                ExpectedName = expectedName
+                Bytes = bytes
+                Sha256 = sha256
+            }
+        }
+
+        internal sealed class CapturedSnapshot {
+            internal let CacheKey string
+            internal let Images List[CapturedImage]
+
+            internal init(cacheKey string, images List[CapturedImage]) {
+                CacheKey = cacheKey
+                Images = images
+            }
+        }
+
         private let images Lazy[Dictionary[string, HashSet[string]]]
 
         /// Creates the effect-trust images of [`packRoots`](paramref).
@@ -967,6 +985,21 @@ class ReferenceResolver : IDisposable {
             )
         }
 
+        /// Creates the effect-trust images directly from a pre-captured, TOCTOU-free targeting-pack
+        /// snapshot without re-reading manifest or assembly files from disk (#5145).
+        internal init(snapshot CapturedSnapshot) {
+            let result = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
+            for entry in snapshot.Images {
+                ReferenceResolver.TryAddTrustedEffectImageHashFromBytes(
+                    entry.Bytes,
+                    entry.Sha256,
+                    entry.ExpectedName,
+                    result
+                )
+            }
+            images = Lazy[Dictionary[string, HashSet[string]]](result)
+        }
+
         /// Returns whether a manifest-listed pack image has [`identity`](paramref) and
         /// [`fingerprint`](paramref).
         /// @param identity The full assembly identity.
@@ -976,6 +1009,121 @@ class ReferenceResolver : IDisposable {
         images.Value.TryGetValue(identity, out var hashes) && hashes.Contains(fingerprint)
 
         shared {
+            /// Captures the exact manifest and listed managed image bytes/presence for [`packRoots`](paramref)
+            /// so worker cache keys and trust policies operate on the exact same snapshot (#5145).
+            internal func CaptureSnapshot(
+                packRoots[]string,
+                alreadyCapturedByPath Dictionary[string, FallbackMetadataAssemblyResolver.CapturedReferenceFile]
+            ) CapturedSnapshot? {
+                if packRoots.Length == 0 {
+                    return nil
+                }
+                let roots = packRoots
+                    .Where((root string) -> !string.IsNullOrWhiteSpace(root))
+                    .Select(TryGetFullPath)
+                    .OfType[string]()
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy((root string) -> root, StringComparer.Ordinal)
+                    .ToArray()
+                let key = StringBuilder(roots.Length * 256 + 64)
+                key.Append("\0T:")
+                key.Append(roots.Length)
+                let capturedImages = List[CapturedImage]()
+                for root in roots {
+                    key.Append('\0')
+                    key.Append(root)
+                    let manifestPath = Path.Combine(root, "data", "FrameworkList.xml")
+                    if !File.Exists(manifestPath) {
+                        key.Append("\0missing")
+                        continue
+                    }
+                    var manifestFile FallbackMetadataAssemblyResolver.CapturedReferenceFile
+                    try {
+                        manifestFile = FallbackMetadataAssemblyResolver.CaptureReferenceFile(manifestPath)
+                    } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
+                        key.Append("\0unreadable")
+                        continue
+                    }
+                    key.Append('\0')
+                    key.Append(manifestFile.Bytes.Length)
+                    key.Append('\0')
+                    key.Append(manifestFile.LastWriteTimeUtcTicks)
+                    key.Append('\0')
+                    key.Append(manifestFile.Sha256)
+                    let entries = SortedDictionary[string, string](StringComparer.Ordinal)
+                    var manifestParsed = false
+                    try {
+                        using let ms = MemoryStream(manifestFile.Bytes, writable: false)
+                        let manifest = XDocument.Load(ms)
+                        let prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar
+                        for file in manifest.Descendants("File") {
+                            let kind = file.Attribute("Type")?.Value
+                            let name = file.Attribute("AssemblyName")?.Value
+                            let relative = file.Attribute("Path")?.Value
+                            if kind != "Managed" || string.IsNullOrEmpty(name) || string.IsNullOrEmpty(relative) {
+                                continue
+                            }
+                            let image = Path.GetFullPath(Path.Combine(root, relative))
+                            if image.StartsWith(prefix, StringComparison.Ordinal) && Path.GetFileNameWithoutExtension(
+                                image
+                            ) == name {
+                                entries[image] = name
+                            }
+                        }
+                        manifestParsed = true
+                    } catch (error System.Xml.XmlException) {
+                        manifestParsed = false
+                    } catch (error IOException) {
+                        manifestParsed = false
+                    } catch (error UnauthorizedAccessException) {
+                        manifestParsed = false
+                    } catch (error ArgumentException) {
+                        manifestParsed = false
+                    } catch (error NotSupportedException) {
+                        manifestParsed = false
+                    }
+                    if !manifestParsed {
+                        key.Append("\0invalid")
+                        continue
+                    }
+                    key.Append("\0I:")
+                    key.Append(entries.Count)
+                    for entry in entries {
+                        key.Append('\0')
+                        key.Append(entry.Key)
+                        key.Append('\0')
+                        key.Append(entry.Value)
+                        if alreadyCapturedByPath.TryGetValue(entry.Key, out var reused) {
+                            key.Append('\0')
+                            key.Append(reused.Bytes.Length)
+                            key.Append('\0')
+                            key.Append(reused.LastWriteTimeUtcTicks)
+                            key.Append('\0')
+                            key.Append(reused.Sha256)
+                            capturedImages.Add(CapturedImage(entry.Value, reused.Bytes, reused.Sha256))
+                            continue
+                        }
+                        if !File.Exists(entry.Key) {
+                            key.Append("\0missing")
+                            continue
+                        }
+                        try {
+                            let captured = FallbackMetadataAssemblyResolver.CaptureReferenceFile(entry.Key)
+                            key.Append('\0')
+                            key.Append(captured.Bytes.Length)
+                            key.Append('\0')
+                            key.Append(captured.LastWriteTimeUtcTicks)
+                            key.Append('\0')
+                            key.Append(captured.Sha256)
+                            capturedImages.Add(CapturedImage(entry.Value, captured.Bytes, captured.Sha256))
+                        } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
+                            key.Append("\0unreadable")
+                        }
+                    }
+                }
+                return CapturedSnapshot(key.ToString(), capturedImages)
+            }
+
             private func TryGetFullPath(root string) string? {
                 try {
                     return Path.GetFullPath(root)
@@ -1300,6 +1448,7 @@ class ReferenceResolver : IDisposable {
         negativeResolveCache.Clear()
         CurrentAssemblyName = nil
         Volatile.Write(&warmNameIndex, default(Dictionary[string, int32]?))
+        Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
         if borrowedState is {} state {
             // Borrowed per-request view (#5145): release only compilation-owned state.
             // The worker cache owns the MetadataLoadContext, ImageSet, and shared caches.
@@ -1308,7 +1457,6 @@ class ReferenceResolver : IDisposable {
             return
         }
         resolveCache.Clear()
-        Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
         // ADR-0209 §11: drop the resolver's reference only; PEReader lifetime stays rooted by
         // reachable symbols/modules and is reclaimed on GC once no symbol references the set.
         Volatile.Write(&imageSet, default(ReferenceImageSet?))
@@ -4116,6 +4264,36 @@ class ReferenceResolver : IDisposable {
             ) { }
         }
 
+        internal func TryAddTrustedEffectImageHashFromBytes(
+            bytes[]uint8,
+            sha256 string,
+            expectedName string,
+            result Dictionary[string, HashSet[string]]
+        ) {
+            try {
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
+                if !pe.HasMetadata {
+                    return
+                }
+                let reader = pe.GetMetadataReader()
+                if !reader.IsAssembly {
+                    return
+                }
+                let assemblyName = reader.GetAssemblyDefinition().GetAssemblyName()
+                if !string.Equals(assemblyName.Name, expectedName, StringComparison.OrdinalIgnoreCase) {
+                    return
+                }
+                let identity = assemblyName.FullName
+                if !result.TryGetValue(identity, out var hashes) {
+                    hashes = HashSet[string](StringComparer.Ordinal)
+                    result[identity] = hashes
+                }
+                hashes.Add(sha256)
+            } catch (error IOException) { } catch (error BadImageFormatException) { } catch (
+                error UnauthorizedAccessException
+            ) { }
+        }
+
         internal func DiscoverTrustedEffectReferencePacks(
             root string,
             supported HashSet[string],
@@ -4590,11 +4768,11 @@ class ReferenceResolver : IDisposable {
         internal func BuildConsumerIndependentState(
             paths List[string],
             hostPaths IReadOnlyList[string],
-            targetingPacks[]string,
+            targetingPackSnapshot TargetingPackEffectImages.CapturedSnapshot?,
             preCapturedExplicitBytes Dictionary[string, []uint8]
         ) ConsumerIndependentReferenceState {
-            let packPolicy TargetingPackEffectImages? = if targetingPacks.Length > 0 {
-                TargetingPackEffectImages(targetingPacks)
+            let packPolicy TargetingPackEffectImages? = if targetingPackSnapshot != nil {
+                TargetingPackEffectImages(targetingPackSnapshot)
             } else {
                 default(TargetingPackEffectImages?)
             }
@@ -7475,8 +7653,6 @@ internal sealed class ConsumerIndependentReferenceState {
     private var evicted bool = false
     private var disposed bool = false
     private var imageSet ReferenceImageSet?
-    private var utf8LiteralMembers ClrSpanTypes.Utf8LiteralMembers?
-    private var utf8LiteralResolutionCount int32 = 0
     private var downlevelTarget int32 = 0
 
     internal let Assemblies ImmutableArray[Assembly]
@@ -7531,8 +7707,6 @@ internal sealed class ConsumerIndependentReferenceState {
 
     internal prop ImageSet ReferenceImageSet? -> Volatile.Read(&imageSet)
 
-    internal prop Utf8LiteralResolutionCount int32 -> Volatile.Read(&utf8LiteralResolutionCount)
-
     internal prop IsDisposed bool {
         get {
             lock lifetimeGate {
@@ -7578,24 +7752,6 @@ internal sealed class ConsumerIndependentReferenceState {
         if shouldDispose {
             DisposeOwnedResources()
         }
-    }
-
-    internal func GetOrResolveUtf8LiteralMembers(
-        resolver ReferenceResolver,
-        factory(ReferenceResolver) -> ClrSpanTypes.Utf8LiteralMembers
-    ) ClrSpanTypes
-        .Utf8LiteralMembers {
-        let existing = Volatile.Read(&utf8LiteralMembers)
-        if existing != nil {
-            return existing
-        }
-        let resolved = factory(resolver)
-        let prior = Interlocked.CompareExchange(&utf8LiteralMembers, resolved, nil)
-        if prior == nil {
-            Interlocked.Increment(&utf8LiteralResolutionCount)
-            return resolved
-        }
-        return prior
     }
 
     internal func IsDownlevelTarget(resolver ReferenceResolver) bool {
@@ -7694,7 +7850,6 @@ internal sealed class ConsumerIndependentReferenceState {
         MissingHierarchyCache.Clear()
         ExtensionBlockMembersCache.Clear()
         Volatile.Write(&imageSet, default(ReferenceImageSet?))
-        Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
         MetadataContext.Dispose()
     }
 }
@@ -7767,9 +7922,13 @@ internal sealed class WorkerReferenceResolverCache : IDisposable {
     internal func Acquire(
         referencePaths IEnumerable[string]?,
         targetingPacks IEnumerable[string]? = nil
-    ) ReferenceResolver -> Acquire(referencePaths, ReferenceResolver.GetDefaultHostFallbackPaths(), targetingPacks)
+    ) ReferenceResolver -> AcquireWithHostPaths(
+        referencePaths,
+        ReferenceResolver.GetDefaultHostFallbackPaths(),
+        targetingPacks
+    )
 
-    internal func Acquire(
+    internal func AcquireWithHostPaths(
         referencePaths IEnumerable[string]?,
         hostPaths IReadOnlyList[string],
         targetingPacks IEnumerable[string]? = nil
@@ -7813,7 +7972,11 @@ internal sealed class WorkerReferenceResolverCache : IDisposable {
         }
         let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
             Array.Empty[string]()
-        let cacheKey = BuildCacheKey(mode, capturedFiles, packs, hostPaths)
+        let targetingPackSnapshot = ReferenceResolver.TargetingPackEffectImages.CaptureSnapshot(
+            packs,
+            capturedMetaByPath
+        )
+        let cacheKey = BuildCacheKey(mode, capturedFiles, targetingPackSnapshot, hostPaths)
         lock gate {
             if disposed {
                 return ReferenceResolver.WithReferences(referencePaths, hostPaths, targetingPacks)
@@ -7828,7 +7991,12 @@ internal sealed class WorkerReferenceResolverCache : IDisposable {
             missCount++
         }
         CompilationMeasurements.Count("references.worker-cache-misses")
-        let built = ReferenceResolver.BuildConsumerIndependentState(orderedPaths, hostPaths, packs, preCapturedByPath)
+        let built = ReferenceResolver.BuildConsumerIndependentState(
+            orderedPaths,
+            hostPaths,
+            targetingPackSnapshot,
+            preCapturedByPath
+        )
         var evictedStates List[ConsumerIndependentReferenceState]? = nil
         var activeState = built
         var disposeBuilt = false
@@ -7939,7 +8107,7 @@ internal sealed class WorkerReferenceResolverCache : IDisposable {
     private func BuildCacheKey(
         mode MetadataModelMode,
         capturedFiles List[ReferenceResolver.FallbackMetadataAssemblyResolver.CapturedReferenceFile],
-        targetingPacks[]string,
+        targetingPackSnapshot ReferenceResolver.TargetingPackEffectImages.CapturedSnapshot?,
         hostPaths IReadOnlyList[string]
     ) string {
         let sb = StringBuilder(capturedFiles.Count * 160 + 256)
@@ -7957,33 +8125,10 @@ internal sealed class WorkerReferenceResolverCache : IDisposable {
             sb.Append('\0')
             sb.Append(file.Sha256)
         }
-        let normalizedPacks = targetingPacks
-            .Select(ReferenceResolver.TryGetSafeFullPath)
-            .OfType[string]()
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy((root string) -> root, StringComparer.Ordinal)
-            .ToArray()
-        sb.Append("\0T:")
-        sb.Append(normalizedPacks.Length)
-        for root in normalizedPacks {
-            sb.Append('\0')
-            sb.Append(root)
-            let manifestPath = Path.Combine(root, "data", "FrameworkList.xml")
-            if File.Exists(manifestPath) {
-                try {
-                    let manifest = ReferenceResolver.FallbackMetadataAssemblyResolver.CaptureReferenceFile(manifestPath)
-                    sb.Append('\0')
-                    sb.Append(manifest.Bytes.Length)
-                    sb.Append('\0')
-                    sb.Append(manifest.LastWriteTimeUtcTicks)
-                    sb.Append('\0')
-                    sb.Append(manifest.Sha256)
-                } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException {
-                    sb.Append("\0unreadable")
-                }
-            } else {
-                sb.Append("\0missing")
-            }
+        if targetingPackSnapshot != nil {
+            sb.Append(targetingPackSnapshot.CacheKey)
+        } else {
+            sb.Append("\0T:0")
         }
         sb.Append("\0H:")
         sb.Append(hostPaths.Count)

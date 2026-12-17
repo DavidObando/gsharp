@@ -309,6 +309,167 @@ namespace TargetNs {
         )
     }
 
+    @Fact
+    func Utf8LiteralHelperCache_IsRequestLocalAcrossConsumers_InBothOrders() {
+        let shadowLib = EmitCSharpLibrary(Path.Combine(directory, "ShadowRuntimeHelpers.dll"), "ShadowRuntimeHelpers", `
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendConsumer")]
+namespace System.Runtime.CompilerServices {
+    internal static class RuntimeHelpers { }
+}
+`)
+        // Put the shadowing assembly BEFORE runtime references so FriendConsumer resolves the
+        // internal namesake (lacking CreateSpan) while StrangerConsumer resolves the BCL helper.
+        let refs = []string{shadowLib}.Concat(RuntimeReferences()).ToArray()
+
+        // Order 1: Friend -> Stranger
+        {
+            using let cache = WorkerReferenceResolverCache()
+            var state1 object? = nil
+            {
+                using let friendResolver = cache.Acquire(refs)
+                friendResolver.CurrentAssemblyName = "FriendConsumer"
+                state1 = friendResolver.BorrowedStateIdentity
+                Assert.False(ClrSpanTypes.TryResolveUtf8Literal(friendResolver, out _, out _, out _))
+                Assert.Equal(1, friendResolver.Utf8LiteralResolutionCount)
+                Assert.False(ClrSpanTypes.TryResolveUtf8Literal(friendResolver, out _, out _, out _))
+                Assert.Equal(1, friendResolver.Utf8LiteralResolutionCount)
+            }
+            {
+                using let strangerResolver = cache.Acquire(refs)
+                strangerResolver.CurrentAssemblyName = "StrangerConsumer"
+                Assert.Same(state1, strangerResolver.BorrowedStateIdentity)
+                Assert.Equal(int64(1), cache.HitCount)
+                Assert.Equal(0, strangerResolver.Utf8LiteralResolutionCount)
+                Assert.True(
+                    ClrSpanTypes.TryResolveUtf8Literal(
+                        strangerResolver,
+                        out var spanType,
+                        out var createSpan,
+                        out var slice
+                    )
+                )
+                Assert.NotNull(spanType)
+                Assert.NotNull(createSpan)
+                Assert.NotNull(slice)
+                Assert.Equal(1, strangerResolver.Utf8LiteralResolutionCount)
+            }
+        }
+
+        // Order 2: Stranger -> Friend
+        {
+            using let cache = WorkerReferenceResolverCache()
+            var state2 object? = nil
+            {
+                using let strangerResolver = cache.Acquire(refs)
+                strangerResolver.CurrentAssemblyName = "StrangerConsumer"
+                state2 = strangerResolver.BorrowedStateIdentity
+                Assert.True(
+                    ClrSpanTypes.TryResolveUtf8Literal(
+                        strangerResolver,
+                        out var spanType,
+                        out var createSpan,
+                        out var slice
+                    )
+                )
+                Assert.NotNull(spanType)
+                Assert.NotNull(createSpan)
+                Assert.NotNull(slice)
+                Assert.Equal(1, strangerResolver.Utf8LiteralResolutionCount)
+            }
+            {
+                using let friendResolver = cache.Acquire(refs)
+                friendResolver.CurrentAssemblyName = "FriendConsumer"
+                Assert.Same(state2, friendResolver.BorrowedStateIdentity)
+                Assert.Equal(int64(1), cache.HitCount)
+                Assert.Equal(0, friendResolver.Utf8LiteralResolutionCount)
+                Assert.False(ClrSpanTypes.TryResolveUtf8Literal(friendResolver, out _, out _, out _))
+                Assert.Equal(1, friendResolver.Utf8LiteralResolutionCount)
+            }
+        }
+    }
+
+    @Fact
+    func TargetingPackEffectTrust_InvalidatesWhenListedPackImageIsReplacedOrDeleted_WithExternalReferences() {
+        let packRoot = Path.Combine(directory, "pack", "Microsoft.NETCore.App.Ref", "10.0.0")
+        let packDataDir = Path.Combine(packRoot, "data")
+        let packRefDir = Path.Combine(packRoot, "ref", "net10.0")
+        let externalDir = Path.Combine(directory, "external-refs")
+        Directory.CreateDirectory(packDataDir)
+        Directory.CreateDirectory(packRefDir)
+        Directory.CreateDirectory(externalDir)
+
+        let genuineLinqPath = typeof(Enumerable).Assembly.Location
+        let packLinqPath = Path.Combine(packRefDir, "System.Linq.dll")
+        let externalLinqPath = Path.Combine(externalDir, "System.Linq.dll")
+        File.Copy(genuineLinqPath, packLinqPath)
+        File.Copy(genuineLinqPath, externalLinqPath)
+
+        File.WriteAllText(Path.Combine(packDataDir, "FrameworkList.xml"), `<FileList TargetFrameworkIdentifier=".NETCoreApp" TargetFrameworkVersion="10.0">
+  <File Type="Managed" AssemblyName="System.Linq" Path="ref/net10.0/System.Linq.dll" />
+</FileList>`)
+
+        // Supply ONLY the unchanged external copy of System.Linq.dll via /r: (not inside packRoot).
+        let externalRefs = RuntimeReferences()
+            .Where(
+            (p string) -> !string.Equals(Path.GetFileName(p), "System.Linq.dll", StringComparison.OrdinalIgnoreCase)
+        )
+            .Append(externalLinqPath)
+            .ToArray()
+        let packs = []string{packRoot}
+
+        using let cache = WorkerReferenceResolverCache()
+        var initialState object? = nil
+        {
+            using let first = cache.Acquire(externalRefs, packs)
+            initialState = first.BorrowedStateIdentity
+            Assert.True(first.TryResolveType("System.Linq.Enumerable", out var enumType))
+            Assert.True(first.IsTrustedEffectAssemblyForResolver(enumType.Assembly))
+            Assert.Equal(int64(1), cache.MissCount)
+            Assert.Equal(int64(0), cache.HitCount)
+        }
+        {
+            using let second = cache.Acquire(externalRefs, packs)
+            Assert.Same(initialState, second.BorrowedStateIdentity)
+            Assert.True(second.TryResolveType("System.Linq.Enumerable", out var enumType))
+            Assert.True(second.IsTrustedEffectAssemblyForResolver(enumType.Assembly))
+            Assert.Equal(int64(1), cache.HitCount)
+        }
+
+        // Replace the listed pack image (preserving its mtime) while external /r: and FrameworkList.xml stay unchanged.
+        let origMtime = File.GetLastWriteTimeUtc(packLinqPath)
+        let replacedPackDll = EmitCSharpLibrary(
+            Path.Combine(directory, "ReplacedLinq.dll"),
+            "System.Linq",
+            "namespace System.Linq { public static class Enumerable { } }"
+        )
+        File.WriteAllBytes(packLinqPath, File.ReadAllBytes(replacedPackDll))
+        File.SetLastWriteTimeUtc(packLinqPath, origMtime)
+        {
+            using let afterReplace = cache.Acquire(externalRefs, packs)
+            Assert.NotSame(initialState, afterReplace.BorrowedStateIdentity)
+            Assert.Equal(int64(2), cache.MissCount)
+            Assert.True(afterReplace.TryResolveType("System.Linq.Enumerable", out var enumType))
+            Assert.False(afterReplace.IsTrustedEffectAssemblyForResolver(enumType.Assembly))
+        }
+
+        // Restore the genuine pack image, confirm trust returns, then delete it and confirm invalidation.
+        File.Copy(genuineLinqPath, packLinqPath, overwrite: true)
+        var restoredState object? = nil
+        {
+            using let restored = cache.Acquire(externalRefs, packs)
+            restoredState = restored.BorrowedStateIdentity
+            Assert.True(restored.TryResolveType("System.Linq.Enumerable", out var enumType))
+            Assert.True(restored.IsTrustedEffectAssemblyForResolver(enumType.Assembly))
+        }
+        File.Delete(packLinqPath)
+        {
+            using let afterDelete = cache.Acquire(externalRefs, packs)
+            Assert.NotSame(restoredState, afterDelete.BorrowedStateIdentity)
+            Assert.True(afterDelete.TryResolveType("System.Linq.Enumerable", out var enumType))
+            Assert.False(afterDelete.IsTrustedEffectAssemblyForResolver(enumType.Assembly))
+        }
+    }
+
     shared {
         private func RuntimeReferences()[]string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)
