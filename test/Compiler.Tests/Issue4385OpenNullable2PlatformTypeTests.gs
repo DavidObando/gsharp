@@ -618,6 +618,7 @@ namespace Imports4385ArgReplace;
 public interface IAdder {
     int Total { get; }
     int Value { get; set; }
+    int this[int index] { get; set; }
     void Add(int amount);
 }
 public sealed class ElemBox<T> {
@@ -633,10 +634,15 @@ import System
 struct MutableAdder : IAdder {
     var total int32
     var stored int32
+    var indexed int32
     prop Total int32 -> total
     prop Value int32 {
         get { return stored }
         set { stored = value }
+    }
+    prop this[index int32] int32 {
+        get { return indexed }
+        set { indexed = value + index }
     }
     func Add(amount int32) {
         total += amount
@@ -646,10 +652,15 @@ struct MutableAdder : IAdder {
 class RefAdder : IAdder {
     var total int32
     var stored int32
+    var indexed int32
     prop Total int32 -> total
     prop Value int32 {
         get { return stored }
         set { stored = value }
+    }
+    prop this[index int32] int32 {
+        get { return indexed }
+        set { indexed = value + index }
     }
     func Add(amount int32) {
         total += amount
@@ -690,6 +701,14 @@ func SetPropWithReplacement[U IAdder](box ElemBox[U], replacement U, next int32)
     box.Items[ReplaceState.NextIndex()].Value = ReplaceElement[U](box, replacement, next)
 }
 
+func SetIndexerWithReplacement[U IAdder](box ElemBox[U], replacement U, next int32) {
+    box.Items[ReplaceState.NextIndex()][0] = ReplaceElement[U](box, replacement, next)
+}
+
+func SetIndexerNoReplace[U IAdder](box ElemBox[U], next int32) {
+    box.Items[ReplaceState.NextIndex()][0] = ComputeAmount(next)
+}
+
 // 1. Reference instantiation: Add must mutate ORIGINAL object, NOT replacement.
 let origAdd = RefAdder()
 let replAdd = RefAdder()
@@ -708,14 +727,27 @@ ReplaceState.ReplaceCalls = 0
 SetPropWithReplacement[RefAdder](refPropBox, replProp, 99)
 let refPropRes = "${origProp.Value}:${replProp.Value}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
 
-// 3. Mutable struct instantiation: retains original array element storage and evaluates index once.
+// 3. Reference instantiation: nested indexer setter must mutate ORIGINAL object, NOT replacement.
+let origIdx = RefAdder()
+let replIdx = RefAdder()
+let refIdxBox = ElemBox[RefAdder](origIdx)
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+SetIndexerWithReplacement[RefAdder](refIdxBox, replIdx, 88)
+let refIdxRes = "${origIdx[0]}:${replIdx[0]}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+
+// 4. Mutable struct instantiation: retains original array element storage and evaluates index once.
 let structBox = ElemBox[MutableAdder](MutableAdder{})
 ReplaceState.IndexCalls = 0
 ReplaceState.ReplaceCalls = 0
 CallAddNoReplace[MutableAdder](structBox, 23)
 let structAddRes = "${structBox.Items[0].Total}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+SetIndexerNoReplace[MutableAdder](structBox, 45)
+let structIdxRes = "${structBox.Items[0][0]}:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
 
-// 4. Nil reference instantiation: throws NRE before argument evaluation when checks are on.
+// 5. Nil reference instantiation: throws NRE before argument evaluation when checks are on.
 let nilBox = ElemBox[RefAdder](nil)
 ReplaceState.IndexCalls = 0
 ReplaceState.ReplaceCalls = 0
@@ -729,14 +761,30 @@ try {
         "PLAIN:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
     }
 }
+let nilIdxBox = ElemBox[RefAdder](nil)
+ReplaceState.IndexCalls = 0
+ReplaceState.ReplaceCalls = 0
+var nilIdxRes = "NO_THROW"
+try {
+    SetIndexerWithReplacement[RefAdder](nilIdxBox, RefAdder(), 5)
+} catch (e NullReferenceException) {
+    nilIdxRes = if e.Message.Contains("was nil") && e.Message.Contains("U!") {
+        "ATTR:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+    } else {
+        "PLAIN:${ReplaceState.IndexCalls}:${ReplaceState.ReplaceCalls}"
+    }
+}
 
-Console.Write("${refAddRes}|${refPropRes}|${structAddRes}|${nilAddRes}")
+Console.Write("${refAddRes}|${refPropRes}|${refIdxRes}|${structAddRes}|${structIdxRes}|${nilAddRes}|${nilIdxRes}")
 `
         let (codeOn, diagOn) = fixture.TryCompile(source, "Probe4385ArgRepOn", true, "/warnaserror+", "/r:" + library)
         Assert.True(codeOn == 0, diagOn)
         let appOn = Path.Combine(fixture.Directory, "Probe4385ArgRepOn.dll")
         IlVerifier.Verify(appOn, []string{library})
-        Assert.Equal(Encoding.UTF8.GetBytes("17:0:1:1|99:0:1:1|23:1:1|ATTR:1:0"), fixture.RunBytes(appOn))
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("17:0:1:1|99:0:1:1|88:0:1:1|23:1:1|45:1:1|ATTR:1:0|ATTR:1:0"),
+            fixture.RunBytes(appOn)
+        )
 
         let (codeOff, diagOff) = fixture.TryCompile(
             source,
@@ -749,7 +797,10 @@ Console.Write("${refAddRes}|${refPropRes}|${structAddRes}|${nilAddRes}")
         Assert.True(codeOff == 0, diagOff)
         let appOff = Path.Combine(fixture.Directory, "Probe4385ArgRepOff.dll")
         IlVerifier.Verify(appOff, []string{library})
-        Assert.Equal(Encoding.UTF8.GetBytes("17:0:1:1|99:0:1:1|23:1:1|PLAIN:1:1"), fixture.RunBytes(appOff))
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("17:0:1:1|99:0:1:1|88:0:1:1|23:1:1|45:1:1|PLAIN:1:1|PLAIN:1:1"),
+            fixture.RunBytes(appOff)
+        )
     }
 
     @Fact

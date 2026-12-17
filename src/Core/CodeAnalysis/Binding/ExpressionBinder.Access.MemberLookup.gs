@@ -3611,9 +3611,14 @@ internal partial class ExpressionBinder {
                 // For an unconstrained or interface-constrained generic type parameter `T`, snapshot
                 // reference-type instantiations while preserving the live address for value-type
                 // instantiations via the shared runtime-generic capture helper (#6388).
-                if boundReceiver.Type is TypeParameterSymbol tpReceiver && !tpReceiver.HasValueTypeConstraint {
+                if boundReceiver.Type.StripTopLevelPlatform() is TypeParameterSymbol tpReceiver &&
+                    !tpReceiver.HasValueTypeConstraint {
                     let genericTarget = CaptureSavedStorageReceiver(
-                        BoundDereferenceExpression(nil, capturedRefReceiver),
+                        PlatformCoercion.InsertCheck(
+                            BoundDereferenceExpression(nil, capturedRefReceiver),
+                            diagnosticLocation,
+                            "an indexer receiver"
+                        ),
                         statements
                     )
                     if genericTarget is BoundDereferenceExpression{Operand: {} condAddr} {
@@ -4332,7 +4337,11 @@ internal partial class ExpressionBinder {
             !RefCapabilities.IsReadOnlyValueReference(capturedReceiverAddress)
         let liveNativeTarget = if capturedReceiverAddress != nil && !Binder.IsReferenceTypeForConstraint(targetType) &&
             !RefCapabilities.IsReadOnlyValueReference(capturedReceiverAddress) {
-            BoundDereferenceExpression(nil, capturedReceiverAddress)
+            PlatformCoercion.InsertCheck(
+                BoundDereferenceExpression(nil, capturedReceiverAddress),
+                diagnosticLocation,
+                "an indexer receiver"
+            )
         } else {
             target
         }

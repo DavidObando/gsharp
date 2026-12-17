@@ -1121,12 +1121,13 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             declareLocal(string, bool, TypeSymbol) -> LocalVariableSymbol
         ) BoundExpression {
             if IsBoxedTypeParameterReceiver(storage) ||
-                storage.Type is not TypeParameterSymbol parameter ||
+                storage.Type.StripTopLevelPlatform() is not TypeParameterSymbol parameter ||
                 parameter.HasValueTypeConstraint ||
                 BindingBinder.IsReferenceTypeForConstraint(parameter) ||
                 IsCapturedRuntimeGenericStorageReceiver(storage) {
                 return storage
             }
+            let storageType = storage.Type
             // Snapshot reference instantiations, but reconstruct value-type storage after the RHS.
             let systemType = ImportedTypeSymbol.GetWithoutNullability(typeof(Type), NullabilityFreeReason.TypeLiteral)
             let kind = declareLocal("Recv", true, TypeSymbol.Bool)
@@ -1143,7 +1144,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 )
             )
             let isValueType = BoundVariableExpression(anchor, kind)
-            let snapshot = declareLocal("Generic", false, parameter)
+            let snapshot = declareLocal("Generic", false, storageType)
             statements.Add(
                 BoundVariableDeclaration(
                     anchor,
@@ -1151,9 +1152,9 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     BoundConditionalExpression(
                         anchor,
                         isValueType,
-                        BoundDefaultExpression(anchor, parameter),
+                        BoundDefaultExpression(anchor, storageType),
                         storage,
-                        parameter
+                        storageType
                     )
                 )
             )
@@ -1164,7 +1165,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     isValueType,
                     storage,
                     BoundVariableExpression(anchor, snapshot),
-                    parameter
+                    storageType
                 )
             )
         }
@@ -1264,7 +1265,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         private func ShouldCaptureConstrainedCallReceiver(receiver BoundExpression) bool ->
         !IsBoxedTypeParameterReceiver(receiver) &&
             !IsCapturedRuntimeGenericStorageReceiver(receiver) &&
-            receiver.Type is TypeParameterSymbol parameter &&
+            receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
             !parameter.HasValueTypeConstraint &&
             !BindingBinder.IsReferenceTypeForConstraint(parameter) && IsInPlaceStorageWriteReceiver(receiver)
 
