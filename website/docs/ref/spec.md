@@ -2823,7 +2823,7 @@ G# replaces textual preprocessor directives (`#define`, `#if`) with lexically sc
 @UndefineSymbol("NAME", ...)
 ```
 
-Each annotation takes one or more string-literal arguments (no general constant expressions or named arguments). After string decoding, each name must be a non-empty valid G# identifier without an `@` prefix or whitespace; `true` and `false` are reserved and cannot name symbols. Matching uses ordinal case-sensitive comparison. Defining and undefining the same symbol on one owner is an error.
+Each annotation takes one or more string-literal arguments (no general constant expressions or named arguments). After string decoding, each name must be a non-empty sequence of unescaped identifier characters (starting with a Unicode letter or `_` and continuing with Unicode letters, digits, or `_`, with no `$` or `@` escape prefix or whitespace); `true` and `false` are reserved and cannot name symbols, whereas other keyword-shaped names are accepted (for example, `@DefineSymbol("class")` is valid, while `@DefineSymbol("$class")` is rejected). Matching uses ordinal case-sensitive comparison. Defining and undefining the same symbol on one owner is an error.
 
 Base symbols come from the compilation's preprocessor symbol set (supplied via repeatable `/define:NAME1,NAME2` or `/d:NAME` compiler switches, or MSBuild `<DefineConstants>` in `.gsproj` files; the raw compiler defines no symbols implicitly). For each symbol independently, the nearest enclosing `@DefineSymbol` or `@UndefineSymbol` determines its effective state; leaving that scope restores the enclosing state.
 

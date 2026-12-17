@@ -143,7 +143,7 @@ This matrix summarizes current feature support in the emitter, which every drive
 | Imported events | Supported | Supported | `+=` and `-=` bind to event add/remove. |
 | Imported extension methods | Supported | Supported | Uses imported `[Extension]` classes. |
 | C# 14/15 imported extension members | Supported | N/A | Imports C# 14/15 `extension(...)` blocks (extension properties, indexers, and static extension methods/properties) via lowered grouping-type metadata. |
-| C# 15 closed hierarchies (`IsClosedTypeAttribute`) | Supported | N/A | Exhaustive `switch` analysis and cross-assembly derivation rejection (`GS0181`) for imported `[IsClosedType]` classes; emits `[IsClosedTypeAttribute]` and `[CompilerFeatureRequired("ClosedClasses")]` on G# abstract `sealed class` and payload-bearing `enum` bases when targeting `net11.0+`. |
+| C# 15 closed hierarchies (`IsClosedTypeAttribute`) | Supported | N/A | Exhaustive `switch` analysis and cross-assembly derivation rejection (`GS0181`) for imported `[IsClosedType]` classes; when targeting `net11.0+`, emits `[IsClosedTypeAttribute]` on G# abstract `sealed class` and payload-bearing `enum` base types and `[CompilerFeatureRequired("ClosedClasses")]` on their constructors. |
 | C# 15 union types (`UnionAttribute` / `IUnion`) | Supported | N/A | Implicit union conversions, single-evaluation pattern matching with non-boxing `HasValue`/`TryGetValue` when available, and exhaustive `switch` coverage over imported `[Union]` types. |
 | Imported optional/default arguments | Supported | Supported | Verified by sample coverage. |
 | Function literal to delegate | Supported | Partial | Some marshalling scenarios are emit-path only. |
