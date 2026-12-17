@@ -51,8 +51,13 @@ internal shared class MethodBodyHandleQueries {
 
     /// Finds the first owning (cref:ReferenceImageSet) reachable from [`type`](paramref) or its wrapped types.
     /// Avoids heap allocations on built-in leaves, non-generic symbols, and linear wrapper chains.
-    internal func TryFindAnyOwnerImageSet(type TypeSymbol?, @NotNullWhen(true) out imageSet ReferenceImageSet?) bool ->
-    TryFindAnyOwnerImageSetCore(type, depth: 0, out imageSet)
+    internal func TryFindAnyOwnerImageSet(type TypeSymbol?, @NotNullWhen(true) out imageSet ReferenceImageSet?) bool {
+        if type == nil || type.IsBuiltInOnlyOwnership {
+            imageSet = nil
+            return false
+        }
+        return TryFindAnyOwnerImageSetCore(type, depth: 0, out imageSet)
+    }
 
     private func TryFindAnyOwnerImageSetCore(
         type TypeSymbol?,

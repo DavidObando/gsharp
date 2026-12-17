@@ -13,7 +13,7 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: '15-minute Tour',
+      label: 'Tour of G#',
       link: {type: 'doc', id: 'tour/index'},
       items: [
         'tour/basics',
@@ -43,11 +43,17 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Hands-on projects',
+      label: 'Tutorials',
       items: [
-        'tutorials/trail',
-        'tutorials/getting-started',
-        'tutorials/project-and-packages',
+        {
+          type: 'category',
+          label: 'Guided projects',
+          items: [
+            'tutorials/trail',
+            'tutorials/getting-started',
+            'tutorials/project-and-packages',
+          ],
+        },
         {
           type: 'category',
           label: 'Topic walkthroughs',
@@ -88,14 +94,17 @@ const sidebars: SidebarsConfig = {
   toolingSidebar: [
     'tooling/sdk-projects',
     'tooling/vscode',
+    'tooling/visual-studio',
     'tooling/repl',
     'tooling/gsfmt',
     'tooling/debugging',
     'tooling/analyzers',
+    'tooling/gsgen',
     'tooling/cs2gs',
     'tooling/go2gs',
     'tooling/gsc',
     'tooling/lsp',
+    'tooling/compiler-library',
     'tooling/compiler-architecture',
     'playground',
   ],

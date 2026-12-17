@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Tutorial: Getting started
 
-Build a small data model and observe how values behave. You will create a point, copy it with one change, and compare the original with another point.
+Already verified your setup with [Quickstart: Hello, G#](../getting-started/quickstart.md)? This hands-on tutorial builds your first real G# data model and observes how values behave. You will create a `Point` data class, copy it with one change using `with`, and compare the original with another point by structural equality.
 
 ## Prerequisites
 

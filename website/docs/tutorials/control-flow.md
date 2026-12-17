@@ -12,7 +12,7 @@ In this tutorial, you will write G# branches, loops, switches, and patterns. Swi
 ## Prerequisites
 
 - A working G# project.
-- Familiarity with arrays, slices, and data structs from [Data and types](./data-and-types).
+- Familiarity with arrays, slices, and data structs from [Data and types](data-and-types.md).
 
 ## 1. Count with `for`
 
@@ -401,3 +401,7 @@ positive / bookended
 - Use `for x in xs` for collection iteration.
 - Switch cases do not fall through implicitly. Explicit `fallthrough` is allowed only as the last statement of a non-final arm, and the next arm must have no pattern bindings or guard. See the [checked Tour example](../tour/control-flow.md#explicit-fallthrough).
 - Patterns work in both switch statements and switch expressions.
+
+## Next steps
+
+Continue with [Concurrency](concurrency.md).

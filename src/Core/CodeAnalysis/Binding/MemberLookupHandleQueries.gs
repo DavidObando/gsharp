@@ -39,7 +39,8 @@ internal shared class MemberLookupHandleQueries {
     /// reaches a handle-backed metadata symbol. Ensures legacy `mlc` types with `ClrType == nil`
     /// (such as `[]LocalStruct` or `[](InterfaceSymbol, FunctionSymbol)`) never fabricate erased
     /// `object[]` reflection types ahead of `MemberLookup.TryProjectErasedClrType`.
-    internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool -> ContainsHandleBackedSymbolCore(type, depth: 0)
+    internal func ContainsHandleBackedSymbol(type TypeSymbol?) bool ->
+    type != nil && !type.IsBuiltInOnlyOwnership && ContainsHandleBackedSymbolCore(type, depth: 0)
 
     private func ContainsHandleBackedSymbolCore(type TypeSymbol?, depth int32) bool {
         var current = type

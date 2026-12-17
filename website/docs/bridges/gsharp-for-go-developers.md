@@ -94,11 +94,13 @@ func main() {
 | no equivalent | `case let v = await task` | A `Task` or `Task[T]` races the channels on the same waiter. |
 | `len(xs)`, `append(xs, v)`, `delete(m, k)` | `xs.Length`, `xs = xs.Append(v)` for native slices, `m.Remove(k)` | The Go-style built-ins are retired (GS0566 names the member). |
 | `defer cleanup()` | `defer cleanup()` | Defers run when the enclosing block exits, not when the function returns as in Go. A `defer` in a loop body runs at the end of each iteration. |
-| `interface{}` | `object` or an interface type | CLR object identity and interfaces apply. |
+| `interface{}` | `object`, `interface`, `protocol`, or `adapt[I](x)` | Nominal CLR interfaces are declared with `interface`; native `protocol` provides structural, type-preserving capabilities; `adapt[I](x)` explicitly adapts a compatible value to a nominal CLR interface. |
+| arbitrary byte `string` / `[]byte` views | `bytestring` (`b"..."`) and `u8"..."` (`readonly span[byte]`) | CLR `string` is UTF-16 text. Use `bytestring` for immutable arbitrary bytes with explicit UTF-8 boundaries, `u8"..."` for static UTF-8 `readonly span[byte]` views, and `span[T]` / `readonly span[T]` or `managed[T]` / `readonly managed[T]` for stack spans and heap-storable managed locations. |
+| `//go:build` build tags | `@file:If(...)`, `@If(...)`, `@DefineSymbol`, `@UndefineSymbol`, `@defined("NAME")` | Lexically scoped compile-time symbols and semantic conditional inclusion controlled via `/define:` or MSBuild `<DefineConstants>`. |
 | `error` returns | exceptions or result values | G# interoperates with .NET exceptions. |
 | nil coalescing | `value ?? fallback` | The operator is `??`, not the old G# `?:` spelling. |
-| generics `func F[T any]` | `func F[T](x T) T` | Type parameters use bracket syntax. `any` is optional, and `comparable` and interface constraints are supported. Go type-set constraints such as `~int` or `int \| float64` are not. |
-| automatic semicolons | none | G# has no semicolon insertion, and statements need no separator. A line that begins with a binary operator continues the previous expression; a `;` between statements is an error (GS0005). |
+| generics `func F[T any]` | `func F[T](x T) T` | Type parameters use bracket syntax. `any` is optional, and `comparable`, `notnull`, `class`, `struct`, `unmanaged`, `init()`, and interface/base constraints are supported. Go type-set constraints such as `~int` or `int \| float64` are not. |
+| automatic semicolons | none | G# has no semicolon insertion, and statements need no separator. A line that begins with a binary operator continues the previous expression; a `;` between statements is an error (GS0005). See [Semicolons and newlines](#semicolons-and-newlines). |
 
 ## Packages are CLR namespaces
 
@@ -134,6 +136,57 @@ This matches CLR metadata and lets `PascalCase` or `camelCase` be stylistic choi
 ## Control flow is familiar, but switches do not fall through
 
 G# keeps compact `if`, `for`, `for in`, `switch`, and `select` forms. Switch cases do not fall through implicitly. A direct trailing `fallthrough` in a non-final arm enters the next arm's body without testing its pattern; that destination must not declare pattern bindings or have a guard. See the [runnable fallthrough example](../tour/control-flow.md#explicit-fallthrough).
+
+## Semicolons and newlines
+
+Go's lexer inserts a semicolon at the end of most lines, so a newline usually ends a statement. G# inserts no semicolons. Most newlines are whitespace, and statements need no separator: a `;` between statements, or at the end of a line, is an error (GS0005).
+
+| Situation | Go | G# |
+| --- | --- | --- |
+| A line begins with a binary operator | It starts a new statement, which is usually an error (`-3 (untyped int constant) is not used`). End the previous line with the operator instead. | It continues the previous expression: `let b = a` followed by a line `- 3` sets `b` to `a - 3`. A line that begins with `*` is the exception: it starts a pointer dereference. |
+| `{` on its own line after `if`, `for`, or `func` | A syntax error, because Go ends the line with a `;`. The exceptions are a bare `for` and a `for` header that ends in `;`, where Go adds no `;`. | Allowed. |
+| `return` followed by a newline | Returns no value. | The same: the value must start on the same line as `return`. |
+| A label after `break` or `continue` | Must be on the same line. | The same. |
+| A line begins with `(` | It starts a new expression and does not call the previous line; Go reports the unused value. | It does not call the previous line either, but G# accepts it: `let r = f` followed by a line `(3)` sets `r` to the function `f`. |
+| Two statements on one line | Separate them with `;`: `a := 1; b := 2`. | Put each statement on its own line. A `;` is an error. |
+
+### Semicolons G# keeps
+
+As in Go, a semicolon separates the clauses of a `for` header and the initializer of an `if`:
+
+```gsharp
+for var i = 0; i < 3; i++ {
+    Console.WriteLine(i)
+}
+
+if var n = Environment.ProcessorCount; n > 1 {
+    Console.WriteLine(n)
+}
+```
+
+G#'s `switch` has no initializer. Declare the value before the `switch` instead of writing Go's `switch x := f(); x { ... }`.
+
+### Semicolons G# adds
+
+In G#, a declaration without a body ends with `;`. This applies to an interface method, a `@DllImport` or `@LibraryImport` function, and a `delegate` declaration. Because a newline does not end a declaration, the `;` tells the parser where the declaration stops; without it, a `delegate` with no return type would read the next declaration as its return type.
+
+```gsharp
+interface Shape {
+    func Area() float64;
+}
+
+delegate Handler(message string);
+```
+
+The Go equivalents end at the newline:
+
+```go
+type Shape interface {
+	Area() float64
+}
+
+type Handler func(message string)
+```
 
 ## Generics and CLR interop use bracket syntax
 

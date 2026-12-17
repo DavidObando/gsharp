@@ -18,7 +18,7 @@ G#'s concurrency model is built on three pieces:
 
 This guide focuses on the structured surface. The Go-flavored layer
 (`go`, `chan[T]`, `select`, `for v in ch`) is part of the language too and
-is documented in [Go-flavored concurrency](../extensions/go-concurrency).
+is documented in [Go-flavored concurrency](../extensions/go-concurrency.md).
 
 For runnable examples and cross-language tradeoffs, see [Ten concurrency patterns: Go and G#](/concurrency). It separates the published-SDK correctness examples from the benchmark measurements of the compiler and lower-level operations.
 
@@ -117,9 +117,11 @@ type in the return slot of an `async (T) -> ...` clause is diagnosed —
 the `async` marker already supplies the task shape.
 
 ```gsharp
+// hide-next-line
+import System.Threading.Tasks
 // Field that holds an async callback.
 var onReady (string) -> Task = (msg string) -> Task.CompletedTask
-var publish async (string) -> void = (msg string) -> Console.WriteLine(msg)
+var publish async (string) -> void = async (msg string) -> Console.WriteLine(msg)
 ```
 
 `await` is a prefix expression. It is **not** restricted to an `async
@@ -177,6 +179,16 @@ Two helpers come with the language, by bare name — the namespace they live in 
 imported for you:
 
 ```gs
+// hide-start
+let work = chan[string](1)
+func handle(job string) {}
+let left = chan[int32](1)
+let right = chan[int32](1)
+left <- 1
+left.Close()
+right <- 2
+right.Close()
+// hide-end
 using let deadline = after(TimeSpan.FromSeconds(2))
 select {
 case let job = <-work {
@@ -219,6 +231,13 @@ Declaring your own `after`, `tick` or `merge` shadows these.
 Three arm shapes cover what Go reaches for other tools to express.
 
 ```gs
+// hide-start
+import System.Threading.Tasks
+let work = chan[string](1)
+func handle(job string) {}
+let fetch = Task.FromResult("ok")
+func render(page string) {}
+// hide-end
 scope {
     var draining = false
     select {
@@ -260,10 +279,18 @@ out.
 `async let`.
 
 ```gs
+// hide-start
+func fetchUser(id int32) string -> "Ada"
+func fetchOrders(id int32) []string -> []string{"A-1"}
+func render(user string, orders []string) string -> "$user: ${orders.Length}"
+func Page(id int32) string {
+// hide-end
 scope {
     async let user   = fetchUser(id)
     async let orders = fetchOrders(id)
     return render(await user, await orders)
+}
+// hide-next-line
 }
 ```
 
@@ -294,6 +321,12 @@ when it has to wait, one park. A data pipeline moving millions of elements
 should not pay that per element.
 
 ```gs
+// hide-start
+let input = chan[int32](16)
+input <- 1
+input.Close()
+func process(batch ReadOnlyMemory[int32]) {}
+// hide-end
 for batch in chunks(input, 1024) {
     process(batch)
 }
@@ -424,7 +457,9 @@ with `await for`. The compiler lowers it to `IAsyncEnumerable[T]`, so
 it interoperates directly with .NET async streams.
 
 ```gsharp
-async sequence[int32] pulses() {
+// hide-next-line
+import System.Threading.Tasks
+async func pulses() sequence[int32] {
     for i in 1 ... 4 {
         await Task.Delay(5)
         yield i
@@ -448,6 +483,14 @@ does not automatically register the iterator's internal tasks.
 `scope`:
 
 ```gsharp
+// hide-start
+import System.IO
+import System.Threading.Tasks
+async func ProcessAsync(stream Stream) Task[int64] {
+    return stream.Length
+}
+let path = Environment.ProcessPath!!
+// hide-end
 scope {
     using let stream = File.OpenRead(path)
     let total = await ProcessAsync(stream)
@@ -468,6 +511,21 @@ they do in straight-line code. The runtime is the standard .NET
 (`SemaphoreSlim`, channels, locks) from `System.Threading.*` are all
 available through normal imports.
 
+### .NET 11 Runtime Async opt-in
+
+When targeting `.NET 11` (`net11.0+`), you can opt into **Runtime Async** emission so eligible `async` methods emit `MethodImplAttributes.Async` directly and lower `await` to `System.Runtime.CompilerServices.AsyncHelpers` instead of generating compiler state-machine structs:
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net11.0</TargetFramework>
+  <GSharpRuntimeAsync>true</GSharpRuntimeAsync>
+</PropertyGroup>
+```
+
+You can also pass `/runtime-async+` on the `gsc` command line or set `<Features>runtime-async=on</Features>` in MSBuild (`<GSharpRuntimeAsync>` takes precedence when both are set). The switch is emit-only and probes the target reference assemblies for non-experimental `System.Runtime.CompilerServices.AsyncHelpers`; enabling it against an older target framework such as `net10.0` fails with `GS0645`, and manually applying `@MethodImpl(MethodImplOptions.Async)` in source fails with `GS0646`.
+
+Eligible `Task`, `Task[T]`, `ValueTask`, and `ValueTask[T]` `async` functions and lambdas (including `async func Main` and top-level `await`) use Runtime Async, while `async ... void`, `async sequence[T]` iterators, custom `[AsyncMethodBuilder]` overrides, `@MethodImpl(MethodImplOptions.Synchronized)`, bodies using `stackalloc`, and `suspend func` / inferred-suspending / `go` goroutine bodies fall back transparently per method to the compiler state-machine lowering. See [.NET 11 Runtime Async opt-in](../ref/spec.md#net-11-runtime-async-opt-in).
+
 ## Synchronization and shared state
 
 The first answer to "how do concurrent tasks share state" is the same
@@ -480,7 +538,9 @@ When sharing is unavoidable, the toolbox is, in order:
    .NET monitor:
 
    ```gsharp
-   lock guard {
+   // hide-next-line
+   let gate = Object()
+   lock gate {
        // critical section
    }
    ```
@@ -524,13 +584,13 @@ When sharing is unavoidable, the toolbox is, in order:
 Plain `map[K,V]` is **not** goroutine-safe: it is a bare
 `Dictionary<K,V>` with no implicit synchronization, and concurrent
 access to one is undefined behavior — the same posture as Go maps. See
-the [standard-library reference](../ref/standard-library#gsharpextensionssync)
+the [standard-library reference](../ref/standard-library.md#gsharpextensionssync)
 for the full `SyncMap` API.
 
 ## See also
 
-- [Tutorial: Async and sequences](../tutorials/async-and-sequences)
-- [Go-flavored concurrency](../extensions/go-concurrency)
+- [Tutorial: Async and sequences](../tutorials/async-and-sequences.md)
+- [Go-flavored concurrency](../extensions/go-concurrency.md)
   — channels, `go`, `select`, and `ch.Close()`; no import required.
-- [Standard library: Gsharp.Extensions.Sync](../ref/standard-library#gsharpextensionssync)
+- [Standard library: Gsharp.Extensions.Sync](../ref/standard-library.md#gsharpextensionssync)
   — the `SyncMap[K, V]` API reference.

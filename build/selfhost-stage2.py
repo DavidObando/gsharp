@@ -196,6 +196,8 @@ ALLOWED_PROJECT_TARGETS = {
     ("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj",
      "_GsharpStageCompilerRid"):
         "a3a0bc7f2e88dcefa3b0501a67fccc131fce771fbf2248bdee8e086d9e1e5c07",
+    ("test/Compiler.Tests/Compiler.Tests.gsproj", "StageNetCoreAppTargetingPack"):
+        "0c3e0dcbec189a7a9208d8b921e112064312c40b461eeff0cbd709d6de108968",
 }
 ALLOWED_PROJECT_TASKS = {
     ("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj",

@@ -42,7 +42,7 @@ internal shared class CallBindingHandleQueries {
         if MemberLookupHandleQueries.HasLegacyClrType(type) {
             return true
         }
-        if !ContainsHandleBackedSymbolExtended(type) {
+        if type.IsBuiltInOnlyOwnership || !ContainsHandleBackedSymbolExtended(type) {
             return false
         }
         var visits = 0

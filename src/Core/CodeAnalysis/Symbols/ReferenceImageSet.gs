@@ -9,16 +9,19 @@ import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection.Metadata
+import System.Runtime.ExceptionServices
 import System.Runtime.InteropServices
 import System.Text
 import System.Threading
+import System.Threading.Tasks
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
 internal class ReferenceImage {
-    internal init(bytes[]uint8, path string?, isSearched bool) {
+    internal init(bytes[]uint8, path string?, isSearched bool, isRawMetadata bool = false) {
         Bytes = bytes
         Path = path
         IsSearched = isSearched
+        IsRawMetadata = isRawMetadata
     }
 
     /// Gets the image bytes.
@@ -29,6 +32,9 @@ internal class ReferenceImage {
 
     /// Gets whether the name index of the set covers the image.
     internal prop IsSearched bool
+
+    /// Gets whether (cref:Bytes) holds a raw CLR metadata blob rather than a full PE image.
+    internal prop IsRawMetadata bool
 }
 
 /// The immutable set of reference images that handle-backed symbols read (ADR-0209 section 5).
@@ -145,7 +151,7 @@ internal class ReferenceImageSet {
             } else {
                 sawDependency = true
             }
-            modules.Add(MetadataModule(this, i, image.Bytes, image.Path, image.IsSearched))
+            modules.Add(MetadataModule(this, i, image.Bytes, image.Path, image.IsSearched, image.IsRawMetadata))
         }
         Modules = modules.MoveToImmutable()
         SearchedCount = searched
@@ -972,10 +978,32 @@ internal class ReferenceImageSet {
     }
 
     private func BuildIndexedNames() IndexedNames {
-        let index = Dictionary[string, int32](StringComparer.Ordinal)
+        // Warm per-module type-name tables in parallel while capturing per-slot failures so
+        // the ordered pass below deterministically rethrows the first failing module's exact
+        // exception without Parallel.For wrapping it in AggregateException (#5167).
+        var prewarmFailures([]ExceptionDispatchInfo?)? = nil
+        if SearchedCount >= 8 && Environment.ProcessorCount > 1 {
+            let failures = [SearchedCount]ExceptionDispatchInfo?
+            prewarmFailures = failures
+            let options = ParallelOptions(){MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8)}
+            Parallel.For(
+                0,
+                SearchedCount,
+                options,
+                (i int32) -> {
+                    try {
+                        let _ = Modules[i].DefinedNames
+                    } catch (ex Exception) {
+                        failures[i] = ExceptionDispatchInfo.Capture(ex)
+                    }
+                }
+            )
+        }
         let namesByModule = List[List[string]](SearchedCount)
         let forwarded = List[Dictionary[string, ResolvedTypeReference]](SearchedCount)
+        var totalNames = 0
         for var i = 0; i < SearchedCount; i++ {
+            prewarmFailures?[i]?.Throw()
             let module = Modules[i]
             let names = List[string](module.DefinedNames)
             let resolutions = Dictionary[string, ResolvedTypeReference](StringComparer.Ordinal)
@@ -990,9 +1018,11 @@ internal class ReferenceImageSet {
                     AddWithPublicNestedTypes(declaringModule, forward.Key, names, resolutions)
                 }
             }
+            totalNames += names.Count
             namesByModule.Add(names)
             forwarded.Add(resolutions)
         }
+        let index = Dictionary[string, int32](totalNames, StringComparer.Ordinal)
         // The first module in reference order owns a name.
         for var i = 0; i < namesByModule.Count; i++ {
             for name in namesByModule[i] {

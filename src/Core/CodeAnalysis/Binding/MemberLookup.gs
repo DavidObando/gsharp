@@ -7727,8 +7727,8 @@ internal class MemberLookup {
                 // Root members can retain the receiver's cached erasure. Ancestor paths must match the current constructed identity.
                 if declaringType.IsGenericType &&
                     !declaringType.IsGenericTypeDefinition &&
-                    !HaveSameDeclaringIdentity(imported.ReifyClosedClrType(), declaringType) &&
-                    (depth != 0 || !HaveSameDeclaringIdentity(importedClr, declaringType)) {
+                    (depth != 0 || !HaveSameDeclaringIdentity(importedClr, declaringType)) &&
+                    !HaveSameDeclaringIdentity(imported.ReifyClosedClrType(), declaringType) {
                     return false
                 }
                 CompilationMeasurements.Count("metadata.receiver-context-visits")

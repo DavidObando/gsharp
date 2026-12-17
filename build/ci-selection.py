@@ -33,6 +33,12 @@ CONTRACT_INPUTS = {
     "website/docs/ref/diagnostics.md": "core",
     "website/docs/tooling/repl.md": "interpreter",
 }
+# Every code block in the current documentation is an example for the
+# in-tree compiler: DocCodeBlockTests compiles it and DocTranscriptTests runs
+# REPL transcripts (#6524). Frozen versioned_docs snapshots are not included.
+DOC_EXAMPLE_PREFIX = "website/docs/"
+DOC_EXAMPLE_CONSUMERS = ("compiler", "interpreter")
+DOC_EXAMPLE_JOB = "doc-examples"
 HARNESS = {
     "counters": ["build/test-cs2gs-counters.sh", "build/cs2gs-counters.sh"],
     "stage1": ["build/test-selfhost-pack-stage1.py", "build/selfhost-pack-stage1.py",
@@ -144,11 +150,15 @@ def select(paths, event, projects=None, go_exists=None):
     harnesses = set()
     docs_jobs = set()
     build_projects = set()
+    doc_examples_changed = False
     for path in reasons:
         if path in CONTRACT_INPUTS:
             consumer = CONTRACT_INPUTS[path]
             suites.add(SUITES[consumer])
             reasons[path] += f" + {consumer} contract tests"
+        if path.startswith(DOC_EXAMPLE_PREFIX):
+            doc_examples_changed = True
+            reasons[path] += " + documentation example tests"
     if full:
         jobs.update(BUILD_JOBS)
         suites.update(all_tests)
@@ -200,6 +210,10 @@ def select(paths, event, projects=None, go_exists=None):
         if "docs" in areas:
             docs_jobs.update({"build", "visual"})
         harnesses.update(areas.intersection(HARNESS))
+        if doc_examples_changed and not {SUITES[c] for c in DOC_EXAMPLE_CONSUMERS}.issubset(suites):
+            # Docs-only PRs run the focused doc-example tests on one runner instead of
+            # scheduling all 15 Compiler.Tests shards + test-partition (#6524).
+            jobs.add(DOC_EXAMPLE_JOB)
         if suites:
             jobs.update({"discover-tests", "tests", "test-partition"})
         if harnesses:

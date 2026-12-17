@@ -48,11 +48,19 @@ The report can describe individual failures without pretending every file succee
 The extension is a `string?`. In `discover`, `if let` supplies a non-null suffix only when the caller provided one:
 
 ```gsharp
+// hide-start
+func discover(paths []string, extension string?) {
+    for path in paths {
+// hide-end
 if let suffix = extension {
     if !path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) {
         continue
     }
 }
+// hide-start
+    }
+}
+// hide-end
 ```
 
 This excerpt sits inside the discovery loop. The command boundary first validates that an extension resembles `.txt` and does not contain a path separator.
@@ -64,6 +72,10 @@ This excerpt sits inside the discovery loop. The command boundary first validate
 Discovery owns the jobs channel. Four workers read those paths and send `FileEntry` values to the results channel. One collector owns the list:
 
 ```gsharp
+// hide-start
+data class FileEntry(Path string, Bytes int64, Sha256 string?, Error string?)
+func inspect(path string, root string) FileEntry -> FileEntry(path, 0, nil, nil)
+// hide-end
 func worker(root string, jobs in chan[string], results out chan[FileEntry]) {
     for path in jobs {
         results <- inspect(path, root)
