@@ -804,6 +804,105 @@ Console.Write("${refAddRes}|${refPropRes}|${refIdxRes}|${structAddRes}|${structI
     }
 
     @Fact
+    func OpenNullable2_ReferenceConstrainedPlatformReceiver_SnapshotsBeforeArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable disable
+namespace Issue4385RefConstrained {
+    public static class Ob {
+        public static T Echo<T>(T value) => value;
+    }
+}
+`, "Issue4385RefConstrainedLib")
+        let source = `import System
+import Issue4385RefConstrained
+
+class Token {
+}
+
+class EvalState {
+    shared {
+        var ReplacementCalls int32 = 0
+    }
+}
+
+func TakeReplacement[U class](replacement U) U {
+    EvalState.ReplacementCalls = EvalState.ReplacementCalls + 1
+    return replacement
+}
+
+func EqualsDirect[U class](original U, replacement U) bool {
+    var x = Ob.Echo[U](original)
+    return x.Equals((x = TakeReplacement[U](replacement)))
+}
+
+func EqualsGuarded[U class](original U, replacement U) bool {
+    var x = Ob.Echo[U](original)
+    if x != nil {
+        return x.Equals((x = TakeReplacement[U](replacement)))
+    }
+    return true
+}
+
+func EqualsPlain[U class](original U, replacement U) bool {
+    var x U = original
+    return x.Equals((x = TakeReplacement[U](replacement)))
+}
+
+func EqualsNil[U class](replacement U) bool {
+    var x = Ob.Echo[U](default(U))
+    return x.Equals((x = TakeReplacement[U](replacement)))
+}
+
+let a = Token()
+let b = Token()
+
+EvalState.ReplacementCalls = 0
+let directEq = EqualsDirect[Token](a, b)
+let directCalls = EvalState.ReplacementCalls
+
+EvalState.ReplacementCalls = 0
+let guardedEq = EqualsGuarded[Token](a, b)
+let guardedCalls = EvalState.ReplacementCalls
+
+EvalState.ReplacementCalls = 0
+let plainEq = EqualsPlain[Token](a, b)
+let plainCalls = EvalState.ReplacementCalls
+
+EvalState.ReplacementCalls = 0
+var nilRes = "NO_THROW"
+try {
+    let _ = EqualsNil[Token](b)
+} catch (e NullReferenceException) {
+    nilRes = if e.Message.Contains("was nil") && e.Message.Contains("U!") {
+        "ATTR:${EvalState.ReplacementCalls}"
+    } else {
+        "PLAIN:${EvalState.ReplacementCalls}"
+    }
+}
+
+Console.Write("${directEq}:${directCalls}|${guardedEq}:${guardedCalls}|${plainEq}:${plainCalls}|${nilRes}")
+`
+        let (codeOn, diagOn) = fixture.TryCompile(source, "Probe4385RefOn", true, "/warnaserror+", "/r:" + library)
+        Assert.True(codeOn == 0, diagOn)
+        let appOn = Path.Combine(fixture.Directory, "Probe4385RefOn.dll")
+        IlVerifier.Verify(appOn, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("False:1|False:1|False:1|ATTR:0"), fixture.RunBytes(appOn))
+
+        let (codeOff, diagOff) = fixture.TryCompile(
+            source,
+            "Probe4385RefOff",
+            true,
+            "/warnaserror+",
+            "/platform-nil-checks:off",
+            "/r:" + library
+        )
+        Assert.True(codeOff == 0, diagOff)
+        let appOff = Path.Combine(fixture.Directory, "Probe4385RefOff.dll")
+        IlVerifier.Verify(appOff, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("False:1|False:1|False:1|PLAIN:1"), fixture.RunBytes(appOff))
+    }
+
+    @Fact
     func OpenNullable2_ClassConstrainedStillStatedNullable_RejectsDirectNonNullReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System.Collections.Generic

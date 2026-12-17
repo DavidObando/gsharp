@@ -1123,9 +1123,14 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             if IsBoxedTypeParameterReceiver(storage) ||
                 storage.Type.StripTopLevelPlatform() is not TypeParameterSymbol parameter ||
                 parameter.HasValueTypeConstraint ||
-                BindingBinder.IsReferenceTypeForConstraint(parameter) ||
                 IsCapturedRuntimeGenericStorageReceiver(storage) {
                 return storage
+            }
+            // Snapshot known references; unknown parameters need runtime-kind capture.
+            if BindingBinder.IsReferenceTypeForConstraint(parameter) {
+                let snapshot = declareLocal("Generic", false, storage.Type)
+                statements.Add(BoundVariableDeclaration(anchor, snapshot, storage))
+                return BoundVariableExpression(storage.Syntax, snapshot)
             }
             let storageType = storage.Type
             // Snapshot reference instantiations, but reconstruct value-type storage after the RHS.
@@ -1267,13 +1272,14 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             !IsCapturedRuntimeGenericStorageReceiver(receiver) &&
             receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
             !parameter.HasValueTypeConstraint &&
-            !BindingBinder.IsReferenceTypeForConstraint(parameter) && IsInPlaceStorageWriteReceiver(receiver)
+            (BindingBinder.IsReferenceTypeForConstraint(parameter) || IsInPlaceStorageWriteReceiver(receiver))
 
         /// Issue #4385: peels a representation-preserving `U! -> U` receiver
         /// wrapper — either an inserted/explicit `!!` platform nil check
         /// (`requiresNilCheck = true`) or a `/platform-nil-checks:off`
-        /// platform-erasing conversion (`requiresNilCheck = false`) — over a
-        /// non-struct-constrained open type parameter.
+        /// platform-erasing conversion (`requiresNilCheck = false`) — over an
+        /// unknown-kind (neither struct-constrained nor reference-constrained)
+        /// open type parameter.
         internal func TryUnwrapPlatformOpenTypeParameterReceiver(
             expression BoundExpression,
             @NotNullWhen(true) out operand BoundExpression?,
@@ -1286,7 +1292,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 unary.Operand.Type.TryGetPlatformUnderlying(out var unaryUnderlying) &&
                 unaryUnderlying is TypeParameterSymbol unaryTp &&
                 !unaryTp.HasValueTypeConstraint &&
-                object.ReferenceEquals(unary.Type, unaryTp) {
+                !BindingBinder.IsReferenceTypeForConstraint(unaryTp) && object.ReferenceEquals(unary.Type, unaryTp) {
                 operand = unary.Operand
                 typeParameter = unaryTp
                 requiresNilCheck = true
@@ -1297,7 +1303,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 conv.Expression.Type.TryGetPlatformUnderlying(out var convUnderlying) &&
                 convUnderlying is TypeParameterSymbol convTp &&
                 !convTp.HasValueTypeConstraint &&
-                object.ReferenceEquals(conv.Type, convTp) {
+                !BindingBinder.IsReferenceTypeForConstraint(convTp) && object.ReferenceEquals(conv.Type, convTp) {
                 operand = conv.Expression
                 typeParameter = convTp
                 requiresNilCheck = false
