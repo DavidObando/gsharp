@@ -22,6 +22,7 @@ import System.Threading
 
 internal partial class StatementBinder {
     private let externalCallableAliases HashSet[VariableSymbol] = HashSet[VariableSymbol]()
+    private var hasEverHadExternalCallableAliases bool
     private let pendingStatementEffects Dictionary[
         BoundStatement,
         (Aliases HashSet[VariableSymbol], Summary AssignedRootsCollector)
@@ -70,6 +71,9 @@ internal partial class StatementBinder {
     }
 
     internal func SyncExpressionCallableAliasesNow() {
+        if externalCallableAliases.Count > 0 {
+            hasEverHadExternalCallableAliases = true
+        }
         binderCtx.NarrowedVariables.SetExternalCallables(externalCallableAliases)
         syncExpressionCallableAliases?.Invoke(externalCallableAliases)
     }
@@ -122,8 +126,22 @@ internal partial class StatementBinder {
         aliases.ToArray()
     }
 
+    private func IsPureLeafExpression(expression BoundExpression) bool -> expression is BoundLiteralExpression ||
+        expression is BoundVariableExpression ||
+        expression is BoundDefaultExpression ||
+        expression is BoundTypeOfExpression ||
+        expression is BoundSizeOfExpression ||
+        expression is BoundUtf8StringExpression ||
+        expression is BoundFunctionPointerFromMethodExpression
+
     internal func RecordExpressionEntryAliases(expression BoundExpression?, entryAliases HashSet[VariableSymbol]?) {
         if expression == nil || entryAliases == nil {
+            return
+        }
+        if entryAliases.Count > 0 {
+            hasEverHadExternalCallableAliases = true
+        } else if externalCallableAliases.Count == 0 &&
+            (!hasEverHadExternalCallableAliases || IsPureLeafExpression(expression)) {
             return
         }
         expressionEntryAliases[expression] = SnapshotAliasCollection(entryAliases)
@@ -222,9 +240,9 @@ internal partial class StatementBinder {
     }
 
     internal func RecordDeferredArgumentSnapshot(syntax SyntaxNode) {
-        if !HasAnyActiveNarrowings() && externalCallableAliases.Count == 0 && !deferredArgumentSnapshots.ContainsKey(
-            syntax
-        ) {
+        if !HasAnyActiveNarrowings() &&
+            externalCallableAliases.Count == 0 &&
+            (deferredArgumentSnapshots.Count == 0 || !deferredArgumentSnapshots.ContainsKey(syntax)) {
             return
         }
         let snapshot = CaptureNarrowingBindSnapshot()
@@ -245,16 +263,15 @@ internal partial class StatementBinder {
         if original == nil || converted == nil || object.ReferenceEquals(original, converted) {
             return
         }
-        if syntaxByTrackedArgument.TryGetValue(original, out var originSyntax) {
+        if syntaxByTrackedArgument.Count > 0 && syntaxByTrackedArgument.TryGetValue(original, out var originSyntax) {
             syntaxByTrackedArgument[converted] = originSyntax
         }
     }
 
     internal func RebindDeferredArgumentWithSnapshot(syntax SyntaxNode, bind() -> BoundExpression) BoundExpression {
-        if branchyArgumentEntries.ContainsKey(syntax) || !deferredArgumentSnapshots.TryGetValue(
-            syntax,
-            out var atArgument
-        ) {
+        if (branchyArgumentEntries.Count > 0 && branchyArgumentEntries.ContainsKey(syntax)) ||
+            deferredArgumentSnapshots.Count == 0 ||
+            !deferredArgumentSnapshots.TryGetValue(syntax, out var atArgument) {
             let boundBranchy = bind()
             syntaxByTrackedArgument[boundBranchy] = syntax
             return boundBranchy
@@ -924,6 +941,9 @@ internal partial class StatementBinder {
         let collector = GetStatementEffects(statement, aliasesAtEntry)
         pendingStatementEffects.Remove(statement)
         ApplyCallableAliasExitState(externalCallableAliases, statement, aliasesAtEntry, collector)
+        if externalCallableAliases.Count > 0 {
+            hasEverHadExternalCallableAliases = true
+        }
         // A filter of an enclosing try can run between any two statements of its protected block,
         // when a nested handler catches a replacement exception.
         RemoveCollectorFilterAffectedAliases(externalCallableAliases, statement.Syntax, collector)
@@ -1028,8 +1048,10 @@ internal partial class StatementBinder {
             }
         }
         if !mayMutateMemberPaths {
-            for child in node.GetChildren() {
-                if SyntaxMayMutateMemberPaths(child) {
+            let count = node.ChildCount
+            for var i = 0; i < count; i++ {
+                let child = node.GetChild(i)
+                if child is not SyntaxToken && SyntaxMayMutateMemberPaths(child) {
                     mayMutateMemberPaths = true
                     break
                 }
@@ -1384,7 +1406,7 @@ internal partial class StatementBinder {
         }
         // The operand transfer also applies setter effects after the assigned value.
         var entryAliases IReadOnlyCollection[VariableSymbol] = aliasesAtEntry ?? Array.Empty[VariableSymbol]()
-        if expressionEntryAliases.TryGetValue(expression, out var recordedEntry) {
+        if expressionEntryAliases.Count > 0 && expressionEntryAliases.TryGetValue(expression, out var recordedEntry) {
             entryAliases = recordedEntry
         }
         return TryClassifyConditionNonNullAssignments(expression, entryAliases)
@@ -2691,7 +2713,7 @@ internal partial class StatementBinder {
             return nil
         }
         var entryAliases IReadOnlyCollection[VariableSymbol] = callableAliases ?? externalCallableAliases
-        if expressionEntryAliases.TryGetValue(expression, out var recordedEntry) {
+        if expressionEntryAliases.Count > 0 && expressionEntryAliases.TryGetValue(expression, out var recordedEntry) {
             entryAliases = recordedEntry
         }
         let state = Dictionary[AccessPath, TypeSymbol]()
@@ -3970,13 +3992,16 @@ internal partial class StatementBinder {
         if operand == nil {
             return
         }
-        if syntax != nil && !verifyingArgumentSyntaxes.Contains(syntax) && deferredArgumentSnapshots.ContainsKey(
-            syntax
-        ) {
+        if syntax != nil &&
+            deferredArgumentSnapshots.Count > 0 &&
+            (verifyingArgumentSyntaxes.Count == 0 || !verifyingArgumentSyntaxes.Contains(syntax)) &&
+            deferredArgumentSnapshots.ContainsKey(syntax) {
             initialArgumentBySyntax[syntax] = operand
             syntaxByTrackedArgument[operand] = syntax
         }
-        let expression = if syntax != nil && preConvertedEffectsBySyntax.TryGetValue(syntax, out var preConverted) {
+        let expression = if syntax != nil &&
+            preConvertedEffectsBySyntax.Count > 0 &&
+            preConvertedEffectsBySyntax.TryGetValue(syntax, out var preConverted) {
             preConverted
         } else {
             operand
@@ -4020,8 +4045,11 @@ internal partial class StatementBinder {
             )
             return
         }
-        if fullyAppliedSubExpressions.Contains(expression) {
-            if fullyAppliedExitAliases.TryGetValue(expression, out var exitAliases) {
+        if fullyAppliedSubExpressions.Count > 0 && fullyAppliedSubExpressions.Contains(expression) {
+            if fullyAppliedExitAliases.Count > 0 && fullyAppliedExitAliases.TryGetValue(
+                expression,
+                out var exitAliases
+            ) {
                 externalCallableAliases.Clear()
                 externalCallableAliases.UnionWith(exitAliases)
                 SyncExpressionCallableAliasesNow()
@@ -4061,7 +4089,9 @@ internal partial class StatementBinder {
             }
             return
         }
-        if expression is BoundBinaryExpression binExpr && appliedBinaryLefts.Contains(binExpr) {
+        if expression is BoundBinaryExpression binExpr && appliedBinaryLefts.Count > 0 && appliedBinaryLefts.Contains(
+            binExpr
+        ) {
             binaryRightEntryAliases.TryGetValue(binExpr, out var rightAliases)
             ApplySubExpressionNarrowingEffectsCore(binExpr.Right.Syntax, binExpr.Right, rightAliases)
             if BinaryEqualityRunsUserCode(binExpr) {
@@ -4087,7 +4117,10 @@ internal partial class StatementBinder {
             return
         }
         var effectiveEntryAliases = entryAliases
-        if effectiveEntryAliases == nil && expressionEntryAliases.TryGetValue(expression, out var recordedEntry) {
+        if effectiveEntryAliases == nil && expressionEntryAliases.Count > 0 && expressionEntryAliases.TryGetValue(
+            expression,
+            out var recordedEntry
+        ) {
             effectiveEntryAliases = recordedEntry
         }
         if effectiveEntryAliases != nil {
@@ -4100,6 +4133,9 @@ internal partial class StatementBinder {
             expression is not BoundAssignmentExpression &&
             expression is not BoundBlockExpression &&
             expression.Syntax is not NullCoalescingAssignmentExpressionSyntax {
+            if !hasEverHadExternalCallableAliases && IsPureLeafExpression(expression) {
+                return
+            }
             if expression is not BoundErrorExpression && fullyAppliedSubExpressions.Add(expression) {
                 fullyAppliedSubExpressionsLog.Add(expression)
                 fullyAppliedExitAliases[expression] = SnapshotAliasCollection(externalCallableAliases)
@@ -4381,8 +4417,12 @@ internal partial class StatementBinder {
         if arguments.Count < 2 ||
             boundCall == nil ||
             boundCall is BoundErrorExpression ||
-            verifyingArgumentSyntaxes.Contains(OverloadResolver.UnwrapNamedArgumentValue(arguments[0])) ||
-            initialArgumentBySyntax.Count == 0 {
+            initialArgumentBySyntax.Count == 0 ||
+            (
+            verifyingArgumentSyntaxes.Count > 0 && verifyingArgumentSyntaxes.Contains(
+                OverloadResolver.UnwrapNamedArgumentValue(arguments[0])
+            )
+        ) {
             return boundCall
         }
         var targetSyntaxes HashSet[SyntaxNode]? = nil
@@ -4775,19 +4815,21 @@ internal partial class StatementBinder {
         if syntax is CallExpressionSyntax {
             return false
         }
-        if knownEffectFreeExpressions.Contains(node) {
+        if node is BoundLiteralExpression ||
+            node is BoundDefaultExpression ||
+            node is BoundVariableExpression ||
+            node is BoundTypeOfExpression ||
+            node is BoundSizeOfExpression ||
+            node is BoundUtf8StringExpression ||
+            node is BoundFunctionLiteralExpression ||
+            node is BoundFunctionPointerFromMethodExpression ||
+            node is BoundErrorExpression {
+            return true
+        }
+        if knownEffectFreeExpressions.Count > 0 && knownEffectFreeExpressions.Contains(node) {
             return true
         }
         let isEffectFree = switch node {
-            case BoundLiteralExpression,
-            BoundDefaultExpression,
-            BoundVariableExpression,
-            BoundTypeOfExpression,
-            BoundSizeOfExpression,
-            BoundUtf8StringExpression,
-            BoundFunctionLiteralExpression,
-            BoundFunctionPointerFromMethodExpression,
-            BoundErrorExpression: true
             case methodGroup is BoundMethodGroupExpression: ExpressionHasNoNarrowingEffects(methodGroup.Receiver)
             case clrMethodGroup is BoundClrMethodGroupExpression: ExpressionHasNoNarrowingEffects(
                 clrMethodGroup.Receiver
@@ -10730,6 +10772,7 @@ internal partial class StatementBinder {
         }
         if convertedInitializer is {} callableInitializer && IsExternalCallableSource(callableInitializer) {
             externalCallableAliases.Add(declaredVariable)
+            hasEverHadExternalCallableAliases = true
             binderCtx.NarrowedVariables.SetExternalCallables(externalCallableAliases)
         }
         // Issue #216 / #3519: a foldable `const` initializer carries its

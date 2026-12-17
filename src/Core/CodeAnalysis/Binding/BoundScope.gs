@@ -165,6 +165,7 @@ partial class BoundScope {
     // candidates are FOUND, never which one wins: same receiver-matching rules, same
     // scope/shadowing order, so resolution and diagnostics are unchanged.
     private var extensionFunctionsByName ImmutableDictionary[string, ImmutableArray[FunctionSymbol].Builder].Builder?
+    private var extensionQualifiedKeysBySimpleName Dictionary[string, List[string]]?
 
     /// Initializes a new instance of the (cref:BoundScope) class.
     /// @param parent The parent scope, or `null` for a root scope.
@@ -534,6 +535,14 @@ partial class BoundScope {
         } else {
             bucket = ImmutableArray.CreateBuilder[FunctionSymbol]()
             extensionFunctionsByName!!.Add(key, bucket)
+            if !string.Equals(key, function.Name, StringComparison.Ordinal) {
+                extensionQualifiedKeysBySimpleName ??= Dictionary[string, List[string]](StringComparer.Ordinal)
+                if !extensionQualifiedKeysBySimpleName!!.TryGetValue(function.Name, out var qualifiedKeys) {
+                    qualifiedKeys = List[string](2)
+                    extensionQualifiedKeysBySimpleName!![function.Name] = qualifiedKeys
+                }
+                qualifiedKeys.Add(key)
+            }
         }
         extensionFunctions!!.Add(function)
         bucket.Add(function)
@@ -3508,16 +3517,15 @@ partial class BoundScope {
         excludeKey string?,
         receiverType TypeSymbol
     ) ImmutableArray[FunctionSymbol] {
-        let suffix = "#" + name
         var otherKeys HashSet[string]? = nil
         var scope_ BoundScope? = this
         while scope_ != nil {
-            if scope_.extensionFunctionsByName != nil {
-                for key in scope_.extensionFunctionsByName!!.Keys {
-                    if string.Equals(key, excludeKey, StringComparison.Ordinal) || !key.EndsWith(
-                        suffix,
-                        StringComparison.Ordinal
-                    ) {
+            if scope_.extensionQualifiedKeysBySimpleName is {} bySimpleName && bySimpleName.TryGetValue(
+                name,
+                out var keys
+            ) {
+                for key in keys {
+                    if string.Equals(key, excludeKey, StringComparison.Ordinal) {
                         continue
                     }
                     otherKeys ??= HashSet[string](StringComparer.Ordinal)

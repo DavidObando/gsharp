@@ -75,16 +75,122 @@ internal shared class ConversionMetadataHelpers {
     /// Iteratively and cycle-safely extracts the owning (cref:ReferenceImageSet) from [`type`](paramref)
     /// or any nested element type.
     internal func TryGetOwnerImageSet(type TypeSymbol?, @NotNullWhen(true) out imageSet ReferenceImageSet?) bool {
-        if type == nil {
+        if type == nil || type.IsBuiltInOnlyOwnership {
             imageSet = nil
             return false
         }
         if MetadataTypeSymbolQueries.TryGetOwnerImageSet(type, out imageSet) {
             return true
         }
+        var linear TypeSymbol? = type
+        var steps = 0
+        while linear != nil && steps < MetadataTypeSymbolQueries.MaxExactProjectionDepth {
+            if linear.IsBuiltInOnlyOwnership {
+                imageSet = nil
+                return false
+            }
+            if MetadataTypeSymbolQueries.TryGetOwnerImageSet(linear, out imageSet) {
+                return true
+            }
+            let current = StripModifiers(linear)
+            if current == nil || current.IsBuiltInOnlyOwnership {
+                imageSet = nil
+                return false
+            }
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                linear = annotatedBase
+                steps++
+                continue
+            }
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                linear = platformUnderlying
+                steps++
+                continue
+            }
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                linear = nullableUnderlying
+                steps++
+                continue
+            }
+            switch current {
+                case tp is TypeParameterSymbol {
+                    if tp.OwnerImageSet is {} tpOwner {
+                        imageSet = tpOwner
+                        return true
+                    }
+                    imageSet = nil
+                    return false
+                }
+                case EnumSymbol, MissingTypeSymbol {
+                    imageSet = nil
+                    return false
+                }
+                case slice is SliceTypeSymbol {
+                    linear = slice.ElementType
+                    steps++
+                    continue
+                }
+                case array is ArrayTypeSymbol {
+                    linear = array.ElementType
+                    steps++
+                    continue
+                }
+                case rect is RectangularArrayTypeSymbol {
+                    linear = rect.ElementType
+                    steps++
+                    continue
+                }
+                case ptr is PointerTypeSymbol {
+                    linear = ptr.PointeeType
+                    steps++
+                    continue
+                }
+                case byRef is ByRefTypeSymbol {
+                    linear = byRef.PointeeType
+                    steps++
+                    continue
+                }
+                case seq is SequenceTypeSymbol {
+                    linear = seq.ElementType
+                    steps++
+                    continue
+                }
+                case asyncSeq is AsyncSequenceTypeSymbol {
+                    linear = asyncSeq.ElementType
+                    steps++
+                    continue
+                }
+                case channel is ChannelTypeSymbol {
+                    linear = channel.ElementType
+                    steps++
+                    continue
+                }
+                case imported is ImportedTypeSymbol when imported.TypeArguments.IsDefaultOrEmpty {
+                    imageSet = nil
+                    return false
+                }
+                case sourceStruct is StructSymbol when sourceStruct.ImportedBaseType == nil &&
+                    sourceStruct.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                    imageSet = nil
+                    return false
+                }
+                case sourceIface is InterfaceSymbol when sourceIface.BaseClrInterfaces.IsDefaultOrEmpty {
+                    imageSet = nil
+                    return false
+                }
+                case DelegateTypeSymbol, FunctionPointerTypeSymbol {
+                    imageSet = nil
+                    return false
+                }
+                default {
+                    linear = current
+                }
+            }
+            break
+        }
         let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let work = Stack[TypeSymbol]()
-        work.Push(type)
+        work.Push(linear ?? type)
         while work.Count > 0 {
             let candidate = work.Pop()
             if !visited.Add(candidate) {

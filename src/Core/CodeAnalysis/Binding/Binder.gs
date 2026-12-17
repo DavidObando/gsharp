@@ -8751,6 +8751,9 @@ partial class Binder {
             let nativeBinder = Binder(parentScope, function: nil)
             RegisterNativeProtocolOperations(globalScope, parentScope)
             nativeBinder.CheckExplicitNativeProtocolConformance(globalScope.Structs)
+            using let nativeProtocolBodyMemoScope = NativeProtocolSafety.EnterSharedBodyMemo(
+                NativeProtocolSafety.CreateSharedBodyMemo()
+            )
             for member in GetDeclaredBodyFunctions(globalScope) {
                 let function = member.Function
                 if function.Declaration?.Body != nil && HasInferredRichAnonymousReturn(function, parentScope) {
@@ -9608,6 +9611,7 @@ partial class Binder {
                     default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
                 }
             )
+            nativeProtocolBodyMemoScope.Dispose()
             let managedReferenceDiagnostics = DiagnosticBag()
             for named in globalScope.Delegates {
                 let location = named.Declaration?.Location ?? default(TextLocation)
@@ -10388,11 +10392,13 @@ partial class Binder {
             let mode = NullabilityOptions.Mode
             let checks = NullabilityOptions.PlatformNilChecksEnabled
             let activeOverlay = SymbolMemberOverlayContext.Active
+            let activeBodyMemo = NativeProtocolSafety.CurrentSharedBodyMemo
             budget.Run(
                 jobs.Count,
                 (index int32) -> {
                     using let nullabilityScope = NullabilityOptions.Enter(mode, checks)
                     using let overlayScope = SymbolMemberOverlayContext.Enter(activeOverlay)
+                    using let bodyMemoScope = NativeProtocolSafety.EnterSharedBodyMemo(activeBodyMemo)
                     let job = jobs[index]
                     let bodyDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
                     let body = BindDeclaredFunctionBody(
