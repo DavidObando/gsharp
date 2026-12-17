@@ -42,6 +42,17 @@ internal shared class NullableFlagsBuilder {
     /// The byte the C# compiler uses for nullable reference positions.
     internal const Annotated uint8 = uint8(2)
 
+    private let ObliviousSingle ImmutableArray[uint8] = ImmutableArray.Create[uint8](Oblivious)
+    private let NotAnnotatedSingle ImmutableArray[uint8] = ImmutableArray.Create[uint8](NotAnnotated)
+    private let AnnotatedSingle ImmutableArray[uint8] = ImmutableArray.Create[uint8](Annotated)
+
+    private func SingleFlag(flag uint8) ImmutableArray[uint8] -> switch flag {
+        case Oblivious: ObliviousSingle
+        case NotAnnotated: NotAnnotatedSingle
+        case Annotated: AnnotatedSingle
+        default: ImmutableArray.Create[uint8](flag)
+    }
+
     /// Computes the DFS pre-order nullable byte array for the supplied
     /// (cref:TypeSymbol). Returns an empty array when the type
     /// contributes no nullable-metadata positions (e.g. a non-generic value
@@ -50,8 +61,48 @@ internal shared class NullableFlagsBuilder {
     /// @param type The parameter / return / field / property type to inspect.
     /// @returns The flags array — possibly empty; never `default`.
     internal func Build(type TypeSymbol) ImmutableArray[uint8] {
+        // Fast path for non-generic value types, enums, built-in primitives, and non-generic classes (#5144).
+        if type == TypeSymbol.String || type == TypeSymbol.Object {
+            return NotAnnotatedSingle
+        }
+        if type == TypeSymbol.Int32 ||
+            type == TypeSymbol.Bool ||
+            type == TypeSymbol.Void ||
+            type == TypeSymbol.Int64 ||
+            type == TypeSymbol.UInt8 ||
+            type == TypeSymbol.Float64 ||
+            type == TypeSymbol.Char ||
+            type is EnumSymbol {
+            return ImmutableArray[uint8].Empty
+        }
+        if type is StructSymbol structSym &&
+            structSym.TypeArguments.IsDefaultOrEmpty &&
+            ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym).IsDefaultOrEmpty {
+            return if structSym.IsClass {
+                NotAnnotatedSingle
+            } else {
+                ImmutableArray[uint8].Empty
+            }
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if nullableUnderlying == TypeSymbol.String || nullableUnderlying == TypeSymbol.Object {
+                return AnnotatedSingle
+            }
+            if nullableUnderlying is StructSymbol innerStruct &&
+                innerStruct.IsClass &&
+                innerStruct.TypeArguments.IsDefaultOrEmpty &&
+                ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(innerStruct).IsDefaultOrEmpty {
+                return AnnotatedSingle
+            }
+        }
         let builder = ImmutableArray.CreateBuilder[uint8]()
         Append(type, builder, isRoot: true)
+        if builder.Count == 0 {
+            return ImmutableArray[uint8].Empty
+        }
+        if builder.Count == 1 {
+            return SingleFlag(builder[0])
+        }
         return builder.ToImmutable()
     }
 
@@ -655,20 +706,26 @@ internal shared class NullableFlagsBuilder {
             return
         }
         if type is StructSymbol structSym {
-            let isGeneric = !structSym.TypeArguments.IsDefaultOrEmpty || !structSym.TypeParameters.IsDefaultOrEmpty
+            let hasTypeArgs = !structSym.TypeArguments.IsDefaultOrEmpty
+            let structTps = if hasTypeArgs {
+                ImmutableArray[TypeParameterSymbol].Empty
+            } else {
+                ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym)
+            }
+            let isGeneric = hasTypeArgs || !structTps.IsDefaultOrEmpty
             if structSym.IsClass {
                 builder.Add(NotAnnotated)
             } else if isGeneric {
                 builder.Add(Oblivious)
             }
-            if !structSym.TypeArguments.IsDefaultOrEmpty {
+            if hasTypeArgs {
                 for arg in structSym.TypeArguments {
                     Append(arg, builder)
                 }
-            } else if !structSym.TypeParameters.IsDefaultOrEmpty {
+            } else if !structTps.IsDefaultOrEmpty {
                 // Open self-reference (the struct's own type parameters) —
                 // each is a reference-typed open TP slot unless `struct`-constrained.
-                for defTp in structSym.TypeParameters {
+                for defTp in structTps {
                     Append(defTp, builder)
                 }
             }
@@ -984,7 +1041,8 @@ internal shared class NullableFlagsBuilder {
             return
         }
         if type is StructSymbol structSym {
-            let isGeneric = !structSym.TypeArguments.IsDefaultOrEmpty || !structSym.TypeParameters.IsDefaultOrEmpty
+            let isGeneric = !structSym.TypeArguments.IsDefaultOrEmpty ||
+                !ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym).IsDefaultOrEmpty
             if structSym.IsClass {
                 isPlaceholder.Add(false)
             } else if isGeneric {
@@ -1072,9 +1130,12 @@ internal shared class NullableFlagsBuilder {
                 for arg in s.TypeArguments {
                     CollectMetadataNullabilitySlots(arg, isPlaceholder)
                 }
-            } else if !s.TypeParameters.IsDefaultOrEmpty {
-                for tp in s.TypeParameters {
-                    CollectMetadataNullabilitySlots(tp, isPlaceholder)
+            } else {
+                let sTps = ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(s)
+                if !sTps.IsDefaultOrEmpty {
+                    for tp in sTps {
+                        CollectMetadataNullabilitySlots(tp, isPlaceholder)
+                    }
                 }
             }
             return
@@ -1158,11 +1219,14 @@ internal shared class NullableFlagsBuilder {
         // type parameters, exactly as the non-nullable arm in Append does.
         // Without them the array was the scalar `[2]`, which a reader applies
         // to every position and so read `T` as `T?`.
-        if type is StructSymbol openStruct && !openStruct.TypeParameters.IsDefaultOrEmpty {
-            for defTp in openStruct.TypeParameters {
-                Append(defTp, builder)
+        if type is StructSymbol openStruct {
+            let openTps = ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(openStruct)
+            if !openTps.IsDefaultOrEmpty {
+                for defTp in openTps {
+                    Append(defTp, builder)
+                }
+                return
             }
-            return
         }
         if type is InterfaceSymbol iface {
             let ifaceArgs = Conversion.GetEffectiveInterfaceTypeArguments(iface)

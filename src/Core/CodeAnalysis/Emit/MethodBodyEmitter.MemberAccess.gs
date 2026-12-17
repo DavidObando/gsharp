@@ -982,7 +982,8 @@ internal partial class MethodBodyEmitter {
         if receiver != nil {
             let isReadOnlyAccess = access.Member is FieldInfo ||
                 (
-                access.Member is PropertyInfo{GetMethod: {} readGetter} && RefCapabilities.IsReadOnlyMethod(readGetter)
+                access.Member is PropertyInfo{GetMethod: {} readGetter} &&
+                    this.outer.emitCtx.IsReadOnlyMethod(readGetter)
             )
             this.EmitInstanceReceiver(receiver, isReadOnlyCall: isReadOnlyAccess)
         }
@@ -1274,7 +1275,7 @@ internal partial class MethodBodyEmitter {
         // and receiver storage instead of erasing dispatch through IList/IDictionary.
         this.EmitInstanceReceiver(
             idx.Target,
-            isReadOnlyCall: idx.Indexer.GetMethod is {} readGetter && RefCapabilities.IsReadOnlyMethod(readGetter)
+            isReadOnlyCall: idx.Indexer.GetMethod is {} readGetter && this.outer.emitCtx.IsReadOnlyMethod(readGetter)
         )
         for arg in idx.Arguments {
             this.EmitExpression(arg)
@@ -1582,7 +1583,7 @@ internal partial class MethodBodyEmitter {
     /// @returns `true` when the receiver was handled via the cache (planned slot found); `false` when no
     /// slot was planned and the caller should fall back to its own emission.
     private func TryEmitCachedReceiver(receiver BoundExpression, needAddress bool) bool {
-        if !this.receiverSpillSlots.TryGetValue(receiver, out var slot) {
+        if this.receiverSpillSlots.Count == 0 || !this.receiverSpillSlots.TryGetValue(receiver, out var slot) {
             return false
         }
         if this.spilledCompoundReceivers.Add(receiver) {
@@ -2259,6 +2260,9 @@ internal partial class MethodBodyEmitter {
             if declaringType == nil {
                 return nil
             }
+            if !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaringType) {
+                return declaringType
+            }
             // Prefer the constructed base instantiation reachable from the receiver.
             // FindConstructedGenericBase walks the receiver's hierarchy (including
             // itself) resolving type arguments through the running substitution, so
@@ -2283,6 +2287,9 @@ internal partial class MethodBodyEmitter {
             if declaringType == nil {
                 return nil
             }
+            if !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaringType) {
+                return nil
+            }
             let constructed StructSymbol? = ResolveInheritedGenericBaseForProperty(receiver, property)
             if constructed != nil {
                 return constructed
@@ -2291,7 +2298,7 @@ internal partial class MethodBodyEmitter {
                 return declaringType
             }
             let def = declaringType.Definition ?? declaringType
-            return if def.TypeParameters.IsDefaultOrEmpty {
+            return if ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(def).IsDefaultOrEmpty {
                 default(StructSymbol?)
             } else {
                 declaringType

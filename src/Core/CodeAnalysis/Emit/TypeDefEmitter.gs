@@ -605,8 +605,9 @@ internal class TypeDefEmitter {
         // while nested TypeDefs still carry GenericParam rows copied from their
         // enclosing types. Synthesized types have no declaration, so all of
         // their TypeParameters are their own.
+        let structTypeParams = ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym)
         let ownArity = if structSym.Declaration == nil {
-            structSym.TypeParameters.Length
+            structTypeParams.Length
         } else {
             structSym.Declaration!!.TypeParameterList?.Parameters.Count ?? 0
         }
@@ -630,7 +631,7 @@ internal class TypeDefEmitter {
         if structSym.IsNativeProtocolSupport || NativeProtocolSafety.ContainsSavedProtocol(structSym) {
             this.EmitNativeProtocolFeature(handle2)
         }
-        EmitGenericParamRows(this.emitCtx, handle2, structSym.TypeParameters)
+        EmitGenericParamRows(this.emitCtx, handle2, structTypeParams)
         if structSym.IsInline {
             this.EmitIsReadOnlyAttribute(handle2)
         }
@@ -759,7 +760,8 @@ internal class TypeDefEmitter {
         // `<Empty>d__0<T>`), mangle the name with the backtick-arity
         // suffix per ECMA-335 II.10.3.1, then emit GenericParam rows
         // so reflection sees the real type-parameter slots.
-        let nestedTypeDefName = MangleGenericName(structSym.Name, structSym.TypeParameters)
+        let nestedTypeParams = ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym)
+        let nestedTypeDefName = MangleGenericName(structSym.Name, nestedTypeParams)
         let handle2 = this
             .emitCtx
             .Metadata
@@ -772,7 +774,7 @@ internal class TypeDefEmitter {
             methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
         )
         this.cache.StructTypeDefs[structSym] = handle2
-        EmitGenericParamRows(this.emitCtx, handle2, structSym.TypeParameters)
+        EmitGenericParamRows(this.emitCtx, handle2, nestedTypeParams)
         if structSym.IsRefStruct {
             // Issue #367: nested user-declared `ref struct` types are by-ref-like too.
             this.EmitIsByRefLikeAttribute(handle2)

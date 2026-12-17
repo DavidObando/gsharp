@@ -87,19 +87,26 @@ shared class AsyncIteratorRewriter {
             throw ArgumentNullException("program")
         }
         let plans = ImmutableArray.CreateBuilder[AsyncIteratorPlan]()
+        let candidates = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]]()
+        for pair in program.Functions {
+            if AsyncIteratorDetection.IsAsyncIteratorFunction(pair.Key, pair.Value) {
+                candidates.Add(pair)
+            }
+        }
+        if candidates.Count == 0 {
+            return AsyncIteratorRewriteResult(program, plans.ToImmutable())
+        }
         // Issue #4663: the name order ties for same-named functions; break ties stably.
-        for pair in program
-            .Functions
-            .OrderBy((p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name, StringComparer.Ordinal)
+        for pair in candidates.OrderBy(
+            (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name,
+            StringComparer.Ordinal
+        )
             .ThenBy(
             (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key,
             SymbolSourceOrderComparer.Instance
         ) {
             let function = pair.Key
             let body = pair.Value
-            if !AsyncIteratorDetection.IsAsyncIteratorFunction(function, body) {
-                continue
-            }
             let elementType TypeSymbol? = GetAsyncIteratorElementType(function.Type)
             if elementType == nil {
                 continue

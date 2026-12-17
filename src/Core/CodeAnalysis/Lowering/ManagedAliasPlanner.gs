@@ -50,6 +50,9 @@ internal class ManagedAliasPlanner : BoundTreeRewriter {
         } else {
             default(BoundExpression?)
         }
+        if object.ReferenceEquals(body, node.Body) && object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
+            return node
+        }
         return node.WithRewritten(body, node.CapturedVariables, closedArg)
     }
 
@@ -63,12 +66,12 @@ internal class ManagedAliasPlanner : BoundTreeRewriter {
     }
 
     shared {
+        private let Shared ManagedAliasPlanner = ManagedAliasPlanner()
+
         internal func Prepare(body BoundBlockStatement) BoundBlockStatement -> cast[BoundBlockStatement](
-            ManagedAliasPlanner().RewriteStatement(body)
+            Shared.RewriteStatement(body)
         )
 
-        internal func Prepare(expression BoundExpression) BoundExpression -> ManagedAliasPlanner().RewriteExpression(
-            expression
-        )
+        internal func Prepare(expression BoundExpression) BoundExpression -> Shared.RewriteExpression(expression)
     }
 }

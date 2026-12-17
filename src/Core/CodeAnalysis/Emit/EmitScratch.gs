@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
+import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Threading
 
@@ -24,33 +25,48 @@ import System.Threading
 /// partly used item.
 internal class ScratchPool[T] {
     private const MaxRetained int32 = 8
-    private let counterPrefix string
+    private let reusedCounterName string
+    private let createdCounterName string
+    private let droppedCounterName string
     private let create Func[T]
     private let reset Func[T, bool]
+    private var fastSlot object?
     private let free Stack[T] = Stack[T]()
 
     init(counterPrefix string, create Func[T], reset Func[T, bool]) {
-        this.counterPrefix = counterPrefix
+        this.reusedCounterName = counterPrefix + ".reused"
+        this.createdCounterName = counterPrefix + ".created"
+        this.droppedCounterName = counterPrefix + ".dropped"
         this.create = create
         this.reset = reset
     }
 
     /// Gets the number of items currently waiting for reuse.
     func GetFreeCount() int32 {
+        let fastCount = if Volatile.Read(&this.fastSlot) != nil {
+            1
+        } else {
+            0
+        }
         lock this.free {
-            return this.free.Count
+            return fastCount + this.free.Count
         }
     }
 
     /// Takes a cleared item, creating one when none is free.
     func Rent() ScratchLease[T] {
+        let fast = Interlocked.Exchange(&this.fastSlot, nil)
+        if fast != nil {
+            CompilationMeasurements.Count(this.reusedCounterName)
+            return ScratchLease[T](this, cast[T](fast))
+        }
         lock this.free {
             if this.free.Count > 0 {
-                CompilationMeasurements.Count(this.counterPrefix + ".reused")
+                CompilationMeasurements.Count(this.reusedCounterName)
                 return ScratchLease[T](this, this.free.Pop())
             }
         }
-        CompilationMeasurements.Count(this.counterPrefix + ".created")
+        CompilationMeasurements.Count(this.createdCounterName)
         return ScratchLease[T](this, this.create())
     }
 
@@ -58,11 +74,14 @@ internal class ScratchPool[T] {
     internal func Accept(item T) {
         // The releasing lease is the only owner here, so the reset needs no lock.
         if !this.reset(item) {
-            CompilationMeasurements.Count(this.counterPrefix + ".dropped")
+            CompilationMeasurements.Count(this.droppedCounterName)
+            return
+        }
+        if item != nil && Interlocked.CompareExchange(&this.fastSlot, cast[object](item), nil) == nil {
             return
         }
         lock this.free {
-            if this.free.Count < MaxRetained {
+            if this.free.Count < MaxRetained - 1 {
                 this.free.Push(item)
             }
         }
@@ -96,6 +115,7 @@ internal class ScratchLease[T] {
 /// the slot collectors fill. Each collector clears its sink before it walks, and
 /// the pool clears all of them again on release so no bound node stays reachable.
 internal class PlannerScratch {
+    internal let BlockExpressionLocals List[VariableSymbol] = List[VariableSymbol]()
     internal let StructLiterals List[BoundStructLiteralExpression] = List[BoundStructLiteralExpression]()
     internal let NullConditionals List[BoundNullConditionalAccessExpression] = List[
         BoundNullConditionalAccessExpression
@@ -121,7 +141,8 @@ internal class PlannerScratch {
     /// Gets the storage the collectors keep after a `Clear`: list capacities and hash table sizes.
     /// A collector that grew in an earlier planning region keeps its storage when a later
     /// region clears it, so the count of live entries cannot tell how large the scratch is.
-    prop RetainedCapacity int32 -> this.StructLiterals.Capacity +
+    prop RetainedCapacity int32 -> this.BlockExpressionLocals.Capacity +
+        this.StructLiterals.Capacity +
         this.NullConditionals.Capacity +
         this.MapIndexReads.Capacity +
         this.DefaultExpressions.Capacity +
@@ -136,7 +157,8 @@ internal class PlannerScratch {
         this.NullableConversions.Capacity
 
     /// Gets the total number of elements still held (zero after `Clear`).
-    prop HeldCount int32 -> this.StructLiterals.Count +
+    prop HeldCount int32 -> this.BlockExpressionLocals.Count +
+        this.StructLiterals.Count +
         this.NullConditionals.Count +
         this.MapIndexReads.Count +
         this.DefaultExpressions.Count +
@@ -151,19 +173,48 @@ internal class PlannerScratch {
         this.NullableConversions.Count
 
     func Clear() {
-        this.StructLiterals.Clear()
-        this.NullConditionals.Clear()
-        this.MapIndexReads.Clear()
-        this.DefaultExpressions.Clear()
-        this.StackAllocs.Clear()
-        this.RootStackAllocs.Clear()
-        this.ReceiverSpills.Clear()
-        this.IndexAssignmentValueSpills.Clear()
-        this.AssignmentValueSpills.Clear()
-        this.NullableUnwraps.Clear()
-        this.NullableCoalesces.Clear()
-        this.LiftedBinaryOperators.Clear()
-        this.NullableConversions.Clear()
+        if this.BlockExpressionLocals.Count != 0 {
+            this.BlockExpressionLocals.Clear()
+        }
+        if this.StructLiterals.Count != 0 {
+            this.StructLiterals.Clear()
+        }
+        if this.NullConditionals.Count != 0 {
+            this.NullConditionals.Clear()
+        }
+        if this.MapIndexReads.Count != 0 {
+            this.MapIndexReads.Clear()
+        }
+        if this.DefaultExpressions.Count != 0 {
+            this.DefaultExpressions.Clear()
+        }
+        if this.StackAllocs.Count != 0 {
+            this.StackAllocs.Clear()
+        }
+        if this.RootStackAllocs.Count != 0 {
+            this.RootStackAllocs.Clear()
+        }
+        if this.ReceiverSpills.Count != 0 {
+            this.ReceiverSpills.Clear()
+        }
+        if this.IndexAssignmentValueSpills.Count != 0 {
+            this.IndexAssignmentValueSpills.Clear()
+        }
+        if this.AssignmentValueSpills.Count != 0 {
+            this.AssignmentValueSpills.Clear()
+        }
+        if this.NullableUnwraps.Count != 0 {
+            this.NullableUnwraps.Clear()
+        }
+        if this.NullableCoalesces.Count != 0 {
+            this.NullableCoalesces.Clear()
+        }
+        if this.LiftedBinaryOperators.Count != 0 {
+            this.LiftedBinaryOperators.Clear()
+        }
+        if this.NullableConversions.Count != 0 {
+            this.NullableConversions.Clear()
+        }
         Clears++
     }
 }
@@ -174,6 +225,8 @@ internal class SessionScratch {
     /// Largest total retained storage (entries plus unused capacity) that is worth keeping for the next body.
     internal const MaxRetainedEntries int32 = 8192
 
+    internal let IlBuilder BlobBuilder = BlobBuilder()
+    internal let ControlFlow ControlFlowBuilder = ControlFlowBuilder()
     internal let Locals Dictionary[VariableSymbol, int32] = Dictionary[VariableSymbol, int32]()
     internal let Labels Dictionary[BoundLabel, LabelHandle] = Dictionary[BoundLabel, LabelHandle]()
     internal let LocalTypes List[TypeSymbol] = List[TypeSymbol]()
@@ -257,23 +310,60 @@ internal class SessionScratch {
 
     /// Empties every collection. Returns `false` when the scratch keeps too much storage to reuse.
     func Reset() bool {
-        let keep = this.RetainedCapacity <= MaxRetainedEntries
-        this.Locals.Clear()
-        this.Labels.Clear()
-        this.LocalTypes.Clear()
-        this.StructLiteralSlots.Clear()
-        this.DefaultExpressionSlots.Clear()
-        this.MapIndexSlots.Clear()
-        this.PatternSwitchSlots.Clear()
-        this.TypePatternScratchSlots.Clear()
-        this.SwitchExpressionSlots.Clear()
-        this.ChannelOpSlots.Clear()
-        this.ReceiverSpillSlots.Clear()
-        this.StackAllocResultSlots.Clear()
-        this.IndexAssignmentValueSlots.Clear()
-        this.LiftedBinaryOperatorSlots.Clear()
-        this.NullableCoalesceSpillSlots.Clear()
-        this.ConstValues.Clear()
+        let keep = this.RetainedCapacity <= MaxRetainedEntries && this.Locals.EnsureCapacity(0) <= 512 &&
+            this.Labels.EnsureCapacity(0) <= 512 && this.IlBuilder.Count <= 32768
+        if this.IlBuilder.Count != 0 {
+            this.IlBuilder.Clear()
+        }
+        this.ControlFlow.Clear()
+        if this.Locals.Count != 0 {
+            this.Locals.Clear()
+        }
+        if this.Labels.Count != 0 {
+            this.Labels.Clear()
+        }
+        if this.LocalTypes.Count != 0 {
+            this.LocalTypes.Clear()
+        }
+        if this.StructLiteralSlots.Count != 0 {
+            this.StructLiteralSlots.Clear()
+        }
+        if this.DefaultExpressionSlots.Count != 0 {
+            this.DefaultExpressionSlots.Clear()
+        }
+        if this.MapIndexSlots.Count != 0 {
+            this.MapIndexSlots.Clear()
+        }
+        if this.PatternSwitchSlots.Count != 0 {
+            this.PatternSwitchSlots.Clear()
+        }
+        if this.TypePatternScratchSlots.Count != 0 {
+            this.TypePatternScratchSlots.Clear()
+        }
+        if this.SwitchExpressionSlots.Count != 0 {
+            this.SwitchExpressionSlots.Clear()
+        }
+        if this.ChannelOpSlots.Count != 0 {
+            this.ChannelOpSlots.Clear()
+        }
+        if this.ReceiverSpillSlots.Count != 0 {
+            this.ReceiverSpillSlots.Clear()
+        }
+        if this.StackAllocResultSlots.Count != 0 {
+            this.StackAllocResultSlots.Clear()
+        }
+        if this.IndexAssignmentValueSlots.Count != 0 {
+            this.IndexAssignmentValueSlots.Clear()
+        }
+        if this.LiftedBinaryOperatorSlots.Count != 0 {
+            this.LiftedBinaryOperatorSlots.Clear()
+        }
+        if this.NullableCoalesceSpillSlots.Count != 0 {
+            this.NullableCoalesceSpillSlots.Clear()
+        }
+        if this.ConstValues.Count != 0 {
+            this.ConstValues.Clear()
+        }
         this.planner?.Clear()
         return keep
     }
