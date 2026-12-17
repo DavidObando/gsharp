@@ -20,7 +20,7 @@ This matrix summarizes current feature support in the emitter, which every drive
 | Comments | Supported | Supported | Line (`//`), block (`/* … */`), and Markdown documentation (`///`) comments. |
 | String, raw string, and interpolated string literals | Supported | Supported | Sigil-free interpolation with `$name`/`${expr,alignment:format}`, delimiter-aware multiline holes, and `DefaultInterpolatedStringHandler`/`FormattableString` lowering. |
 | Character literals | Supported | Supported | Character diagnostics are `GS0191` through `GS0195`. |
-| Immutable byte strings | Supported (.NET 10) | N/A | `bytestring` / `b"..."`, immutable byte operations, explicit UTF-8 policies, `DecodeUtf8Scalars`, `FromCodePoints` and `DecodeCodePoints` ship in 0.5.212. |
+| Immutable byte strings | Supported (.NET 10) | N/A | `bytestring` / `b"..."`, immutable byte operations, explicit UTF-8 policies, `DecodeUtf8Scalars`, `FromCodePoints`, and `DecodeCodePoints`. |
 | Documentation comments | Supported | Supported | `///` Markdown comments round-trip to CLR XML doc; hover renders CLR XML docs for imported APIs. Diagnostics `GS0227`–`GS0231`. |
 
 ## Types and values
@@ -42,7 +42,7 @@ This matrix summarizes current feature support in the emitter, which every drive
 | Classes and primary constructors | Supported | Partially supported | The evaluator supported G# classes, with limited CLR base-initializer modeling. |
 | Explicit class `init` constructors | Supported | Supported | G# class constructors are parsed, bound, and evaluated. |
 | Interfaces | Supported | Supported for checking/upcasts | Default-interface methods, static-virtual interface members declared inside the interface's `shared { … }` block, `private` interface helper methods — instance helpers in the interface body, static helpers as `private func` inside the interface's `shared { … }` block — and the explicit-base interface call syntax `base[IFoo].M(...)` for DIM diamond disambiguation are supported. |
-| Native protocols | Bounded core | N/A | Contextual nongeneric method-only protocols, checked owned class/struct claims, exact typed witnesses, retaining-entry conversions/views and original concrete recovery. Finite metadata-aware G# implementation/ref contracts only; rich/generic/ref slots, enums, projections, typed nil, equality/object escapes and general foreign export remain blocked. See [types and values](../guide/types-and-values.md#native-protocols-next-adr-0205). |
+| Native protocols | Bounded core | N/A | Contextual nongeneric method-only protocols, checked owned class/struct claims, exact typed witnesses, retaining-entry conversions/views and original concrete recovery. Finite metadata-aware G# implementation/ref contracts only; rich/generic/ref slots, enums, projections, typed nil, equality/object escapes and general foreign export remain blocked. See [types and values](../guide/types-and-values.md#native-protocols). |
 | Properties | Supported | Supported | Auto/computed and static/shared forms are represented. |
 | Events | Supported | Supported | G# and CLR event subscription paths exist. |
 | Static/shared members | Supported | Supported | Declared in a `shared { ... }` block. |

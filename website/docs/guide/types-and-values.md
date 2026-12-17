@@ -15,10 +15,10 @@ G# combines concise aggregate and collection syntax with CLR type identity. Use 
 
 If you type the C# spelling `null` in a value position and no symbol named `null` exists in scope, the binder reports `GS0273` ("`'null'` is not a literal in G#. Did you mean `'nil'`?") and recovers by treating the identifier as `nil`, so target-type contexts (`let x string? = null`, `Foo(null)` where `Foo` takes `T?`, `x == null`) continue to typecheck. The diagnostic is suppressed when `null` resolves to a real symbol (a function, local, or field named `null` is legal because `null` is not a keyword).
 
-## Native protocols {/* #native-protocols-next-adr-0205 */}
+## Native protocols
 
-The bounded native protocol core is available in the published SDK for
-0.5.767. `protocol` is contextual: ordinary identifiers with that name remain
+The bounded native protocol core is available in the published SDK.
+`protocol` is contextual: ordinary identifiers with that name remain
 legal. A protocol currently contains only nongeneric, synchronous, by-value
 method signatures.
 
@@ -99,7 +99,7 @@ view even when its protocol is the same as the outer input's protocol.
 Existing nominal `interface`, `adapt`, concrete `as` restrictions and ordinary
 pattern/flow rules are unchanged.
 
-See the [native contract boundary](../ref/clr-interop.md#native-protocol-contract-boundary-next)
+See the [native contract boundary](../ref/clr-interop.md#native-protocol-contract-boundary)
 before exposing native signatures across assemblies.
 
 ## Primitive values

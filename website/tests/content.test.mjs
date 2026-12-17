@@ -179,7 +179,7 @@ test('all current and released articles have intentional descriptions', () => {
   }
 });
 
-test('released native features retain legacy anchors without preview-only guidance', () => {
+test('released native features avoid preview-only guidance and drop dev-only anchors in Next', () => {
   const sections = [
     ['guide/types-and-values.md', 'Native protocols', 'native-protocols-next-adr-0205'],
     ['ref/spec.md', 'UTF-8 span literals', 'utf-8-span-literals-next'],
@@ -193,7 +193,11 @@ test('released native features retain legacy anchors without preview-only guidan
     for (const [page, title, anchor] of sections) {
       const source = readFileSync(path.join(site, directory, page), 'utf8');
       assert.doesNotMatch(source, new RegExp(`^#{2,3} ${title}[^\\n]*Next`, 'm'), `${directory}/${page}`);
-      assert.ok(source.includes(`{/* #${anchor} */}`), `${directory}/${page}: legacy ${anchor}`);
+      if (directory === 'docs') {
+        assert.ok(!source.includes(`{/* #${anchor} */}`), `${directory}/${page}: dev-only anchor ${anchor} removed`);
+      } else {
+        assert.ok(source.includes(`{/* #${anchor} */}`), `${directory}/${page}: legacy ${anchor}`);
+      }
     }
     const guide = readFileSync(path.join(site, directory, 'guide/types-and-values.md'), 'utf8')
       .split('## Native protocols')[1].split('```')[0];
@@ -556,4 +560,46 @@ test('Reference navbar activeBaseRegex covers design-decisions and release-notes
     assert.ok(regex.test(route), `Reference activeBaseRegex must match ${route}`);
   }
   assert.ok(!regex.test('/docs/tour'), 'Reference activeBaseRegex must not match unrelated routes');
+});
+
+test('current docs stay free of factual regressions, stale release callouts, and inline ADR citations', () => {
+  const docsDir = path.join(site, 'docs');
+  const spec = readFileSync(path.join(docsDir, 'ref/spec.md'), 'utf8');
+  const stdlib = readFileSync(path.join(docsDir, 'ref/standard-library.md'), 'utf8');
+  const interop = readFileSync(path.join(docsDir, 'ref/clr-interop.md'), 'utf8');
+  const designDecisions = readFileSync(path.join(docsDir, 'design-decisions.md'), 'utf8');
+
+  const specProse = spec.replace(/```[\s\S]*?```/g, '');
+  assert.doesNotMatch(specProse, /backslash escapes are not interpreted|doubled quotes, as in/i);
+  assert.match(specProse, /interpret the same backslash escapes as character literals/);
+  assert.doesNotMatch(specProse, /Top-level variables become heap-rooted\s+static fields and cannot hold CLR ref structs/);
+  assert.match(specProse, /entry-point-local IL slots inside `<Main>\$`/);
+  assert.doesNotMatch(specProse, /(?:^|\s)\/\s\s|implicit  rule|for the design rationale|\(\.\/diagnostics\)|byte-string-literals-development/m);
+
+  assert.doesNotMatch(stdlib, /not built-in primitive names/i);
+  assert.match(stdlib, /Signed integers: unary `\+`, unary `-`, `~`;[^\n]*`>>>`/);
+  assert.match(stdlib, /Unsigned integers: unary `\+`, `~`;[^\n]*`>>>`/);
+  assert.match(stdlib, /`>>>=`/);
+
+  const unsupportedInterop = interop.split('## Unsupported interop surface')[1];
+  assert.ok(unsupportedInterop);
+  assert.doesNotMatch(unsupportedInterop, /default parameter values in G# declarations/i);
+  assert.doesNotMatch(interop, /\(\.\/diagnostics\)/);
+
+  const adr0233Row = designDecisions.split('\n').find((line) => line.includes('[0233]('));
+  assert.ok(adr0233Row);
+  assert.match(adr0233Row, /\|\s*Accepted\s*\|/);
+  assert.doesNotMatch(adr0233Row, /\|\s*Proposed\s*\|/);
+
+  const allDocs = documents(docsDir);
+  assert.ok(allDocs.length >= 47, 'non-vacuous docs inventory');
+  for (const file of allDocs) {
+    const rel = path.relative(docsDir, file);
+    if (rel === 'release-notes.md') continue;
+    const text = readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, /\b0\.5\.(?:212|767|803)\b|separate\s+repository SDK-pin update/i, rel);
+    if (rel !== 'design-decisions.md') {
+      assert.doesNotMatch(text, /\bADR-\d{4}\b/, rel);
+    }
+  }
 });
