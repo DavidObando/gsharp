@@ -18,6 +18,10 @@ const injectionPath = path.resolve(
   __dirname,
   '../../syntaxes/gsharp-markdown-injection.json',
 );
+const languageConfigPath = path.resolve(
+  __dirname,
+  '../../language-configuration.json',
+);
 const syntaxFactsPath = path.resolve(
   repoRoot,
   'src/Core/CodeAnalysis/Syntax/SyntaxFacts.gs',
@@ -88,6 +92,8 @@ describe('shared lexical parity cases through the TextMate engine', () => {
       string: /^string\./, char: /^string\.quoted\.single/, format: /^string\.unquoted\.format/,
       interpolation: /^(meta\.interpolation|variable\.other\.interpolation|punctuation\.definition\.interpolation)/,
       escape: /^constant\.character\.escape/, annotation: /^storage\.type\.annotation/,
+      'annotation-target': /^storage\.modifier\.annotation-target/,
+      'doc-tag': /^storage\.type\.class\.gsharp\.doc/,
       constant: /^constant\.language/, comment: /^comment\./,
     };
     for (const [text, kind] of tokens) {
@@ -136,9 +142,9 @@ function repositoryMatchStrings(section: string): string[] {
 describe('gsharp.tmLanguage.json', () => {
   it('keeps UTF-8 strings adjacent, text-escaped and non-interpolating', () => {
     const utf8 = grammar.repository['utf8-string'];
-    const prefix = new RegExp(utf8.begin);
+    const prefix = new RegExp(utf8.begin, 'u');
     expect(prefix.exec('u8"$name${unclosed"')?.index).toBe(0);
-    for (const spelling of ['au8"x"', '$u8"x"', 'U8"x"', 'u8 "x"']) {
+    for (const spelling of ['au8"x"', '$u8"x"', 'éu8"x"', 'U8"x"', 'u8 "x"']) {
       expect(prefix.test(spelling)).toBe(false);
     }
     expect(utf8.patterns).toEqual([{include: '#string-escape'}]);
@@ -150,10 +156,11 @@ describe('gsharp.tmLanguage.json', () => {
 
   it('keeps byte strings non-interpolating with an adjacent unescaped prefix', () => {
     const bytes = grammar.repository['byte-string'];
-    const prefix = new RegExp(bytes.begin);
+    const prefix = new RegExp(bytes.begin, 'u');
     expect(prefix.exec('b"$name${literal}"')?.index).toBe(0);
     expect(prefix.test('ab"x"')).toBe(false);
     expect(prefix.test('$b"x"')).toBe(false);
+    expect(prefix.test('éb"x"')).toBe(false);
     expect(prefix.test('b "x"')).toBe(false);
     expect(bytes.patterns.some((p: {include?: string}) =>
       p.include?.startsWith('#interpolation'))).toBe(false);
@@ -210,11 +217,52 @@ describe('gsharp.tmLanguage.json', () => {
       'abstract',
       'shared',
       'sizeof',
+      'span',
+      'notnull',
     ];
     const missing = required.filter(
       (kw) => !contextual.some((r) => r.test(kw)),
     );
     expect(missing).toEqual([]);
+  });
+
+  it('keeps hard reserved keywords out of contextual modifiers and deduplicates keyword lists', () => {
+    const keywordPatterns: {name: string; match: string}[] =
+      grammar.repository.keywords.patterns;
+    const contextual = keywordPatterns.find(
+      (p) => p.name === 'keyword.modifier.contextual.gsharp',
+    );
+    expect(contextual).toBeDefined();
+    const extractWords = (pattern: string): string[] => {
+      const match = /^\\b\(([^)]+)\)\\b$/.exec(pattern);
+      expect(match).not.toBeNull();
+      return match![1].split('|');
+    };
+    const contextualWords = new Set(extractWords(contextual!.match));
+    const reserved = reservedKeywordsFromCompiler();
+    const misplacedReserved = reserved.filter((kw) => contextualWords.has(kw));
+    expect(misplacedReserved).toEqual([]);
+
+    const control = keywordPatterns.find(
+      (p) => p.name === 'keyword.control.gsharp',
+    );
+    expect(new RegExp(control!.match).test('yield')).toBe(true);
+
+    const seen = new Map<string, string>();
+    const duplicates: string[] = [];
+    for (const pattern of keywordPatterns) {
+      if (pattern.name === 'keyword.declaration.anonymous-object.gsharp') {
+        continue;
+      }
+      for (const word of extractWords(pattern.match)) {
+        if (seen.has(word)) {
+          duplicates.push(`${word} (${seen.get(word)} & ${pattern.name})`);
+        } else {
+          seen.set(word, pattern.name);
+        }
+      }
+    }
+    expect(duplicates).toEqual([]);
   });
 
   it('does not treat `where` as a keyword (G# uses bracketed constraints)', () => {
@@ -245,15 +293,31 @@ describe('gsharp.tmLanguage.json', () => {
     expect(matchers.some((r) => r.test('extension'))).toBe(false);
   });
 
-  it('recognizes assembly-target annotations', () => {
+  it('recognizes all compiler annotation targets and dotted attribute names', () => {
     const annotationMatchers = repositoryMatchStrings('annotations').map(
       (m) => new RegExp(m, 'u'),
     );
-    expect(
-      annotationMatchers.some((r) =>
-        r.test('@assembly:InternalsVisibleTo'),
-      ),
-    ).toBe(true);
+    const targets = [
+      'assembly',
+      'module',
+      'file',
+      'field',
+      'param',
+      'return',
+      'type',
+      'method',
+      'property',
+      'event',
+      'genericparam',
+    ];
+    for (const target of targets) {
+      const sample = `@${target}:System.Obsolete`;
+      const match = annotationMatchers
+        .map((r) => r.exec(sample))
+        .find((m) => m !== null);
+      expect(match?.[0]).toBe(sample);
+      expect(match?.[2]).toBe(target);
+    }
   });
 
   it('recognizes anonymous-object and explicit-interface declaration forms', () => {
@@ -381,7 +445,6 @@ describe('gsharp.tmLanguage.json', () => {
       ['..', 'keyword.operator.range.gsharp'],
       ['...', 'keyword.operator.spread.gsharp'],
       ['->', 'keyword.operator.arrow.gsharp'],
-      ['=>', 'keyword.operator.arrow.gsharp'],
       ['<-', 'keyword.operator.channel.gsharp'],
       ['++', 'keyword.operator.increment.gsharp'],
       ['--', 'keyword.operator.increment.gsharp'],
@@ -407,5 +470,51 @@ describe('gsharp.tmLanguage.json', () => {
       expect(result!.text).toBe(op);
       expect(result!.name).toBe(scope);
     });
+
+    it('does not tokenize phantom C# fat-arrow `=>` as a single operator', () => {
+      const result = tokenize('=>');
+      expect(result).toEqual({
+        name: 'keyword.operator.assignment.gsharp',
+        text: '=',
+      });
+    });
+  });
+});
+
+describe('language-configuration.json', () => {
+  const langConfig = JSON.parse(fs.readFileSync(languageConfigPath, 'utf8'));
+
+  it('declares both line and block comments', () => {
+    expect(langConfig.comments.lineComment).toBe('//');
+    expect(langConfig.comments.blockComment).toEqual(['/*', '*/']);
+  });
+
+  it('auto-closes and surrounds backtick raw strings', () => {
+    expect(langConfig.autoClosingPairs).toContainEqual({
+      open: '`',
+      close: '`',
+      notIn: ['string'],
+    });
+    expect(langConfig.surroundingPairs).toContainEqual(['`', '`']);
+  });
+
+  it('matches ASCII, Unicode, and $-escaped identifiers in wordPattern', () => {
+    const wp = langConfig.wordPattern;
+    const regex =
+      typeof wp === 'string'
+        ? new RegExp(wp, 'g')
+        : new RegExp(wp.pattern, wp.flags);
+    const words = (input: string) => input.match(regex) ?? [];
+
+    expect(words('let café = $class + αif + $_x + 日本語_1')).toEqual([
+      'let',
+      'café',
+      '$class',
+      'αif',
+      '$_x',
+      '日本語_1',
+    ]);
+    expect(words('$café')).toEqual(['$café']);
+    expect(words('$123 456')).toEqual([]);
   });
 });

@@ -56,9 +56,10 @@ for (const {name, source, tokens, absent = [], format} of grammarCases) {
     const categories = {
       keyword: ['keyword'], identifier: ['identifier', 'function', 'class-name'],
       type: ['builtin', 'class-name'], function: ['function'], number: ['number'],
-      operator: ['operator'], string: ['string', 'raw-string', 'byte-string'], format: ['format'],
+      operator: ['operator'], string: ['string', 'raw-string', 'byte-string', 'utf8-string'], format: ['format'],
       char: ['char'], interpolation: ['interpolation'], escape: ['char', 'string-escape', 'dollar-escape', 'byte-escape'],
-      annotation: ['attr-name'], constant: ['constant', 'boolean'], comment: ['comment'],
+      annotation: ['attr-name'], 'annotation-target': ['annotation-target'], 'doc-tag': ['doc-tag'],
+      constant: ['constant', 'boolean'], comment: ['comment'],
     };
     const scopes = [];
     function flatten(items, parents = []) {
@@ -116,6 +117,95 @@ test('Prism keeps exact byte literals distinct from CLR string interpolation', (
     assert.ok(!types(Prism.tokenize(input, Prism.languages.gsharp)).includes('byte-string'), input);
   }
   assert.ok(types(Prism.tokenize('"${name}"', Prism.languages.gsharp)).includes('interpolation'));
+});
+
+test('Prism keeps UTF-8 span literals distinct from CLR string interpolation', () => {
+  registerGrammar();
+  function types(tokens) {
+    return tokens.flatMap((token) => typeof token === 'string'
+      ? [] : [token.type, ...(Array.isArray(token.content) ? types(token.content) : [])]);
+  }
+  for (const input of ['u8"$name${literal}"', 'u8"${"', 'u8"\\x41\\u0041\\U00000041\\0"']) {
+    const actual = types(Prism.tokenize(input, Prism.languages.gsharp));
+    assert.ok(actual.includes('utf8-string'), input);
+    assert.ok(!actual.includes('interpolation'), input);
+  }
+  for (const input of ['au8"x"', '$u8"x"', 'éu8"x"', 'U8"x"', 'u8 "x"']) {
+    assert.ok(!types(Prism.tokenize(input, Prism.languages.gsharp)).includes('utf8-string'), input);
+  }
+});
+
+test('Prism does not tokenize phantom `=>` as a single arrow operator', () => {
+  registerGrammar();
+  const arrow = Prism.tokenize('->', Prism.languages.gsharp);
+  assert.equal(arrow.length, 1);
+  assert.equal(arrow[0].type, 'operator');
+  assert.equal(arrow[0].content, '->');
+
+  const fatArrow = Prism.tokenize('=>', Prism.languages.gsharp);
+  assert.equal(fatArrow.length, 2);
+  assert.equal(fatArrow[0].content, '=');
+  assert.equal(fatArrow[1].content, '>');
+});
+
+test('Prism highlights PascalCase calls as functions while keeping type declarations and receivers as class-name', () => {
+  registerGrammar();
+  function tokenEntries(items, parents = []) {
+    const out = [];
+    for (const item of items) {
+      if (typeof item === 'string') continue;
+      const kinds = [...parents, item.type, ...[item.alias ?? []].flat()];
+      if (typeof item.content === 'string') out.push([item.content, kinds]);
+      else out.push(...tokenEntries(Array.isArray(item.content) ? item.content : [item.content], kinds));
+    }
+    return out;
+  }
+
+  const call = tokenEntries(Prism.tokenize('Console.WriteLine("hi")', Prism.languages.gsharp));
+  const consoleToken = call.find(([text]) => text === 'Console');
+  const writeLineToken = call.find(([text]) => text === 'WriteLine');
+  assert.ok(consoleToken?.[1].includes('class-name'), `Console: ${consoleToken?.[1]}`);
+  assert.ok(writeLineToken?.[1].includes('function'), `WriteLine: ${writeLineToken?.[1]}`);
+  assert.ok(!writeLineToken?.[1].includes('class-name'), `WriteLine must not be class-name: ${writeLineToken?.[1]}`);
+
+  for (const [source, typeName] of [
+    ['delegate Greeter(name string) string', 'Greeter'],
+    ['class Point(x int32)', 'Point'],
+    ['func (x int32) MyType { return x }', 'MyType'],
+    ['func (x int32) List[int32] { return nil }', 'List'],
+  ]) {
+    const entries = tokenEntries(Prism.tokenize(source, Prism.languages.gsharp));
+    const found = entries.find(([text]) => text === typeName);
+    assert.ok(found?.[1].includes('class-name'), `${source}: ${typeName} -> ${found?.[1]}`);
+    assert.ok(!found?.[1].includes('function'), `${source}: ${typeName} must not be function -> ${found?.[1]}`);
+  }
+});
+
+test('Prism highlights /// doc comments with tags and cref targets without affecting strings or // comments', () => {
+  registerGrammar();
+  function flatten(items, parents = []) {
+    const out = [];
+    for (const item of items) {
+      if (typeof item === 'string') {
+        if (item.trim()) out.push([item, parents]);
+      } else {
+        const kinds = [...parents, item.type, ...[item.alias ?? []].flat()];
+        out.push(...flatten(Array.isArray(item.content) ? item.content : [item.content], kinds));
+      }
+    }
+    return out;
+  }
+
+  const doc = flatten(Prism.tokenize('/// Uses (cref:Foo.Bar) and @param x (user@returns.com)', Prism.languages.gsharp));
+  assert.ok(doc.some(([text, kinds]) => text === '@param' && kinds.includes('doc-tag') && kinds.includes('comment')));
+  assert.ok(doc.some(([text, kinds]) => text === 'Foo.Bar' && kinds.includes('doc-cref') && kinds.includes('comment')));
+  assert.ok(doc.every(([text, kinds]) => text !== '@returns' || !kinds.includes('doc-tag')));
+
+  const plainComment = flatten(Prism.tokenize('// @param x', Prism.languages.gsharp));
+  assert.ok(plainComment.every(([, kinds]) => !kinds.includes('doc-tag')));
+
+  const str = flatten(Prism.tokenize('"/// @param x"', Prism.languages.gsharp));
+  assert.ok(str.every(([, kinds]) => kinds.includes('string') && !kinds.includes('doc-comment')));
 });
 
 test('Prism distinguishes function parameter modifiers from singleton named tuples', () => {
