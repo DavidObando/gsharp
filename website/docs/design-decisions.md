@@ -280,7 +280,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0216](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0216-repository-mirror-git-provenance.md) | Accepted | Repository mirror Git provenance for `cs2gs` | Creates an independent `--mirror` clone inside the destination `.git` directory so migrated repositories retain verifiable Git provenance. |
 | [0225](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0225-prefix-bind-diagnostic-finality.md) | Proposed | Prefix bind an incomplete tree and classify diagnostic finality | Proposes binding incomplete syntax trees and classifying each diagnostic as final or future-dependent for interactive tooling. |
 | [0229](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0229-speculative-statement-diagnostics.md) | Proposed | Speculative statement diagnostics | Defines `GetSpeculativeStatementDiagnostics` semantics as matching the diagnostics of the source text with the statement inserted. |
-| [0233](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0233-cs2gs-effective-type-funnel.md) | Accepted | `cs2gs` effective-type funnel and `GSA0010` enforcement | Funnels effective G# types in `Cs2Gs.Translator` through a single canonical `EffectiveTypeResolver`, enforced by analyzer `GSA0010` (Phases 1–3 implemented). |
+| [0233](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0233-cs2gs-effective-type-funnel.md) | Accepted | `cs2gs` effective-type funnel and `GSA0010` enforcement | Establishes a single canonical `EffectiveTypeResolver` funnel in `Cs2Gs.Translator` enforced by analyzer `GSA0010`. |
 
 ## Build and source identity
 

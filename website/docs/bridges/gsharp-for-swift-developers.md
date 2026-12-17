@@ -73,7 +73,10 @@ print(describe(moved))
 | `[Int32]` | `[]int32`, `slice[int32]` | `[]T` is an exact CLR array. Native slice descriptors share storage on assignment/ranges; retain `Append` results and use `Clone()` for a copy. Readonly slices prevent slot writes, not deep mutation. Neither shape has Swift Array's copy-on-write semantics. |
 | `print(value)` | `Console.WriteLine(value)` | Call the .NET console API. |
 | `self` | `this` | Receiver naming differs. |
-| `protocol` | `interface` | This is a conceptual correspondence, not a promise that associated types and protocol features map one-for-one. |
+| `protocol` | `interface`, `protocol`, or `adapt[I](source)` | Nominal CLR contracts use `interface`; G# also has native `protocol` declarations for type-preserving structural capabilities (currently nongeneric, method-only) and `adapt[I](source)` for explicit structural interface adaptation. |
+| `Data` / UTF-8 byte views | `bytestring` (`b"..."`), `u8"..."`, `span[T]` / `readonly span[T]`, `managed[T]` / `readonly managed[T]` | `bytestring` holds immutable arbitrary bytes with explicit UTF-8 policies; `u8"..."` produces a static `readonly span[byte]`; `managed[T]` / `readonly managed[T]` provide permissioned managed locations. |
+| `#if FLAG` | `@If(@defined("FLAG"))`, `@file:If(...)`, `@DefineSymbol`, `@UndefineSymbol`, `@defined("FLAG")` | Lexically scoped compile-time symbol state and semantic conditional inclusion without a textual preprocessor. |
+| non-optional generic constraint | `[T notnull]` | Requires a non-nullable reference or value type argument. |
 | `defer { ... }` | `defer call()` | G# defers a call rather than an arbitrary statement block. |
 
 Swift's `Int` is native-width. Choose a deliberate width in G#: `int32` and `int64` are fixed-width, while `nint` is native-width. G#'s friendly `int` alias means `int32`, not Swift's platform-sized `Int`.

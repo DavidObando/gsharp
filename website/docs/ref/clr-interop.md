@@ -41,7 +41,7 @@ dict["answer"] = 42
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
 
-### Native CLR span aliases
+### Native CLR span aliases {/* #native-clr-span-aliases-next */}
 
 `span[T]` denotes `System.Span[T]`.
 `readonly span[T]` denotes `System.ReadOnlySpan[T]`.
@@ -59,10 +59,7 @@ func ShowSpan() {
 ShowSpan()
 ```
 
-In executable compilations, top-level span bindings live in entry-point local
-slots on `<Main>$` and work directly, but cannot be referenced from declared
-functions or lambdas (`GS9004`) and remain rejected at top level in library
-compilations (`GS0219`).
+Declare span locals inside a function, not as top-level variables.
 
 Use existing CLR constructors and conversions.
 The aliases add no collection allocation syntax or implicit conversions.
@@ -75,9 +72,10 @@ CLR ref-safety rules still apply.
 Readonly element stores report `GS0226`.
 Ordinary heap fields, closure capture, and locals live across an `await` remain restricted.
 A local consumed before suspension is permitted.
-UTF-8 span literals ([`u8"..."`](./spec.md#utf-8-span-literals))
-and literal-only UTF-8 addition share the same CLR identity.
-They do not make spans heap-storable or safe across suspension.
+The subsequent native literal slice adds [`u8"..."`](./spec.md#utf-8-span-literals-next)
+and literal-only UTF-8 addition with the same CLR identity.
+It does not make spans heap-storable or safe across suspension.
+Later cs2gs adoption remains tracked by #5242 and #5218.
 
 ## Members and overloads
 
@@ -135,7 +133,7 @@ Precedence, accessibility, and diagnostics match normal CLR members:
 - Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
 - Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
 
-## Native protocol contract boundary
+## Native protocol contract boundary {/* #native-protocol-contract-boundary-next */}
 
 Native protocols are distinct from nominal interfaces and `adapt`. The admitted
 profile is metadata-aware G# to G# with finite, canonical conformance evidence.
@@ -341,72 +339,11 @@ When targeting a framework whose reference assemblies define `System.Runtime.Com
 
 ### Scoped conditional symbols
 
-G# supports scoped conditional symbols and semantic conditional inclusion.
+`@DefineSymbol("NAME")`, `@UndefineSymbol("NAME")`, `@If(predicate)` / `@file:If(predicate)`, and `@defined("NAME")` control compile-time symbol state and semantic conditional inclusion without emitting CLR custom attributes or runtime variables. Calls to imported or source `@Conditional("NAME")` methods observe the effective symbol state at each call site.
 
-`@DefineSymbol("NAME")` and `@UndefineSymbol("NAME")` set compile-time symbol state
-on eligible declarations and ordinary blocks. Use `@file:` after imports for a
-file-wide override. The nearest enclosing override wins independently for each
-symbol; leaving that scope restores the outer state. A local declaration's
-annotation affects its initializer, not subsequent statements.
+Supply compilation-wide base symbols with repeatable `/define:DEBUG,TRACE` or `/d:FEATURE` compiler switches, or through MSBuild's `<DefineConstants>DEBUG;TRACE;FEATURE</DefineConstants>` property in `.gsproj` files. The raw compiler defines no symbols implicitly; symbol changes invalidate incremental compilation, and the language server reads the same response-file symbols. `cs2gs` preserves source-file conditional-call symbol state when migrating C# code.
 
-```gsharp
-import System.Diagnostics
-
-@file:UndefineSymbol("DEBUG")
-
-func report() {
-    @DefineSymbol("DEBUG")
-    {
-        Debug.WriteLine("This call is included.")
-    }
-    Debug.WriteLine("This call and its arguments are omitted.")
-}
-```
-
-Symbols are case-sensitive, valid identifier names without an `@` prefix.
-`true` and `false` are not symbol names. Annotation arguments must be string
-literals. Defining and undefining the same name on one owner is an error.
-Definitions create neither runtime variables nor CLR attributes.
-
-`@defined("NAME")` is an intrinsic constant boolean expression, not a function
-lookup. A user function named `defined` does not affect it.
-`@If(predicate)` includes a file, eligible declaration, or block only when its
-predicate is true:
-
-```gsharp
-@If(@defined("WINDOWS") && !@defined("MINIMAL"))
-func platformName() string -> "Windows"
-
-@If(!@defined("WINDOWS") || @defined("MINIMAL"))
-func platformName() string -> "Other"
-```
-
-Predicates support `@defined`, boolean literals, `!`, `&&`, `||`, and parentheses.
-They use strictly enclosing symbol state: a definition on the annotated node
-cannot enable that node. Inactive code must still parse, but contributes no
-declarations, binding errors, flow effects, or emitted code. Ordinary `if` still
-checks both arms, even when its condition uses `@defined`. Annotated blocks
-retain ordinary variable and disposal scopes.
-
-Supply base symbols with repeatable `/define:DEBUG,TRACE` or `/d:FEATURE`
-compiler switches. Commas and semicolons separate names; invalid individual
-names produce warnings and are ignored. Missing switch values are errors.
-The raw compiler defines no symbols implicitly.
-
-SDK projects forward their evaluated `DefineConstants` property:
-
-```xml
-<PropertyGroup>
-  <DefineConstants>DEBUG;TRACE;FEATURE</DefineConstants>
-</PropertyGroup>
-```
-
-The SDK also accepts comma and whitespace separators. Symbol changes invalidate
-incremental compilation, and the language server reads the same response-file
-symbols. No additional Debug, Trace, or framework defaults are introduced.
-cs2gs preserves source-file conditional-call symbol state; an old or unknown
-destination SDK produces an explicit unsupported-translation diagnostic instead
-of unsupported annotation syntax.
+See [Scoped conditional symbols and conditional inclusion](./spec.md#scoped-conditional-symbols-and-conditional-inclusion) for the normative specification and [Declarations and packages](../guide/declarations-and-packages.md#scoped-conditional-symbols-and-conditional-inclusion) for usage examples.
 
 ## By-ref pointers (`&` / `*` / `*T`)
 
@@ -806,4 +743,4 @@ The diagnostics introduced by this feature are GS0357 (unsupported `UnmanagedTyp
 
 ## Unsupported interop surface
 
-The following are not yet implemented as source features: user-supplied custom marshallers (`StringMarshalling.Custom` and per-field `[MarshalAs]`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are now supported with a non-owning return policy.)
+The following are not yet implemented as source features: user-supplied custom marshallers (`StringMarshalling.Custom` and per-field `[MarshalAs]`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are supported with a non-owning return policy.)
