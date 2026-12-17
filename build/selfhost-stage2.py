@@ -148,6 +148,7 @@ PROTECTED_PROPERTIES = {
     "gsharphotreloadruntimeassemblyfullpath",
     "gsharpnochannelsruntime", "gsharpnovaluesruntime",
     "gsharpvaluesruntimeassemblyfullpath",
+    "gsharpcompilerpackruntimeidentifiers",
     "generatedependencyfile",
     "debugsymbols", "debugtype",
     "pdbfile", "adr0198pdbdirectory",
@@ -3651,6 +3652,8 @@ class Controller:
             properties["GenerateDependencyFile"] = "false"
         if relative.endswith("src/Sdk/Gsharp.Extensions/Gsharp.Extensions.csproj"):
             properties["GsharpNoExtensions"] = "true"
+        if relative.endswith("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj"):
+            properties["GsharpCompilerPackRuntimeIdentifiers"] = ""
         return properties
 
     def probe_project_references(

@@ -4032,6 +4032,63 @@ class ReproducibleDotnetAnchorTests(unittest.TestCase):
         ):
             stage2.inspect_repository_import(tampered_tree, tampered_targets, external=False)
 
+        # Finding PRRT_kwDOCzQNb87FVQNX: base_properties() must clear
+        # GsharpCompilerPackRuntimeIdentifiers for Gsharp.NET.Sdk.Compiler.gsproj so
+        # GsharpPackCompilerRids suppresses nested RID publishes during isolated certification.
+        import argparse
+        compiler_pack_proj = Path("src/Sdk/Gsharp.NET.Sdk.Compiler/Gsharp.NET.Sdk.Compiler.gsproj")
+        dummy_bootstrap = self.root / "Gsharp.NET.Sdk.0.6.73.nupkg"
+        dummy_bootstrap.write_bytes(b"")
+        dummy_cache = self.root / "pkg-cache"
+        dummy_cache.mkdir()
+        props_args = argparse.Namespace(
+            tree=REPO, migrated_tree=None, bootstrap=dummy_bootstrap,
+            package_cache=dummy_cache, work=self.root / "props-work",
+            dotnet_archive=None, dotnet_extra_archive=[], fetch_dotnet_archive=False,
+            dotnet_rid=None, dotnet_archive_cache=None, dotnet_archive_sha256=[],
+            dotnet_archive_sha512=[], dotnet_extra_archive_sha256=[],
+            dotnet_extra_archive_sha512=[], dotnet_host_sha256=[],
+            dotnet_root_manifest_sha256=[], allow_system_dotnet_manifest=False,
+            config="Release", project=None, assembly=None,
+            test=["test/Core.Tests/Core.Tests.gsproj"], test_adapter_sha256=[],
+            test_env=[], stage1_version=None, min_tests=[], command_timeout=900,
+        )
+        props_controller = stage2.Controller(props_args)
+        compiler_pack_props = props_controller.base_properties("stage-1", compiler_pack_proj)
+        self.assertIn("GsharpCompilerPackRuntimeIdentifiers", compiler_pack_props)
+        self.assertEqual("", compiler_pack_props["GsharpCompilerPackRuntimeIdentifiers"])
+        self.assertIn("gsharpcompilerpackruntimeidentifiers", stage2.PROTECTED_PROPERTIES)
+        # Prove with real MSBuild evaluation that the global property empties
+        # GsharpCompilerPackRuntimeIdentifiers (suppressing all nested RID Pack batches).
+        eval_result = subprocess.run(
+            [
+                "dotnet", "msbuild", str(REPO / compiler_pack_proj), "-nologo",
+                "-getProperty:GsharpCompilerPackRuntimeIdentifiers",
+                stage2.msbuild_property_arg(
+                    "GsharpCompilerPackRuntimeIdentifiers",
+                    compiler_pack_props["GsharpCompilerPackRuntimeIdentifiers"]),
+                "-nodeReuse:false",
+            ],
+            cwd=REPO, text=True, capture_output=True,
+            env={**os.environ, "MSBUILDDISABLENODEREUSE": "1",
+                 "DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER": "1"},
+        )
+        self.assertEqual(0, eval_result.returncode, eval_result.stdout + eval_result.stderr)
+        self.assertEqual("", eval_result.stdout.strip())
+        # Without the override, the project evaluates a non-empty RID list (witness).
+        default_eval = subprocess.run(
+            [
+                "dotnet", "msbuild", str(REPO / compiler_pack_proj), "-nologo",
+                "-getProperty:GsharpCompilerPackRuntimeIdentifiers",
+                "-nodeReuse:false",
+            ],
+            cwd=REPO, text=True, capture_output=True,
+            env={**os.environ, "MSBUILDDISABLENODEREUSE": "1",
+                 "DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER": "1"},
+        )
+        self.assertEqual(0, default_eval.returncode, default_eval.stdout + default_eval.stderr)
+        self.assertIn("linux-x64", default_eval.stdout.strip())
+
 
 if __name__ == "__main__":
     unittest.main()
