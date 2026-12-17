@@ -1127,7 +1127,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                         return false
                     }
                     if (fieldDef.Attributes & FieldAttributes.InitOnly) == FieldAttributes(0) {
-                        if !IsStatelessLambdaCacheField(reader, typeNs, typeName, fieldName, &blob) {
+                        if !IsStatelessLambdaCacheField(reader, typeDef, typeNs, typeName, fieldName, &blob) {
                             return false
                         }
                         continue
@@ -1142,6 +1142,7 @@ class AnalyzerAssemblyLoader : IDisposable {
 
         private func IsStatelessLambdaCacheField(
             reader MetadataReader,
+            typeDef TypeDefinition,
             typeNs string,
             typeName string,
             fieldName string,
@@ -1155,6 +1156,12 @@ class AnalyzerAssemblyLoader : IDisposable {
             )
             if !isLambdaHost || !fieldName.StartsWith("<>9", StringComparison.Ordinal) {
                 return false
+            }
+            for hostFieldHandle in typeDef.GetFields() {
+                let hostField = reader.GetFieldDefinition(hostFieldHandle)
+                if (hostField.Attributes & FieldAttributes.Static) == FieldAttributes(0) {
+                    return false
+                }
             }
             return IsDelegateFieldSignatureType(reader, &blob)
         }
@@ -1223,11 +1230,8 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
                 let genericDef = blob.ReadTypeHandle()
                 let argCount = blob.ReadCompressedInteger()
-                if !IsImmutableGenericContainer(reader, genericDef, out var checkArgs) {
+                if !IsImmutableGenericContainer(reader, genericDef) {
                     return false
-                }
-                if !checkArgs {
-                    return true
                 }
                 for var i = 0; i < argCount; i++ {
                     if !IsImmutableFieldSignatureType(reader, &blob, depth + 1) {
@@ -1308,7 +1312,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 return true
             }
             if ns == "System" {
-                return name == "StringComparer" || name == "Version" || name == "Uri" || name == "Action"
+                return name == "StringComparer" || name == "Version" || name == "Uri"
             }
             if ns == "System.Text.RegularExpressions" && name == "Regex" {
                 return true
@@ -1319,8 +1323,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             return false
         }
 
-        private func IsImmutableGenericContainer(reader MetadataReader, handle EntityHandle, out checkArgs bool) bool {
-            checkArgs = true
+        private func IsImmutableGenericContainer(reader MetadataReader, handle EntityHandle) bool {
             if !TryResolveTypeName(reader, handle, out var ns, out var name) {
                 return false
             }
@@ -1338,16 +1341,6 @@ class AnalyzerAssemblyLoader : IDisposable {
             if ns == "System" && name == "Nullable`1" {
                 return true
             }
-            if ns == "System" &&
-                (
-                name.StartsWith("Func`", StringComparison.Ordinal) || name.StartsWith(
-                    "Action`",
-                    StringComparison.Ordinal
-                )
-            ) {
-                checkArgs = false
-                return true
-            }
             return false
         }
 
@@ -1358,7 +1351,17 @@ class AnalyzerAssemblyLoader : IDisposable {
             out name string
         ) bool {
             if handle.Kind == HandleKind.TypeReference {
-                return TryResolveOutermostTypeReference(reader, cast[TypeReferenceHandle](handle), out ns, out name)
+                let tr = reader.GetTypeReference(cast[TypeReferenceHandle](handle))
+                // Reject nested TypeReferences (such as ImmutableArray<T>.Builder) so a mutable
+                // nested type is never mistaken for its immutable enclosing type (#5138).
+                if tr.ResolutionScope.Kind == HandleKind.TypeReference {
+                    ns = string.Empty
+                    name = string.Empty
+                    return false
+                }
+                ns = reader.GetString(tr.Namespace)
+                name = reader.GetString(tr.Name)
+                return true
             }
             ns = string.Empty
             name = string.Empty
@@ -1704,7 +1707,31 @@ class AnalyzerAssemblyLoader : IDisposable {
                     memberName == "op_Inequality"
             }
             if ns == "System.IO" && typeName == "Path" {
-                return memberName != "GetTempFileName"
+                return memberName == "GetFileName" ||
+                    memberName == "GetFileNameWithoutExtension" ||
+                    memberName == "GetExtension" ||
+                    memberName == "GetDirectoryName" ||
+                    memberName == "Combine" ||
+                    memberName == "Join" ||
+                    memberName == "ChangeExtension" ||
+                    memberName == "HasExtension" ||
+                    memberName == "IsPathRooted" ||
+                    memberName == "IsPathFullyQualified" ||
+                    memberName == "GetPathRoot" ||
+                    memberName == "TrimEndingDirectorySeparator" ||
+                    memberName == "EndsInDirectorySeparator" ||
+                    memberName == "DirectorySeparatorChar" ||
+                    memberName == "AltDirectorySeparatorChar" ||
+                    memberName == "PathSeparator" ||
+                    memberName == "VolumeSeparatorChar" ||
+                    memberName == "GetInvalidFileNameChars" ||
+                    memberName == "GetInvalidPathChars"
+            }
+            if ns == "System" && (typeName == "DateTime" || typeName == "DateTimeOffset") {
+                return memberName != "get_Now" && memberName != "get_UtcNow" && memberName != "get_Today"
+            }
+            if ns == "System" && typeName == "Guid" {
+                return memberName != "NewGuid" && memberName != "CreateVersion7"
             }
             if ns == "System.Text.RegularExpressions" && typeName == "Regex" {
                 return memberName != "set_CacheSize"
@@ -1779,8 +1806,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                     name == "DebuggerHiddenAttribute" ||
                     name == "DebuggerNonUserCodeAttribute" ||
                     name == "DebuggerStepThroughAttribute" ||
-                    name == "ConditionalAttribute" ||
-                    name == "Stopwatch"
+                    name == "ConditionalAttribute"
             }
             if ns == "System.Runtime.CompilerServices" {
                 return name == "NullableAttribute" ||
@@ -1953,8 +1979,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 name == "WeakReference`1" ||
                 name == "Uri" ||
                 name == "UriKind" ||
-                name == "Version" ||
-                name == "Random" {
+                name == "Version" {
                 return true
             }
             if name.StartsWith("Func`", StringComparison.Ordinal) || name == "Action" || name.StartsWith(

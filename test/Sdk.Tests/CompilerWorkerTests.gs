@@ -1430,6 +1430,9 @@ open class CompilerWorkerTests : IDisposable {
     @Theory
     @InlineData("staticcounter")
     @InlineData("staticlist")
+    @InlineData("staticfunc")
+    @InlineData("staticaction")
+    @InlineData("staticbuilder")
     func AnalyzerWithMutableStaticStateRetiresWorkerToPreserveStandaloneParity(mode string) {
         let analyzer = CreateDiagnosticProbeAnalyzer("mutable-static-${mode}.dll", "s", leakMode: mode)
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
@@ -1451,6 +1454,38 @@ open class CompilerWorkerTests : IDisposable {
         Assert.True(Run(directory, arguments, out2, err2, out var exit2))
         Assert.Equal(expectedExit, exit2)
         Assert.Equal(expectedDiagnostics, string.Join("\n", out2.Concat(err2)))
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
+    func AnalyzerWithCwdDependentStaticInitRetiresWorkerAcrossDirectories() {
+        let analyzer = CreateDiagnosticProbeAnalyzer("static-cwd.dll", "cwd", leakMode: "staticcwd")
+        let projectA = Path.Combine(directory, "proj-cwd-a")
+        let projectB = Path.Combine(directory, "proj-cwd-b")
+        Directory.CreateDirectory(projectA)
+        Directory.CreateDirectory(projectB)
+        File.WriteAllText(Path.Combine(projectA, "input.gs"), "open class Sample { }")
+        File.WriteAllText(Path.Combine(projectB, "input.gs"), "open class Sample { }")
+        let arguments = []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"}
+        let (expectedExitA, expectedDiagsA) = Standalone(projectA, arguments)
+        let (expectedExitB, expectedDiagsB) = Standalone(projectB, arguments)
+        Assert.Equal(0, expectedExitA)
+        Assert.Equal(0, expectedExitB)
+        Assert.NotEqual(expectedDiagsA, expectedDiagsB)
+
+        let outA = List[string]()
+        let errA = List[string]()
+        Assert.True(Run(projectA, arguments, outA, errA, out var exitA))
+        Assert.Equal(expectedExitA, exitA)
+        Assert.Equal(expectedDiagsA, string.Join("\n", outA.Concat(errA)))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+
+        let outB = List[string]()
+        let errB = List[string]()
+        Assert.True(Run(projectB, arguments, outB, errB, out var exitB))
+        Assert.Equal(expectedExitB, exitB)
+        Assert.Equal(expectedDiagsB, string.Join("\n", outB.Concat(errB)))
         Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
     }
 
@@ -2521,6 +2556,12 @@ open class CompilerWorkerTests : IDisposable {
             "StaticCounter++\n"
         } else if leakMode == "staticlist" {
             "StaticItems.Add(1)\n"
+        } else if leakMode == "staticfunc" {
+            "lastObserved = StaticNext()\n"
+        } else if leakMode == "staticaction" {
+            "StaticBump()\n"
+        } else if leakMode == "staticbuilder" {
+            "StaticBuilder.Add(1)\n"
         } else if leakMode == "encodingprovider" {
             "Encoding.RegisterProvider(ProbeEncodingProvider())\n"
         } else if leakMode == "gchandle" {
@@ -2538,6 +2579,14 @@ open class CompilerWorkerTests : IDisposable {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), StaticCounter.ToString())"
         } else if leakMode == "staticlist" {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), StaticItems.Count.ToString())"
+        } else if leakMode == "staticfunc" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), lastObserved.ToString())"
+        } else if leakMode == "staticaction" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"1\")"
+        } else if leakMode == "staticbuilder" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), StaticBuilder.Count.ToString())"
+        } else if leakMode == "staticcwd" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), StaticBaseDir)"
         } else if leakMode == "reflectedloadfile" {
             let escapedHelper = EscapeSource(extraPath ?? "")
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), cast[string]((cast[Assembly](typeof(Assembly).GetMethod(\"LoadFile\", []Type{typeof(string)})!!.Invoke(nil, []object?{\"$escapedHelper\"})!!)).GetType(\"DynamicHelper5138.Helper\")!!.GetMethod(\"Tag\")!!.Invoke(nil, nil)!!))"
@@ -2571,6 +2620,19 @@ open class CompilerWorkerTests : IDisposable {
             "var StaticCounter int32 = 0\n"
         } else if leakMode == "staticlist" {
             "let StaticItems List[int32] = List[int32]()\n"
+        } else if leakMode == "staticfunc" {
+            "let StaticNext() -> int32 = CreateCounterNext()\n"
+        } else if leakMode == "staticaction" {
+            "let StaticBump Action = CreateCounterBump()\n"
+        } else if leakMode == "staticbuilder" {
+            "let StaticBuilder ImmutableArray[int32].Builder = ImmutableArray.CreateBuilder[int32]()\n"
+        } else if leakMode == "staticcwd" {
+            "let StaticBaseDir string = Path.GetFullPath(\".\")\n"
+        } else {
+            ""
+        }
+        let instanceExtra = if leakMode == "staticfunc" {
+            "private var lastObserved int32 = 0\n"
         } else {
             ""
         }
@@ -2578,6 +2640,12 @@ open class CompilerWorkerTests : IDisposable {
             "class ProbeEncodingProvider : EncodingProvider {\n" +
                 "override func GetEncoding(codepage int32) Encoding? -> nil\n" +
                 "override func GetEncoding(name string) Encoding? -> nil\n}\n"
+        } else if leakMode == "staticfunc" {
+            "class StatefulCounter {\nprivate var n int32 = 0\nfunc Next() int32 {\nn++\nreturn n\n}\n}\n" +
+                "func CreateCounterNext()() -> int32 {\nlet c = StatefulCounter()\nreturn () -> c.Next()\n}\n"
+        } else if leakMode == "staticaction" {
+            "class StatefulCounter {\nprivate var n int32 = 0\nfunc Bump() {\nn++\nif n > 1 { throw InvalidOperationException(\"reused-action\") }\n}\n}\n" +
+                "func CreateCounterBump() Action {\nlet c = StatefulCounter()\nreturn () -> c.Bump()\n}\n"
         } else {
             ""
         }
@@ -2590,7 +2658,7 @@ open class CompilerWorkerTests : IDisposable {
                 "import System.Threading\nimport System.Threading.Tasks\n" +
                 "import GSharp.Core.CodeAnalysis\nimport GSharp.Core.CodeAnalysis.Analyzers\n" +
                 "import GSharp.Core.CodeAnalysis.Text\n$extraType" +
-                "@GSharpDiagnosticAnalyzer\nclass ProbeAnalyzer : GSharpDiagnosticAnalyzer {\n" +
+                "@GSharpDiagnosticAnalyzer\nclass ProbeAnalyzer : GSharpDiagnosticAnalyzer {\n$instanceExtra" +
                 "override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)\n" +
                 "override func Initialize(context AnalysisContext) {\n" +
                 "$markerCode$leakCode" +
