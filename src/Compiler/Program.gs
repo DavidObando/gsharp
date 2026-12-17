@@ -27,6 +27,7 @@ import GSharp.Core.CodeAnalysis.Analyzers
 import System.ComponentModel
 import System.Reflection.PortableExecutable
 import GSharp.Workers
+import GSharp.CommandLine
 
 /// Entry point to gsc, the GSharp command-line compiler.
 open class Program {
@@ -1378,47 +1379,7 @@ open class Program {
 
         /// Prints usage/help text for the gsc command-line switches to stdout.
         private func PrintHelp() {
-            Console.WriteLine(`Usage: gsc <source-files> [options]
-
-Options:
-  /out:<file>                   Output assembly path.
-  /refout:<file>                Output reference assembly path.
-  /assemblyname:<name>          Output assembly name.
-  /version:<string>             Informational version stamped on the output assembly.
-  /target:exe|winexe|library|lib|dll
-                               Output type (default: exe).
-  /targetframework:<tfm>        Target framework moniker (alias: /tfm:<tfm>).
-  /r:<file>, /reference:<file>  Reference an assembly.
-  /define:<names>, /d:<names>  Define case-sensitive symbols (comma/semicolon separated; repeatable).
-  /resource:<file>[,<name>[,public|private]]
-                                Embed a managed resource (alias: /res).
-  /analyzer:<file>              Analyzer/generator assembly; runs gsgen before compiling (repeatable).
-  /gsgentool:<file>             Override the resolved path to gsgen.dll (default: sibling of gsc.dll).
-  /sdktoolsdir:<dir>            SDK package tools folder with gsgen/ and the portable runtime files.
-  /targetingpack:<dir>          Targeting-pack root whose FrameworkList.xml gives framework effect trust (repeatable, ADR-0208).
-  /gsanalyzer:<file>            G# diagnostic analyzer assembly, run in-process after binding (repeatable, ADR-0169).
-  /gsdiag:<ID>=<severity>       Per-diagnostic severity override: none, hidden, info, warning, or error (repeatable).
-  /lib:<path>                   Accepted for csc compatibility (currently a no-op).
-  /implicitimports[+|-]         Enable/disable implicit System import (alias: /implicit-imports).
-  /noimplicitimports            Disable implicit System import (alias: /no-implicit-imports).
-  /nullability:<mode>           Nullability mode: platform-types (default, ADR-0186); oblivious also makes this compilation's own declarations oblivious (ADR-0186 §9).
-  /platform-nil-checks:<on|off> Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).
-  /nowarn:<ids>                 Suppress the given diagnostic IDs (comma/semicolon separated).
-  /warnaserror[+|-][:<ids>]     Treat warnings as errors, globally or for specific IDs.
-  /optimize[+|-]                Enable/disable JIT optimization (default: enabled).
-  /runtime-async[+|-]           Enable/disable opt-in .NET 11 Runtime Async emission (default: disabled).
-  /debug[+|-][:<value>]         Emit debug info: none, portable, full, pdbonly, embedded.
-  /pdb:<file>                   Sidecar PDB path.
-  /doc:<file>                   XML documentation output path.
-  /sourcelink:<file>            Source Link JSON file.
-  /deterministic[+|-]           Enable/disable deterministic emit.
-  /embed[+|-]                   Embed all primary sources in the PDB.
-  /additionalfile:<file>        Non-source generator input (e.g. Avalonia .axaml); forwarded to gsgen (repeatable).
-  /globaloption:<key>=<value>   Project-wide generator option (build_property.*); forwarded to gsgen (repeatable).
-  /log:<file>                   Write compiler diagnostic log to file.
-  --workers:<1..32>             Opt into bounded within-project work (default: 1).
-  --worker-memory-mib:<MiB>     Concurrent workspace budget, minimum 256 (default: 1024).
-  /?, /help                     Show this help message.`)
+            Console.WriteLine(CompilerOptions.HelpText())
         }
 
         internal func ParseCommandLine(args[]string) CommandLineArgs {
@@ -1429,368 +1390,352 @@ Options:
                     continue
                 }
                 if IsSwitch(raw) {
-                    var body = raw.Substring(1)
-                    if body.StartsWith("-", StringComparison.Ordinal) {
-                        body = body.Substring(1)
-                    }
-                    let separator = IndexOfSwitchValueSeparator(body)
-                    let name = if separator < 0 {
-                        body
-                    } else {
-                        body.Substring(0, separator)
-                    }
-                    let value string? = if separator < 0 {
-                        string.Empty
-                    } else {
-                        body.Substring(separator + 1)
-                    }
-                    switch name.ToLowerInvariant() {
-                        case "workers" {
-                            if !int32.TryParse(value, out var workers) || workers < 1 || workers > 32 {
-                                throw CommandLineException("--workers requires an integer between 1 and 32.")
-                            }
-                            result.MaxWorkers = workers
-                        }
-                        case "worker-memory-mib" {
-                            if !int32.TryParse(value, out var memory) || memory < 256 {
-                                throw CommandLineException("--worker-memory-mib requires an integer of at least 256.")
-                            }
-                            result.WorkerMemoryBudgetMiB = memory
-                        }
-                        case "out" {
-                            result.OutputPath = value
-                        }
-                        case "refout" {
-                            result.RefOutputPath = value
-                        }
-                        case "assemblyname" {
-                            result.AssemblyName = value
-                        }
-                        case "version" {
-                            result.Version = value
-                        }
-                        case "target" {
-                            result.Target = switch value!!.ToLowerInvariant() {
-                                case "exe" or "winexe": OutputTarget.Exe
-                                case "library" or "lib" or "dll": OutputTarget.Library
-                                default: throw CommandLineException("Unsupported /target value: $value")
-                            }
-                        }
-                        case "targetframework", "tfm" {
-                            result.TargetFramework = value
-                        }
-                        case "r", "reference" {
-                            // Loaded into the binder's ReferenceResolver so imports can resolve types
-                            // declared in user-supplied assemblies in addition to the BCL.
-                            result.References.Add(value!!)
-                        }
-                        case "define", "d" {
-                            if value == nil || string.IsNullOrWhiteSpace(value) {
-                                throw CommandLineException("/define requires at least one conditional symbol.")
-                            }
-                            for entry in value.Split([]char{',', ';'}) {
-                                let symbol = entry.Trim()
-                                if GSharp.Core.CodeAnalysis.ConditionalSymbols.IsValidName(symbol) {
-                                    result.ConditionalSymbols.Add(symbol)
-                                } else {
-                                    result.InvalidConditionalSymbolNames.Add(symbol)
-                                }
-                            }
-                        }
-                        case "resource", "res" {
-                            if string.IsNullOrWhiteSpace(value) {
-                                throw CommandLineException("/resource requires a path: /resource:<file>[,<name>].")
-                            }
-                            let resourceParts = value.Split([]char{','}, 3)
-                            let resourcePath = resourceParts[0]
-                            let resourceName = if resourceParts.Length < 2 {
-                                Path.GetFileName(resourcePath)
-                            } else {
-                                resourceParts[1]
-                            }
-                            let resourceAccess = if resourceParts.Length < 3 {
-                                "public"
-                            } else {
-                                resourceParts[2]
-                            }
-                            if string.IsNullOrWhiteSpace(resourcePath) || string.IsNullOrWhiteSpace(resourceName) {
-                                throw CommandLineException("/resource requires a non-empty path and name.")
-                            }
-                            if !string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase) &&
-                                !string.Equals(resourceAccess, "private", StringComparison.OrdinalIgnoreCase) {
-                                throw CommandLineException("/resource access must be 'public' or 'private'.")
-                            }
-                            if result.Resources.Any(
-                                (resource(Path string, Name string, IsPublic bool)) -> string.Equals(
-                                    resource.Name,
-                                    resourceName,
-                                    StringComparison.Ordinal
-                                )
-                            ) {
-                                throw CommandLineException("Duplicate resource name '$resourceName'.")
-                            }
-                            result.Resources.Add(
-                                (
-                                    resourcePath,
-                                    resourceName,
-                                    string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase)
-                                )
-                            )
-                        }
-                        case "analyzer" {
-                            // Issue #2215: an already-resolved generator/analyzer assembly path.
-                            // Repeatable, like /reference. Presence triggers a gsgen sub-process
-                            // run (ADR-0145) before compilation; gsc does no analyzer discovery
-                            // of its own.
-                            if string.IsNullOrEmpty(value) {
-                                throw CommandLineException("/analyzer requires a path: /analyzer:<file>.")
-                            }
-                            result.AnalyzerPaths.Add(value)
-                        }
-                        case "gsanalyzer" {
-                            // ADR-0169: a G# diagnostic-analyzer assembly, loaded
-                            // in-process and run by GSharpAnalyzerDriver after
-                            // binding. Distinct from /analyzer:, which names a
-                            // Roslyn generator assembly for gsgen.
-                            if string.IsNullOrEmpty(value) {
-                                throw CommandLineException("/gsanalyzer requires a path: /gsanalyzer:<file>.")
-                            }
-                            result.GsAnalyzerPaths.Add(value)
-                        }
-                        case "gsdiag" {
-                            // ADR-0169: /gsdiag:GS0001=error;PROBE001=none — per-
-                            // diagnostic severity overrides applied in the same
-                            // post-hoc pass as /nowarn. "none" suppresses; other
-                            // values replace the severity (promoting Hidden
-                            // surfaces it).
-                            for pair in(value ?? string.Empty).Split(
-                                []char{',', ';'},
-                                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-                            ) {
-                                let equalsIndex = pair.IndexOf('=')
-                                if equalsIndex <= 0 || equalsIndex == pair.Length - 1 {
-                                    throw CommandLineException(
-                                        "/gsdiag requires <ID>=<none|hidden|info|warning|error> entries."
-                                    )
-                                }
-                                let id = ParseIdList(pair[.. equalsIndex]).Single()
-                                let severityText = pair[(equalsIndex + 1) ..]
-                                let parsed = DiagnosticSeverityOptions.ParseCommandLineSeverityValue(severityText)
-                                if parsed == nil {
-                                    throw CommandLineException(
-                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
-                                    )
-                                }
-                                let severity DiagnosticSeverity? = switch parsed {
-                                    case ReportDiagnostic.Suppress: nil
-                                    case ReportDiagnostic.Hidden: DiagnosticSeverity.Hidden
-                                    case ReportDiagnostic.Info: DiagnosticSeverity.Info
-                                    case ReportDiagnostic.Warn: DiagnosticSeverity.Warning
-                                    case ReportDiagnostic.Error: DiagnosticSeverity.Error
-                                    default: throw CommandLineException(
-                                        "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
-                                    )
-                                }
-                                result.DiagnosticSeverityOverrides[id] = severity
-                            }
-                        }
-                        case "additionalfile" {
-                            // Issue #2223: a non-source input (e.g. Avalonia .axaml)
-                            // forwarded verbatim to gsgen as a Roslyn AdditionalText.
-                            // Repeatable. Value may carry `;key=value` metadata pairs.
-                            if string.IsNullOrWhiteSpace(value) {
-                                throw CommandLineException("/additionalfile requires a path: /additionalfile:<file>.")
-                            }
-                            result.AdditionalFiles.Add(value)
-                        }
-                        case "globaloption" {
-                            // Issue #2223: a project-wide generator option (build_property.*)
-                            // forwarded verbatim to gsgen. Repeatable. Value is `key=value`.
-                            if string.IsNullOrWhiteSpace(value) {
-                                throw CommandLineException(
-                                    "/globaloption requires a key=value: /globaloption:<key>=<value>."
-                                )
-                            }
-                            result.GlobalOptions.Add(value)
-                        }
-                        case "gsgentool" {
-                            // Overrides the resolved path to gsgen.dll. Optional: defaults to the
-                            // sibling tools/gsgen/gsgen.dll next to gsc.dll (the packaged SDK
-                            // layout). Mainly useful for tests and non-packaged (cs2gs) callers.
-                            result.GsgenToolPath = value
-                        }
-                        case "targetingpack" {
-                            // ADR-0208, #6365: the targeting-pack root that MSBuild resolved. Effect trust
-                            // for explicit references then does not depend on the packs of the host.
-                            if string.IsNullOrEmpty(value) {
-                                throw CommandLineException("/targetingpack requires a path: /targetingpack:<dir>.")
-                            }
-                            result.TargetingPacks.Add(value)
-                        }
-                        case "sdktoolsdir" {
-                            // The SDK package tools folder (ADR-0207). Gives gsgen and the
-                            // portable runtime files when this gsc runs from another package.
-                            result.SdkToolsDir = value
-                        }
-                        case "implicitimports", "implicit-imports" {
-                            result.ImplicitSystemImport = ParseBoolFlag(value!!, defaultIfEmpty: true)
-                        }
-                        case "noimplicitimports", "no-implicit-imports" {
-                            result.ImplicitSystemImport = false
-                        }
-                        case "nullability" {
-                            // ADR-0186 (#4372 retired the legacy `enabled` mode):
-                            // `platform-types` is the default; `oblivious` (§9)
-                            // additionally makes this compilation's own unadorned
-                            // reference declarations `T!`.
-                            result.Nullability = switch value!!.ToLowerInvariant() {
-                                case "platform-types" or "platformtypes": NullabilityMode.PlatformTypes
-                                case "oblivious": NullabilityMode.Oblivious
-                                default: throw CommandLineException(
-                                    "/nullability: unknown mode '$value'; expected platform-types or oblivious."
-                                )
-                            }
-                        }
-                        case "platformnilchecks", "platform-nil-checks" {
-                            // ADR-0186 §4: the coercion check at each `T! -> T`
-                            // boundary. On by default; `off` is a measurement and
-                            // escape-hatch switch, STRICTLY WEAKER than either the
-                            // old or the new model (the silenced sites are neither
-                            // an error nor a check), and deliberately not a
-                            // supported mode.
-                            result.PlatformNilChecks = switch value!!.ToLowerInvariant() {
-                                case "" or "on" or "true" or "+": true
-                                case "off" or "false" or "-": false
-                                default: throw CommandLineException(
-                                    "/platform-nil-checks: unknown value '$value'; expected on or off."
-                                )
-                            }
-                        }
-                        case "nowarn" {
-                            // /nowarn:GS0001,GS0002 or /nowarn:0001,0002
-                            for id in ParseIdList(value!!) {
-                                result.NoWarnIds.Add(id)
-                            }
-                        }
-                        case "warnaserror", "warnaserror+" {
-                            // /warnaserror  → global; /warnaserror+:<ids> → promote specific ids
-                            // /warnaserror-:<ids> → demote specific ids (keep as warnings even with /warnaserror)
-                            if string.IsNullOrEmpty(value) {
-                                result.TreatAllWarningsAsErrors = true
-                            } else {
-                                for id in ParseIdList(value) {
-                                    result.WarnAsErrorIds.Add(id)
-                                }
-                            }
-                        }
-                        case "warnaserror-" {
-                            if string.IsNullOrEmpty(value) {
-                                result.TreatAllWarningsAsErrors = false
-                            } else {
-                                for id in ParseIdList(value) {
-                                    result.WarnNotAsErrorIds.Add(id)
-                                }
-                            }
-                        }
-                        case "optimize" {
-                            result.Optimize = ParseBoolFlag(value!!, defaultIfEmpty: true)
-                        }
-                        case "optimize+" {
-                            result.Optimize = true
-                        }
-                        case "optimize-" {
-                            result.Optimize = false
-                        }
-                        case "runtime-async", "runtimeasync" {
-                            result.RuntimeAsync = ParseBoolFlag(value!!, defaultIfEmpty: true)
-                            result.RuntimeAsyncFlagSeen = true
-                        }
-                        case "runtime-async+", "runtimeasync+" {
-                            result.RuntimeAsync = true
-                            result.RuntimeAsyncFlagSeen = true
-                        }
-                        case "runtime-async-", "runtimeasync-" {
-                            result.RuntimeAsync = false
-                            result.RuntimeAsyncFlagSeen = true
-                        }
-                        case "debug" {
-                            result.DebugFormat = ParseDebugValue(value!!)
-                            result.DebugFlagSeen = true
-                        }
-                        case "debug+" {
-                            // /debug+ is an alias for /debug with no value: enable portable.
-                            result.DebugFormat = DebugInformationFormat.Portable
-                            result.DebugFlagSeen = true
-                        }
-                        case "debug-" {
-                            // /debug- explicitly disables debug emit, overriding any earlier /debug.
-                            result.DebugFormat = DebugInformationFormat.None
-                            result.DebugFlagSeen = true
-                        }
-                        case "pdb" {
-                            // /pdb:<path> sets the sidecar PDB path. Only meaningful with
-                            // a Portable format — if no /debug flag has been seen yet we
-                            // imply Portable here, matching csc.exe behaviour.
-                            if string.IsNullOrEmpty(value) {
-                                throw CommandLineException("/pdb requires a path: /pdb:<file>.")
-                            }
-                            result.PdbPath = value
-                            if !result.DebugFlagSeen {
-                                result.DebugFormat = DebugInformationFormat.Portable
-                            }
-                        }
-                        case "doc" {
-                            if string.IsNullOrEmpty(value) {
-                                throw CommandLineException("/doc requires a path: /doc:<file>.")
-                            }
-                            result.DocumentationFile = value
-                        }
-                        case "sourcelink" {
-                            if string.IsNullOrEmpty(value) {
-                                throw CommandLineException("/sourcelink requires a path: /sourcelink:<file>.")
-                            }
-                            result.SourceLinkPath = value
-                        }
-                        case "deterministic" {
-                            result.Deterministic = ParseBoolFlag(value!!, defaultIfEmpty: true)
-                        }
-                        case "deterministic+" {
-                            result.Deterministic = true
-                        }
-                        case "deterministic-" {
-                            result.Deterministic = false
-                        }
-                        case "embed" {
-                            // /embed[+/-] embeds all primary sources in the PDB.
-                            // Bare /embed defaults to on, matching csc semantics.
-                            result.EmbedAllSources = ParseBoolFlag(value!!, defaultIfEmpty: true)
-                        }
-                        case "embed+" {
-                            result.EmbedAllSources = true
-                        }
-                        case "embed-" {
-                            result.EmbedAllSources = false
-                        }
-                        case "log" {
-                            result.LogPath = if string.IsNullOrWhiteSpace(value) {
-                                DiagnosticLogPaths.GetDefaultFilePath("gsharp-compiler-debug.log")
-                            } else {
-                                value.Trim()
-                            }
-                        }
-                        case "lib" { }
-                        case "?", "help" {
-                            result.ShowHelp = true
-                        }
-                        default {
-                            throw CommandLineException("Unrecognized option: $raw. Use /? or /help for usage.")
-                        }
-                    }
+                    ApplySwitch(result, raw)
                 } else {
                     result.SourceFiles.Add(raw)
                 }
             }
             return result
+        }
+
+        /// Applies one switch, such as `/out:app.dll` or `-optimize-`, after `CompilerOptions` accepts its name.
+        private func ApplySwitch(result CommandLineArgs, raw string) {
+            var body = raw.Substring(1)
+            if body.StartsWith("-", StringComparison.Ordinal) {
+                body = body.Substring(1)
+            }
+            let separator = IndexOfSwitchValueSeparator(body)
+            let name = if separator < 0 {
+                body
+            } else {
+                body.Substring(0, separator)
+            }
+            let value = if separator < 0 {
+                string.Empty
+            } else {
+                body.Substring(separator + 1)
+            }
+            let use = CompilerOptions.Table.Resolve(name.ToLowerInvariant()) ??
+                throw CommandLineException("Unrecognized option: $raw. Use /? or /help for usage.")
+            if use.Entry.ValueKind == OptionValueKind.None && separator >= 0 {
+                throw CommandLineException("/${use.Entry.Name} takes no value: $raw.")
+            }
+            switch use.Entry.Name {
+                case "workers" {
+                    if !int32.TryParse(value, out var workers) || workers < 1 || workers > 32 {
+                        throw CommandLineException("--workers requires an integer between 1 and 32.")
+                    }
+                    result.MaxWorkers = workers
+                }
+                case "worker-memory-mib" {
+                    if !int32.TryParse(value, out var memory) || memory < 256 {
+                        throw CommandLineException("--worker-memory-mib requires an integer of at least 256.")
+                    }
+                    result.WorkerMemoryBudgetMiB = memory
+                }
+                case "out" {
+                    result.OutputPath = value
+                }
+                case "refout" {
+                    result.RefOutputPath = value
+                }
+                case "assemblyname" {
+                    result.AssemblyName = value
+                }
+                case "version" {
+                    result.Version = value
+                }
+                case "target" {
+                    result.Target = switch value.ToLowerInvariant() {
+                        case "exe" or "winexe": OutputTarget.Exe
+                        case "library" or "lib" or "dll": OutputTarget.Library
+                        default: throw CommandLineException("Unsupported /target value: $value")
+                    }
+                }
+                case "targetframework" {
+                    result.TargetFramework = value
+                }
+                case "r" {
+                    // Loaded into the binder's ReferenceResolver so imports can resolve types
+                    // declared in user-supplied assemblies in addition to the BCL.
+                    result.References.Add(value)
+                }
+                case "define" {
+                    if string.IsNullOrWhiteSpace(value) {
+                        throw CommandLineException("/define requires at least one conditional symbol.")
+                    }
+                    for entry in value.Split([]char{',', ';'}) {
+                        let symbol = entry.Trim()
+                        if GSharp.Core.CodeAnalysis.ConditionalSymbols.IsValidName(symbol) {
+                            result.ConditionalSymbols.Add(symbol)
+                        } else {
+                            result.InvalidConditionalSymbolNames.Add(symbol)
+                        }
+                    }
+                }
+                case "resource" {
+                    if string.IsNullOrWhiteSpace(value) {
+                        throw CommandLineException("/resource requires a path: /resource:<file>[,<name>].")
+                    }
+                    let resourceParts = value.Split([]char{','}, 3)
+                    let resourcePath = resourceParts[0]
+                    let resourceName = if resourceParts.Length < 2 {
+                        Path.GetFileName(resourcePath)
+                    } else {
+                        resourceParts[1]
+                    }
+                    let resourceAccess = if resourceParts.Length < 3 {
+                        "public"
+                    } else {
+                        resourceParts[2]
+                    }
+                    if string.IsNullOrWhiteSpace(resourcePath) || string.IsNullOrWhiteSpace(resourceName) {
+                        throw CommandLineException("/resource requires a non-empty path and name.")
+                    }
+                    if !string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase) && !string.Equals(
+                        resourceAccess,
+                        "private",
+                        StringComparison.OrdinalIgnoreCase
+                    ) {
+                        throw CommandLineException("/resource access must be 'public' or 'private'.")
+                    }
+                    if result.Resources.Any(
+                        (resource(Path string, Name string, IsPublic bool)) -> string.Equals(
+                            resource.Name,
+                            resourceName,
+                            StringComparison.Ordinal
+                        )
+                    ) {
+                        throw CommandLineException("Duplicate resource name '$resourceName'.")
+                    }
+                    result.Resources.Add(
+                        (
+                            resourcePath,
+                            resourceName,
+                            string.Equals(resourceAccess, "public", StringComparison.OrdinalIgnoreCase)
+                        )
+                    )
+                }
+                case "analyzer" {
+                    // Issue #2215: an already-resolved generator/analyzer assembly path.
+                    // Repeatable, like /reference. Presence triggers a gsgen sub-process
+                    // run (ADR-0145) before compilation; gsc does no analyzer discovery
+                    // of its own.
+                    if string.IsNullOrEmpty(value) {
+                        throw CommandLineException("/analyzer requires a path: /analyzer:<file>.")
+                    }
+                    result.AnalyzerPaths.Add(value)
+                }
+                case "gsanalyzer" {
+                    // ADR-0169: a G# diagnostic-analyzer assembly, loaded
+                    // in-process and run by GSharpAnalyzerDriver after
+                    // binding. Distinct from /analyzer:, which names a
+                    // Roslyn generator assembly for gsgen.
+                    if string.IsNullOrEmpty(value) {
+                        throw CommandLineException("/gsanalyzer requires a path: /gsanalyzer:<file>.")
+                    }
+                    result.GsAnalyzerPaths.Add(value)
+                }
+                case "gsdiag" {
+                    // ADR-0169: /gsdiag:GS0001=error;PROBE001=none — per-
+                    // diagnostic severity overrides applied in the same
+                    // post-hoc pass as /nowarn. "none" suppresses; other
+                    // values replace the severity (promoting Hidden
+                    // surfaces it).
+                    for pair in value.Split(
+                        []char{',', ';'},
+                        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
+                    ) {
+                        let equalsIndex = pair.IndexOf('=')
+                        if equalsIndex <= 0 || equalsIndex == pair.Length - 1 {
+                            throw CommandLineException(
+                                "/gsdiag requires <ID>=<none|hidden|info|warning|error> entries."
+                            )
+                        }
+                        let id = ParseIdList(pair[.. equalsIndex]).Single()
+                        let severityText = pair[(equalsIndex + 1) ..]
+                        let parsed = DiagnosticSeverityOptions.ParseCommandLineSeverityValue(severityText)
+                        if parsed == nil {
+                            throw CommandLineException(
+                                "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
+                            )
+                        }
+                        let severity DiagnosticSeverity? = switch parsed {
+                            case ReportDiagnostic.Suppress: nil
+                            case ReportDiagnostic.Hidden: DiagnosticSeverity.Hidden
+                            case ReportDiagnostic.Info: DiagnosticSeverity.Info
+                            case ReportDiagnostic.Warn: DiagnosticSeverity.Warning
+                            case ReportDiagnostic.Error: DiagnosticSeverity.Error
+                            default: throw CommandLineException(
+                                "/gsdiag: unknown severity '$severityText'; expected none, hidden (silent), info (suggestion), warning, or error."
+                            )
+                        }
+                        result.DiagnosticSeverityOverrides[id] = severity
+                    }
+                }
+                case "additionalfile" {
+                    // Issue #2223: a non-source input (e.g. Avalonia .axaml)
+                    // forwarded verbatim to gsgen as a Roslyn AdditionalText.
+                    // Repeatable. Value may carry `;key=value` metadata pairs.
+                    if string.IsNullOrWhiteSpace(value) {
+                        throw CommandLineException("/additionalfile requires a path: /additionalfile:<file>.")
+                    }
+                    result.AdditionalFiles.Add(value)
+                }
+                case "globaloption" {
+                    // Issue #2223: a project-wide generator option (build_property.*)
+                    // forwarded verbatim to gsgen. Repeatable. Value is `key=value`.
+                    if string.IsNullOrWhiteSpace(value) {
+                        throw CommandLineException("/globaloption requires a key=value: /globaloption:<key>=<value>.")
+                    }
+                    result.GlobalOptions.Add(value)
+                }
+                case "gsgentool" {
+                    // Overrides the resolved path to gsgen.dll. Optional: defaults to the
+                    // sibling tools/gsgen/gsgen.dll next to gsc.dll (the packaged SDK
+                    // layout). Mainly useful for tests and non-packaged (cs2gs) callers.
+                    result.GsgenToolPath = value
+                }
+                case "targetingpack" {
+                    // ADR-0208, #6365: the targeting-pack root that MSBuild resolved. Effect trust
+                    // for explicit references then does not depend on the packs of the host.
+                    if string.IsNullOrEmpty(value) {
+                        throw CommandLineException("/targetingpack requires a path: /targetingpack:<dir>.")
+                    }
+                    result.TargetingPacks.Add(value)
+                }
+                case "sdktoolsdir" {
+                    // The SDK package tools folder (ADR-0207). Gives gsgen and the
+                    // portable runtime files when this gsc runs from another package.
+                    result.SdkToolsDir = value
+                }
+                case "implicitimports" {
+                    result.ImplicitSystemImport = BooleanValue(use.Toggle, value)
+                }
+                case "noimplicitimports" {
+                    result.ImplicitSystemImport = false
+                }
+                case "nullability" {
+                    // ADR-0186 (#4372 retired the legacy `enabled` mode):
+                    // `platform-types` is the default; `oblivious` (§9)
+                    // additionally makes this compilation's own unadorned
+                    // reference declarations `T!`.
+                    result.Nullability = switch value.ToLowerInvariant() {
+                        case "platform-types" or "platformtypes": NullabilityMode.PlatformTypes
+                        case "oblivious": NullabilityMode.Oblivious
+                        default: throw CommandLineException(
+                            "/nullability: unknown mode '$value'; expected platform-types or oblivious."
+                        )
+                    }
+                }
+                case "platform-nil-checks" {
+                    // ADR-0186 §4: the coercion check at each `T! -> T`
+                    // boundary. On by default; `off` is a measurement and
+                    // escape-hatch switch, STRICTLY WEAKER than either the
+                    // old or the new model (the silenced sites are neither
+                    // an error nor a check), and deliberately not a
+                    // supported mode.
+                    result.PlatformNilChecks = switch value.ToLowerInvariant() {
+                        case "" or "on" or "true" or "+": true
+                        case "off" or "false" or "-": false
+                        default: throw CommandLineException(
+                            "/platform-nil-checks: unknown value '$value'; expected on or off."
+                        )
+                    }
+                }
+                case "nowarn" {
+                    // /nowarn:GS0001,GS0002 or /nowarn:0001,0002
+                    for id in ParseIdList(value) {
+                        result.NoWarnIds.Add(id)
+                    }
+                }
+                case "warnaserror" {
+                    // /warnaserror[+] → global; /warnaserror[+]:<ids> → promote specific ids;
+                    // /warnaserror-:<ids> → keep specific ids as warnings even with /warnaserror.
+                    let promote = use.Toggle != OptionToggle.Minus
+                    if string.IsNullOrEmpty(value) {
+                        result.TreatAllWarningsAsErrors = promote
+                    } else {
+                        let ids = if promote {
+                            result.WarnAsErrorIds
+                        } else {
+                            result.WarnNotAsErrorIds
+                        }
+                        for id in ParseIdList(value) {
+                            ids.Add(id)
+                        }
+                    }
+                }
+                case "optimize" {
+                    result.Optimize = BooleanValue(use.Toggle, value)
+                }
+                case "runtime-async" {
+                    result.RuntimeAsync = BooleanValue(use.Toggle, value)
+                    result.RuntimeAsyncFlagSeen = true
+                }
+                case "debug" {
+                    // /debug+ is /debug with no value: portable. /debug- disables debug emit,
+                    // overriding any earlier /debug.
+                    result.DebugFormat = switch use.Toggle {
+                        case OptionToggle.Plus: DebugInformationFormat.Portable
+                        case OptionToggle.Minus: DebugInformationFormat.None
+                        default: ParseDebugValue(value)
+                    }
+                    result.DebugFlagSeen = true
+                }
+                case "pdb" {
+                    // /pdb:<path> sets the sidecar PDB path. Only meaningful with
+                    // a Portable format — if no /debug flag has been seen yet we
+                    // imply Portable here, matching csc.exe behaviour.
+                    if string.IsNullOrEmpty(value) {
+                        throw CommandLineException("/pdb requires a path: /pdb:<file>.")
+                    }
+                    result.PdbPath = value
+                    if !result.DebugFlagSeen {
+                        result.DebugFormat = DebugInformationFormat.Portable
+                    }
+                }
+                case "doc" {
+                    if string.IsNullOrEmpty(value) {
+                        throw CommandLineException("/doc requires a path: /doc:<file>.")
+                    }
+                    result.DocumentationFile = value
+                }
+                case "sourcelink" {
+                    if string.IsNullOrEmpty(value) {
+                        throw CommandLineException("/sourcelink requires a path: /sourcelink:<file>.")
+                    }
+                    result.SourceLinkPath = value
+                }
+                case "deterministic" {
+                    result.Deterministic = BooleanValue(use.Toggle, value)
+                }
+                case "embed" {
+                    // Bare /embed embeds all primary sources in the PDB, matching csc semantics.
+                    result.EmbedAllSources = BooleanValue(use.Toggle, value)
+                }
+                case "log" {
+                    result.LogPath = if string.IsNullOrWhiteSpace(value) {
+                        DiagnosticLogPaths.GetDefaultFilePath("gsharp-compiler-debug.log")
+                    } else {
+                        value.Trim()
+                    }
+                }
+                case "lib" { }
+                case "help" {
+                    result.ShowHelp = true
+                }
+                default {
+                    throw InvalidOperationException("The gsc option '${use.Entry.Name}' has no handler in ApplySwitch.")
+                }
+            }
+        }
+
+        /// The value of an on/off switch: `+` and `-` win; otherwise the value, or on when it is empty.
+        private func BooleanValue(toggle OptionToggle, value string) bool -> switch toggle {
+            case OptionToggle.Plus: true
+            case OptionToggle.Minus: false
+            default: ParseBoolFlag(value, defaultIfEmpty: true)
         }
 
         /// Parses a comma- or semicolon-separated list of diagnostic IDs. Accepts both canonical
@@ -1895,19 +1840,25 @@ Options:
             if arg == "/?" {
                 return true
             }
-            // On Unix `/` is also the path separator. We treat `/foo:value` as a
-            // switch only if the substring before the first colon contains no other
-            // path separator (e.g. `/out:bar.dll` is a switch but `/tmp/x.gs` is not).
-            // For `/foo` (no colon) we treat it as a switch only when the name after
-            // the leading `/` contains no path separators (e.g. `/warnaserror` is a
-            // switch but `/tmp/x.gs` is a file path).
-            let colon = arg.IndexOf(':')
-            if colon < 0 {
+            // On Unix `/` is also the path separator. Treat `/foo:value` or
+            // `/foo=value` as a switch only if the text before the first `:` or
+            // `=` contains no other path separator. When `=` is followed by a
+            // path separator (e.g. `/out=bin/app.dll` vs `/repo=work/Program.gs`),
+            // require a known option name so Unix paths stay source files. For
+            // `/foo` with no separator, require no path separators after `/`.
+            let separator = IndexOfSwitchValueSeparator(arg)
+            if separator < 0 {
                 let nameOnly = arg.AsSpan(1)
                 return nameOnly.IndexOfAny('/', '\\') < 0
             }
-            let head = arg.AsSpan(1, colon - 1)
-            return head.IndexOfAny('/', '\\') < 0
+            let head = arg.AsSpan(1, separator - 1)
+            if head.IndexOfAny('/', '\\') >= 0 {
+                return false
+            }
+            if arg[separator] == '=' && arg.AsSpan(separator + 1).IndexOfAny('/', '\\') >= 0 {
+                return CompilerOptions.Table.Resolve(arg.Substring(1, separator - 1).ToLowerInvariant()) != nil
+            }
+            return true
         }
     }
 }

@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="GSharp.LanguageServer.Tests" />
+    <!-- The option-table types that every tool shares (#6529). -->
+    <Compile Include="../Shared/OptionTable.gs" Link="OptionTable.gs" />
   </ItemGroup>
 
 </Project>

@@ -54,6 +54,8 @@
     <!-- The test assembly is GSharp.Interpreter.Tests: gsharp.build.props
          defaults AssemblyName to GSharp.$(MSBuildProjectName). -->
     <InternalsVisibleTo Include="GSharp.Interpreter.Tests" />
+    <!-- The option-table types that every tool shares (#6529). -->
+    <Compile Include="../Shared/OptionTable.gs" Link="OptionTable.gs" />
   </ItemGroup>
 
 </Project>
