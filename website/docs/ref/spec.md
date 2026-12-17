@@ -2752,6 +2752,8 @@ P/Invoke supports function-typed and delegate-typed parameters and returns in tw
 
 **Shape B — raw function pointers.** A type clause of the form `unmanaged[CC] (T1, T2, ...) -> R` denotes a CLR function-pointer type (encoded as `ELEMENT_TYPE_FNPTR` in the metadata blob). The bracketed calling-convention slot is optional: bare `unmanaged (T) -> R` is the platform-default unmanaged convention, and the slot may hold a convention list (`[Cdecl, SuppressGCTransition]`). The four legacy conventions are `Cdecl`, `Stdcall`, `Thiscall`, `Fastcall`; an unknown convention name is rejected with GS0354. An address converts to a function pointer with `cast[unmanaged[CC] (T) -> R](address)` and back with `nint(fp)`; `x as (unmanaged[CC] (T) -> R)?` and `x is unmanaged[CC] (T) -> R` test the function pointer's runtime projection, `System.IntPtr`. Returning a managed delegate from a P/Invoke is rejected with GS0355 because the runtime cannot infer the lifetime contract; use Shape B or `nint` + `Marshal.GetDelegateForFunctionPointer` instead.
 
+In an `unsafe` context, `&Method` produces an unmanaged function pointer when the static method has `@UnmanagedCallersOnly`. Its calling convention comes from `CallConvs`, or is the platform default if omitted. A pointer converts implicitly only to a compatible signature and convention. A method without that attribute produces a managed function pointer.
+
 ```gs
 // hide-next-line
 import System.Runtime.InteropServices

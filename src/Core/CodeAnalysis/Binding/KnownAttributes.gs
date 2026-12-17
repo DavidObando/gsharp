@@ -1129,6 +1129,146 @@ internal shared class KnownAttributes {
         return nil
     }
 
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute).
+    func IsUnmanagedCallersOnlyType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(UnmanagedCallersOnlyAttribute),
+        "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"
+    )
+
+    /// Returns `true` when [`attribute`](paramref) is
+    /// (cref:System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute).
+    func IsUnmanagedCallersOnly(attribute BoundAttribute?) bool -> IsUnmanagedCallersOnlyType(attribute?.AttributeType)
+
+    /// Finds the first `@UnmanagedCallersOnly(...)` attribute on
+    /// [`attributes`](paramref), or `null` when none is present (issue #6578).
+    func FindUnmanagedCallersOnly(attributes ImmutableArray[BoundAttribute]) BoundAttribute? {
+        if attributes.IsDefaultOrEmpty {
+            return nil
+        }
+        for attr in attributes {
+            if IsUnmanagedCallersOnly(attr) {
+                return attr
+            }
+        }
+        return nil
+    }
+
+    /// Extracts the deduplicated `CallConv*` short names declared by
+    /// `CallConvs` on `@UnmanagedCallersOnly` (issue #6578).
+    /// Returns an empty list when `CallConvs` is omitted, `nil`, or empty.
+    func TryGetUnmanagedCallersOnlyCallConvs(
+        attribute BoundAttribute,
+        out conventions ImmutableArray[string],
+        out errorReason string?
+    ) bool {
+        conventions = ImmutableArray[string].Empty
+        errorReason = nil
+        var callConvsArg BoundAttributeArgument? = nil
+        for namedArg in attribute.NamedArguments {
+            if string.Equals(namedArg.Name, "CallConvs", StringComparison.Ordinal) {
+                callConvsArg = namedArg
+            }
+        }
+        if callConvsArg == nil || callConvsArg.Value == nil {
+            return true
+        }
+        if callConvsArg.Value is not Array rawArray {
+            errorReason = "'@UnmanagedCallersOnly' CallConvs must be an array of 'System.Runtime.CompilerServices.CallConv*' types"
+            return false
+        }
+        if rawArray.Length == 0 {
+            return true
+        }
+        let names = ImmutableArray.CreateBuilder[string](rawArray.Length)
+        let seen = HashSet[string](StringComparer.Ordinal)
+        for var i = 0; i < rawArray.Length; i++ {
+            var element = rawArray.GetValue(i)
+            if element is BoundAttributeArgument wrapped {
+                element = wrapped.Value
+            }
+            if element == nil {
+                errorReason = "'@UnmanagedCallersOnly' CallConvs cannot contain a nil entry"
+                return false
+            }
+            if !TryExtractCallConvShortNameFromAttributeElement(element, out var shortName, out var displayName) {
+                errorReason = "'@UnmanagedCallersOnly' CallConvs entry '${displayName}' is not a valid 'System.Runtime.CompilerServices.CallConv*' type"
+                return false
+            }
+            if seen.Add(shortName) {
+                names.Add(shortName)
+            }
+        }
+        conventions = names.ToImmutable()
+        return true
+    }
+
+    internal func TryExtractCallConvShortNameFromAttributeElement(
+        element object,
+        @NotNullWhen(true) out shortName string?,
+        out displayName string
+    ) bool {
+        const prefix = "System.Runtime.CompilerServices.CallConv"
+        shortName = nil
+        var fullName string? = nil
+        if element is Type clrType {
+            displayName = clrType.FullName ?? clrType.Name
+            if clrType.IsGenericType ||
+                clrType.IsGenericTypeDefinition ||
+                clrType.IsNested ||
+                clrType.IsArray ||
+                clrType.IsPointer ||
+                clrType.IsByRef {
+                return false
+            }
+            fullName = clrType.FullName
+        } else if element is TypeSymbol typeSym {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(typeSym)
+            displayName = bare?.Name ?? typeSym.Name
+            if bare == nil ||
+                bare is ConstructedMetadataTypeSymbol ||
+                bare is MetadataArrayTypeSymbol ||
+                bare is ArrayTypeSymbol ||
+                bare is SliceTypeSymbol ||
+                bare is PointerTypeSymbol ||
+                bare is ByRefTypeSymbol ||
+                bare is FunctionPointerTypeSymbol ||
+                bare is MetadataFunctionPointerTypeSymbol {
+                return false
+            }
+            if bare is MetadataTypeSymbol md && (!md.GenericParameters.IsEmpty || md.ContainingType != nil) {
+                return false
+            }
+            if bare is ImportedTypeSymbol imp &&
+                (
+                !imp.TypeArguments.IsDefaultOrEmpty ||
+                    imp.OpenDefinition?.IsGenericType == true ||
+                    imp.OpenDefinition?.IsNested == true
+            ) {
+                return false
+            }
+            if !MetadataTypeSymbolQueries.TryGetFullName(bare, out fullName) {
+                return false
+            }
+            displayName = fullName
+        } else {
+            displayName = element.ToString() ?? "<unknown>"
+            return false
+        }
+        if fullName == nil || !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
+            fullName.Length <= prefix.Length {
+            return false
+        }
+        let suffix = fullName.Substring(prefix.Length)
+        if suffix.IndexOf('+') >= 0 || suffix.IndexOf('`') >= 0 || suffix.IndexOf('.') >= 0 {
+            return false
+        }
+        shortName = suffix
+        return true
+    }
+
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Runtime.InteropServices.StructLayoutAttribute).
     /// ADR-0093 / issue #759: `@StructLayout(LayoutKind.…)` is a

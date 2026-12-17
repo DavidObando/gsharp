@@ -1130,7 +1130,7 @@ class Conversion {
                     to.TryGetStatedNullableUnderlying(out var toFpUnderlying) &&
                     toFpUnderlying is FunctionPointerTypeSymbol or
                     MetadataFunctionPointerTypeSymbol &&
-                    ConversionMetadataHelpers.AreFunctionPointerContractsIdentical(
+                    ConversionMetadataHelpers.AreFunctionPointerContractsCompatible(
                     from,
                     toFpUnderlying,
                     HaveIdenticalTypeArgumentContracts
@@ -1147,6 +1147,17 @@ class Conversion {
                     HaveIdenticalTypeArgumentContracts
                 ) {
                     return Conversion.Identity
+                }
+                if from is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    to is FunctionPointerTypeSymbol or
+                    MetadataFunctionPointerTypeSymbol &&
+                    ConversionMetadataHelpers.AreFunctionPointerContractsCompatible(
+                    from,
+                    to,
+                    HaveIdenticalTypeArgumentContracts
+                ) {
+                    return Conversion.Implicit
                 }
                 if from is FunctionPointerTypeSymbol or
                     MetadataFunctionPointerTypeSymbol &&

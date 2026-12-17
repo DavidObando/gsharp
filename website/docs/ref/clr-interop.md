@@ -667,6 +667,8 @@ func native_dlsym(handle nint, name string) unmanaged[Cdecl] () -> void;
 
 Supported calling conventions are `Cdecl`, `Stdcall`, `Thiscall`, `Fastcall`, plus the open CLR model (`unmanaged[Cdecl, SuppressGCTransition] (T) -> R`). The bracketed slot after `unmanaged` is optional: bare `unmanaged (T) -> R` uses the platform-default unmanaged convention. Returning a managed delegate from a P/Invoke is rejected (GS0355) because the runtime cannot infer the lifetime contract; use Shape B or `nint` + `Marshal.GetDelegateForFunctionPointer` instead.
 
+In an `unsafe` context, `&Method` obtains an unmanaged pointer to a static `@UnmanagedCallersOnly` method. The method's `CallConvs` specifies its convention; an omitted list uses the platform default. The pointer can be passed directly to a parameter with a matching signature and convention. A method without the attribute instead produces a managed function pointer. Do not call a managed callback through a pointer with `SuppressGCTransition`: the runtime must transition back to managed code.
+
 To call through an address you obtain at run time (`NativeLibrary.GetExport`, `GetProcAddress`, `vkGetInstanceProcAddr`), convert it with `cast[T]` and call the result directly (the call emits `calli`):
 
 ```gs

@@ -10,6 +10,7 @@ import System.Collections.Immutable
 import System.Linq
 import System.Numerics
 import System.Reflection
+import System.Runtime.InteropServices
 import System.Text
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Lowering
@@ -234,10 +235,99 @@ internal partial class ExpressionBinder {
         if operand is BoundErrorExpression {
             return operand
         }
-        // ADR-0122 §9 / issue #1035: `&StaticMethod` produces a managed
-        // function-pointer value (CIL `ldftn`). The operand binds to a method
-        // group; we accept a single static, non-generic user function and
-        // synthesise its managed function-pointer type from the signature.
+        if operand is BoundClrMethodGroupExpression clrGroup {
+            if !binderCtx.InUnsafeContext ||
+                clrGroup.Receiver != nil ||
+                clrGroup.Candidates.Length != 1 ||
+                !clrGroup.Candidates[0].IsStatic ||
+                clrGroup.Candidates[0].ContainsGenericParameters {
+                Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                    syntax.OperatorToken.Location,
+                    "taking the address requires an unsafe context and a single static, non-generic method"
+                )
+                return BoundErrorExpression.WithFailedOperands(clrGroup)
+            }
+            let method = clrGroup.Candidates[0]
+            let parameters = method.GetParameters()
+            let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
+            let owner = clrGroup.DeclaringTypeSymbol
+            for var i = 0; i < parameters.Length; i++ {
+                parameterTypes.Add(
+                    if owner == nil {
+                        ClrNullability.GetParameterTypeSymbol(parameters[i])
+                    } else {
+                        MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, i)
+                    }
+                )
+            }
+            let returnType = if owner == nil {
+                ClrNullability.GetReturnTypeSymbol(method)
+            } else {
+                MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
+            }
+            let conventions = ImmutableArray.CreateBuilder[string]()
+            let seen = HashSet[string](StringComparer.Ordinal)
+            var isUnmanaged = false
+            for attribute in method.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName != "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute" {
+                    continue
+                }
+                isUnmanaged = true
+                for named in attribute.NamedArguments {
+                    if named.MemberName == "CallConvs" && named.TypedValue.Value != nil {
+                        if named
+                            .TypedValue
+                            .Value is not System
+                            .Collections
+                            .Generic
+                            .IList[CustomAttributeTypedArgument]values {
+                            Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                                syntax.OperatorToken.Location,
+                                "invalid '@UnmanagedCallersOnly' calling conventions"
+                            )
+                            return BoundErrorExpression.WithFailedOperands(clrGroup)
+                        }
+                        for item in values {
+                            let value = item.Value
+                            if value == nil || !KnownAttributes.TryExtractCallConvShortNameFromAttributeElement(
+                                value,
+                                out var name,
+                                out _
+                            ) {
+                                Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                                    syntax.OperatorToken.Location,
+                                    "invalid '@UnmanagedCallersOnly' calling convention"
+                                )
+                                return BoundErrorExpression.WithFailedOperands(clrGroup)
+                            }
+                            if seen.Add(name) {
+                                conventions.Add(name)
+                            }
+                        }
+                    }
+                }
+                break
+            }
+            let fpType = if isUnmanaged {
+                BindUnmanagedFunctionPointerType(
+                    syntax,
+                    conventions.ToImmutable(),
+                    parameterTypes.MoveToImmutable(),
+                    returnType
+                )
+            } else {
+                FunctionPointerTypeSymbol.GetManaged(parameterTypes.MoveToImmutable(), returnType)
+            }
+            if fpType == nil {
+                return BoundErrorExpression.WithFailedOperands(clrGroup)
+            }
+            let resolved = BoundClrMethodGroupExpression(syntax, nil, method, fpType){
+                DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol
+            }
+            // The wrapper keeps conversions from treating this pointer as a delegate method group.
+            return BoundConversionExpression(syntax, fpType, resolved)
+        }
+        // ADR-0122 §9: `&StaticMethod` produces a function pointer with CIL `ldftn`.
         if operand is BoundMethodGroupExpression methodGroup {
             if !binderCtx.InUnsafeContext {
                 Diagnostics.ReportFunctionPointerAddressOfMismatch(
@@ -289,10 +379,15 @@ internal partial class ExpressionBinder {
             for p in target.Parameters {
                 fpParamTypes.Add(p.Type)
             }
-            let fpType = FunctionPointerTypeSymbol.GetManaged(
+            let fpType = TryBindFunctionPointerTypeFromMethod(
+                syntax,
+                target,
                 fpParamTypes.MoveToImmutable(),
                 target.Type ?? TypeSymbol.Void
             )
+            if fpType == nil {
+                return BoundErrorExpression.WithFailedOperands(methodGroup)
+            }
             return BoundFunctionPointerFromMethodExpression(syntax, target, fpType)
         }
         // GS9005: cannot take address of a constant binding. General block
@@ -323,6 +418,89 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression.WithFailedOperands(operand)
         }
         return BoundAddressOfExpression(nil, operand, unmanaged: binderCtx.InUnsafeContext)
+    }
+
+    private func TryBindFunctionPointerTypeFromMethod(
+        syntax UnaryExpressionSyntax,
+        target FunctionSymbol,
+        parameterTypes ImmutableArray[TypeSymbol],
+        returnType TypeSymbol
+    ) FunctionPointerTypeSymbol? {
+        let unmanagedAttr = KnownAttributes.FindUnmanagedCallersOnly(target.Attributes)
+        if unmanagedAttr == nil {
+            return FunctionPointerTypeSymbol.GetManaged(parameterTypes, returnType)
+        }
+        if !KnownAttributes.TryGetUnmanagedCallersOnlyCallConvs(
+            unmanagedAttr,
+            out var conventionNames,
+            out var errorReason
+        ) {
+            Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                syntax.OperatorToken.Location,
+                errorReason ?? "invalid '@UnmanagedCallersOnly' calling conventions"
+            )
+            return nil
+        }
+        return BindUnmanagedFunctionPointerType(syntax, conventionNames, parameterTypes, returnType)
+    }
+
+    private func BindUnmanagedFunctionPointerType(
+        syntax UnaryExpressionSyntax,
+        conventionNames ImmutableArray[string],
+        parameterTypes ImmutableArray[TypeSymbol],
+        returnType TypeSymbol
+    ) FunctionPointerTypeSymbol? {
+        var primaryConventions = 0
+        for name in conventionNames {
+            if name == "Cdecl" || name == "Stdcall" || name == "Thiscall" || name == "Fastcall" {
+                primaryConventions++
+            }
+        }
+        if primaryConventions > 1 {
+            Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                syntax.OperatorToken.Location,
+                "'@UnmanagedCallersOnly' cannot specify multiple base calling conventions"
+            )
+            return nil
+        }
+        if conventionNames.Length == 1 {
+            let legacy CallingConvention? = switch conventionNames[0] {
+                case "Cdecl": CallingConvention.Cdecl
+                case "Stdcall": CallingConvention.StdCall
+                case "Thiscall": CallingConvention.ThisCall
+                case "Fastcall": CallingConvention.FastCall
+                default: nil
+            }
+            if legacy is {} legacyConvention {
+                return FunctionPointerTypeSymbol.Get(legacyConvention, parameterTypes, returnType)
+            }
+        }
+        if conventionNames.IsEmpty {
+            return FunctionPointerTypeSymbol.GetUnmanagedExtended(
+                ImmutableArray[string].Empty,
+                ImmutableArray[Type].Empty,
+                parameterTypes,
+                returnType
+            )
+        }
+        let conventionClrTypes = ImmutableArray.CreateBuilder[Type](conventionNames.Length)
+        for shortName in conventionNames {
+            let metadataName = "System.Runtime.CompilerServices.CallConv" + shortName
+            if !binderCtx.TryResolveType(metadataName, out var callConvType) {
+                Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                    syntax.OperatorToken.Location,
+                    "calling convention '${metadataName}' could not be resolved in the compilation's references"
+                )
+                return nil
+            }
+            conventionClrTypes.Add(callConvType)
+        }
+        return FunctionPointerTypeSymbol.GetUnmanagedExtended(
+            conventionNames,
+            conventionClrTypes.MoveToImmutable(),
+            parameterTypes,
+            returnType
+        )
     }
 
     private func CollectAddressedIndexSyntaxes(
