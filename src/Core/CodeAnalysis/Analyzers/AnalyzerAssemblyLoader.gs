@@ -824,10 +824,10 @@ class AnalyzerAssemblyLoader : IDisposable {
         internal func LoadFromFileBytes(fullPath string, out contentHash[]uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
             contentHash = SHA256.HashData(bytes)
-            let mayRetainState = AssemblyRequiresWorkerRetirement(bytes)
+            let provenIsolated = AssemblyIsProvenIsolatedForWorkerReuse(bytes)
             using let stream = MemoryStream(bytes, writable: false)
             let loaded = LoadFromStream(stream)
-            if mayRetainState {
+            if !provenIsolated {
                 lock dependencyGate {
                     requiresWorkerRetirement = true
                 }
@@ -1043,10 +1043,10 @@ class AnalyzerAssemblyLoader : IDisposable {
             return target
         }
 
-        // Conservatively requires worker retirement when an analyzer or private dependency
-        // references native interop, IPC/network/OS-callback handles, process spawning,
-        // dynamic load contexts, or process-global hooks (#5138).
-        private func AssemblyRequiresWorkerRetirement(bytes[]uint8) bool {
+        // Fail-closed positive allowlist: allows compiler worker reuse only when an analyzer
+        // assembly (and every private managed dependency) has zero P/Invoke imports and
+        // references only pure-analysis types and members (#5138).
+        private func AssemblyIsProvenIsolatedForWorkerReuse(bytes[]uint8) bool {
             try {
                 using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
                 if !pe.HasMetadata {
@@ -1054,14 +1054,12 @@ class AnalyzerAssemblyLoader : IDisposable {
                 }
                 let reader = pe.GetMetadataReader()
                 if reader.GetTableRowCount(TableIndex.ImplMap) > 0 {
-                    return true
+                    return false
                 }
                 for handle in reader.TypeReferences {
-                    let typeRef = reader.GetTypeReference(handle)
-                    let ns = reader.GetString(typeRef.Namespace)
-                    let name = reader.GetString(typeRef.Name)
-                    if IsWorkerRetirementCapability(ns, name) {
-                        return true
+                    if !TryResolveOutermostTypeReference(reader, handle, out var ns, out var name) ||
+                        !IsAllowedPureAnalysisType(ns, name) {
+                        return false
                     }
                 }
                 for handle in reader.MemberReferences {
@@ -1069,86 +1067,330 @@ class AnalyzerAssemblyLoader : IDisposable {
                     if memberRef.Parent.Kind != HandleKind.TypeReference {
                         continue
                     }
-                    let parent = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
-                    if IsWorkerRetirementMemberCapability(
-                        reader.GetString(parent.Namespace),
-                        reader.GetString(parent.Name),
-                        reader.GetString(memberRef.Name)
+                    if !TryResolveOutermostTypeReference(
+                        reader,
+                        cast[TypeReferenceHandle](memberRef.Parent),
+                        out var ns,
+                        out var typeName
                     ) {
-                        return true
+                        return false
+                    }
+                    if !IsAllowedPureAnalysisMember(ns, typeName, reader.GetString(memberRef.Name)) {
+                        return false
                     }
                 }
+                return true
             } catch (BadImageFormatException) {
                 return false
             } catch (IOException) {
                 return false
             }
-            return false
         }
 
-        private func IsWorkerRetirementMemberCapability(ns string, typeName string, memberName string) bool {
+        private func TryResolveOutermostTypeReference(
+            reader MetadataReader,
+            handle TypeReferenceHandle,
+            out ns string,
+            out name string
+        ) bool {
+            var current = reader.GetTypeReference(handle)
+            var depth = 0
+            while current.ResolutionScope.Kind == HandleKind.TypeReference {
+                depth++
+                if depth > 16 {
+                    ns = string.Empty
+                    name = string.Empty
+                    return false
+                }
+                current = reader.GetTypeReference(cast[TypeReferenceHandle](current.ResolutionScope))
+            }
+            ns = reader.GetString(current.Namespace)
+            name = reader.GetString(current.Name)
+            return true
+        }
+
+        private func IsAllowedPureAnalysisMember(ns string, typeName string, memberName string) bool {
             if ns == "System.Reflection" && typeName == "Assembly" {
-                return memberName == "Load" ||
-                    memberName == "LoadFrom" ||
-                    memberName == "LoadFile" ||
-                    memberName == "UnsafeLoadFrom" ||
-                    memberName == "LoadWithPartialName" ||
-                    memberName == "ReflectionOnlyLoad" ||
-                    memberName == "ReflectionOnlyLoadFrom" ||
-                    memberName == "LoadModule"
+                return memberName == "GetName" ||
+                    memberName == "GetTypes" ||
+                    memberName == "GetExportedTypes" ||
+                    memberName == "GetType" ||
+                    memberName == "GetCustomAttributes" ||
+                    memberName == "GetCustomAttributesData" ||
+                    memberName == "get_FullName" ||
+                    memberName == "get_Location" ||
+                    memberName == "get_ManifestModule" ||
+                    memberName == "get_Modules" ||
+                    memberName == "GetReferencedAssemblies" ||
+                    memberName == "GetExecutingAssembly" ||
+                    memberName == "GetCallingAssembly" ||
+                    memberName == "GetEntryAssembly"
             }
-            if ns == "System" && typeName == "Activator" {
-                return memberName == "CreateInstanceFrom" || memberName == "CreateComInstanceFrom"
+            if ns == "System" && typeName == "Type" {
+                return memberName != "GetType" && memberName != "InvokeMember" && memberName != "ReflectionOnlyGetType"
+            }
+            return true
+        }
+
+        private func IsAllowedPureAnalysisType(ns string, name string) bool {
+            if ns == "GSharp.Core.CodeAnalysis" ||
+                (
+                ns.StartsWith("GSharp.Core.CodeAnalysis.", StringComparison.Ordinal) && !ns.StartsWith(
+                    "GSharp.Core.CodeAnalysis.Execution",
+                    StringComparison.Ordinal
+                )
+            ) {
+                return true
+            }
+            if ns == "System.Collections" ||
+                ns == "System.Collections.Generic" ||
+                ns == "System.Collections.Immutable" ||
+                ns == "System.Collections.ObjectModel" ||
+                ns == "System.Collections.Frozen" ||
+                ns == "System.Collections.Concurrent" ||
+                ns == "System.Linq" ||
+                ns == "System.Text" ||
+                ns == "System.Text.RegularExpressions" ||
+                ns == "System.Buffers" ||
+                ns == "System.Numerics" ||
+                ns == "System.CodeDom.Compiler" ||
+                ns == "System.Diagnostics.CodeAnalysis" ||
+                ns == "System.Runtime.Versioning" ||
+                ns == "System.Globalization" {
+                return true
+            }
+            if ns == "System.Diagnostics" {
+                return name == "DebuggableAttribute" ||
+                    name == "DebuggerDisplayAttribute" ||
+                    name == "DebuggerBrowsableAttribute" ||
+                    name == "DebuggerBrowsableState" ||
+                    name == "DebuggerHiddenAttribute" ||
+                    name == "DebuggerNonUserCodeAttribute" ||
+                    name == "DebuggerStepThroughAttribute" ||
+                    name == "ConditionalAttribute" ||
+                    name == "Debug" ||
+                    name == "Stopwatch"
+            }
+            if ns == "System.Runtime.CompilerServices" {
+                return name == "NullableAttribute" ||
+                    name == "NullableContextAttribute" ||
+                    name == "NullablePublicOnlyAttribute" ||
+                    name == "DefaultInterpolatedStringHandler" ||
+                    name == "InterpolatedStringHandlerAttribute" ||
+                    name == "InterpolatedStringHandlerArgumentAttribute" ||
+                    name == "CompilerGeneratedAttribute" ||
+                    name == "ExtensionAttribute" ||
+                    name == "IsReadOnlyAttribute" ||
+                    name == "IsByRefLikeAttribute" ||
+                    name == "RefSafetyRulesAttribute" ||
+                    name == "RequiredMemberAttribute" ||
+                    name == "SetsRequiredMembersAttribute" ||
+                    name == "IsExternalInit" ||
+                    name == "ParamCollectionAttribute" ||
+                    name == "RuntimeHelpers" ||
+                    name == "TupleElementNamesAttribute" ||
+                    name == "DynamicAttribute" ||
+                    name == "MethodImplAttribute" ||
+                    name == "MethodImplOptions" ||
+                    name == "CallerFilePathAttribute" ||
+                    name == "CallerLineNumberAttribute" ||
+                    name == "CallerMemberNameAttribute" ||
+                    name == "CallerArgumentExpressionAttribute" ||
+                    name == "ScopedRefAttribute" ||
+                    name == "InlineArrayAttribute" ||
+                    name == "CollectionBuilderAttribute" ||
+                    name == "OverloadResolutionPriorityAttribute" ||
+                    name == "IteratorStateMachineAttribute" ||
+                    name == "ConditionalWeakTable`2"
+            }
+            if ns == "System.IO" {
+                return name == "Path" ||
+                    name == "MemoryStream" ||
+                    name == "StringReader" ||
+                    name == "StringWriter" ||
+                    name == "TextReader" ||
+                    name == "TextWriter" ||
+                    name == "Stream" ||
+                    name == "BinaryReader" ||
+                    name == "BinaryWriter" ||
+                    name == "IOException" ||
+                    name == "EndOfStreamException" ||
+                    name == "InvalidDataException" ||
+                    name == "SearchOption"
+            }
+            if ns == "System.Threading" {
+                return name == "CancellationToken" ||
+                    name == "CancellationTokenRegistration" ||
+                    name == "Interlocked" ||
+                    name == "Volatile" ||
+                    name == "Monitor" ||
+                    name == "Lock" ||
+                    name == "SpinLock" ||
+                    name == "SpinWait" ||
+                    name == "LazyThreadSafetyMode"
+            }
+            if ns == "System.Reflection" {
+                return name == "AssemblyCompanyAttribute" ||
+                    name == "AssemblyConfigurationAttribute" ||
+                    name == "AssemblyCopyrightAttribute" ||
+                    name == "AssemblyDescriptionAttribute" ||
+                    name == "AssemblyFileVersionAttribute" ||
+                    name == "AssemblyInformationalVersionAttribute" ||
+                    name == "AssemblyMetadataAttribute" ||
+                    name == "AssemblyProductAttribute" ||
+                    name == "AssemblyTitleAttribute" ||
+                    name == "AssemblyVersionAttribute" ||
+                    name == "AssemblyTrademarkAttribute" ||
+                    name == "AssemblyCultureAttribute" ||
+                    name == "DefaultMemberAttribute" ||
+                    name == "ObfuscationAttribute" ||
+                    name == "BindingFlags" ||
+                    name == "MemberInfo" ||
+                    name == "MemberTypes" ||
+                    name == "TypeInfo" ||
+                    name == "MethodBase" ||
+                    name == "MethodInfo" ||
+                    name == "MethodAttributes" ||
+                    name == "PropertyInfo" ||
+                    name == "FieldInfo" ||
+                    name == "EventInfo" ||
+                    name == "ParameterInfo" ||
+                    name == "ConstructorInfo" ||
+                    name == "CustomAttributeData" ||
+                    name == "CustomAttributeExtensions" ||
+                    name == "AssemblyName" ||
+                    name == "Assembly"
+            }
+            if ns == "System" {
+                return IsAllowedSystemType(name)
             }
             return false
         }
 
-        private func IsWorkerRetirementCapability(ns string, name string) bool {
-            if ns == "System.IO.Pipes" ||
-                ns == "System.IO.MemoryMappedFiles" ||
-                ns == "System.IO.Ports" ||
-                ns == "System.Net" ||
-                ns.StartsWith("System.Net.", StringComparison.Ordinal) ||
-                ns == "System.Runtime.Loader" ||
-                ns == "Microsoft.Win32.SafeHandles" {
+        private func IsAllowedSystemType(name string) bool {
+            if name == "Object" ||
+                name == "ValueType" ||
+                name == "Enum" ||
+                name == "Void" ||
+                name == "String" ||
+                name == "Char" ||
+                name == "Boolean" ||
+                name == "Byte" ||
+                name == "SByte" ||
+                name == "Int16" ||
+                name == "UInt16" ||
+                name == "Int32" ||
+                name == "UInt32" ||
+                name == "Int64" ||
+                name == "UInt64" ||
+                name == "IntPtr" ||
+                name == "UIntPtr" ||
+                name == "Half" ||
+                name == "Single" ||
+                name == "Double" ||
+                name == "Decimal" ||
+                name == "Guid" ||
+                name == "DateTime" ||
+                name == "DateTimeKind" ||
+                name == "DateTimeOffset" ||
+                name == "DateOnly" ||
+                name == "TimeOnly" ||
+                name == "TimeSpan" ||
+                name == "Array" ||
+                name == "ArraySegment`1" ||
+                name == "Span`1" ||
+                name == "ReadOnlySpan`1" ||
+                name == "Memory`1" ||
+                name == "ReadOnlyMemory`1" ||
+                name == "Range" ||
+                name == "Index" ||
+                name == "Nullable`1" ||
+                name == "Nullable" ||
+                name == "EventArgs" ||
+                name == "EventHandler" ||
+                name == "EventHandler`1" ||
+                name == "MulticastDelegate" ||
+                name == "Predicate`1" ||
+                name == "Comparison`1" ||
+                name == "Converter`2" ||
+                name == "Attribute" ||
+                name == "AttributeUsageAttribute" ||
+                name == "AttributeTargets" ||
+                name == "FlagsAttribute" ||
+                name == "ObsoleteAttribute" ||
+                name == "ParamArrayAttribute" ||
+                name == "SerializableAttribute" ||
+                name == "NonSerializedAttribute" ||
+                name == "CLSCompliantAttribute" ||
+                name == "IDisposable" ||
+                name == "IAsyncDisposable" ||
+                name == "IEquatable`1" ||
+                name == "IComparable" ||
+                name == "IComparable`1" ||
+                name == "ICloneable" ||
+                name == "IFormattable" ||
+                name == "ISpanFormattable" ||
+                name == "IUtf8SpanFormattable" ||
+                name == "IFormatProvider" ||
+                name == "IConvertible" ||
+                name == "StringComparer" ||
+                name == "StringComparison" ||
+                name == "StringSplitOptions" ||
+                name == "MidpointRounding" ||
+                name == "Math" ||
+                name == "MathF" ||
+                name == "Convert" ||
+                name == "BitConverter" ||
+                name == "HashCode" ||
+                name == "MemoryExtensions" ||
+                name == "Type" ||
+                name == "TypeCode" ||
+                name == "RuntimeTypeHandle" ||
+                name == "RuntimeFieldHandle" ||
+                name == "RuntimeMethodHandle" ||
+                name == "Lazy`1" ||
+                name == "WeakReference" ||
+                name == "WeakReference`1" ||
+                name == "Uri" ||
+                name == "UriKind" ||
+                name == "Version" ||
+                name == "Random" {
                 return true
             }
-            if ns == "System.Runtime.InteropServices" &&
-                (
-                name == "NativeLibrary" ||
-                    name == "DllImportAttribute" ||
-                    name == "LibraryImportAttribute" ||
-                    name == "UnmanagedFunctionPointerAttribute" ||
-                    name == "ComImportAttribute"
+            if name.StartsWith("Func`", StringComparison.Ordinal) || name == "Action" || name.StartsWith(
+                "Action`",
+                StringComparison.Ordinal
+            ) ||
+                name == "Tuple" ||
+                name.StartsWith("Tuple`", StringComparison.Ordinal) || name == "ValueTuple" || name.StartsWith(
+                "ValueTuple`",
+                StringComparison.Ordinal
             ) {
                 return true
             }
-            if ns == "System.IO" && (name == "FileSystemWatcher" || name == "RandomAccess") {
-                return true
-            }
-            if ns == "System.Diagnostics" && name == "Process" {
-                return true
-            }
-            if ns == "System" && (name == "AppDomain" || name == "AppContext") {
-                return true
-            }
-            if ns == "System.Threading" &&
-                (
-                name == "ThreadPoolBoundHandle" ||
-                    name == "RegisteredWaitHandle" ||
-                    name == "EventWaitHandle" ||
-                    name == "Mutex" ||
-                    name == "Semaphore"
-            ) {
-                return true
-            }
-            if ns == "System.Threading.Tasks" && name == "TaskScheduler" {
-                return true
-            }
-            if ns == "System.Reflection.Emit" && name == "AssemblyBuilder" {
-                return true
-            }
-            return false
+            return name == "Exception" ||
+                name == "SystemException" ||
+                name == "ArgumentException" ||
+                name == "ArgumentNullException" ||
+                name == "ArgumentOutOfRangeException" ||
+                name == "InvalidOperationException" ||
+                name == "NotSupportedException" ||
+                name == "NotImplementedException" ||
+                name == "NullReferenceException" ||
+                name == "IndexOutOfRangeException" ||
+                name == "FormatException" ||
+                name == "OverflowException" ||
+                name == "ArithmeticException" ||
+                name == "DivideByZeroException" ||
+                name == "InvalidCastException" ||
+                name == "ObjectDisposedException" ||
+                name == "OperationCanceledException" ||
+                name == "TimeoutException" ||
+                name == "AggregateException" ||
+                name == "RankException" ||
+                name == "ArrayTypeMismatchException" ||
+                name == "OutOfMemoryException" ||
+                name == "StackOverflowException"
         }
 
         private func ComputeFileContentHash(fullPath string)[]uint8 {
