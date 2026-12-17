@@ -116,6 +116,20 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         return GetOrAddDirect(s, node, factory)
     }
 
+    /// Gets or creates the interned symbol for three key objects.
+    internal func GetOrAdd(key1 object, key2 object, key3 object, factory() -> TValue) TValue {
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, StepKey(s, StepKey(s, nil, key1), key2), key3)
+        return GetOrAddDirect(s, node, factory)
+    }
+
+    /// Gets or creates the interned symbol for two key objects and an integer discriminator.
+    internal func GetOrAddInt(key1 object, key2 object, key3 int32, factory() -> TValue) TValue {
+        let s = Volatile.Read(&state)
+        let node = StepKey(s, StepKey(s, nil, key1), key2)
+        return GetOrAddIntCore(s, node, key3, factory)
+    }
+
     /// Gets or creates the interned symbol for a root object and a sequence of type keys.
     internal func GetOrAdd(root object, keys ImmutableArray[TypeSymbol], factory() -> TValue) TValue {
         let s = Volatile.Read(&state)
@@ -328,16 +342,36 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 return StepType(s, current, rectangular.ElementType)
             }
             case sequence_ is SequenceTypeSymbol {
-                return StepType(s, current, sequence_.ElementType)
+                let next = if sequence_.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, next, sequence_.ElementType)
             }
             case asyncSequence is AsyncSequenceTypeSymbol {
-                return StepType(s, current, asyncSequence.ElementType)
+                let next = if asyncSequence.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, next, asyncSequence.ElementType)
             }
             case channel is ChannelTypeSymbol {
-                return StepType(s, current, channel.ElementType)
+                let next = if channel.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, next, channel.ElementType)
             }
             case map_ is MapTypeSymbol {
-                return StepType(s, StepType(s, current, map_.KeyType), map_.ValueType)
+                let next = if map_.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, StepType(s, next, map_.KeyType), map_.ValueType)
             }
             case tuple is TupleTypeSymbol {
                 var next = current

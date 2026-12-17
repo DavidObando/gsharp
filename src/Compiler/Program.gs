@@ -318,6 +318,7 @@ open class Program {
         private const Success int32 = 0
         private const Error int32 = 1
         private var workerCanReuse bool = true
+        private var workerReferenceCache WorkerReferenceResolverCache? = nil
         private var analyzerBaselineThreadIds HashSet[int32]? = nil
         private var analyzerBaselinePoolThreads int32 = 0
         private var analyzerBaselineActiveTimers int64 = 0
@@ -328,13 +329,27 @@ open class Program {
         /// @returns Exit code.
         func Main(args[]string) int32 {
             if args.Length == 2 && args[0] == "--compiler-worker" {
-                return WorkerServer.Run(typeof(Program).Assembly.Location, RunWorkerRequest, CanReuseWorker, args[1])
+                using let cache = WorkerReferenceResolverCache()
+                workerReferenceCache = cache
+                try {
+                    return WorkerServer.RunWithCacheTrim(
+                        typeof(Program).Assembly.Location,
+                        RunWorkerRequest,
+                        CanReuseWorker,
+                        args[1],
+                        TryTrimWorkerCaches
+                    )
+                } finally {
+                    workerReferenceCache = nil
+                }
             }
             if args.Length >= 1 && args[0] == "--bench-inprocess-bind" {
                 return InProcessBindBench.Run(args)
             }
             return Compile(args, requireOutput: false)
         }
+
+        private func TryTrimWorkerCaches() bool -> workerReferenceCache?.TryTrimOldestEntry() ?? false
 
         private func CanReuseWorker() bool -> workerCanReuse &&
             AnalyzerAssemblyLoader.Shared.AllEvictedContextsUnloaded() &&
@@ -565,7 +580,11 @@ open class Program {
                 } else {
                     (
                         if parsed.References.Count > 0 {
-                            ReferenceResolver.WithTargetingPackReferences(referencePaths, parsed.TargetingPacks)
+                            if requireOutput && workerReferenceCache is {} cache {
+                                cache.Acquire(referencePaths, parsed.TargetingPacks)
+                            } else {
+                                ReferenceResolver.WithTargetingPackReferences(referencePaths, parsed.TargetingPacks)
+                            }
                         } else {
                             ReferenceResolver.WithRuntimeReferences(referencePaths, hostSnapshot)
                         }
@@ -592,7 +611,7 @@ open class Program {
                         Console.Error.WriteLine("Failed.")
                         return Error
                     }
-                    let compilation = Compilation(references, syntaxTrees){
+                    using let compilation = Compilation(references, syntaxTrees){
                         WorkBudget = workBudget,
                         ImplicitSystemImport = parsed.ImplicitSystemImport,
                         Nullability = parsed.Nullability,

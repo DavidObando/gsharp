@@ -958,6 +958,44 @@ compiler and SDK architecture. Small sequential improvements can land
 before the larger concurrency work. A stable phase model makes later
 decisions testable.
 
+### Consumer-independent resolver reuse and shared compilation default (#5145)
+
+Amends §3 and Implementation Gate 5 per maintainer Decision 5 of the
+compiler architecture and performance study (`#5145`, roadmap item **B5**).
+
+- **Partitioned resolver reuse:** `ReferenceResolver` now separates
+  consumer-independent state (`ConsumerIndependentReferenceState`:
+  reference images, `MetadataLoadContext`, `ReferenceImageSet`,
+  type-name/namespace/arity indexes, and positive raw type lookups) from
+  compilation-owned per-request state (`CurrentAssemblyName`,
+  `semanticAggregateCache`, `visibleResolveCache`, and negative
+  user-identifier misses).
+- **Bounded worker cache:** `gsc --compiler-worker` owns a bounded LRU
+  `WorkerReferenceResolverCache` (default 4 entries), keyed by metadata
+  model, ordered reference paths with size, last-write timestamp, and
+  SHA-256 content fingerprint, targeting-pack manifests, and host
+  fallback paths. Cache misses construct directly from the pre-hashed
+  byte snapshots (zero TOCTOU double-read). Evicted entries dispose
+  their `MetadataLoadContext` once no request borrows them, and
+  `WorkerServer` trims oldest cached entries under memory pressure before
+  retiring a worker.
+- **Default promotion:** `GSharpUseSharedCompilation` now defaults to
+  `true` in `src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Sdk.props`. Setting
+  `<GSharpUseSharedCompilation>false</GSharpUseSharedCompilation>` or
+  `-p:GSharpUseSharedCompilation=false` remains the explicit opt-out to
+  one-shot standalone compilation.
+- **Measured evidence (5 interleaved pairs, `-m:1 -nr:false`):**
+  - 10-project `net10.0` solution sharing the reference pack: median
+    **8.796 s** (`false`) vs **1.995 s** (`true`, **4.41x** speedup).
+  - 10 real `GSharp.slnx` projects (`GSharp.Formatting`, `Gsfmt.Cli`,
+    `LanguageServer`, `Repl`, `Cs2Gs.CodeModel`, `Cs2Gs.Translator`,
+    `GSharp.GeneratorHost`, `Gsgen.Cli`, `Transformations`,
+    `Analyzers.Testing`): median **47.529 s** (`false`) vs **36.617 s**
+    (`true`, **1.30x** speedup).
+  - 50 alternating multi-project requests on one reused worker PID keep
+    retained managed heap flat at ~100.8 MiB (spread 38 KiB across
+    requests 10..50, well below the 256 MiB retirement cap).
+
 Persistent workers and body parallelism require lifecycle and ownership
 work. Extra cores can increase allocation, memory, and duplicated work.
 The two workloads are useful baselines, not proof of performance on every

@@ -14,7 +14,16 @@ import System.Threading
 
 /// Serial compiler host. Process isolation is the cancellation boundary.
 internal shared class WorkerServer {
-    internal func Run(toolPath string, compile([]string) -> int32, canReuse(() -> bool)?, protocolPipe string) int32 {
+    internal func Run(toolPath string, compile([]string) -> int32, canReuse(() -> bool)?, protocolPipe string) int32 ->
+    RunWithCacheTrim(toolPath, compile, canReuse, protocolPipe, nil)
+
+    internal func RunWithCacheTrim(
+        toolPath string,
+        compile([]string) -> int32,
+        canReuse(() -> bool)?,
+        protocolPipe string,
+        trimCaches(() -> bool)?
+    ) int32 {
         EstablishProcessLifetime()
         let identity = WorkerProtocol.ToolIdentity(toolPath)
         using let input = BinaryReader(Console.OpenStandardInput(), Encoding.UTF8)
@@ -75,7 +84,18 @@ internal shared class WorkerServer {
             }
             output.Write(WorkerProtocol.Accepted)
             output.Flush()
-            if RunRequest(output, directory, arguments, environment, grant, compile, canReuse, request, fence) {
+            if RunRequest(
+                output,
+                directory,
+                arguments,
+                environment,
+                grant,
+                compile,
+                canReuse,
+                trimCaches,
+                request,
+                fence
+            ) {
                 TerminateProcessLifetime()
             }
         }
@@ -249,6 +269,7 @@ internal shared class WorkerServer {
         grant int32,
         compile([]string) -> int32,
         canReuse(() -> bool)?,
+        trimCaches(() -> bool)?,
         request int32,
         fence string
     ) bool {
@@ -277,6 +298,11 @@ internal shared class WorkerServer {
             GC.Collect()
             GC.WaitForPendingFinalizers()
             var retained = GC.GetTotalMemory(forceFullCollection: true)
+            while retained >= WorkerProtocol.MaxRetainedBytes && trimCaches != nil && trimCaches.Invoke() {
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+                retained = GC.GetTotalMemory(forceFullCollection: true)
+            }
             GC.WaitForPendingFinalizers()
             var reusable = (canReuse?.Invoke() ?? true) && !HasActiveThreadPoolWork()
             if !reusable {

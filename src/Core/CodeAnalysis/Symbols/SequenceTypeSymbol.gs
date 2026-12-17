@@ -13,18 +13,23 @@ import System.Threading
 
 /// Represents a sequence type `sequence[T]` — alias for `IEnumerable<T>` (ADR-0040).
 class SequenceTypeSymbol : TypeSymbol {
-    private init(elementType TypeSymbol, ownerImageSet ReferenceImageSet? = nil, isBuiltInOnly bool = false) : base(
-        "sequence[${elementType.Name}]",
-        MakeClrType(elementType),
-        ownerImageSet,
-        isBuiltInOnly,
-        false
-    ) {
+    private init(
+        elementType TypeSymbol,
+        ownerImageSet ReferenceImageSet? = nil,
+        isBuiltInOnly bool = false,
+        projectionScope object? = nil
+    ) : base("sequence[${elementType.Name}]", MakeClrType(elementType), ownerImageSet, isBuiltInOnly, false) {
         ElementType = elementType
+        ProjectionScope = projectionScope
     }
 
     /// Gets the element type.
     prop ElementType TypeSymbol {
+        get;
+    }
+
+    /// Request-local projection scope token when backed by a worker-shared reference state (#5145).
+    internal prop ProjectionScope object? {
         get;
     }
 
@@ -40,6 +45,18 @@ class SequenceTypeSymbol : TypeSymbol {
             }
             if elementType.OwnerImageSet is {} ownerSet {
                 return ownerSet.GetSequence(elementType)
+            }
+            if MapTypeSymbol.TryGetProjectionCacheScope(elementType) is {} cacheScope {
+                return Cache.GetOrAdd(
+                    cacheScope,
+                    elementType,
+                    () -> SequenceTypeSymbol(
+                        elementType,
+                        ownerImageSet: nil,
+                        isBuiltInOnly: elementType.IsBuiltInOnlyOwnership,
+                        projectionScope: cacheScope
+                    )
+                )
             }
             return Cache.GetOrAdd(
                 elementType,

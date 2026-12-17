@@ -32,7 +32,8 @@ class ChannelTypeSymbol : TypeSymbol {
         elementType TypeSymbol,
         direction ChannelDirection,
         ownerImageSet ReferenceImageSet? = nil,
-        isBuiltInOnly bool = false
+        isBuiltInOnly bool = false,
+        projectionScope object? = nil
     ) : base(
         FormatName(elementType.Name, direction),
         MakeClrType(elementType, direction),
@@ -42,6 +43,7 @@ class ChannelTypeSymbol : TypeSymbol {
     ) {
         ElementType = elementType
         Direction = direction
+        ProjectionScope = projectionScope
     }
 
     /// Gets the channel element type.
@@ -51,6 +53,11 @@ class ChannelTypeSymbol : TypeSymbol {
 
     /// Gets the channel direction.
     prop Direction ChannelDirection {
+        get;
+    }
+
+    /// Request-local projection scope token when backed by a worker-shared reference state (#5145).
+    internal prop ProjectionScope object? {
         get;
     }
 
@@ -84,6 +91,20 @@ class ChannelTypeSymbol : TypeSymbol {
             }
             if elementType.OwnerImageSet is {} ownerSet {
                 return ownerSet.GetChannel(elementType, direction)
+            }
+            if MapTypeSymbol.TryGetProjectionCacheScope(elementType) is {} cacheScope {
+                return Cache.GetOrAddInt(
+                    cacheScope,
+                    elementType,
+                    int32(direction),
+                    () -> ChannelTypeSymbol(
+                        elementType,
+                        direction,
+                        ownerImageSet: nil,
+                        isBuiltInOnly: elementType.IsBuiltInOnlyOwnership,
+                        projectionScope: cacheScope
+                    )
+                )
             }
             return Cache.GetOrAddInt(
                 elementType,

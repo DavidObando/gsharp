@@ -188,7 +188,7 @@ open class BuildTask : Task, ICancelableTask {
     /// Gets or sets whether the task should expose the generated compiler arguments.
     prop ProvideCommandLineArgs string?
 
-    /// Gets or sets whether to reuse a bounded compiler worker. Defaults to false.
+    /// Gets or sets whether to reuse a bounded compiler worker (SDK default: `GSharpUseSharedCompilation=true`).
     prop UseSharedCompilation bool
 
     /// Gets or sets the per-request CPU grant supplied by the build scheduler.
