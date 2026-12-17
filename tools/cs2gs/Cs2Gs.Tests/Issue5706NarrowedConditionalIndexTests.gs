@@ -1713,9 +1713,34 @@ public static class Demo
         s = other ?? p;
         return object.ReferenceEquals(s, null) + ":" + s?[0];
     }
+    static string DirectCopy(string? seed, bool nil)
+    {
+        var p = seed ?? Lib.Value(nil);
+        string? s = null;
+        s = p;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string ChainedCopy(string? seed, bool nil)
+    {
+        var p = seed ?? Lib.Value(nil);
+        var q = p;
+        string? s = null;
+        s = q;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string ConditionalCopy(bool flag, string? seed, bool nil)
+    {
+        var p = flag ? (seed ?? Lib.Value(nil)) : "ok";
+        string? s = null;
+        s = p;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
     public static string Run() =>
         InferredLocal(null, null, true) + "|" + InferredLocal(null, null, false) + "|" +
-        InferredLocal(null, "k", true);
+        InferredLocal(null, "k", true) + "|" +
+        DirectCopy(null, true) + "|" + DirectCopy(null, false) + "|" +
+        ChainedCopy(null, true) + "|" + ChainedCopy(null, false) + "|" +
+        ConditionalCopy(true, null, false) + "|" + ConditionalCopy(false, null, true);
 }`, `
 #nullable disable
 namespace ObLib5936;
@@ -1724,6 +1749,7 @@ public static class Lib
     public static string Value(bool nil) => nil ? null : "x";
 }`, rejectConditionalIndexWarnings: true)
         Assert.Contains("s?[0]", printed)
+        Assert.Contains("object.ReferenceEquals(receiver, nil)", printed)
     }
 
     @Fact

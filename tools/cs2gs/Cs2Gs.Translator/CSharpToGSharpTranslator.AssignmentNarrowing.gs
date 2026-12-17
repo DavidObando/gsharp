@@ -1579,7 +1579,7 @@ partial class CSharpToGSharpTranslator {
                 SyntaxKind.SimpleAssignmentExpression
             ) {
                 return this.AssignmentResultHasNonNullStaticType(assigned) ||
-                    (allowPlatform && this.ReadsPlatformTypedImportTopLevel(assigned.Left))
+                    (allowPlatform && this.GSharpExpressionHasPlatformTopLevel(assigned.Left))
             }
             if unwrapped is AssignmentExpressionSyntax coalescing && coalescing.IsKind(
                 SyntaxKind.CoalesceAssignmentExpression
@@ -1615,7 +1615,79 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return this.GSharpExpressionIsStaticallyNonNull(unwrapped) ||
-                (allowPlatform && this.ReadsPlatformTypedImportTopLevel(unwrapped))
+                (allowPlatform && this.GSharpExpressionHasPlatformTopLevel(unwrapped))
+        }
+
+        private func GSharpExpressionHasPlatformTopLevel(expression ExpressionSyntax?) bool {
+            var unwrapped = Unparenthesize(expression)
+            while unwrapped is CheckedExpressionSyntax checkedExpression {
+                unwrapped = Unparenthesize(checkedExpression.Expression)
+            }
+            if unwrapped == nil {
+                return false
+            }
+            if this.ReadsPlatformTypedImportTopLevel(unwrapped) {
+                return true
+            }
+            if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                return this.GSharpExpressionHasPlatformTopLevel(coalesce.Right)
+            }
+            if unwrapped is ConditionalExpressionSyntax conditional {
+                let truePlatform = this.GSharpExpressionHasPlatformTopLevel(conditional.WhenTrue)
+                let falsePlatform = this.GSharpExpressionHasPlatformTopLevel(conditional.WhenFalse)
+                return (truePlatform || falsePlatform) &&
+                    (truePlatform || this.GSharpExpressionIsStaticallyNonNull(conditional.WhenTrue)) &&
+                    (falsePlatform || this.GSharpExpressionIsStaticallyNonNull(conditional.WhenFalse))
+            }
+            if unwrapped is SwitchExpressionSyntax switchExpression && switchExpression.Arms.Count > 0 {
+                var hasPlatform = false
+                for arm in switchExpression.Arms {
+                    if this.GSharpExpressionHasPlatformTopLevel(arm.Expression) {
+                        hasPlatform = true
+                    } else if !this.GSharpExpressionIsStaticallyNonNull(arm.Expression) {
+                        return false
+                    }
+                }
+                return hasPlatform
+            }
+            if this.context.GetSymbolInfo(unwrapped).Symbol is ILocalSymbol local {
+                return this.TryGetInferredLocalPlatformTopLevel(local)
+            }
+            return false
+        }
+
+        private func TryGetInferredLocalPlatformTopLevel(local ILocalSymbol) bool {
+            if this.state.FixedGenericLocalStorage.Contains(local) ||
+                this.state.EmittedLocalTypeClauses.Contains(local) ||
+                this.StoresObliviousContainerElements(local) || this.ShouldPromoteToNullableReference(local) {
+                return false
+            }
+            if !(
+                local
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() is VariableDeclaratorSyntax{
+                    Initializer: {Value: {} initializer},
+                    Parent: Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax declaration
+                } declarator
+            ) ||
+                !declaration.Type.IsVar {
+                return false
+            }
+            if IsAnnotatedNullableReference(
+                TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+            ) &&
+                this.IsUsedAsNullable(local, this.GetNullabilityScope(local)) {
+                return false
+            }
+            let emptyChain = Array.Empty[ITypeParameterSymbol]()
+            if this.TryGetSlotChainNodeMemo(declarator, emptyChain, out var isPlatform, pathKey: "@inferred-platform") {
+                return isPlatform
+            }
+            this.SetSlotChainNodeMemo(declarator, emptyChain, false, pathKey: "@inferred-platform")
+            isPlatform = this.GSharpExpressionHasPlatformTopLevel(initializer)
+            this.SetSlotChainNodeMemo(declarator, emptyChain, isPlatform, pathKey: "@inferred-platform")
+            return isPlatform
         }
 
         private func GSharpValueHasRuntimeNonNullProof(value ExpressionSyntax) bool {
