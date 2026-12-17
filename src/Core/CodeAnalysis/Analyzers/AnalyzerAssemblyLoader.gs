@@ -13,26 +13,46 @@ import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import System.Runtime.InteropServices
 import System.Runtime.Loader
+import System.Security.Cryptography
 import System.Text
+import System.Threading
 import SystemObject = System.Object
 
 /// Loads G# analyzer assemblies in reusable collectible (cref:AssemblyLoadContext) instances
 /// (issues #5138, #6277).
 /// @remarks Thread-safe for concurrent callers. Each canonical assembly path is cached with its
-/// file length and UTC last-write timestamp so repeated calls reuse the same load context,
-/// (cref:Assembly), and discovered type metadata while creating isolated analyzer and code-fix
-/// provider instances per load. When an assembly file changes on disk, the stale context is
-/// unloaded and the updated bytes are loaded cleanly. Assemblies are loaded from in-memory bytes
-/// so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or (cref:Dispose) to unload
-/// cached contexts.
+/// file length, UTC last-write timestamp, and SHA-256 content hash so repeated calls reuse the
+/// same load context, (cref:Assembly), and discovered type metadata while creating isolated
+/// analyzer and code-fix provider instances per load. When an assembly file changes on disk, the
+/// stale context is unloaded and the updated bytes are loaded cleanly. Assemblies are loaded from
+/// in-memory bytes so on-disk DLLs stay unlocked for rebuilds. Call (cref:Clear) or (cref:Dispose)
+/// to unload cached contexts.
 class AnalyzerAssemblyLoader : IDisposable {
+    internal const MaxCachedAssemblies int32 = 64
+    internal const WorkerReuseMetadataKey string = "GSharp.AnalyzerWorkerReuse"
+    internal const WorkerReuseStatelessValue string = "Stateless"
+    private let allowDispose bool
     private let gate object = SystemObject()
     private let cache Dictionary[string, CachedEntry] = Dictionary[string, CachedEntry](PathComparer)
+    private let deferredUnloads List[CachedEntry] = List[CachedEntry]()
+    private let pendingUnloads List[WeakReference] = List[WeakReference]()
+    private var nextAccessSequence int64
+    private var retirementCapabilityLoadCount int64
     private var disposed bool
 
     /// Initializes a new instance of the (cref:AnalyzerAssemblyLoader) class.
-    init() { }
+    init() {
+        allowDispose = true
+    }
+
+    private init(allowDispose bool) {
+        this.allowDispose = allowDispose
+    }
 
     /// Gets the number of currently cached analyzer assemblies.
     prop CachedAssemblyCount int32 {
@@ -43,12 +63,101 @@ class AnalyzerAssemblyLoader : IDisposable {
         }
     }
 
+    // Gets the number of evicted load contexts that have not unloaded yet.
+    internal prop PendingUnloadCount int32 {
+        get {
+            FlushDeferredUnloads()
+            lock gate {
+                return deferredUnloads.Count + PrunePendingUnloadsLocked()
+            }
+        }
+    }
+
+    // Gets the total count of contexts that loaded native libraries or process-state capabilities (#5138).
+    internal prop RetirementCapabilityLoadCount int64 -> Interlocked.Read(&retirementCapabilityLoadCount)
+
+    // Reports whether any cached analyzer for the given paths requires worker retirement (#5138).
+    internal func RequiresWorkerRetirement(analyzerPaths IReadOnlyList[string]) bool {
+        ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
+        lock gate {
+            for path in analyzerPaths {
+                let fullPath = Path.GetFullPath(path)
+                if cache.TryGetValue(fullPath, out var existing) && existing.LoadContext.RequiresWorkerRetirement {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    // Reports whether every evicted collectible load context has finished unloading (#5138).
+    internal func AllEvictedContextsUnloaded() bool {
+        FlushDeferredUnloads()
+        lock gate {
+            return deferredUnloads.Count == 0 && PrunePendingUnloadsLocked() == 0
+        }
+    }
+
+    // Releases active analyzer consumers so any deferred capacity evictions unload immediately (#5138).
+    internal func ReleaseConsumers(instances IReadOnlyList[GSharpDiagnosticAnalyzer]) {
+        if instances.Count == 0 {
+            return
+        }
+        var toUnload List[AnalyzerLoadContext]? = nil
+        lock gate {
+            for entry in cache.Values {
+                entry.ReleaseConsumers(instances)
+            }
+            var remaining = 0
+            for var i = 0; i < deferredUnloads.Count; i++ {
+                let entry = deferredUnloads[i]
+                entry.ReleaseConsumers(instances)
+                if entry.HasLiveConsumers() {
+                    deferredUnloads[remaining] = entry
+                    remaining++
+                } else {
+                    TrackPendingUnloadLocked(entry.LoadContext)
+                    toUnload = AddStaleContext(toUnload, entry.LoadContext)
+                }
+            }
+            if remaining < deferredUnloads.Count {
+                deferredUnloads.RemoveRange(remaining, deferredUnloads.Count - remaining)
+            }
+        }
+        if toUnload != nil {
+            for context in toUnload {
+                TryUnload(context)
+            }
+        }
+    }
+
+    // Evicts and unloads the cached load contexts for the given analyzer paths (#5138).
+    internal func Evict(analyzerPaths IReadOnlyList[string]) {
+        ArgumentNullException.ThrowIfNull(analyzerPaths, paramName: "analyzerPaths")
+        var toUnload List[AnalyzerLoadContext]? = nil
+        lock gate {
+            for path in analyzerPaths {
+                let fullPath = Path.GetFullPath(path)
+                if cache.TryGetValue(fullPath, out var existing) {
+                    cache.Remove(fullPath)
+                    TrackPendingUnloadLocked(existing.LoadContext)
+                    toUnload = AddStaleContext(toUnload, existing.LoadContext)
+                }
+            }
+        }
+        if toUnload != nil {
+            for context in toUnload {
+                TryUnload(context)
+            }
+        }
+    }
+
     /// Loads or reuses the analyzer assembly at [`analyzerPath`](paramref).
     /// @param analyzerPath Path to the analyzer assembly.
     /// @returns The loaded assembly from the cached collectible load context.
     func LoadAssembly(analyzerPath string) Assembly {
         ArgumentNullException.ThrowIfNull(analyzerPath, paramName: "analyzerPath")
-        return GetOrLoadEntry(analyzerPath).Assembly
+        return GetOrLoadEntry(analyzerPath, retainAssembly: true).Assembly
     }
 
     /// Loads every assembly in [`analyzerPaths`](paramref) and returns fresh instances of their
@@ -72,32 +181,38 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if !seen.Add(fullPath) {
                     continue
                 }
-                let entry = GetOrLoadEntry(fullPath)
-                diagnostics.AddRange(entry.CoreVersionDiagnostics)
-                for type in entry.AnalyzerTypes {
-                    try {
-                        // `!!`: discovery admits only non-abstract reference types.
-                        analyzers.Add(cast[GSharpDiagnosticAnalyzer](Activator.CreateInstance(type)!!))
-                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                let entry = GetOrLoadEntry(fullPath, reserveActivation: true)
+                try {
+                    diagnostics.AddRange(entry.CoreVersionDiagnostics)
+                    for type in entry.AnalyzerTypes {
+                        try {
+                            // `!!`: discovery admits only non-abstract reference types.
+                            let instance = cast[GSharpDiagnosticAnalyzer](Activator.CreateInstance(type)!!)
+                            TrackConsumer(entry, instance)
+                            analyzers.Add(instance)
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                            diagnostics.Add(
+                                Diagnostic.Create(
+                                    DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                    default(TextLocation),
+                                    path,
+                                    "the analyzer '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                                )
+                            )
+                        }
+                    }
+                    if entry.ZeroDiscoveryMessage != nil {
                         diagnostics.Add(
                             Diagnostic.Create(
                                 DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
                                 default(TextLocation),
                                 path,
-                                "the analyzer '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                                entry.ZeroDiscoveryMessage
                             )
                         )
                     }
-                }
-                if entry.ZeroDiscoveryMessage != nil {
-                    diagnostics.Add(
-                        Diagnostic.Create(
-                            DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
-                            default(TextLocation),
-                            path,
-                            entry.ZeroDiscoveryMessage
-                        )
-                    )
+                } finally {
+                    ReleaseActivationReservation(entry)
                 }
             } catch (ex Exception) when !(ex is OutOfMemoryException) &&
                 !(ex is StackOverflowException) &&
@@ -136,22 +251,28 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if !seen.Add(fullPath) {
                     continue
                 }
-                let entry = GetOrLoadEntry(fullPath)
-                diagnostics.AddRange(entry.CoreVersionDiagnostics)
-                for type in entry.CodeFixProviderTypes {
-                    try {
-                        // `!!`: discovery admits only non-abstract reference types.
-                        providers.Add(cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!))
-                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
-                        diagnostics.Add(
-                            Diagnostic.Create(
-                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
-                                default(TextLocation),
-                                path,
-                                "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                let entry = GetOrLoadEntry(fullPath, reserveActivation: true)
+                try {
+                    diagnostics.AddRange(entry.CoreVersionDiagnostics)
+                    for type in entry.CodeFixProviderTypes {
+                        try {
+                            // `!!`: discovery admits only non-abstract reference types.
+                            let instance = cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!)
+                            TrackConsumer(entry, instance)
+                            providers.Add(instance)
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                            diagnostics.Add(
+                                Diagnostic.Create(
+                                    DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                    default(TextLocation),
+                                    path,
+                                    "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                                )
                             )
-                        )
+                        }
                     }
+                } finally {
+                    ReleaseActivationReservation(entry)
                 }
             } catch (ex Exception) when !(ex is OutOfMemoryException) &&
                 !(ex is StackOverflowException) &&
@@ -189,36 +310,41 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if !seen.Add(fullPath) {
                     continue
                 }
-                let entry = GetOrLoadEntry(fullPath)
-                diagnostics.AddRange(entry.CoreVersionDiagnostics)
-                for type in entry.CodeFixProviderTypes {
-                    var provider GSharpCodeFixProvider? = nil
-                    try {
-                        // `!!`: discovery admits only non-abstract reference types.
-                        provider = cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!)
-                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
-                        diagnostics.Add(
-                            Diagnostic.Create(
-                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
-                                default(TextLocation),
-                                entry.FullPath,
-                                "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                let entry = GetOrLoadEntry(fullPath, reserveActivation: true)
+                try {
+                    diagnostics.AddRange(entry.CoreVersionDiagnostics)
+                    for type in entry.CodeFixProviderTypes {
+                        var provider GSharpCodeFixProvider? = nil
+                        try {
+                            // `!!`: discovery admits only non-abstract reference types.
+                            provider = cast[GSharpCodeFixProvider](Activator.CreateInstance(type)!!)
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                            diagnostics.Add(
+                                Diagnostic.Create(
+                                    DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                    default(TextLocation),
+                                    entry.FullPath,
+                                    "the code-fix provider '${type.FullName}' could not be created: ${DescribeLoadException(ex)}"
+                                )
                             )
-                        )
-                        continue
-                    }
-                    try {
-                        registry.Add(provider)
-                    } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
-                        diagnostics.Add(
-                            Diagnostic.Create(
-                                DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
-                                default(TextLocation),
-                                entry.FullPath,
-                                "the code-fix provider '${provider.GetType().FullName}' was rejected: ${ex.Message}"
+                            continue
+                        }
+                        try {
+                            registry.Add(provider)
+                            TrackConsumer(entry, provider)
+                        } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
+                            diagnostics.Add(
+                                Diagnostic.Create(
+                                    DiagnosticDescriptors.AnalyzerAssemblyLoadFailure,
+                                    default(TextLocation),
+                                    entry.FullPath,
+                                    "the code-fix provider '${provider.GetType().FullName}' was rejected: ${ex.Message}"
+                                )
                             )
-                        )
+                        }
                     }
+                } finally {
+                    ReleaseActivationReservation(entry)
                 }
             } catch (ex Exception) when !(ex is OutOfMemoryException) &&
                 !(ex is StackOverflowException) &&
@@ -242,13 +368,16 @@ class AnalyzerAssemblyLoader : IDisposable {
     func Clear() {
         var toUnload List[AnalyzerLoadContext]? = nil
         lock gate {
-            if cache.Count > 0 {
-                toUnload = List[AnalyzerLoadContext](cache.Count)
-                for entry in cache.Values {
-                    toUnload.Add(entry.LoadContext)
-                }
-                cache.Clear()
+            for entry in cache.Values {
+                TrackPendingUnloadLocked(entry.LoadContext)
+                toUnload = AddStaleContext(toUnload, entry.LoadContext)
             }
+            cache.Clear()
+            for entry in deferredUnloads {
+                TrackPendingUnloadLocked(entry.LoadContext)
+                toUnload = AddStaleContext(toUnload, entry.LoadContext)
+            }
+            deferredUnloads.Clear()
         }
         if toUnload != nil {
             for context in toUnload {
@@ -258,20 +387,28 @@ class AnalyzerAssemblyLoader : IDisposable {
     }
 
     /// Unloads all cached analyzer load contexts and marks this loader as disposed.
+    /// Disposing the process-wide (cref:Shared) loader is a no-op so untrusted callers cannot
+    /// poison subsequent host requests.
     func Dispose() {
+        if !allowDispose {
+            return
+        }
         var toUnload List[AnalyzerLoadContext]? = nil
         lock gate {
             if disposed {
                 return
             }
             disposed = true
-            if cache.Count > 0 {
-                toUnload = List[AnalyzerLoadContext](cache.Count)
-                for entry in cache.Values {
-                    toUnload.Add(entry.LoadContext)
-                }
-                cache.Clear()
+            for entry in cache.Values {
+                TrackPendingUnloadLocked(entry.LoadContext)
+                toUnload = AddStaleContext(toUnload, entry.LoadContext)
             }
+            cache.Clear()
+            for entry in deferredUnloads {
+                TrackPendingUnloadLocked(entry.LoadContext)
+                toUnload = AddStaleContext(toUnload, entry.LoadContext)
+            }
+            deferredUnloads.Clear()
         }
         if toUnload != nil {
             for context in toUnload {
@@ -288,20 +425,109 @@ class AnalyzerAssemblyLoader : IDisposable {
         }
     }
 
-    private func GetOrLoadEntry(path string) CachedEntry {
+    private func TrackConsumer(entry CachedEntry, consumer object) {
+        lock gate {
+            entry.TrackConsumer(consumer)
+        }
+    }
+
+    private func ReleaseActivationReservation(entry CachedEntry) {
+        var toUnload AnalyzerLoadContext? = nil
+        lock gate {
+            entry.PendingActivations--
+            if !entry.HasLiveConsumers() {
+                for var i = 0; i < deferredUnloads.Count; i++ {
+                    if object.ReferenceEquals(deferredUnloads[i], entry) {
+                        deferredUnloads.RemoveAt(i)
+                        TrackPendingUnloadLocked(entry.LoadContext)
+                        toUnload = entry.LoadContext
+                        break
+                    }
+                }
+            }
+        }
+        if toUnload != nil {
+            TryUnload(toUnload)
+        }
+    }
+
+    private func FlushDeferredUnloads() {
+        var toUnload List[AnalyzerLoadContext]? = nil
+        lock gate {
+            var remaining = 0
+            for var i = 0; i < deferredUnloads.Count; i++ {
+                let entry = deferredUnloads[i]
+                if entry.HasLiveConsumers() {
+                    deferredUnloads[remaining] = entry
+                    remaining++
+                } else {
+                    TrackPendingUnloadLocked(entry.LoadContext)
+                    toUnload = AddStaleContext(toUnload, entry.LoadContext)
+                }
+            }
+            if remaining < deferredUnloads.Count {
+                deferredUnloads.RemoveRange(remaining, deferredUnloads.Count - remaining)
+            }
+        }
+        if toUnload != nil {
+            for context in toUnload {
+                TryUnload(context)
+            }
+        }
+    }
+
+    private func PrunePendingUnloadsLocked() int32 {
+        var remaining = 0
+        for var i = 0; i < pendingUnloads.Count; i++ {
+            if pendingUnloads[i].IsAlive {
+                pendingUnloads[remaining] = pendingUnloads[i]
+                remaining++
+            }
+        }
+        if remaining < pendingUnloads.Count {
+            pendingUnloads.RemoveRange(remaining, pendingUnloads.Count - remaining)
+        }
+        return remaining
+    }
+
+    private func TrackPendingUnloadLocked(context AnalyzerLoadContext) {
+        let _ = PrunePendingUnloadsLocked()
+        pendingUnloads.Add(WeakReference(context, trackResurrection: true))
+    }
+
+    private func RecordRetirementCapabilityLoaded() {
+        let _ = Interlocked.Increment(&retirementCapabilityLoadCount)
+    }
+
+    private func GetOrLoadEntry(path string, reserveActivation bool = false, retainAssembly bool = false) CachedEntry {
         let fullPath = Path.GetFullPath(path)
-        var staleContext AnalyzerLoadContext? = nil
+        var staleContexts List[AnalyzerLoadContext]? = nil
         var result CachedEntry? = nil
         try {
             lock gate {
                 if disposed {
                     throw ObjectDisposedException("AnalyzerAssemblyLoader")
                 }
+                var deferredRemaining = 0
+                for var i = 0; i < deferredUnloads.Count; i++ {
+                    let deferred = deferredUnloads[i]
+                    if deferred.HasLiveConsumers() {
+                        deferredUnloads[deferredRemaining] = deferred
+                        deferredRemaining++
+                    } else {
+                        TrackPendingUnloadLocked(deferred.LoadContext)
+                        staleContexts = AddStaleContext(staleContexts, deferred.LoadContext)
+                    }
+                }
+                if deferredRemaining < deferredUnloads.Count {
+                    deferredUnloads.RemoveRange(deferredRemaining, deferredUnloads.Count - deferredRemaining)
+                }
                 let info = FileInfo(fullPath)
                 if !info.Exists {
                     if cache.TryGetValue(fullPath, out var existing) {
                         cache.Remove(fullPath)
-                        staleContext = existing.LoadContext
+                        TrackPendingUnloadLocked(existing.LoadContext)
+                        staleContexts = AddStaleContext(staleContexts, existing.LoadContext)
                     }
                 } else {
                     let length = info.Length
@@ -309,29 +535,78 @@ class AnalyzerAssemblyLoader : IDisposable {
                     if cache.TryGetValue(fullPath, out var existing) {
                         if existing.FileLength == length &&
                             existing.LastWriteTimeUtcTicks == mtimeTicks &&
+                            existing.MatchesContentHash(fullPath) &&
                             existing.LoadContext.AllLoadedDependenciesMatchDisk() {
-                            return existing
+                            nextAccessSequence++
+                            existing.LastAccessSequence = nextAccessSequence
+                            if reserveActivation {
+                                existing.PendingActivations++
+                            }
+                            if retainAssembly {
+                                existing.RetainedByLoadAssembly = true
+                            }
+                            result = existing
+                        } else {
+                            cache.Remove(fullPath)
+                            TrackPendingUnloadLocked(existing.LoadContext)
+                            staleContexts = AddStaleContext(staleContexts, existing.LoadContext)
                         }
-                        cache.Remove(fullPath)
-                        staleContext = existing.LoadContext
                     }
-                    let loaded = LoadEntryCore(fullPath, length, mtimeTicks)
-                    cache[fullPath] = loaded
-                    result = loaded
+                    if result == nil {
+                        let loaded = LoadEntryCore(fullPath, length, mtimeTicks)
+                        if cache.Count >= MaxCachedAssemblies {
+                            var oldestIdle CachedEntry? = nil
+                            var oldestAny CachedEntry? = nil
+                            for candidate in cache.Values {
+                                if oldestAny == nil || candidate.LastAccessSequence < oldestAny.LastAccessSequence {
+                                    oldestAny = candidate
+                                }
+                                if !candidate.HasLiveConsumers() &&
+                                    (
+                                    oldestIdle == nil || candidate.LastAccessSequence < oldestIdle.LastAccessSequence
+                                ) {
+                                    oldestIdle = candidate
+                                }
+                            }
+                            let victim = oldestIdle ?? oldestAny
+                            if victim != nil {
+                                cache.Remove(victim.FullPath)
+                                if victim.HasLiveConsumers() {
+                                    // Defer unloading until active analyzer, provider, or LoadAssembly consumers finish (#5138).
+                                    deferredUnloads.Add(victim)
+                                } else {
+                                    TrackPendingUnloadLocked(victim.LoadContext)
+                                    staleContexts = AddStaleContext(staleContexts, victim.LoadContext)
+                                }
+                            }
+                        }
+                        nextAccessSequence++
+                        loaded.LastAccessSequence = nextAccessSequence
+                        if reserveActivation {
+                            loaded.PendingActivations++
+                        }
+                        if retainAssembly {
+                            loaded.RetainedByLoadAssembly = true
+                        }
+                        cache[fullPath] = loaded
+                        result = loaded
+                    }
                 }
             }
         } finally {
-            if staleContext != nil {
-                TryUnload(staleContext)
+            if staleContexts != nil {
+                for staleContext in staleContexts {
+                    TryUnload(staleContext)
+                }
             }
         }
         return result ?? throw FileNotFoundException("Analyzer assembly not found.", fullPath)
     }
 
     private func LoadEntryCore(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) CachedEntry {
-        let loadContext = AnalyzerLoadContext(fullPath)
+        let loadContext = AnalyzerLoadContext(fullPath, RecordRetirementCapabilityLoaded)
         try {
-            let assembly = loadContext.LoadFromFileBytes(fullPath)
+            let assembly = loadContext.LoadFromFileBytes(fullPath, requireReuseContract: true, out var contentHash)
             let versionDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
             CheckCoreVersion(assembly, fullPath, versionDiagnostics)
             let exportedTypes = assembly.GetExportedTypes()
@@ -359,6 +634,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 fullPath,
                 fileLength,
                 lastWriteTimeUtcTicks,
+                contentHash,
                 loadContext,
                 assembly,
                 analyzerTypes,
@@ -367,6 +643,7 @@ class AnalyzerAssemblyLoader : IDisposable {
                 zeroDiscovery
             )
         } catch {
+            TrackPendingUnloadLocked(loadContext)
             TryUnload(loadContext)
             rethrow
         }
@@ -377,6 +654,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             fullPath string,
             fileLength int64,
             lastWriteTimeUtcTicks int64,
+            contentHash[]uint8,
             loadContext AnalyzerLoadContext,
             assembly Assembly,
             analyzerTypes ImmutableArray[Type],
@@ -387,6 +665,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             FullPath = fullPath
             FileLength = fileLength
             LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+            ContentHash = contentHash
             LoadContext = loadContext
             Assembly = assembly
             AnalyzerTypes = analyzerTypes
@@ -406,6 +685,12 @@ class AnalyzerAssemblyLoader : IDisposable {
         prop LastWriteTimeUtcTicks int64 {
             get;
         }
+
+        prop ContentHash[]uint8 {
+            get;
+        }
+
+        var LastAccessSequence int64
 
         prop LoadContext AnalyzerLoadContext {
             get;
@@ -430,13 +715,68 @@ class AnalyzerAssemblyLoader : IDisposable {
         prop ZeroDiscoveryMessage string? {
             get;
         }
+
+        private let activeConsumers List[WeakReference] = List[WeakReference]()
+
+        var PendingActivations int32
+        var RetainedByLoadAssembly bool
+
+        func TrackConsumer(consumer object) {
+            PruneDeadConsumers()
+            activeConsumers.Add(WeakReference(consumer))
+        }
+
+        func HasLiveConsumers() bool {
+            PruneDeadConsumers()
+            return RetainedByLoadAssembly || PendingActivations > 0 || activeConsumers.Count > 0
+        }
+
+        func ReleaseConsumers(instances IReadOnlyList[GSharpDiagnosticAnalyzer]) {
+            var remaining = 0
+            for var i = 0; i < activeConsumers.Count; i++ {
+                let target = activeConsumers[i].Target
+                if target == nil {
+                    continue
+                }
+                var released = false
+                for instance in instances {
+                    if object.ReferenceEquals(target, instance) {
+                        released = true
+                        break
+                    }
+                }
+                if !released {
+                    activeConsumers[remaining] = activeConsumers[i]
+                    remaining++
+                }
+            }
+            if remaining < activeConsumers.Count {
+                activeConsumers.RemoveRange(remaining, activeConsumers.Count - remaining)
+            }
+        }
+
+        private func PruneDeadConsumers() {
+            var remaining = 0
+            for var i = 0; i < activeConsumers.Count; i++ {
+                if activeConsumers[i].IsAlive {
+                    activeConsumers[remaining] = activeConsumers[i]
+                    remaining++
+                }
+            }
+            if remaining < activeConsumers.Count {
+                activeConsumers.RemoveRange(remaining, activeConsumers.Count - remaining)
+            }
+        }
+
+        func MatchesContentHash(fullPath string) bool -> FileContentHashMatches(fullPath, ContentHash)
     }
 
     private class DependencyFileStamp {
-        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64) {
+        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64, contentHash[]uint8) {
             FullPath = fullPath
             FileLength = fileLength
             LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
+            ContentHash = contentHash
         }
 
         internal prop FullPath string {
@@ -451,9 +791,16 @@ class AnalyzerAssemblyLoader : IDisposable {
             get;
         }
 
+        internal prop ContentHash[]uint8 {
+            get;
+        }
+
         internal func MatchesDisk() bool {
             let info = FileInfo(FullPath)
-            return info.Exists && info.Length == FileLength && info.LastWriteTimeUtc.Ticks == LastWriteTimeUtcTicks
+            return info.Exists &&
+                info.Length == FileLength &&
+                info.LastWriteTimeUtc.Ticks == LastWriteTimeUtcTicks &&
+                FileContentHashMatches(FullPath, ContentHash)
         }
     }
 
@@ -463,21 +810,44 @@ class AnalyzerAssemblyLoader : IDisposable {
     private class AnalyzerLoadContext : AssemblyLoadContext {
         private let analyzerDirectory string
         private let dependencyResolver AssemblyDependencyResolver?
+        private let onRetirementCapabilityLoaded() -> void
         private let dependencyGate object = SystemObject()
         private let loadedDependencies Dictionary[string, DependencyFileStamp] = Dictionary[
             string,
             DependencyFileStamp
         ](PathComparer)
+        private var requiresWorkerRetirement bool
 
-        init(analyzerPath string) : base("gsanalyzer:${Path.GetFileName(analyzerPath)}", true) {
+        init(analyzerPath string, onRetirementCapabilityLoaded() -> void) : base(
+            "gsanalyzer:${Path.GetFileName(analyzerPath)}",
+            true
+        ) {
             analyzerDirectory = Path.GetDirectoryName(analyzerPath) ?? string.Empty
             dependencyResolver = TryCreateDependencyResolver(analyzerPath)
+            this.onRetirementCapabilityLoaded = onRetirementCapabilityLoaded
         }
 
-        internal func LoadFromFileBytes(fullPath string) Assembly {
+        internal prop RequiresWorkerRetirement bool {
+            get {
+                lock dependencyGate {
+                    return requiresWorkerRetirement
+                }
+            }
+        }
+
+        internal func LoadFromFileBytes(fullPath string, requireReuseContract bool, out contentHash[]uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
+            contentHash = SHA256.HashData(bytes)
+            let reusable = AssemblyMeetsWorkerReuseContract(bytes, requireReuseContract)
             using let stream = MemoryStream(bytes, writable: false)
-            return LoadFromStream(stream)
+            let loaded = LoadFromStream(stream)
+            if !reusable {
+                lock dependencyGate {
+                    requiresWorkerRetirement = true
+                }
+                onRetirementCapabilityLoaded()
+            }
+            return loaded
         }
 
         internal func AllLoadedDependenciesMatchDisk() bool {
@@ -523,9 +893,14 @@ class AnalyzerAssemblyLoader : IDisposable {
                 let fullCandidate = candidateInfo.FullName
                 let length = candidateInfo.Length
                 let mtimeTicks = candidateInfo.LastWriteTimeUtc.Ticks
-                let loaded = LoadFromFileBytes(fullCandidate)
+                let loaded = LoadFromFileBytes(fullCandidate, requireReuseContract: false, out var contentHash)
                 lock dependencyGate {
-                    loadedDependencies[fullCandidate] = DependencyFileStamp(fullCandidate, length, mtimeTicks)
+                    loadedDependencies[fullCandidate] = DependencyFileStamp(
+                        fullCandidate,
+                        length,
+                        mtimeTicks,
+                        contentHash
+                    )
                 }
                 return loaded
             }
@@ -539,15 +914,22 @@ class AnalyzerAssemblyLoader : IDisposable {
             if resolved != nil {
                 let info = FileInfo(resolved)
                 if info.Exists {
-                    let handle = LoadUnmanagedDllFromPath(info.FullName)
+                    let fullNativePath = info.FullName
+                    let length = info.Length
+                    let mtimeTicks = info.LastWriteTimeUtc.Ticks
+                    let contentHash = ComputeFileContentHash(fullNativePath)
+                    let handle = LoadUnmanagedDllFromPath(fullNativePath)
                     if handle != IntPtr.Zero {
                         lock dependencyGate {
-                            loadedDependencies[info.FullName] = DependencyFileStamp(
-                                info.FullName,
-                                info.Length,
-                                info.LastWriteTimeUtc.Ticks
+                            requiresWorkerRetirement = true
+                            loadedDependencies[fullNativePath] = DependencyFileStamp(
+                                fullNativePath,
+                                length,
+                                mtimeTicks,
+                                contentHash
                             )
                         }
+                        onRetirementCapabilityLoaded()
                     }
                     return handle
                 }
@@ -566,7 +948,7 @@ class AnalyzerAssemblyLoader : IDisposable {
 
         /// Gets the process-wide shared loader used by (cref:GSharpAnalyzerHost) and
         /// callers that reuse analyzer load contexts across compilations.
-        let Shared AnalyzerAssemblyLoader = AnalyzerAssemblyLoader()
+        let Shared AnalyzerAssemblyLoader = AnalyzerAssemblyLoader(allowDispose: false)
 
         private func TryCreateDependencyResolver(analyzerPath string) AssemblyDependencyResolver? {
             try {
@@ -665,6 +1047,112 @@ class AnalyzerAssemblyLoader : IDisposable {
                     yield prefix + "lib" + fileName
                 }
             }
+        }
+
+        private func AddStaleContext(list List[AnalyzerLoadContext]?, context AnalyzerLoadContext) List[
+            AnalyzerLoadContext
+        ] {
+            let target = list ?? List[AnalyzerLoadContext]()
+            target.Add(context)
+            return target
+        }
+
+        // Fail-closed opt-in contract: permits compiler worker reuse only when an analyzer
+        // assembly has zero P/Invoke imports and explicitly declares
+        // `[assembly: AssemblyMetadata("GSharp.AnalyzerWorkerReuse", "Stateless")]` (#5138).
+        private func AssemblyMeetsWorkerReuseContract(bytes[]uint8, requireReuseContract bool) bool {
+            try {
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
+                if !pe.HasMetadata {
+                    return false
+                }
+                let reader = pe.GetMetadataReader()
+                if reader.GetTableRowCount(TableIndex.ImplMap) > 0 {
+                    return false
+                }
+                for handle in reader.TypeReferences {
+                    let typeRef = reader.GetTypeReference(handle)
+                    if reader.GetString(typeRef.Namespace) == "System.Runtime.InteropServices" {
+                        let name = reader.GetString(typeRef.Name)
+                        if name == "NativeLibrary" || name == "DllImportAttribute" || name == "LibraryImportAttribute" {
+                            return false
+                        }
+                    }
+                }
+                if !requireReuseContract {
+                    return true
+                }
+                for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                    let attribute = reader.GetCustomAttribute(handle)
+                    if !IsAssemblyMetadataAttributeConstructor(reader, attribute.Constructor) {
+                        continue
+                    }
+                    var blob = reader.GetBlobReader(attribute.Value)
+                    if blob.RemainingBytes < 4 || blob.ReadUInt16() != uint16(1) {
+                        continue
+                    }
+                    let key = blob.ReadSerializedString()
+                    let value = blob.ReadSerializedString()
+                    if blob.RemainingBytes == 2 && blob.ReadUInt16() == uint16(0) &&
+                        key == WorkerReuseMetadataKey &&
+                        value == WorkerReuseStatelessValue {
+                        return true
+                    }
+                }
+                return false
+            } catch (BadImageFormatException) {
+                return false
+            } catch (IOException) {
+                return false
+            }
+        }
+
+        private func IsAssemblyMetadataAttributeConstructor(reader MetadataReader, ctor EntityHandle) bool {
+            if ctor.Kind == HandleKind.MemberReference {
+                let memberRef = reader.GetMemberReference(cast[MemberReferenceHandle](ctor))
+                if memberRef.Parent.Kind != HandleKind.TypeReference {
+                    return false
+                }
+                let parent = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
+                return reader.GetString(parent.Namespace) == "System.Reflection" && reader.GetString(
+                    parent.Name
+                ) == "AssemblyMetadataAttribute"
+            }
+            if ctor.Kind == HandleKind.MethodDefinition {
+                let methodDef = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctor))
+                let typeDef = reader.GetTypeDefinition(methodDef.GetDeclaringType())
+                return reader.GetString(typeDef.Namespace) == "System.Reflection" && reader.GetString(
+                    typeDef.Name
+                ) == "AssemblyMetadataAttribute"
+            }
+            return false
+        }
+
+        private func ComputeFileContentHash(fullPath string)[]uint8 {
+            try {
+                using let stream = File.OpenRead(fullPath)
+                return SHA256.HashData(stream)
+            } catch (IOException) {
+                return Array.Empty[uint8]()
+            } catch (UnauthorizedAccessException) {
+                return Array.Empty[uint8]()
+            }
+        }
+
+        private func FileContentHashMatches(fullPath string, expectedHash[]uint8) bool {
+            if expectedHash.Length == 0 {
+                return false
+            }
+            let actual = ComputeFileContentHash(fullPath)
+            if actual.Length != expectedHash.Length {
+                return false
+            }
+            for var i = 0; i < actual.Length; i++ {
+                if actual[i] != expectedHash[i] {
+                    return false
+                }
+            }
+            return true
         }
 
         private func TryUnload(context AnalyzerLoadContext) {

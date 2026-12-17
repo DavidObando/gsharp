@@ -65,7 +65,7 @@ internal class ProtectedRegionBranchAnalysis {
             Branches = List[Branch]()
         }
 
-        private let tryStack List[BoundTryStatement] = List[BoundTryStatement]()
+        private var currentRegions ImmutableArray[BoundTryStatement] = ImmutableArray[BoundTryStatement].Empty
 
         prop LabelRegions Dictionary[BoundLabel, ImmutableArray[BoundTryStatement]] {
             get;
@@ -81,24 +81,25 @@ internal class ProtectedRegionBranchAnalysis {
             }
             switch node {
                 case label is BoundLabelStatement {
-                    LabelRegions[label.Label] = tryStack.ToImmutableArray()
+                    LabelRegions[label.Label] = this.currentRegions
                     return
                 }
                 case go_ is BoundGotoStatement {
-                    Branches.Add(Branch(go_, go_.Label, tryStack.ToImmutableArray()))
+                    Branches.Add(Branch(go_, go_.Label, this.currentRegions))
                     return
                 }
                 case conditional is BoundConditionalGotoStatement {
-                    Branches.Add(Branch(conditional, conditional.Label, tryStack.ToImmutableArray()))
+                    Branches.Add(Branch(conditional, conditional.Label, this.currentRegions))
                 }
             }
             base.VisitStatement(node)
         }
 
         protected override func VisitTryStatement(node BoundTryStatement) {
-            tryStack.Add(node)
+            let previousRegions = this.currentRegions
+            this.currentRegions = previousRegions.Add(node)
             VisitStatement(node.TryBlock)
-            tryStack.RemoveAt(tryStack.Count - 1)
+            this.currentRegions = previousRegions
             for clause in node.CatchClauses {
                 VisitStatement(clause.Body)
             }

@@ -578,7 +578,12 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                     case structSym is StructSymbol {
                         let hasEnclosingArgs = !structSym.EnclosingTypeArguments.IsDefaultOrEmpty
                         let hasTypeArgs = !structSym.TypeArguments.IsDefaultOrEmpty
-                        let hasTypeParams = !hasTypeArgs && !structSym.TypeParameters.IsDefaultOrEmpty
+                        let structTypeParams = if hasTypeArgs {
+                            ImmutableArray[TypeParameterSymbol].Empty
+                        } else {
+                            ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(structSym)
+                        }
+                        let hasTypeParams = !structTypeParams.IsDefaultOrEmpty
                         let enclosingTPs = if !hasEnclosingArgs && structSym.ContainingType != nil {
                             StructSymbol.CollectEnclosingTypeParameters(structSym)
                         } else {
@@ -628,7 +633,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                                 )
                             }
                         } else if hasTypeParams {
-                            for tp in structSym.TypeParameters {
+                            for tp in structTypeParams {
                                 CollectTypeParametersCore(
                                     tp,
                                     sink,
@@ -644,7 +649,12 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                     case ifaceSym is InterfaceSymbol {
                         let hasEnclosingArgs = !ifaceSym.EnclosingTypeArguments.IsDefaultOrEmpty
                         let hasTypeArgs = !ifaceSym.TypeArguments.IsDefaultOrEmpty
-                        let hasTypeParams = !hasTypeArgs && !ifaceSym.TypeParameters.IsDefaultOrEmpty
+                        let ifaceTypeParams = if hasTypeArgs {
+                            ImmutableArray[TypeParameterSymbol].Empty
+                        } else {
+                            ReflectionMetadataEmitter.GetEffectiveInterfaceTypeParameters(ifaceSym)
+                        }
+                        let hasTypeParams = !ifaceTypeParams.IsDefaultOrEmpty
                         let enclosingTPs = if !hasEnclosingArgs && ifaceSym.ContainingType != nil {
                             StructSymbol.CollectEnclosingTypeParameters(ifaceSym)
                         } else {
@@ -694,7 +704,7 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                                 )
                             }
                         } else if hasTypeParams {
-                            for tp in ifaceSym.TypeParameters {
+                            for tp in ifaceTypeParams {
                                 CollectTypeParametersCore(
                                     tp,
                                     sink,

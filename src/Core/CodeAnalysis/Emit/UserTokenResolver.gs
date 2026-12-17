@@ -62,6 +62,14 @@ internal class UserTokenResolver {
     private let signatures SignatureEncoder
     private let memberRefs ImportedMemberRefFactory
     private var metadataResolver MetadataUserTokenResolver?
+    private let symbolicPropertyReturnCache Dictionary[
+        (Receiver TypeSymbol, Property PropertyInfo),
+        (Matched bool, ReturnType TypeSymbol?)
+    ] = Dictionary[(Receiver TypeSymbol, Property PropertyInfo), (Matched bool, ReturnType TypeSymbol?)]()
+    private let symbolicInstanceMethodReturnCache Dictionary[
+        (Receiver TypeSymbol, Method MethodInfo),
+        (Matched bool, ReturnType TypeSymbol?)
+    ] = Dictionary[(Receiver TypeSymbol, Method MethodInfo), (Matched bool, ReturnType TypeSymbol?)]()
 
     // Issue #2793: user-declared generic metadata is encoding-sensitive to
     // BOTH active remap channels — the class/state-machine remap
@@ -2238,13 +2246,22 @@ internal class UserTokenResolver {
         @NotNullWhen(true) out substitutedReturn TypeSymbol?
     ) bool {
         substitutedReturn = nil
-        if property == nil || !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
+        if property == nil {
+            return false
+        }
+        let cacheKey = (receiverType, property)
+        if this.symbolicPropertyReturnCache.TryGetValue(cacheKey, out var cached) {
+            substitutedReturn = cached.ReturnType
+            return cached.Matched
+        }
+        if !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
             receiverType,
             out var openDef,
             out var typeArguments,
             this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
+            this.symbolicPropertyReturnCache[cacheKey] = (false, nil)
             return false
         }
         // Issue #3311: mirror the symbolic-container MemberRef bail
@@ -2254,6 +2271,7 @@ internal class UserTokenResolver {
         // stay in force for it.
         let propDecl Type? = property.DeclaringType
         if propDecl != nil && !propDecl.IsGenericType && propDecl != openDef {
+            this.symbolicPropertyReturnCache[cacheKey] = (false, nil)
             return false
         }
         if propDecl != nil && propDecl.IsGenericType && openDef != nil {
@@ -2271,6 +2289,7 @@ internal class UserTokenResolver {
         }
         let openProp PropertyInfo? = ImportedMemberRefFactory.ResolvePropertyOnOpenDefinition(openDef, property)
         if openProp == nil {
+            this.symbolicPropertyReturnCache[cacheKey] = (false, nil)
             return false
         }
         // ADR-0193 Phase 2: [NullabilityFunnel] on purpose. This is the IL
@@ -2285,6 +2304,7 @@ internal class UserTokenResolver {
         // and would end the narrowing of the `out` parameter between the guard and the use.
         let substituted = substitutedReturn
         if substituted == nil || substituted == TypeSymbol.Error {
+            this.symbolicPropertyReturnCache[cacheKey] = (false, nil)
             return false
         }
         // The symbolic-container MemberRef fires for ANY non-empty argument
@@ -2299,7 +2319,7 @@ internal class UserTokenResolver {
         // be skipped; when the substituted and closed CLR types agree the
         // widening is a no-op either way, so returning false there keeps
         // the historical IL byte-identical.
-        return typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
+        let matched = typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
             (
             MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
                 !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, property.PropertyType)
@@ -2308,6 +2328,8 @@ internal class UserTokenResolver {
             MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
                 !ClrTypeUtilities.AreSame(substitutedClr, property.PropertyType)
         )
+        this.symbolicPropertyReturnCache[cacheKey] = (matched, substitutedReturn)
+        return matched
     }
 
     /// Issue #832 (mirrors the property variant above for instance method calls):
@@ -2334,13 +2356,22 @@ internal class UserTokenResolver {
         @NotNullWhen(true) out substitutedReturn TypeSymbol?
     ) bool {
         substitutedReturn = nil
-        if method == nil || !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
+        if method == nil {
+            return false
+        }
+        let cacheKey = (receiverType, method)
+        if this.symbolicInstanceMethodReturnCache.TryGetValue(cacheKey, out var cached) {
+            substitutedReturn = cached.ReturnType
+            return cached.Matched
+        }
+        if !ImportedMemberRefFactory.TryNormalizeToSymbolicContainer(
             receiverType,
             out var openDef,
             out var typeArguments,
             this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
+            this.symbolicInstanceMethodReturnCache[cacheKey] = (false, nil)
             return false
         }
         // Issue #3311: mirror the symbolic-container MemberRef bail — a
@@ -2349,6 +2380,7 @@ internal class UserTokenResolver {
         // stay in force for it. See the property variant above.
         let methodDecl Type? = method.DeclaringType
         if methodDecl != nil && !methodDecl.IsGenericType && methodDecl != openDef {
+            this.symbolicInstanceMethodReturnCache[cacheKey] = (false, nil)
             return false
         }
         if methodDecl != nil && methodDecl.IsGenericType && openDef != nil {
@@ -2366,10 +2398,12 @@ internal class UserTokenResolver {
         }
         let openMethod MethodInfo? = ImportedMemberRefFactory.ResolveMethodOnOpenDefinition(openDef, method)
         if openMethod == nil {
+            this.symbolicInstanceMethodReturnCache[cacheKey] = (false, nil)
             return false
         }
         let openReturn Type? = ClrNullability.GetSignatureType(openMethod.ReturnParameter)
         if openReturn == nil || openReturn.IsSameAs(typeof(Void)) {
+            this.symbolicInstanceMethodReturnCache[cacheKey] = (false, nil)
             return false
         }
         // ADR-0193 Phase 2: [NullabilityFunnel] on purpose; see the property
@@ -2379,13 +2413,14 @@ internal class UserTokenResolver {
         // and would end the narrowing of the `out` parameter between the guard and the use.
         let substituted = substitutedReturn
         if substituted == nil || substituted == TypeSymbol.Error {
+            this.symbolicInstanceMethodReturnCache[cacheKey] = (false, nil)
             return false
         }
         // Issue #3311: also fire for a CONCRETE argument recovered through an
         // erased closed receiver (mixed instantiations such as
         // `Dictionary[int32, V]`); see the property variant above for the
         // rationale.
-        return typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
+        let matched = typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
             (
             MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
                 !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, method.ReturnType)
@@ -2394,6 +2429,8 @@ internal class UserTokenResolver {
             MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
                 !ClrTypeUtilities.AreSame(substitutedClr, method.ReturnType)
         )
+        this.symbolicInstanceMethodReturnCache[cacheKey] = (matched, substitutedReturn)
+        return matched
     }
 
     /// Issue #903: when a generic imported (extension) call — e.g. a LINQ

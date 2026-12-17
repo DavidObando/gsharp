@@ -521,7 +521,7 @@ internal partial class MethodBodyEmitter {
         // bool for equality / ordering. Must precede the bottom of this
         // method, whose `add/clt/...` opcodes would otherwise see two
         // struct values on the stack and produce invalid IL.
-        if this.liftedBinarySlots.TryGetValue(b, out var liftedSlots) {
+        if this.liftedBinarySlots.Count != 0 && this.liftedBinarySlots.TryGetValue(b, out var liftedSlots) {
             this.EmitLiftedNullableBinary(b, liftedSlots)
             return
         }
@@ -1597,7 +1597,7 @@ internal partial class MethodBodyEmitter {
         // the naive push-push-call path below would leave a raw
         // Nullable<T> on the evaluation stack where the resolved operator
         // expects the bare underlying value — ilverify's StackUnexpected.
-        if this.liftedBinarySlots.TryGetValue(op, out var liftedSlots) {
+        if this.liftedBinarySlots.Count != 0 && this.liftedBinarySlots.TryGetValue(op, out var liftedSlots) {
             this.EmitLiftedNullableClrBinary(op, liftedSlots)
             return
         }

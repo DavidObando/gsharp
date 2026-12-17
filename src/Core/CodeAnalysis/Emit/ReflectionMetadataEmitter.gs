@@ -1276,7 +1276,7 @@ internal class ReflectionMetadataEmitter {
         // closure classes that fold into the existing class TypeDef/method/
         // field row planning. The host package for both is the entry-point
         // package (which always exists for compilable programs that run).
-        let collectedLambdaLiterals = this.methodBodyPlanner.CollectFunctionLiterals()
+        let (collectedLambdaLiterals, goStatements) = this.methodBodyPlanner.CollectFunctionLiteralsAndGoStatements()
         let canonicalAdaptersByKey = Dictionary[string, FunctionSymbol](StringComparer.Ordinal)
         let lambdaLiterals = List[BoundFunctionLiteralExpression](collectedLambdaLiterals.Count)
         for literal in collectedLambdaLiterals {
@@ -1292,7 +1292,6 @@ internal class ReflectionMetadataEmitter {
             }
             lambdaLiterals.Add(literal)
         }
-        let goStatements = this.methodBodyPlanner.CollectGoStatements()
         let hostPackageGuess PackageSymbol? = this.emitCtx.Program.EntryPoint?.Package ??
             this.emitCtx.Program.EntryPointPackage ??
             (
@@ -6453,6 +6452,36 @@ internal class ReflectionMetadataEmitter {
         private var hasFixedReturns bool
         private var fixedReturnSlot int32 = -1
 
+        init(outer ReflectionMetadataEmitter, pooled bool) {
+            this.outer = outer
+            var scratch SessionScratch
+            if pooled {
+                let lease = outer.sessionScratchPool.Rent()
+                this.lease = lease
+                scratch = lease.Item
+            } else {
+                scratch = SessionScratch()
+            }
+            this.Il = InstructionEncoder(scratch.IlBuilder, scratch.ControlFlow)
+            this.scratch = scratch
+            this.locals = scratch.Locals
+            this.labels = scratch.Labels
+            this.localTypes = scratch.LocalTypes
+            this.structLiteralSlots = scratch.StructLiteralSlots
+            this.defaultExpressionSlots = scratch.DefaultExpressionSlots
+            this.mapIndexSlots = scratch.MapIndexSlots
+            this.patternSwitchSlots = scratch.PatternSwitchSlots
+            this.typePatternScratchSlots = scratch.TypePatternScratchSlots
+            this.switchExpressionSlots = scratch.SwitchExpressionSlots
+            this.channelOpSlots = scratch.ChannelOpSlots
+            this.receiverSpillSlots = scratch.ReceiverSpillSlots
+            this.stackAllocResultSlots = scratch.StackAllocResultSlots
+            this.indexAssignmentValueSlots = scratch.IndexAssignmentValueSlots
+            this.liftedBinarySlots = scratch.LiftedBinaryOperatorSlots
+            this.nullableCoalesceSpillSlots = scratch.NullableCoalesceSpillSlots
+            this.constValues = scratch.ConstValues
+        }
+
         /// Creates a session over fresh slot collections, or over pooled ones.
         /// @param outer The owning emitter.
         /// @param il The instruction encoder the body is emitted into.
@@ -7346,8 +7375,14 @@ internal class ReflectionMetadataEmitter {
                 }
             }
             // Nested generic reification is emission-local so concurrent emissions never mutate
-            // shared symbols (#6269).
-            using let emitTypeParamsScope = EmitTypeParameterContext.Enter(EmitTypeParameterOverlay())
+            // shared symbols (#6269). Only activate an overlay when a nested type actually sits
+            // inside a generic enclosing type so ordinary compilations pay zero overlay lookups.
+            let overlay EmitTypeParameterOverlay? = if HasAnyNestedTypeInGenericEnclosingType(program) {
+                EmitTypeParameterOverlay()
+            } else {
+                nil
+            }
+            using let emitTypeParamsScope = EmitTypeParameterContext.Enter(overlay)
             emitter.EmitCore(peStream, asyncRewriteResult, iteratorRewriteResult, asyncIteratorRewriteResult)
         }
 
@@ -7496,6 +7531,56 @@ internal class ReflectionMetadataEmitter {
             throw InvalidOperationException("Type '${type.Name}' has no field for primary ctor parameter '$name'.")
         }
 
+        internal func HasGenericEnclosingType(containingType TypeSymbol?) bool {
+            var current = containingType as StructSymbol
+            while current != nil {
+                if !current.DeclaredTypeParameters.IsDefaultOrEmpty {
+                    return true
+                }
+                current = current.ContainingType as StructSymbol
+            }
+            return false
+        }
+
+        internal func HasAnyNestedTypeInGenericEnclosingType(program BoundProgram) bool {
+            for s in program.Structs {
+                if s.ContainingType is StructSymbol && HasGenericEnclosingType(s.ContainingType) {
+                    return true
+                }
+            }
+            for e in program.Enums {
+                if e.ContainingType is StructSymbol && HasGenericEnclosingType(e.ContainingType) {
+                    return true
+                }
+            }
+            for i in program.Interfaces {
+                if i.ContainingType is StructSymbol && HasGenericEnclosingType(i.ContainingType) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /// Reads effective type parameters without touching the emit overlay when
+        /// the type cannot have enclosing generic reification (#5144).
+        internal func GetEffectiveStructTypeParameters(structSym StructSymbol) ImmutableArray[TypeParameterSymbol] {
+            if !HasGenericEnclosingType(structSym.ContainingType) {
+                return structSym.DeclaredTypeParameters
+            }
+            return structSym.TypeParameters
+        }
+
+        /// Reads effective interface type parameters without touching the emit overlay when
+        /// the interface cannot have enclosing generic reification (#5144).
+        internal func GetEffectiveInterfaceTypeParameters(ifaceSym InterfaceSymbol) ImmutableArray[
+            TypeParameterSymbol
+        ] {
+            if !HasGenericEnclosingType(ifaceSym.ContainingType) {
+                return ifaceSym.DeclaredTypeParameters
+            }
+            return ifaceSym.TypeParameters
+        }
+
         /// ADR-0087 §3 R3: returns `true` when
         /// [`structSym`](paramref) is a user-declared generic type
         /// reference whose body/field/method/ctor references must be
@@ -7508,6 +7593,12 @@ internal class ReflectionMetadataEmitter {
                 return true
             }
             let def = structSym.Definition ?? structSym
+            if !def.DeclaredTypeParameters.IsDefaultOrEmpty {
+                return true
+            }
+            if !HasGenericEnclosingType(def.ContainingType) {
+                return false
+            }
             return !def.TypeParameters.IsDefaultOrEmpty
         }
 
@@ -7520,6 +7611,9 @@ internal class ReflectionMetadataEmitter {
                 return false
             }
             let def = enumSym.Definition ?? enumSym
+            if !HasGenericEnclosingType(def.ContainingType) {
+                return false
+            }
             return !def.TypeParameters.IsDefaultOrEmpty
         }
 
@@ -7580,6 +7674,12 @@ internal class ReflectionMetadataEmitter {
                 return true
             }
             let def = ifaceSym.Definition ?? ifaceSym
+            if !def.DeclaredTypeParameters.IsDefaultOrEmpty {
+                return true
+            }
+            if !HasGenericEnclosingType(def.ContainingType) {
+                return false
+            }
             return !def.TypeParameters.IsDefaultOrEmpty
         }
 

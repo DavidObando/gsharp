@@ -60,6 +60,7 @@ internal class MethodBodyPlanner {
     private let getTypeHandleForMember(Type) -> EntityHandle
     private let encodeTypeSymbol(SignatureTypeEncoder, TypeSymbol) -> void
     private var stateMachines StateMachineEmitter?
+    private var collectedConstructedTypes HashSet[StructSymbol]?
 
     init(
         emitCtx EmitContext,
@@ -226,7 +227,7 @@ internal class MethodBodyPlanner {
             }
         )
         this.CollectStatements(body.Statements, function, locals, localTypes, labels, il, pass: 1)
-        this.CollectBlockExpressionLocals(body, locals, localTypes)
+        this.CollectBlockExpressionLocals(body, locals, localTypes, scratch)
         this.CollectStatements(body.Statements, function, locals, localTypes, labels, il, pass: 2)
         // Phase B: pattern switch statements bring three classes of locals
         // into the host method:
@@ -246,9 +247,11 @@ internal class MethodBodyPlanner {
             switchExpressionSlots,
             channelOpSlots
         )
+        // Populate all 12 independent scratch sinks in one fused AST traversal (#5144).
+        this.slotPlanner.CollectFusedSlots(body, scratch, collectRootStackAllocs: stackAllocResultSlots != nil)
         // Phase 3.C.3b: each `?.` access introduces a synthetic capture
         // local in the bound tree; pre-allocate a slot for it.
-        for nc in this.CollectNullConditionalCaptures(body, scratch) {
+        for nc in scratch.NullConditionals {
             if !locals.ContainsKey(nc.Capture) {
                 locals[nc.Capture] = localTypes.Count
                 localTypes.Add(nc.Capture.Type)
@@ -280,7 +283,7 @@ internal class MethodBodyPlanner {
                 receiverSpillSlots[nc.Receiver] = wrapperSlot
             }
         }
-        for literal in this.CollectStructLiterals(body, scratch) {
+        for literal in scratch.StructLiterals {
             // Class literals do not need a pre-allocated local slot — they
             // use newobj rather than initobj-into-a-slot.
             if literal.StructType.IsClass {
@@ -297,7 +300,7 @@ internal class MethodBodyPlanner {
         // Phase 3.A.4 emit: each map index READ lowers to a Dictionary.TryGetValue
         // pattern that needs a V-typed scratch local for the out parameter so that
         // missing keys yield the Go zero value (matching the interpreter).
-        for idx in this.CollectMapIndexReads(body, scratch) {
+        for idx in scratch.MapIndexReads {
             let slot = localTypes.Count
             localTypes.Add(idx.Type)
             Debug.Assert(
@@ -314,7 +317,7 @@ internal class MethodBodyPlanner {
         // any value-type instantiation. The `ldloca tmp; initobj T; ldloc tmp`
         // shape zero-inits the storage uniformly (null for ref types, zeroed
         // bytes for value types) and IL-verifies for every closed argument.
-        for def in this.CollectDefaultExpressions(body, scratch) {
+        for def in scratch.DefaultExpressions {
             let needsSlot = MethodBodyHandleQueries.IsValueType(def.Type) ||
                 def.Type is TypeParameterSymbol ||
                 (def.Type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
@@ -343,7 +346,7 @@ internal class MethodBodyPlanner {
         // `localloc` must sit beneath the length on the stack, and CIL has no
         // swap). Reuse receiverSpillSlots — keyed by the stackalloc node it
         // cannot collide with any receiver/assignment spill.
-        for sa in this.CollectStackAllocs(body, scratch) {
+        for sa in scratch.StackAllocs {
             if receiverSpillSlots.ContainsKey(sa) {
                 continue
             }
@@ -361,9 +364,9 @@ internal class MethodBodyPlanner {
         // then loads it at the original operand position. `.locals init`
         // zero-inits the block and the localloc lifetime is the whole frame, so
         // spilling the Span/pointer to a local is safe.
-        if stackAllocResultSlots != nil {
-            let rootStackAllocs = this.CollectRootStackAllocs(body, scratch)
-            for sa in this.CollectStackAllocs(body, scratch) {
+        if stackAllocResultSlots != nil && scratch.StackAllocs.Count != 0 {
+            let rootStackAllocs = scratch.RootStackAllocs
+            for sa in scratch.StackAllocs {
                 if rootStackAllocs.Contains(sa) || stackAllocResultSlots.ContainsKey(sa) {
                     continue
                 }
@@ -385,7 +388,7 @@ internal class MethodBodyPlanner {
         // + store + ldloc tmp so the index/argument expressions are evaluated
         // exactly once even though the assignment expression's result is the
         // assigned value.
-        for ixa in this.CollectIndexAssignmentValueSpills(body, scratch) {
+        for ixa in scratch.IndexAssignmentValueSpills {
             if indexAssignmentValueSlots.ContainsKey(ixa) {
                 continue
             }
@@ -403,7 +406,7 @@ internal class MethodBodyPlanner {
         // tmp` instead. The slot is keyed by the assignment expression so it
         // does not collide with receiver-spill entries (which are keyed by
         // the receiver subexpression).
-        for assn in this.CollectAssignmentValueSpills(body, scratch) {
+        for assn in scratch.AssignmentValueSpills {
             if receiverSpillSlots.ContainsKey(assn) {
                 continue
             }
@@ -432,7 +435,7 @@ internal class MethodBodyPlanner {
         // receiver-address slot. The slot is typed as the operand's
         // NullableTypeSymbol, which `EncodeTypeSymbol` lowers to
         // `System.Nullable<T>` in the local-sig blob.
-        for unwrap in this.CollectNullableValueTypeUnwraps(body, scratch) {
+        for unwrap in scratch.NullableUnwraps {
             if receiverSpillSlots.ContainsKey(unwrap.Operand) {
                 continue
             }
@@ -457,7 +460,7 @@ internal class MethodBodyPlanner {
         // produced invalid IL (issue #752): the receiver slot's type
         // overwrote the Nullable<T> spill type and the HasValue call
         // received the wrong receiver address.
-        for coalesce in this.CollectNullableValueTypeCoalesces(body, scratch) {
+        for coalesce in scratch.NullableCoalesces {
             if nullableCoalesceSpillSlots.ContainsKey(coalesce) {
                 continue
             }
@@ -479,7 +482,7 @@ internal class MethodBodyPlanner {
         // liftedBinarySlots so the emitter can look it up at lowering time.
         // Skip nodes already owned by other collectors (NullCoalesce uses
         // receiverSpillSlots) to avoid double allocation.
-        for lifted in this.CollectLiftedBinaryOperators(body, scratch) {
+        for lifted in scratch.LiftedBinaryOperators {
             if liftedBinarySlots.ContainsKey(lifted) {
                 continue
             }
@@ -514,7 +517,7 @@ internal class MethodBodyPlanner {
         // slot as source + 1. Reference-result lifts share the source spill;
         // type-parameter results use a typed default, others produce ldnull.
         // Skip nodes already owned by another collector.
-        for conversion in this.CollectNullableValueTypeConversions(body, scratch) {
+        for conversion in scratch.NullableConversions {
             if receiverSpillSlots.ContainsKey(conversion) {
                 continue
             }
@@ -591,33 +594,27 @@ internal class MethodBodyPlanner {
     private func CollectBlockExpressionLocals(
         body BoundBlockStatement,
         locals Dictionary[VariableSymbol, int32],
-        localTypes List[TypeSymbol]
+        localTypes List[TypeSymbol],
+        scratch PlannerScratch
     ) {
-        let collected = List[VariableSymbol]()
+        let collected = scratch.BlockExpressionLocals
+        if collected.Count != 0 {
+            collected.Clear()
+        }
         this.slotPlanner.CollectBlockExpressionLocals(body, collected)
         for variable in collected {
             RegisterLocal(variable, locals, localTypes)
         }
     }
 
-    private func CollectStructLiterals(body BoundBlockStatement, scratch PlannerScratch) IEnumerable[
-        BoundStructLiteralExpression
-    ] {
-        let list = scratch.StructLiterals
-        list.Clear()
-        for s in body.Statements {
-            this.slotPlanner.CollectStructLiterals(s, list)
-        }
-        return list
-    }
-
-    // Phase 4 emit parity (E1): walk every user function body to collect all
-    // BoundFunctionLiteralExpression nodes. Class instance method bodies are
-    // included too. The collector uses BoundTreeRewriter so it reaches every
-    // expression position; the base rewriter does not descend into the lambda's
-    // body (separate lexical scope), so we recurse on Body explicitly to find
-    // nested lambdas.
     func CollectFunctionLiterals() List[BoundFunctionLiteralExpression] -> this.slotPlanner.CollectFunctionLiterals()
+
+    func CollectFunctionLiteralsAndGoStatements()(
+        Lambdas List[BoundFunctionLiteralExpression],
+        GoStatements List[BoundGoStatement]
+    ) -> this
+        .slotPlanner
+        .CollectFunctionLiteralsAndGoStatements()
 
     func CollectGoStatements() List[BoundGoStatement] -> this.slotPlanner.CollectGoStatements()
 
@@ -629,15 +626,20 @@ internal class MethodBodyPlanner {
     // of whether the type is open, constructed, or already a non-generic
     // symbol.
     func RegisterConstructedTypeAliases() {
-        let collector = ClosureEmitter.ConstructedTypeCollector()
-        // Issue #4663: deterministic order, never identity-hash order.
-        for kvp in BoundProgramOrder.Functions(this.emitCtx.Program) {
-            collector.VisitStatement(kvp.Value)
+        var constructedTypes = this.collectedConstructedTypes
+        if constructedTypes == nil {
+            let collector = ClosureEmitter.ConstructedTypeCollector()
+            // Issue #4663: deterministic order, never identity-hash order.
+            for kvp in BoundProgramOrder.Functions(this.emitCtx.Program) {
+                collector.VisitStatement(kvp.Value)
+            }
+            for body in this.lambdaBodies.Values {
+                collector.VisitStatement(body)
+            }
+            constructedTypes = collector.Constructed
+            this.collectedConstructedTypes = constructedTypes
         }
-        for body in this.lambdaBodies.Values {
-            collector.VisitStatement(body)
-        }
-        for constructed in collector.Constructed {
+        for constructed in constructedTypes {
             let def StructSymbol? = constructed.Definition
             if def == nil || def == constructed {
                 continue
@@ -989,43 +991,6 @@ internal class MethodBodyPlanner {
         }
     }
 
-    private func CollectMapIndexReads(root BoundNode, scratch PlannerScratch) IEnumerable[BoundIndexExpression] {
-        let sink = scratch.MapIndexReads
-        sink.Clear()
-        this.slotPlanner.CollectMapIndexReads(cast[BoundStatement](root), sink)
-        return sink
-    }
-
-    private func CollectIndexAssignmentValueSpills(root BoundNode, scratch PlannerScratch) IEnumerable[
-        BoundExpression
-    ] {
-        let sink = scratch.IndexAssignmentValueSpills
-        sink.Clear()
-        this.slotPlanner.CollectIndexAssignmentValueSpills(cast[BoundStatement](root), sink)
-        return sink
-    }
-
-    private func CollectDefaultExpressions(root BoundNode, scratch PlannerScratch) IEnumerable[BoundDefaultExpression] {
-        let sink = scratch.DefaultExpressions
-        sink.Clear()
-        this.slotPlanner.CollectDefaultExpressions(cast[BoundStatement](root), sink)
-        return sink
-    }
-
-    private func CollectStackAllocs(root BoundNode, scratch PlannerScratch) IEnumerable[BoundStackAllocExpression] {
-        let sink = scratch.StackAllocs
-        sink.Clear()
-        this.slotPlanner.CollectStackAllocs(cast[BoundStatement](root), sink)
-        return sink
-    }
-
-    private func CollectRootStackAllocs(root BoundNode, scratch PlannerScratch) HashSet[BoundStackAllocExpression] {
-        let sink = scratch.RootStackAllocs
-        sink.Clear()
-        this.slotPlanner.CollectRootStackAllocs(cast[BoundStatement](root), sink)
-        return sink
-    }
-
     private func CollectReceiverSpills(
         root BoundNode,
         function FunctionSymbol?,
@@ -1033,48 +998,10 @@ internal class MethodBodyPlanner {
         scratch PlannerScratch
     ) IEnumerable[BoundExpression] {
         let sink = scratch.ReceiverSpills
-        sink.Clear()
+        if sink.Count != 0 {
+            sink.Clear()
+        }
         this.slotPlanner.CollectReceiverSpills(cast[BoundStatement](root), function, locals, sink)
-        return sink
-    }
-
-    // Issue #418 (P1-2): collect every property and CLR-property assignment
-    // expression in the body. The slot allocator pairs each with a temp local
-    // so the emitter can spill the assigned value (`dup; stloc tmp; setter;
-    // ldloc tmp`) instead of re-evaluating the receiver and calling the
-    // getter to recover the expression result.
-    private func CollectAssignmentValueSpills(root BoundNode, scratch PlannerScratch) IEnumerable[BoundExpression] {
-        let sink = scratch.AssignmentValueSpills
-        sink.Clear()
-        this.slotPlanner.CollectAssignmentValueSpills(cast[BoundStatement](root), sink)
-        return sink
-    }
-
-    // Issue #504: each `!!` applied to a value-type `Nullable<T>` lowers at
-    // emit time to `stloc tmp; ldloca tmp; call Nullable<T>::get_Value`. The
-    // temp slot must be typed as `Nullable<T>` (so the local-sig blob encodes
-    // the struct) and pre-allocated alongside the other body-emit scratch
-    // locals so it appears in the locals signature.
-    private func CollectNullableValueTypeUnwraps(root BoundNode, scratch PlannerScratch) IEnumerable[
-        BoundUnaryExpression
-    ] {
-        let sink = scratch.NullableUnwraps
-        sink.Clear()
-        this.slotPlanner.CollectNullableValueTypeUnwraps(cast[BoundStatement](root), sink)
-        return sink
-    }
-
-    // Issue #519: each `??` whose LHS is a value-type `Nullable<T>` lowers at
-    // emit time to a HasValue branch that needs a `Nullable<T>`-typed temp
-    // slot. The slot is keyed by the binary expression node and typed as the
-    // LHS's NullableTypeSymbol so `EncodeTypeSymbol` emits the proper
-    // `System.Nullable<T>` token in the local-sig blob.
-    private func CollectNullableValueTypeCoalesces(root BoundNode, scratch PlannerScratch) IEnumerable[
-        BoundBinaryExpression
-    ] {
-        let sink = scratch.NullableCoalesces
-        sink.Clear()
-        this.slotPlanner.CollectNullableValueTypeCoalesces(cast[BoundStatement](root), sink)
         return sink
     }
 
@@ -1091,7 +1018,9 @@ internal class MethodBodyPlanner {
     // operator table's `BoundBinaryExpression` shape.
     internal func CollectLiftedBinaryOperators(root BoundNode, scratch PlannerScratch) IEnumerable[BoundExpression] {
         let sink = scratch.LiftedBinaryOperators
-        sink.Clear()
+        if sink.Count != 0 {
+            sink.Clear()
+        }
         this.slotPlanner.CollectLiftedBinaryOperators(cast[BoundStatement](root), sink)
         return sink
     }
@@ -1100,18 +1029,11 @@ internal class MethodBodyPlanner {
         BoundExpression
     ] {
         let sink = scratch.NullableConversions
-        sink.Clear()
+        if sink.Count != 0 {
+            sink.Clear()
+        }
         this.slotPlanner.CollectNullableValueTypeConversions(cast[BoundStatement](root), sink)
         return sink
-    }
-
-    private func CollectNullConditionalCaptures(node BoundNode, scratch PlannerScratch) IEnumerable[
-        BoundNullConditionalAccessExpression
-    ] {
-        let list = scratch.NullConditionals
-        list.Clear()
-        this.slotPlanner.CollectNullConditional(node, list)
-        return list
     }
 
     shared {
@@ -1179,10 +1101,9 @@ internal class MethodBodyPlanner {
             locals Dictionary[VariableSymbol, int32],
             localTypes List[TypeSymbol]
         ) {
-            if locals.ContainsKey(variable) {
+            if !locals.TryAdd(variable, localTypes.Count) {
                 return
             }
-            locals[variable] = localTypes.Count
             localTypes.Add(
                 if variable is LocalVariableSymbol local && local.RefKind != RefKind.None {
                     ByRefTypeSymbol.Get(local.Type)

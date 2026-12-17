@@ -270,7 +270,7 @@ internal partial class MethodBodyEmitter {
                     } else {
                         this.EmitInstanceReceiver(
                             instCall.Receiver,
-                            isReadOnlyCall: RefCapabilities.IsReadOnlyMethod(instCall.Method)
+                            isReadOnlyCall: this.outer.emitCtx.IsReadOnlyMethod(instCall.Method)
                         )
                     }
                     this.EmitImportedCallArguments(instCall.Arguments, instCall.ArgumentRefKinds)

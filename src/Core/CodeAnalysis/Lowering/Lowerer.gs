@@ -43,6 +43,7 @@ class Lowerer : BoundTreeRewriter {
     private var returnValueLocal LocalVariableSymbol?
     private var methodExitLabel BoundLabel?
     private var hasRewrittenReturnsInProtectedRegions bool
+    private var sawTryStatement bool
 
     private init(declaringType StructSymbol? = nil, references ReferenceResolver? = nil) {
         this.declaringType = declaringType
@@ -60,6 +61,7 @@ class Lowerer : BoundTreeRewriter {
     /// <inheritdoc />
     /// ```
     protected override func RewriteTryStatement(node BoundTryStatement) BoundStatement {
+        this.sawTryStatement = true
         this.tryNestingDepth++
         try {
             return base.RewriteTryStatement(node)
@@ -806,6 +808,7 @@ class Lowerer : BoundTreeRewriter {
             nil,
             ImmutableArray.Create[BoundStatement](BoundExpressionStatement(nil, disposeAwait))
         )
+        this.sawTryStatement = true
         let tryStmt = BoundTryStatement(nil, tryBlock, ImmutableArray[BoundCatchClause].Empty, finallyBlock)
         return BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](enumeratorDecl, tryStmt))
     }
@@ -1046,6 +1049,7 @@ class Lowerer : BoundTreeRewriter {
                 node.Syntax,
                 ImmutableArray.Create[BoundStatement](BoundExpressionStatement(node.Syntax, disposeCall))
             )
+            this.sawTryStatement = true
             let tryFinally = BoundTryStatement(
                 node.Syntax,
                 tryBlock,
@@ -1059,7 +1063,15 @@ class Lowerer : BoundTreeRewriter {
 
     private func RewriteProtectedRegionEntries(statement BoundStatement) BoundBlockStatement {
         var flattened = Flatten(statement)
-        let preEmitAnalysisBody = Flatten(ProtectedRegionBranchRewriter.Rewrite(flattened))
+        if !this.sawTryStatement && this.returnValueLocal == nil {
+            return BoundBlockStatement(flattened.Syntax, flattened.Statements, flattened)
+        }
+        let preEmitRewritten = ProtectedRegionBranchRewriter.Rewrite(flattened)
+        let preEmitAnalysisBody = if object.ReferenceEquals(preEmitRewritten, flattened) {
+            flattened
+        } else {
+            Flatten(preEmitRewritten)
+        }
         if this.returnValueLocal != nil {
             let exceptionType = typeof(InvalidOperationException)
             let constructor = Invariant.Required(
@@ -1093,8 +1105,13 @@ class Lowerer : BoundTreeRewriter {
             }
             flattened = BoundBlockStatement(flattened.Syntax, statements.ToImmutable())
         }
-        flattened = FinallyExitRewriter.Rewrite(flattened)
-        let emittedBody = Flatten(ProtectedRegionBranchRewriter.Rewrite(flattened))
+        let afterFinally = FinallyExitRewriter.Rewrite(flattened)
+        let emittedRewritten = ProtectedRegionBranchRewriter.Rewrite(afterFinally)
+        let emittedBody = if object.ReferenceEquals(emittedRewritten, flattened) {
+            flattened
+        } else {
+            Flatten(emittedRewritten)
+        }
         return BoundBlockStatement(emittedBody.Syntax, emittedBody.Statements, preEmitAnalysisBody)
     }
 
@@ -1706,18 +1723,45 @@ class Lowerer : BoundTreeRewriter {
         }
 
         internal func Flatten(statement BoundStatement) BoundBlockStatement {
-            let builder = ImmutableArray.CreateBuilder[BoundStatement]()
-            let stack = Stack[BoundStatement]()
+            if statement is BoundBlockStatement topBlock {
+                let topStatements = topBlock.Statements
+                var alreadyFlat = true
+                for var index = 0; index < topStatements.Length; index++ {
+                    let s = topStatements[index]
+                    if s is BoundBlockStatement ||
+                        s is BoundTryStatement ||
+                        s is BoundFixedStatement ||
+                        s is BoundPatternSwitchStatement {
+                        alreadyFlat = false
+                        break
+                    }
+                }
+                if alreadyFlat {
+                    return if topBlock.Syntax == nil && topBlock.PreEmitAnalysisBody == nil {
+                        topBlock
+                    } else {
+                        BoundBlockStatement(nil, topStatements)
+                    }
+                }
+            }
+            let initialCapacity = if statement is BoundBlockStatement initialBlock {
+                Math.Max(4, initialBlock.Statements.Length)
+            } else {
+                4
+            }
+            let builder = ImmutableArray.CreateBuilder[BoundStatement](initialCapacity)
+            let stack = Stack[BoundStatement](initialCapacity)
             stack.Push(statement)
             while stack.Count > 0 {
                 let current = stack.Pop()
                 if current is BoundBlockStatement block {
-                    for s in block.Statements.Reverse() {
-                        stack.Push(s)
+                    let nested = block.Statements
+                    for var i = nested.Length - 1; i >= 0; i-- {
+                        stack.Push(nested[i])
                     }
                 } else if current is BoundTryStatement t {
                     let flatTry = Flatten(t.TryBlock)
-                    let flatCatches = ImmutableArray.CreateBuilder[BoundCatchClause]()
+                    let flatCatches = ImmutableArray.CreateBuilder[BoundCatchClause](t.CatchClauses.Length)
                     for clause in t.CatchClauses {
                         flatCatches.Add(clause.WithBody(Flatten(clause.Body)))
                     }
@@ -1727,7 +1771,7 @@ class Lowerer : BoundTreeRewriter {
                         cast[BoundStatement](Flatten(t.FinallyBlock))
                     }
                     builder.Add(
-                        BoundTryStatement(nil, flatTry, flatCatches.ToImmutable(), flatFinally){
+                        BoundTryStatement(nil, flatTry, flatCatches.MoveToImmutable(), flatFinally){
                             FailedCatchFilters = t.FailedCatchFilters
                         }
                     )
@@ -1753,7 +1797,7 @@ class Lowerer : BoundTreeRewriter {
                         flatArms.Add(BoundPatternSwitchArm(nil, arm.Pattern, arm.Guard, Flatten(arm.Body)))
                     }
                     builder.Add(
-                        BoundPatternSwitchStatement(nil, ps.Discriminant, flatArms.ToImmutable(), ps.IsExhaustive)
+                        BoundPatternSwitchStatement(nil, ps.Discriminant, flatArms.MoveToImmutable(), ps.IsExhaustive)
                     )
                 } else {
                     builder.Add(current)

@@ -982,7 +982,8 @@ internal partial class MethodBodyEmitter {
         if receiver != nil {
             let isReadOnlyAccess = access.Member is FieldInfo ||
                 (
-                access.Member is PropertyInfo{GetMethod: {} readGetter} && RefCapabilities.IsReadOnlyMethod(readGetter)
+                access.Member is PropertyInfo{GetMethod: {} readGetter} &&
+                    this.outer.emitCtx.IsReadOnlyMethod(readGetter)
             )
             this.EmitInstanceReceiver(receiver, isReadOnlyCall: isReadOnlyAccess)
         }
@@ -1274,7 +1275,7 @@ internal partial class MethodBodyEmitter {
         // and receiver storage instead of erasing dispatch through IList/IDictionary.
         this.EmitInstanceReceiver(
             idx.Target,
-            isReadOnlyCall: idx.Indexer.GetMethod is {} readGetter && RefCapabilities.IsReadOnlyMethod(readGetter)
+            isReadOnlyCall: idx.Indexer.GetMethod is {} readGetter && this.outer.emitCtx.IsReadOnlyMethod(readGetter)
         )
         for arg in idx.Arguments {
             this.EmitExpression(arg)
@@ -1582,7 +1583,7 @@ internal partial class MethodBodyEmitter {
     /// @returns `true` when the receiver was handled via the cache (planned slot found); `false` when no
     /// slot was planned and the caller should fall back to its own emission.
     private func TryEmitCachedReceiver(receiver BoundExpression, needAddress bool) bool {
-        if !this.receiverSpillSlots.TryGetValue(receiver, out var slot) {
+        if this.receiverSpillSlots.Count == 0 || !this.receiverSpillSlots.TryGetValue(receiver, out var slot) {
             return false
         }
         if this.spilledCompoundReceivers.Add(receiver) {
@@ -2130,11 +2131,29 @@ internal partial class MethodBodyEmitter {
         // accessor must be referenced via a MemberRef parented at the CONSTRUCTED
         // base TypeSpec. Returns that constructed base, or null when the property is
         // not inherited from a generic base.
+        private func HasGenericTypeInHierarchy(structSym StructSymbol?) bool {
+            if structSym == nil {
+                return false
+            }
+            if structSym.IsConstructedNestedType || ReflectionMetadataEmitter.IsUserGenericTypeReference(structSym) {
+                return true
+            }
+            if structSym.BaseClass == nil {
+                return false
+            }
+            for level in structSym.GetHierarchy() {
+                if level.IsConstructedNestedType || ReflectionMetadataEmitter.IsUserGenericTypeReference(level) {
+                    return true
+                }
+            }
+            return false
+        }
+
         private func ResolveInheritedGenericBaseForProperty(
             receiver StructSymbol?,
             property PropertySymbol?
         ) StructSymbol? {
-            if receiver == nil || property == nil {
+            if receiver == nil || property == nil || !HasGenericTypeInHierarchy(receiver) {
                 return nil
             }
             // Issue #4481: the bound expression carries the exact PropertySymbol,
@@ -2216,7 +2235,7 @@ internal partial class MethodBodyEmitter {
 
         // Issue #1254: the field analogue of ResolveInheritedGenericBaseForProperty.
         private func ResolveInheritedGenericBaseForField(receiver StructSymbol?, field FieldSymbol?) StructSymbol? {
-            if receiver == nil || field == nil {
+            if receiver == nil || field == nil || !HasGenericTypeInHierarchy(receiver) {
                 return nil
             }
             return receiver.FindConstructedGenericBase(
@@ -2291,7 +2310,7 @@ internal partial class MethodBodyEmitter {
                 return declaringType
             }
             let def = declaringType.Definition ?? declaringType
-            return if def.TypeParameters.IsDefaultOrEmpty {
+            return if ReflectionMetadataEmitter.GetEffectiveStructTypeParameters(def).IsDefaultOrEmpty {
                 default(StructSymbol?)
             } else {
                 declaringType

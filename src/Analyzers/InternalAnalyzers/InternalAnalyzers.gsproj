@@ -10,7 +10,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    
+    <!-- Audited stateless first-party analyzer assembly; safe for compiler worker reuse (#5138). -->
+    <AssemblyMetadata Include="GSharp.AnalyzerWorkerReuse" Value="Stateless" />
   </ItemGroup>
 
 <ItemGroup><Reference Include="GSharp.Core"><HintPath>$([System.IO.Path]::GetDirectoryName('$(GsharpCompilerFullPath)'))/GSharp.Core.dll</HintPath><Private>false</Private></Reference></ItemGroup></Project>

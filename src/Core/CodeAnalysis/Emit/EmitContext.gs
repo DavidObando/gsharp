@@ -207,6 +207,19 @@ internal class EmitContext {
     /// Gets or sets whether .NET 11 Runtime Async emission is enabled (ADR-0232, #6340).
     prop RuntimeAsync bool
 
+    private let isReadOnlyMethodCache Dictionary[MethodInfo, bool] = Dictionary[MethodInfo, bool]()
+
+    /// Returns whether [`method`](paramref) carries a read-only member annotation,
+    /// cached per emission to avoid repeated custom-attribute scans (#5144).
+    internal func IsReadOnlyMethod(method MethodInfo) bool {
+        if this.isReadOnlyMethodCache.TryGetValue(method, out var cached) {
+            return cached
+        }
+        let result = RefCapabilities.IsReadOnlyMethod(method)
+        this.isReadOnlyMethodCache[method] = result
+        return result
+    }
+
     /// Gets or sets the probed corlib capabilities when Runtime Async is enabled.
     prop RuntimeAsyncCapabilities RuntimeAsyncCapabilities?
 

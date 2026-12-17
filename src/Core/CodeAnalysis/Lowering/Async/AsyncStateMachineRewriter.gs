@@ -86,12 +86,24 @@ shared class AsyncStateMachineRewriter {
         }
         let plans = ImmutableArray.CreateBuilder[AsyncStateMachinePlan]()
         let runtimeAsyncPlans = ImmutableArray.CreateBuilder[RuntimeAsyncMethodPlan]()
+        let candidates = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]]()
+        for pair in program.Functions {
+            if pair.Key.IsAsyncOrSuspending {
+                candidates.Add(pair)
+            }
+        }
+        if candidates.Count == 0 {
+            return AsyncStateMachineRewriteResult(
+                program,
+                plans.ToImmutable(),
+                runtimeAsyncPlans.ToImmutable(),
+                runtimeAsyncCapabilities
+            )
+        }
         let ordinalsByScopeAndName = Dictionary[string, int32]()
         // Issue #4663: the key ties for same-named, same-signature methods on
         // different types; break ties in source order, never hash order.
-        for pair in program
-            .Functions
-            .OrderBy(
+        for pair in candidates.OrderBy(
             (pair KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> GetFunctionSortKey(program, pair.Key),
             StringComparer.Ordinal
         )
@@ -100,9 +112,6 @@ shared class AsyncStateMachineRewriter {
             SymbolSourceOrderComparer.Instance
         ) {
             let function = pair.Key
-            if !function.IsAsyncOrSuspending {
-                continue
-            }
             // Skip async iterators — they are handled by the async iterator rewriter.
             if AsyncIteratorDetection.IsAsyncIteratorFunction(function, pair.Value) {
                 continue

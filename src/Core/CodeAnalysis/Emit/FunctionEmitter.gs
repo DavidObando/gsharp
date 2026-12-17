@@ -451,8 +451,8 @@ internal class FunctionEmitter {
                 bodyOffset = this.outer.stateMachines.EmitAsyncKickoffBody(function, asyncPlan, driveSynchronously)
             } else {
                 let isRuntimeAsyncBody = runtimeAsyncPlan != nil
-                let il = InstructionEncoder(BlobBuilder(), ControlFlowBuilder())
-                using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, il, pooled: true)
+                using let session = ReflectionMetadataEmitter.MethodBodyEmitSession(this.outer, pooled: true)
+                let il = session.Il
                 session.Plan(body, function, isRuntimeAsync: isRuntimeAsyncBody)
                 if isRuntimeAsyncBody {
                     session.PlanRuntimeAsyncAwaits(body)
@@ -467,12 +467,13 @@ internal class FunctionEmitter {
                 // parameters shift up by one. Both the synthesized `ThisParameter`
                 // (slot 0) and the user parameters are registered so emit sites
                 // can resolve either.
-                let parameters = Dictionary[ParameterSymbol, int32]()
                 let paramSlotShift = if function.IsInstanceMethod {
                     1
                 } else {
                     0
                 }
+                let emittedParameters = function.EmittedParameters
+                let parameters = Dictionary[ParameterSymbol, int32](emittedParameters.Length + paramSlotShift)
                 if function.IsInstanceMethod {
                     let thisParam = Invariant.Required(
                         function.ThisParameter,
@@ -486,7 +487,6 @@ internal class FunctionEmitter {
                     }
                 }
                 var emittedParameterIndex = 0
-                let emittedParameters = function.EmittedParameters
                 for var i = 0; i < emittedParameters.Length; i++ {
                     if object.ReferenceEquals(emittedParameters[i], function.ThisParameter) {
                         continue
@@ -725,6 +725,31 @@ internal class FunctionEmitter {
         return sigBlob
     }
 
+    private func GetRowParameters(function FunctionSymbol) ImmutableArray[ParameterSymbol] {
+        let emitted = function.EmittedParameters
+        let thisParam = function.ThisParameter
+        if thisParam == nil || emitted.IsEmpty {
+            return emitted
+        }
+        var thisIndex = -1
+        for var i = 0; i < emitted.Length; i++ {
+            if object.ReferenceEquals(emitted[i], thisParam) {
+                thisIndex = i
+                break
+            }
+        }
+        if thisIndex < 0 {
+            return emitted
+        }
+        let builder = ImmutableArray.CreateBuilder[ParameterSymbol](emitted.Length - 1)
+        for var i = 0; i < emitted.Length; i++ {
+            if i != thisIndex {
+                builder.Add(emitted[i])
+            }
+        }
+        return builder.MoveToImmutable()
+    }
+
     private func EmitParameterMetadata(
         function FunctionSymbol,
         asyncPlan AsyncStateMachinePlan?,
@@ -772,10 +797,7 @@ internal class FunctionEmitter {
         // Issue #4988: the parameters that get Param rows below — every
         // emitted parameter except the implicit receiver — are exactly the
         // positions the plan covers, so plan and rows cannot drift apart.
-        let rowParameters = function
-            .EmittedParameters
-            .Where((p ParameterSymbol) -> !object.ReferenceEquals(p, function.ThisParameter))
-            .ToImmutableArray()
+        let rowParameters = GetRowParameters(function)
         // Pick a method-level NullableContextAttribute the way Roslyn does
         // (see MethodNullabilityPlan): the most compact metadata shape C#
         // emits for the same source.

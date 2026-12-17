@@ -65,6 +65,13 @@ internal class ImportedMemberRefFactory {
     private let remaps GenericRemapState
     private let signatures SignatureEncoder
     private var symbolEmitter MetadataSymbolEmitter?
+    private let symbolicContainerMethodRefCache Dictionary[
+        (Method MethodInfo, Container TypeSymbol, Scope RemapScope),
+        (Matched bool, Handle MemberReferenceHandle)
+    ] = Dictionary[
+        (Method MethodInfo, Container TypeSymbol, Scope RemapScope),
+        (Matched bool, Handle MemberReferenceHandle)
+    ]()
 
     init(outer ReflectionMetadataEmitter) {
         this.outer = outer ?? throw ArgumentNullException("outer")
@@ -834,14 +841,22 @@ internal class ImportedMemberRefFactory {
         out handle MemberReferenceHandle
     ) bool {
         handle = default(MemberReferenceHandle)
-        if method == nil ||
-            !TryNormalizeToSymbolicContainer(
+        if method == nil || containingTypeSymbol == nil {
+            return false
+        }
+        let cacheKey = (method, containingTypeSymbol, this.remaps.CurrentScope)
+        if this.symbolicContainerMethodRefCache.TryGetValue(cacheKey, out var cached) {
+            handle = cached.Handle
+            return cached.Matched
+        }
+        if !TryNormalizeToSymbolicContainer(
             containingTypeSymbol,
             out var openDefinition,
             out var typeArguments,
             this.emitCtx.References
         ) ||
             typeArguments.IsDefaultOrEmpty {
+            this.symbolicContainerMethodRefCache[cacheKey] = (false, default(MemberReferenceHandle))
             return false
         }
         // Issue #774: when the method is declared on a non-generic base
@@ -853,6 +868,7 @@ internal class ImportedMemberRefFactory {
         // declaring type by short-circuiting here.
         let methodDecl Type? = method.DeclaringType
         if methodDecl != nil && !methodDecl.IsGenericType && methodDecl != openDefinition {
+            this.symbolicContainerMethodRefCache[cacheKey] = (false, default(MemberReferenceHandle))
             return false
         }
         // Recover the declaring owner through the shared hierarchy projection, including generic base classes.
@@ -896,6 +912,7 @@ internal class ImportedMemberRefFactory {
         } else {
             openMethod
         }
+        let openParams = openForMethodGenerics.GetParameters()
         let sigBlob = BlobBuilder()
         let sigEncoder = BlobEncoder(sigBlob).MethodSignature(
             isInstanceMethod: !method.IsStatic,
@@ -906,14 +923,14 @@ internal class ImportedMemberRefFactory {
             }
         )
         sigEncoder.Parameters(
-            openForMethodGenerics.GetParameters().Length,
+            openParams.Length,
             returnType: (r ReturnTypeEncoder) -> this.signatures.EncodeReturnClr(
                 r,
                 openForMethodGenerics.ReturnParameter,
                 openForMethodGenerics.ReturnType
             ),
             parameters: (ps ParametersEncoder) -> {
-                for p in openForMethodGenerics.GetParameters() {
+                for p in openParams {
                     this.signatures.EncodeParameterClr(ps.AddParameter(), p)
                 }
             }
@@ -926,6 +943,7 @@ internal class ImportedMemberRefFactory {
             name: this.emitCtx.Metadata.GetOrAddString(method.Name),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
         )
+        this.symbolicContainerMethodRefCache[cacheKey] = (true, handle)
         return true
     }
 

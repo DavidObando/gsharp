@@ -964,7 +964,7 @@ internal shared class CaptureBoxingRewriter {
         program = InitializationPlanner.Prepare(program)
         var counter = 0
         let newStructs = List[StructSymbol]()
-        let newFunctions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+        var newFunctions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder? = nil
         var changed = false
         let allLambdaUpdates = Dictionary[FunctionSymbol, BoundBlockStatement]()
         let sharedBoxInfo = Dictionary[VariableSymbol, BoxedVariable]()
@@ -972,6 +972,11 @@ internal shared class CaptureBoxingRewriter {
             ReferenceEqualityComparer.Instance
         )
         let boxedLocals = HashSet[VariableSymbol]()
+        let localFunctionValues = LocalFunctionValueRewriter()
+        let scratchCaptured = HashSet[VariableSymbol]()
+        let scratchNestedParameters = HashSet[ParameterSymbol]()
+        let scratchPersistentRoots = HashSet[VariableSymbol]()
+        let scratchRetainedCaptureTypes = Dictionary[VariableSymbol, TypeSymbol]()
         // Issue #4663: box classes are numbered in this loop, so it must not
         // follow the identity-hash order of program.Functions.
         for pair in BoundProgramOrder.Functions(program) {
@@ -987,29 +992,47 @@ internal shared class CaptureBoxingRewriter {
                 sharedBoxInfo,
                 sharedRewrittenLiterals,
                 boxedLocals,
+                localFunctionValues,
+                scratchCaptured,
+                scratchNestedParameters,
+                scratchPersistentRoots,
+                scratchRetainedCaptureTypes,
                 out _,
                 out var prologue
             )
             if !prologue.IsEmpty {
                 newBody = BoundBlockStatement(newBody.Syntax, prologue.AddRange(newBody.Statements))
             }
-            newFunctions[pair.Key] = newBody
             if !object.ReferenceEquals(newBody, pair.Value) {
+                newFunctions ??= program.Functions.ToBuilder()
+                newFunctions[pair.Key] = newBody
                 changed = true
             }
-            for kv in lambdaUpdates {
-                allLambdaUpdates[kv.Key] = kv.Value
+            if lambdaUpdates != nil {
+                for kv in lambdaUpdates {
+                    allLambdaUpdates[kv.Key] = kv.Value
+                }
             }
         }
-        let initializers = program.Initializers.ToBuilder()
+        var initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan].Builder? = nil
         for pair in BoundProgramOrder.Initializers(program) {
             let plan = pair.Value
             let prepared = ManagedAliasPlanner.Prepare(plan.Body)
-            let argumentBuilder = ImmutableArray.CreateBuilder[BoundExpression](plan.Arguments.Length)
-            for argument in plan.Arguments {
-                argumentBuilder.Add(ManagedAliasPlanner.Prepare(argument))
+            var arguments = plan.Arguments
+            var argumentsChanged = false
+            if !plan.Arguments.IsEmpty {
+                let argumentBuilder = ImmutableArray.CreateBuilder[BoundExpression](plan.Arguments.Length)
+                for argument in plan.Arguments {
+                    let preparedArg = ManagedAliasPlanner.Prepare(argument)
+                    if !object.ReferenceEquals(preparedArg, argument) {
+                        argumentsChanged = true
+                    }
+                    argumentBuilder.Add(preparedArg)
+                }
+                if argumentsChanged {
+                    arguments = argumentBuilder.MoveToImmutable()
+                }
             }
-            let arguments = argumentBuilder.MoveToImmutable()
             let (body, updates) = RewriteFunctionBody(
                 plan.Function,
                 prepared,
@@ -1021,18 +1044,30 @@ internal shared class CaptureBoxingRewriter {
                 sharedBoxInfo,
                 sharedRewrittenLiterals,
                 boxedLocals,
+                localFunctionValues,
+                scratchCaptured,
+                scratchNestedParameters,
+                scratchPersistentRoots,
+                scratchRetainedCaptureTypes,
                 out var rewrittenArguments,
                 out var prologue
             )
-            initializers[pair.Key] = BoundInitializationPlan(
-                plan.Function,
-                rewrittenArguments,
-                BoundBlockStatement(nil, prologue),
-                body
-            )
-            changed = true
-            for update in updates {
-                allLambdaUpdates[update.Key] = update.Value
+            if argumentsChanged || !object.ReferenceEquals(body, plan.Body) || !rewrittenArguments.Equals(arguments) ||
+                !prologue.IsEmpty ||
+                !plan.Prologue.Statements.IsEmpty {
+                initializers ??= program.Initializers.ToBuilder()
+                initializers[pair.Key] = BoundInitializationPlan(
+                    plan.Function,
+                    rewrittenArguments,
+                    BoundBlockStatement(nil, prologue),
+                    body
+                )
+                changed = true
+            }
+            if updates != nil {
+                for update in updates {
+                    allLambdaUpdates[update.Key] = update.Value
+                }
             }
         }
         // Propagate rewritten lambda bodies to the per-symbol Functions map.
@@ -1051,27 +1086,34 @@ internal shared class CaptureBoxingRewriter {
         // propagation ensures correctness regardless of iteration order,
         // making topological sorting of the foreach unnecessary.
         for (lambdaSymbol, rewrittenBody) in allLambdaUpdates {
-            if newFunctions.ContainsKey(lambdaSymbol) {
+            if program.Functions.ContainsKey(lambdaSymbol) {
+                newFunctions ??= program.Functions.ToBuilder()
                 newFunctions[lambdaSymbol] = rewrittenBody
                 changed = true
             }
         }
-        if !changed {
+        if !changed && newStructs.Count == 0 {
             return program
         }
+        let finalFunctions = newFunctions?.ToImmutable() ?? program.Functions
+        let finalInitializers = initializers?.ToImmutable() ?? program.Initializers
         var statement = program.Statement
         // Binder registers synthesized top-level statements as the same block
         // instance in Statement and Functions[EntryPoint].
         if program.EntryPoint != nil && program.Functions.TryGetValue(program.EntryPoint, out var entryPointBody) &&
             object.ReferenceEquals(statement, entryPointBody) {
-            statement = newFunctions[program.EntryPoint]
+            statement = finalFunctions[program.EntryPoint]
         }
-        let combinedStructs = program.Structs.AddRange(newStructs)
+        let combinedStructs = if newStructs.Count == 0 {
+            program.Structs
+        } else {
+            program.Structs.AddRange(newStructs)
+        }
         let result = BoundProgram(
             program.EntryPointPackage,
             program.Packages,
             program.Diagnostics,
-            newFunctions.ToImmutable(),
+            finalFunctions,
             program.EntryPoint,
             statement,
             combinedStructs,
@@ -1080,7 +1122,7 @@ internal shared class CaptureBoxingRewriter {
             program.Globals,
             program.Delegates
         ){
-            Initializers = initializers.ToImmutable(),
+            Initializers = finalInitializers,
             Imports = program.Imports,
             FriendAssemblies = program.FriendAssemblies,
             AssemblyAttributes = program.AssemblyAttributes,
@@ -1109,25 +1151,52 @@ internal shared class CaptureBoxingRewriter {
         sharedBoxInfo Dictionary[VariableSymbol, BoxedVariable],
         sharedRewrittenLiterals Dictionary[BoundFunctionLiteralExpression, BoundFunctionLiteralExpression],
         boxedLocals HashSet[VariableSymbol],
+        localFunctionValues LocalFunctionValueRewriter,
+        capturedSet HashSet[VariableSymbol],
+        nestedParameters HashSet[ParameterSymbol],
+        persistentRoots HashSet[VariableSymbol],
+        retainedCaptureTypes Dictionary[VariableSymbol, TypeSymbol],
         out rewrittenArguments ImmutableArray[BoundExpression],
         out parameterPrologue ImmutableArray[BoundStatement]
-    )(Body BoundBlockStatement, LambdaUpdates Dictionary[FunctionSymbol, BoundBlockStatement]) {
-        let values = LocalFunctionValueRewriter()
-        let body = cast[BoundBlockStatement](values.RewriteStatement(body))
-        let arguments = arguments.Select((argument BoundExpression) -> values.RewriteArgument(argument))
-            .ToImmutableArray()
+    )(Body BoundBlockStatement, LambdaUpdates Dictionary[FunctionSymbol, BoundBlockStatement]?) {
+        var body = body
+        if BodyFacts.HasNestedFunctionLiteral(body) {
+            body = cast[BoundBlockStatement](localFunctionValues.RewriteStatement(body))
+        }
+        var arguments = arguments
+        if !arguments.IsEmpty {
+            var argsChanged = false
+            let argBuilder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
+            for argument in arguments {
+                let rewrittenArg = localFunctionValues.RewriteArgument(argument)
+                if !object.ReferenceEquals(rewrittenArg, argument) {
+                    argsChanged = true
+                }
+                argBuilder.Add(rewrittenArg)
+            }
+            if argsChanged {
+                arguments = argBuilder.MoveToImmutable()
+            }
+        }
         rewrittenArguments = arguments
         parameterPrologue = ImmutableArray[BoundStatement].Empty
-        let emptyUpdates = Dictionary[FunctionSymbol, BoundBlockStatement]()
         // Step 1: collect every captured variable touched by any function
         // literal in this body (transitively). This is the union over all
         // BoundFunctionLiteralExpression.CapturedVariables reachable from
         // this body, minus the literals' own parameters and locals — which
         // the binder's CapturedVariableCollector has already pruned.
-        let capturedSet = HashSet[VariableSymbol]()
-        let nestedParameters = HashSet[ParameterSymbol]()
-        let persistentRoots = HashSet[VariableSymbol]()
-        let retainedCaptureTypes = Dictionary[VariableSymbol, TypeSymbol]()
+        if capturedSet.Count != 0 {
+            capturedSet.Clear()
+        }
+        if nestedParameters.Count != 0 {
+            nestedParameters.Clear()
+        }
+        if persistentRoots.Count != 0 {
+            persistentRoots.Clear()
+        }
+        if retainedCaptureTypes.Count != 0 {
+            retainedCaptureTypes.Clear()
+        }
         CaptureWalker.Collect(body, capturedSet, nestedParameters, persistentRoots, retainedCaptureTypes)
         for argument in arguments {
             CaptureWalker.Collect(
@@ -1139,7 +1208,7 @@ internal shared class CaptureBoxingRewriter {
             )
         }
         if capturedSet.Count == 0 {
-            return (body, emptyUpdates)
+            return (body, nil)
         }
         // Step 2: classify each captured variable.
         //   - boxable      → hoisted to a Box class; reads/writes rewritten.
@@ -1251,7 +1320,7 @@ internal shared class CaptureBoxingRewriter {
             newStructs.Add(boxClass)
         }
         if boxInfo.Count == 0 && dropFromCapture.Count == 0 {
-            return (body, emptyUpdates)
+            return (body, nil)
         }
         // Step 3: rewrite the body — locals, reads, writes, and lambdas.
         let rewriter = BoxingRewriter(boxInfo, dropFromCapture, sharedRewrittenLiterals)
