@@ -1,6 +1,7 @@
 {
   "comments": {
-    "lineComment": "//"
+    "lineComment": "//",
+    "blockComment": ["/*", "*/"]
   },
   "brackets": [
     ["{", "}"],
@@ -12,14 +13,16 @@
     { "open": "[", "close": "]" },
     { "open": "(", "close": ")" },
     { "open": "\"", "close": "\"", "notIn": ["string"] },
-    { "open": "'", "close": "'", "notIn": ["string"] }
+    { "open": "'", "close": "'", "notIn": ["string"] },
+    { "open": "`", "close": "`", "notIn": ["string"] }
   ],
   "surroundingPairs": [
     ["{", "}"],
     ["[", "]"],
     ["(", ")"],
     ["\"", "\""],
-    ["'", "'"]
+    ["'", "'"],
+    ["`", "`"]
   ],
   "folding": {
     "markers": {
@@ -31,7 +34,10 @@
     "increaseIndentPattern": "^.*\\{[^}\"']*$",
     "decreaseIndentPattern": "^\\s*\\}"
   },
-  "wordPattern": "[a-zA-Z_][a-zA-Z0-9_]*",
+  "wordPattern": {
+    "pattern": "\\$?[\\p{L}_][\\p{L}\\p{Nd}_]*",
+    "flags": "u"
+  },
   "onEnterRules": [
     {
       "beforeText": "^\\s*///.*$",
