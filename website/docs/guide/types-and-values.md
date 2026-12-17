@@ -40,10 +40,10 @@ Console.WriteLine(p.Next()) // 12
 Console.WriteLine(original.Step) // 30
 ```
 
-Owned class/struct colon claims are checked, not documentary. Exact accessible
-instance witnesses take precedence over exact ordinary by-value extensions.
-Retroactive conformance is also checked at a concrete conversion or probe.
-No nominal interface implementation is added to the original type.
+Owned class/struct colon claims are checked, not documentary. Exact public
+instance witnesses take precedence over exact public ordinary by-value
+extensions. Retroactive conformance is also checked at a concrete conversion or
+probe. No nominal interface implementation is added to the original type.
 
 Concrete insertion evaluates once. A struct is shallow-copied once into mutable
 saved storage; a class retains the evaluated object even if its source variable
@@ -199,7 +199,7 @@ Omitted primary entries in `T{...}` receive legal zero or sound collection-zero 
 
 ### `data class` primary collection shape
 
-When an imported or source `data class` brace literal or structural spread omits a non-nullable primary collection parameter (`[]T`, `[N]T`, `map[K,V]`, or `sequence[T]`), the compiler synthesizes that declaration's distinct sound empty value rather than `nil` by reading the `GSharp.MagicCollectionFields` metadata recorded for the data class's own primary storage (including primary auto-property backing fields). If an older compiled library lacks the required collection-shape metadata for an omitted non-nullable primary collection, the compiler reports `GS0267` instead of guessing between slice and fixed-array shapes. Explicit arguments and nullable omissions remain accepted.
+When an imported or source `data class` brace literal or structural spread omits a non-nullable primary collection parameter (`[]T`, `[N]T`, `map[K,V]`, or `sequence[T]`), the compiler synthesizes that declaration's distinct sound zero value rather than `nil` — an empty slice, map, or sequence for `[]T`, `map[K,V]`, and `sequence[T]`, or a fresh zero-initialized array of declared length `N` for `[N]T` (for example, an omitted `[3]int32` has three zero elements) — by reading the `GSharp.MagicCollectionFields` metadata recorded for the data class's own primary storage (including primary auto-property backing fields). If an older compiled library lacks the required collection-shape metadata for an omitted non-nullable primary collection, the compiler reports `GS0267` instead of guessing between slice and fixed-array shapes. Explicit arguments and nullable omissions remain accepted.
 
 
 ## Classes and interfaces
