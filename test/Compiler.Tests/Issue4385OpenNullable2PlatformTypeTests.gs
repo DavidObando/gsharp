@@ -540,6 +540,17 @@ func ReadOnlyFieldDefensiveCopy[U ICounter](box ElemBox[U]) int32 {
     return box.ReadOnlyItem.Count
 }
 
+func ReadOnlyFieldPropSetDefensiveCopy[U IProp](box ElemBox[U], next int32) int32 {
+    box.ReadOnlyItem.Value = next
+    return box.ReadOnlyItem.Value
+}
+
+func HasFirstEq[U comparable](xs IEnumerable[U], expected U) bool -> xs.FirstOrDefault() == expected
+
+func HasFirstEqReversed[U comparable](xs IEnumerable[U], expected U) bool -> expected == xs.FirstOrDefault()
+
+func HasFirstNeq[U comparable](xs IEnumerable[U], expected U) bool -> xs.FirstOrDefault() != expected
+
 let gm = GuardedMethodAndProp[MutableCounter]([]MutableCounter{MutableCounter{}}).Count
 let gp = GuardedPropSet[MutableCounter]([]MutableCounter{MutableCounter{}}, 42).Value
 let ilm = IfLetMutateMethod[MutableCounter]([]MutableCounter{MutableCounter{}})
@@ -552,14 +563,35 @@ let am = MutateArrayElemMethod[MutableCounter](ab)
 let ap = MutateArrayElemPropSet[MutableCounter](ab, 77)
 let roBox = ElemBox[MutableCounter](MutableCounter{})
 let roCount = ReadOnlyFieldDefensiveCopy[MutableCounter](roBox)
+let roVal = ReadOnlyFieldPropSetDefensiveCopy[MutableCounter](roBox, 88)
+let roRef = RefCounter()
+let roRefVal = ReadOnlyFieldPropSetDefensiveCopy[RefCounter](ElemBox[RefCounter](roRef), 91)
+let cmpIntEq = HasFirstEq[int32]([]int32{5}, 5)
+let cmpIntRev = HasFirstEqReversed[int32]([]int32{}, 0)
+let cmpIntNeq = HasFirstNeq[int32]([]int32{5}, 6)
+let cmpStrEmptyEq = HasFirstEq[string]([]string{}, "a")
+let cmpStrEmptyNeq = HasFirstNeq[string]([]string{}, "a")
+let cmpStrHitEq = HasFirstEq[string]([]string{"a"}, "a")
+let cmpNIntEmptyEq = HasFirstEq[int32?]([]int32?{}, nil)
+let cmpNIntEmptyNeq = HasFirstNeq[int32?]([]int32?{}, 1)
 
-Console.Write("${gm}/${gp}/${ilm}/${ilp}/${ilRefNil}|${lm}/${lp}/${am}/${ap}|${roCount}")
+var roNilNre = "NO_THROW"
+try {
+    let _ = ReadOnlyFieldPropSetDefensiveCopy[RefCounter](ElemBox[RefCounter](nil), 1)
+} catch (e NullReferenceException) {
+    roNilNre = if e.Message.Contains("was nil") && e.Message.Contains("U!") { "ATTR_RO" } else { "PLAIN_NRE" }
+}
+
+Console.Write("${gm}/${gp}/${ilm}/${ilp}/${ilRefNil}|${lm}/${lp}/${am}/${ap}|${roCount}/${roVal}/${roRefVal}/${roNilNre}|${cmpIntEq}/${cmpIntRev}/${cmpIntNeq}/${cmpStrEmptyEq}/${cmpStrEmptyNeq}/${cmpStrHitEq}/${cmpNIntEmptyEq}/${cmpNIntEmptyNeq}")
 `
         let (codeOn, diagOn) = fixture.TryCompile(source, "Probe4385GuardOn", true, "/warnaserror+", "/r:" + library)
         Assert.True(codeOn == 0, diagOn)
         let appOn = Path.Combine(fixture.Directory, "Probe4385GuardOn.dll")
         IlVerifier.Verify(appOn, []string{library})
-        Assert.Equal(Encoding.UTF8.GetBytes("1/42/1/55/-1|1/66/1/77|0"), fixture.RunBytes(appOn))
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("1/42/1/55/-1|1/66/1/77|0/0/91/ATTR_RO|True/True/True/False/True/True/True/True"),
+            fixture.RunBytes(appOn)
+        )
 
         let (codeOff, diagOff) = fixture.TryCompile(
             source,
@@ -572,7 +604,10 @@ Console.Write("${gm}/${gp}/${ilm}/${ilp}/${ilRefNil}|${lm}/${lp}/${am}/${ap}|${r
         Assert.True(codeOff == 0, diagOff)
         let appOff = Path.Combine(fixture.Directory, "Probe4385GuardOff.dll")
         IlVerifier.Verify(appOff, []string{library})
-        Assert.Equal(Encoding.UTF8.GetBytes("1/42/1/55/-1|1/66/1/77|0"), fixture.RunBytes(appOff))
+        Assert.Equal(
+            Encoding.UTF8.GetBytes("1/42/1/55/-1|1/66/1/77|0/0/91/PLAIN_NRE|True/True/True/False/True/True/True/True"),
+            fixture.RunBytes(appOff)
+        )
     }
 
     @Fact

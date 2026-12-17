@@ -1209,6 +1209,9 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                         out _,
                         out _
                     ) {
+                        if RefCapabilities.IsReadOnlyReference(unwrapped) {
+                            return false
+                        }
                         receiver = unwrapped
                         continue
                     }
