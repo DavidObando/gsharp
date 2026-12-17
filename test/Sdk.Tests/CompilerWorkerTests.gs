@@ -1427,6 +1427,111 @@ open class CompilerWorkerTests : IDisposable {
         Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
     }
 
+    @Theory
+    @InlineData("staticcounter")
+    @InlineData("staticlist")
+    func AnalyzerWithMutableStaticStateRetiresWorkerToPreserveStandaloneParity(mode string) {
+        let analyzer = CreateDiagnosticProbeAnalyzer("mutable-static-${mode}.dll", "s", leakMode: mode)
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let arguments = []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"}
+        let (expectedExit, expectedDiagnostics) = Standalone(directory, arguments)
+        Assert.Equal(0, expectedExit)
+        Assert.Contains("probe:1", expectedDiagnostics)
+
+        let out1 = List[string]()
+        let err1 = List[string]()
+        Assert.True(Run(directory, arguments, out1, err1, out var exit1))
+        Assert.Equal(expectedExit, exit1)
+        Assert.Equal(expectedDiagnostics, string.Join("\n", out1.Concat(err1)))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+
+        let out2 = List[string]()
+        let err2 = List[string]()
+        Assert.True(Run(directory, arguments, out2, err2, out var exit2))
+        Assert.Equal(expectedExit, exit2)
+        Assert.Equal(expectedDiagnostics, string.Join("\n", out2.Concat(err2)))
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
+    func AnalyzerUsingReflectedAssemblyLoadFileRetiresWorkerSoRebuiltHelperUpdatesDiagnostics() {
+        let helperDir = Path.Combine(directory, "reflected-helper")
+        Directory.CreateDirectory(helperDir)
+        let helperDll = Path.Combine(helperDir, "DynamicHelper5138.dll")
+        let helperSource = Path.Combine(helperDir, "helper.gs")
+        let emitHelper = (tag string) -> {
+            File.WriteAllText(
+                helperSource,
+                "package DynamicHelper5138\nshared class Helper { func Tag() string -> \"$tag\" }\n"
+            )
+            let (exit, diags) = Standalone(
+                helperDir,
+                []string{"/out:" + helperDll, "/assemblyname:DynamicHelper5138", "/target:library", helperSource}
+            )
+            Assert.True(exit == 0, diags)
+        }
+        emitHelper("v1")
+        let analyzer = CreateDiagnosticProbeAnalyzer(
+            "reflected-loadfile.dll",
+            "rf",
+            leakMode: "reflectedloadfile",
+            extraPath: helperDll
+        )
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let arguments = []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"}
+
+        let out1 = List[string]()
+        let err1 = List[string]()
+        Assert.True(Run(directory, arguments, out1, err1, out var exit1))
+        Assert.Equal(0, exit1)
+        Assert.Contains(out1, (line string) -> line.Contains("WRK5138") && line.Contains("probe:v1"))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+
+        emitHelper("v2")
+        let (expectedExit, expectedDiagnostics) = Standalone(directory, arguments)
+        let out2 = List[string]()
+        let err2 = List[string]()
+        Assert.True(Run(directory, arguments, out2, err2, out var exit2))
+        Assert.Equal(expectedExit, exit2)
+        Assert.Equal(expectedDiagnostics, string.Join("\n", out2.Concat(err2)))
+        Assert.Contains(out2, (line string) -> line.Contains("WRK5138") && line.Contains("probe:v2"))
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
+    @Fact
+    func AnalyzerCallingEncodingRegisterProviderRetiresWorker() {
+        let analyzer = CreateDiagnosticProbeAnalyzer("encoding-provider.dll", "ep", leakMode: "encodingprovider")
+        File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
+        let output = List[string]()
+        let errors = List[string]()
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result.dll", "/target:library", "/gsanalyzer:" + analyzer, "input.gs"},
+                output,
+                errors,
+                out var firstExit
+            )
+        )
+        Assert.Equal(0, firstExit)
+        Assert.Contains(output, (line string) -> line.Contains("WRK5138") && line.Contains("probe:ep"))
+        Assert.Contains("retire=True", messages.Last())
+        let firstPid = messages.Last().Split(',')[0]
+        Assert.True(
+            Run(
+                directory,
+                []string{"/out:result2.dll", "/target:library", "input.gs"},
+                List[string](),
+                List[string](),
+                out var secondExit
+            )
+        )
+        Assert.Equal(0, secondExit)
+        Assert.NotEqual(firstPid, messages.Last().Split(',')[0])
+    }
+
     @Fact
     func ThrowingAnalyzerRetiresWorkerWithoutDroppingDiagnostics() {
         let analyzer = CreateDiagnosticProbeAnalyzer("throwing-analyzer.dll", "e1", leakMode: "throw")
@@ -2412,10 +2517,12 @@ open class CompilerWorkerTests : IDisposable {
             let targetCulture = EscapeSource(extraPath ?? "de-DE")
             "CultureInfo.CurrentCulture = CultureInfo(\"$targetCulture\")\n" +
                 "CultureInfo.CurrentUICulture = CultureInfo(\"$targetCulture\")\n"
-        } else if leakMode == "synccontext" {
-            "SynchronizationContext.SetSynchronizationContext(SynchronizationContext())\n"
-        } else if leakMode == "suppressflow" {
-            "let _ = ExecutionContext.SuppressFlow()\n"
+        } else if leakMode == "staticcounter" {
+            "StaticCounter++\n"
+        } else if leakMode == "staticlist" {
+            "StaticItems.Add(1)\n"
+        } else if leakMode == "encodingprovider" {
+            "Encoding.RegisterProvider(ProbeEncodingProvider())\n"
         } else if leakMode == "gchandle" {
             "let _ = GCHandle.Alloc(this)\n"
         } else if leakMode == "throw" {
@@ -2426,7 +2533,14 @@ open class CompilerWorkerTests : IDisposable {
         let reportExpr = if leakMode == "numeric" {
             "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), string.Format(\"{0}|{1}\", 1234.5, CultureInfo.CurrentUICulture.Name))"
         } else if leakMode == "identity" {
-            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"alc=\" + RuntimeHelpers.GetHashCode(typeof(ProbeAnalyzer).Assembly).ToString() + \"|\" + RuntimeHelpers.GetHashCode(this).ToString())"
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), \"alc=\" + RuntimeHelpers.GetHashCode(typeof(ProbeAnalyzer)).ToString() + \"|\" + RuntimeHelpers.GetHashCode(this).ToString())"
+        } else if leakMode == "staticcounter" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), StaticCounter.ToString())"
+        } else if leakMode == "staticlist" {
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), StaticItems.Count.ToString())"
+        } else if leakMode == "reflectedloadfile" {
+            let escapedHelper = EscapeSource(extraPath ?? "")
+            "Diagnostic.Create(Rule, TextLocation(ctx.Tree.Text, TextSpan(0, 0)), cast[string]((cast[Assembly](typeof(Assembly).GetMethod(\"LoadFile\", []Type{typeof(string)})!!.Invoke(nil, []object?{\"$escapedHelper\"})!!)).GetType(\"DynamicHelper5138.Helper\")!!.GetMethod(\"Tag\")!!.Invoke(nil, nil)!!))"
         } else if leakMode == "loadfrom" || leakMode == "loadfile" {
             let escapedHelper = EscapeSource(extraPath ?? "")
             let loadMethod = if leakMode == "loadfrom" {
@@ -2442,18 +2556,28 @@ open class CompilerWorkerTests : IDisposable {
             "import System.IO.Pipes\n"
         } else if leakMode == "culture" || leakMode == "numeric" {
             "import System.Globalization\n"
-        } else if leakMode == "loadfrom" || leakMode == "loadfile" {
+        } else if leakMode == "staticlist" {
+            "import System.Collections.Generic\n"
+        } else if leakMode == "encodingprovider" {
+            "import System.Text\n"
+        } else if leakMode == "loadfrom" || leakMode == "loadfile" || leakMode == "reflectedloadfile" {
             "import System.Reflection\n"
         } else if leakMode == "native" || leakMode == "directnative" || leakMode == "gchandle" {
             "import System.Runtime.InteropServices\n"
         } else {
             ""
         }
-        let helperMember = if leakMode == "checkexecutionflow" {
-            "private func ObserveAsyncLocalFlow() string {\n" +
-                "let local = AsyncLocal[string]()\nlocal.Value = \"flow-ok\"\n" +
-                "let observed = Task.Run(() -> local.Value ?? \"lost\").GetAwaiter().GetResult()\n" +
-                "return ExecutionContext.IsFlowSuppressed().ToString() + \"|\" + observed\n}\n"
+        let sharedExtra = if leakMode == "staticcounter" {
+            "var StaticCounter int32 = 0\n"
+        } else if leakMode == "staticlist" {
+            "let StaticItems List[int32] = List[int32]()\n"
+        } else {
+            ""
+        }
+        let extraType = if leakMode == "encodingprovider" {
+            "class ProbeEncodingProvider : EncodingProvider {\n" +
+                "override func GetEncoding(codepage int32) Encoding? -> nil\n" +
+                "override func GetEncoding(name string) Encoding? -> nil\n}\n"
         } else {
             ""
         }
@@ -2465,15 +2589,16 @@ open class CompilerWorkerTests : IDisposable {
                 "import System.Runtime.CompilerServices\n" +
                 "import System.Threading\nimport System.Threading.Tasks\n" +
                 "import GSharp.Core.CodeAnalysis\nimport GSharp.Core.CodeAnalysis.Analyzers\n" +
-                "import GSharp.Core.CodeAnalysis.Text\n" +
+                "import GSharp.Core.CodeAnalysis.Text\n$extraType" +
                 "@GSharpDiagnosticAnalyzer\nclass ProbeAnalyzer : GSharpDiagnosticAnalyzer {\n" +
                 "override prop SupportedDiagnostics ImmutableArray[DiagnosticDescriptor] -> ImmutableArray.Create(Rule)\n" +
                 "override func Initialize(context AnalysisContext) {\n" +
                 "$markerCode$leakCode" +
                 "context.RegisterSyntaxTreeAction((ctx SyntaxTreeAnalysisContext) -> {\n" +
                 "ctx.ReportDiagnostic($reportExpr)\n" +
-                "})\n}\n$helperMember" +
-                "shared { let Rule DiagnosticDescriptor = DiagnosticDescriptor(\"WRK5138\", \"Probe\", \"probe:{0}\", \"Test\", DiagnosticSeverity.Warning, true) }\n}"
+                "})\n}\n" +
+                "shared {\n$sharedExtra" +
+                "let Rule DiagnosticDescriptor = DiagnosticDescriptor(\"WRK5138\", \"Probe\", \"probe:{0}\", \"Test\", DiagnosticSeverity.Warning, true)\n}\n}"
         )
         let analyzer = Path.Combine(directory, fileName)
         let (analyzerExit, analyzerDiagnostics) = Standalone(
