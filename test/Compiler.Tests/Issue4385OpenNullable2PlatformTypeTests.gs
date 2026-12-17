@@ -903,6 +903,60 @@ Console.Write("${directEq}:${directCalls}|${guardedEq}:${guardedCalls}|${plainEq
     }
 
     @Fact
+    func ConditionalConstrainedReceiverCalls_ElideMethodAndArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable disable
+using System.Diagnostics;
+namespace Issue4385Conditional {
+    public static class ImportedTrace {
+        public static int Calls;
+    }
+
+    public class ImportedBase {
+        [Conditional("NOT_DEFINED_IMPORTED_4385")]
+        public void Keep(int value) { ImportedTrace.Calls++; }
+    }
+}
+`, "Issue4385ConditionalLib")
+        let program = fixture.Compile(`import System
+import System.Diagnostics
+import Issue4385Conditional
+
+shared class Trace {
+    var SourceCalls int32 = 0
+    var ArgumentCalls int32 = 0
+}
+
+class SourceBase {
+    @Conditional("NOT_DEFINED_SOURCE_4385")
+    func Keep(value int32) {
+        Trace.SourceCalls++
+    }
+}
+
+func Argument() int32 {
+    Trace.ArgumentCalls++
+    return 1
+}
+
+func CallImported[U ImportedBase](receiver U) {
+    receiver.Keep(Argument())
+}
+
+func CallSource[U SourceBase](receiver U) {
+    receiver.Keep(Argument())
+}
+
+CallImported[ImportedBase](ImportedBase())
+CallSource[SourceBase](SourceBase())
+Console.Write(
+    "${ImportedTrace.Calls}:${Trace.SourceCalls}:${Trace.ArgumentCalls}"
+)`, "ConditionalConstrainedReceiver4385", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal(Encoding.UTF8.GetBytes("0:0:0"), fixture.RunBytes(program))
+    }
+
+    @Fact
     func OpenNullable2_ClassConstrainedStillStatedNullable_RejectsDirectNonNullReturn() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = `import System.Collections.Generic

@@ -71,6 +71,14 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         this.tempPrefix = tempPrefix
     }
 
+    protected override func RewriteExpression(node BoundExpression) BoundExpression {
+        // Elided calls suppress operand evaluation; leave the complete call untouched.
+        if node is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+            return node
+        }
+        return base.RewriteExpression(node)
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
