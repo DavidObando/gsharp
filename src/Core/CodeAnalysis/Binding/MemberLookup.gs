@@ -1597,6 +1597,22 @@ internal class MemberLookup {
             ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]
         ] = ConditionalWeakTable[Type, ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]]()
 
+        // Bound negative probes per Type so permanent host CLR types do not grow unboundedly
+        // across long-running language-server sessions or worker requests (#5134).
+        internal const MaxNegativeMethodProbesPerType int32 = 256
+
+        private let createMethodsIncludingSelfAndInterfacesBucket ConditionalWeakTable[
+            Type,
+            ConcurrentDictionary[string, IReadOnlyList[MethodInfo]]
+        ].CreateValueCallback = (_ Type) -> ConcurrentDictionary[string, IReadOnlyList[MethodInfo]](
+            StringComparer.Ordinal
+        )
+
+        private let methodsIncludingSelfAndInterfacesNegativeCounts ConditionalWeakTable[
+            ConcurrentDictionary[string, IReadOnlyList[MethodInfo]],
+            StrongBox[int32]
+        ] = ConditionalWeakTable[ConcurrentDictionary[string, IReadOnlyList[MethodInfo]], StrongBox[int32]]()
+
         // ----- CLR-side type walks -----
         /// Enumerates [`t`](paramref) followed by every interface it
         /// implements (direct and inherited). The common building block used by
@@ -1946,13 +1962,9 @@ internal class MemberLookup {
                     }
                 }
             }
-            return Volatile
-                .Read(&methodsIncludingSelfAndInterfacesCache)
-                .GetValue(
-                clrType,
-                (_ Type) -> ConcurrentDictionary[string, IReadOnlyList[MethodInfo]](StringComparer.Ordinal)
-            )
-                .GetOrAdd(
+            let cacheKey = if !includeInternal && !includeExplicitInterfaceMembers {
+                name
+            } else {
                 (
                     if includeInternal {
                         name + InternalCandidatesCacheKeySuffix
@@ -1966,11 +1978,34 @@ internal class MemberLookup {
                     } else {
                         string.Empty
                     }
-                ),
-                (_ string) -> CollectCandidates(
-                    (owner Type) -> includeInternal && object.ReferenceEquals(owner.Assembly, clrType.Assembly)
                 )
+            }
+            let bucket = Volatile.Read(&methodsIncludingSelfAndInterfacesCache).GetValue(
+                clrType,
+                createMethodsIncludingSelfAndInterfacesBucket
             )
+            if bucket.TryGetValue(cacheKey, out var cached) {
+                return cached
+            }
+            let candidates = CollectCandidates(
+                (owner Type) -> includeInternal && object.ReferenceEquals(owner.Assembly, clrType.Assembly)
+            )
+            if candidates.Count > 0 {
+                return bucket.GetOrAdd(cacheKey, candidates)
+            }
+            let empty IReadOnlyList[MethodInfo] = Array.Empty[MethodInfo]()
+            let negativeCounter = methodsIncludingSelfAndInterfacesNegativeCounts.GetOrCreateValue(bucket)
+            if Volatile.Read(&negativeCounter.Value) < MaxNegativeMethodProbesPerType {
+                let claimed = Interlocked.Increment(&negativeCounter.Value)
+                if claimed <= MaxNegativeMethodProbesPerType {
+                    if !bucket.TryAdd(cacheKey, empty) {
+                        Interlocked.Decrement(&negativeCounter.Value)
+                    }
+                } else {
+                    Interlocked.Decrement(&negativeCounter.Value)
+                }
+            }
+            return empty
         }
 
         /// Issue #4013: the interface declaring an abstract instance member named
