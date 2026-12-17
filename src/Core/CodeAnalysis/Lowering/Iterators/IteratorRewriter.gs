@@ -113,11 +113,23 @@ shared class IteratorRewriter {
             throw ArgumentNullException("program")
         }
         let plans = ImmutableArray.CreateBuilder[IteratorStateMachinePlan]()
+        let candidates = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]]()
+        for pair in program.Functions {
+            let body = pair.Value
+            if BodyFacts.HasNestedFunctionLiteral(body) ||
+                (GetIteratorElementType(pair.Key.Type, out _) != nil && IteratorDetection.ContainsYield(body)) {
+                candidates.Add(pair)
+            }
+        }
+        if candidates.Count == 0 {
+            return IteratorRewriteResult(program, plans.ToImmutable())
+        }
         let nestedCollector = NestedIteratorCollector(plans)
         // Issue #4663: the name order ties for same-named functions; break ties stably.
-        for pair in program
-            .Functions
-            .OrderBy((p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name, StringComparer.Ordinal)
+        for pair in candidates.OrderBy(
+            (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key.Name,
+            StringComparer.Ordinal
+        )
             .ThenBy(
             (p KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> p.Key,
             SymbolSourceOrderComparer.Instance

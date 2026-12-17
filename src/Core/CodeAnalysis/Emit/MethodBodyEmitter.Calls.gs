@@ -709,6 +709,9 @@ internal partial class MethodBodyEmitter {
             if object.ReferenceEquals(receiver.Definition ?? receiver, declaringDefinition) {
                 return receiver
             }
+            if !declaring.IsConstructedNestedType && !ReflectionMetadataEmitter.IsUserGenericTypeReference(declaring) {
+                return declaring
+            }
             return receiver.FindConstructedGenericBase(
                 (definition StructSymbol) -> object.ReferenceEquals(definition, declaringDefinition)
             ) ??

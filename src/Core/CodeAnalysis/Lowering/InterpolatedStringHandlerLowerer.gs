@@ -756,20 +756,27 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 program.HasExplicitConsumerAssemblyName
             )
             var changed = false
-            let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+            var functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Functions(program) {
                 let newBody = cast[BoundBlockStatement](lowerer.RewriteStatement(pair.Value))
-                functions[pair.Key] = newBody
-                changed |= newBody != pair.Value
+                if !object.ReferenceEquals(newBody, pair.Value) {
+                    functions ??= program.Functions.ToBuilder()
+                    functions[pair.Key] = newBody
+                    changed = true
+                }
             }
             let statement = cast[BoundBlockStatement](lowerer.RewriteStatement(program.Statement))
-            changed |= statement != program.Statement
-            let initializers = program.Initializers.ToBuilder()
+            changed |= !object.ReferenceEquals(statement, program.Statement)
+            var initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Initializers(program) {
-                initializers[pair.Key] = pair.Value.Rewrite(lowerer.RewriteExpression, lowerer.RewriteStatement)
-                changed |= initializers[pair.Key] != pair.Value
+                let rewritten = pair.Value.Rewrite(lowerer.RewriteExpression, lowerer.RewriteStatement)
+                if !object.ReferenceEquals(rewritten, pair.Value) {
+                    initializers ??= program.Initializers.ToBuilder()
+                    initializers[pair.Key] = rewritten
+                    changed = true
+                }
             }
             // Issue #975: base-constructor-initializer arguments (`: base(args)`) are
             // stored on the constructor / struct symbols rather than inside a method
@@ -783,15 +790,27 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 changed |= lowerer.RewriteFieldInitializers(structSym)
             }
             for interfaceSym in program.Interfaces {
-                let initializers = interfaceSym.StaticFieldInitializers.ToBuilder()
+                if interfaceSym.StaticFieldInitializers.IsEmpty {
+                    continue
+                }
+                var ifaceInitializers ImmutableDictionary[FieldSymbol, BoundExpression].Builder? = nil
                 for pair in BoundProgramOrder.FieldInitializers(interfaceSym.StaticFieldInitializers) {
                     let rewritten = lowerer.RewriteExpression(pair.Value)
-                    initializers[pair.Key] = rewritten
-                    changed |= rewritten != pair.Value
+                    if !object.ReferenceEquals(rewritten, pair.Value) {
+                        ifaceInitializers ??= interfaceSym.StaticFieldInitializers.ToBuilder()
+                        ifaceInitializers[pair.Key] = rewritten
+                        changed = true
+                    }
                 }
-                interfaceSym.SetStaticFieldInitializers(initializers.ToImmutable())
+                if ifaceInitializers != nil {
+                    interfaceSym.SetStaticFieldInitializers(ifaceInitializers.ToImmutable())
+                }
             }
-            let diagnostics = program.Diagnostics.AddRange(lowerer.diagnostics.ToImmutableArray())
+            let diagnostics = if lowerer.diagnostics.Count == 0 {
+                program.Diagnostics
+            } else {
+                program.Diagnostics.AddRange(lowerer.diagnostics.ToImmutableArray())
+            }
             if !changed && diagnostics.Length == program.Diagnostics.Length {
                 return program
             }
@@ -799,7 +818,7 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 program.EntryPointPackage,
                 program.Packages,
                 diagnostics,
-                functions.ToImmutable(),
+                functions?.ToImmutable() ?? program.Functions,
                 program.EntryPoint,
                 statement,
                 program.Structs,
@@ -808,7 +827,7 @@ internal class InterpolatedStringHandlerLowerer : NestedFunctionBodyRewriter {
                 program.Globals,
                 program.Delegates
             ){
-                Initializers = initializers.ToImmutable(),
+                Initializers = initializers?.ToImmutable() ?? program.Initializers,
                 Imports = program.Imports,
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,

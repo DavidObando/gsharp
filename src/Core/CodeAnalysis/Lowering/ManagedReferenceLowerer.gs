@@ -387,40 +387,62 @@ internal class ManagedReferenceLowerer : BoundTreeRewriter {
     shared {
         internal func Lower(program BoundProgram, references ReferenceResolver) BoundProgram {
             let rewriter = ManagedReferenceLowerer(references, program.ConsumerAssemblyName)
-            let functions = program.Functions.ToBuilder()
+            var changed = false
+            var functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Functions(program) {
                 rewriter.function = pair.Key
-                functions[pair.Key] = cast[BoundBlockStatement](rewriter.RewriteStatement(pair.Value))
+                let rewritten = cast[BoundBlockStatement](rewriter.RewriteStatement(pair.Value))
+                if !object.ReferenceEquals(rewritten, pair.Value) {
+                    functions ??= program.Functions.ToBuilder()
+                    functions[pair.Key] = rewritten
+                    changed = true
+                }
             }
-            let initializers = program.Initializers.ToBuilder()
+            var initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan].Builder? = nil
             for pair in BoundProgramOrder.Initializers(program) {
                 rewriter.function = pair.Value.Function
-                initializers[pair.Key] = pair.Value.Rewrite(rewriter.RewriteExpression, rewriter.RewriteStatement)
+                let rewritten = pair.Value.Rewrite(rewriter.RewriteExpression, rewriter.RewriteStatement)
+                if !object.ReferenceEquals(rewritten, pair.Value) {
+                    initializers ??= program.Initializers.ToBuilder()
+                    initializers[pair.Key] = rewritten
+                    changed = true
+                }
             }
             for pair in rewriter.methods {
+                functions ??= program.Functions.ToBuilder()
                 functions[pair.Key] = pair.Value
+                changed = true
             }
+            if !changed && rewriter.helpers.Count == 0 {
+                return program
+            }
+            let finalFunctions = functions?.ToImmutable() ?? program.Functions
             let statement = if program.EntryPoint is {} entry && program.Functions.TryGetValue(entry, out var body) &&
                 object.ReferenceEquals(body, program.Statement) {
-                functions[entry]
+                finalFunctions[entry]
             } else {
                 program.Statement
+            }
+            let finalStructs = if rewriter.helpers.Count == 0 {
+                program.Structs
+            } else {
+                program.Structs.AddRange(rewriter.helpers)
             }
             return BoundProgram(
                 program.EntryPointPackage,
                 program.Packages,
                 program.Diagnostics,
-                functions.ToImmutable(),
+                finalFunctions,
                 program.EntryPoint,
                 statement,
-                program.Structs.AddRange(rewriter.helpers),
+                finalStructs,
                 program.Interfaces,
                 program.Enums,
                 program.Globals,
                 program.Delegates
             ){
-                Initializers = initializers.ToImmutable(),
+                Initializers = initializers?.ToImmutable() ?? program.Initializers,
                 Imports = program.Imports,
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,

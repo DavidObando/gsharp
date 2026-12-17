@@ -2232,20 +2232,27 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
         func Lower(program BoundProgram) BoundProgram {
             let lowerer = ExpressionTreeLowerer()
             var changed = false
-            let functions = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
+            var functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Functions(program) {
                 let newBody = cast[BoundBlockStatement](lowerer.RewriteStatement(pair.Value))
-                functions[pair.Key] = newBody
-                changed |= newBody != pair.Value
+                if !object.ReferenceEquals(newBody, pair.Value) {
+                    functions ??= program.Functions.ToBuilder()
+                    functions[pair.Key] = newBody
+                    changed = true
+                }
             }
             let statement = cast[BoundBlockStatement](lowerer.RewriteStatement(program.Statement))
-            changed |= statement != program.Statement
-            let initializers = program.Initializers.ToBuilder()
+            changed |= !object.ReferenceEquals(statement, program.Statement)
+            var initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan].Builder? = nil
             // Issue #4663: deterministic order, never identity-hash order.
             for pair in BoundProgramOrder.Initializers(program) {
-                initializers[pair.Key] = pair.Value.Rewrite(lowerer.RewriteExpression, lowerer.RewriteStatement)
-                changed |= initializers[pair.Key] != pair.Value
+                let rewritten = pair.Value.Rewrite(lowerer.RewriteExpression, lowerer.RewriteStatement)
+                if !object.ReferenceEquals(rewritten, pair.Value) {
+                    initializers ??= program.Initializers.ToBuilder()
+                    initializers[pair.Key] = rewritten
+                    changed = true
+                }
             }
             if !changed {
                 return program
@@ -2254,7 +2261,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 program.EntryPointPackage,
                 program.Packages,
                 program.Diagnostics,
-                functions.ToImmutable(),
+                functions?.ToImmutable() ?? program.Functions,
                 program.EntryPoint,
                 statement,
                 program.Structs,
@@ -2263,7 +2270,7 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
                 program.Globals,
                 program.Delegates
             ){
-                Initializers = initializers.ToImmutable(),
+                Initializers = initializers?.ToImmutable() ?? program.Initializers,
                 Imports = program.Imports,
                 FriendAssemblies = program.FriendAssemblies,
                 AssemblyAttributes = program.AssemblyAttributes,

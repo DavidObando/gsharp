@@ -50,6 +50,9 @@ internal class ManagedAliasPlanner : BoundTreeRewriter {
         } else {
             default(BoundExpression?)
         }
+        if object.ReferenceEquals(body, node.Body) && object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
+            return node
+        }
         return node.WithRewritten(body, node.CapturedVariables, closedArg)
     }
 

@@ -89,19 +89,75 @@ internal class SlotPlanner {
     ) -> NullConditionalCollector(sink).Visit(node)
 
     func CollectBlockExpressionLocals(body BoundBlockStatement, sink List[VariableSymbol]) {
-        let collector = BlockExpressionLocalCollector()
-        collector.Visit(body)
-        sink.AddRange(collector.Variables)
+        BlockExpressionLocalCollector(sink).Visit(body)
+    }
+
+    /// Populates all expression/statement scratch sinks in one fused AST traversal (#5144).
+    func CollectFusedSlots(body BoundBlockStatement, scratch PlannerScratch, collectRootStackAllocs bool) {
+        if scratch.NullConditionals.Count != 0 {
+            scratch.NullConditionals.Clear()
+        }
+        if scratch.StructLiterals.Count != 0 {
+            scratch.StructLiterals.Clear()
+        }
+        if scratch.MapIndexReads.Count != 0 {
+            scratch.MapIndexReads.Clear()
+        }
+        if scratch.DefaultExpressions.Count != 0 {
+            scratch.DefaultExpressions.Clear()
+        }
+        if scratch.StackAllocs.Count != 0 {
+            scratch.StackAllocs.Clear()
+        }
+        if scratch.RootStackAllocs.Count != 0 {
+            scratch.RootStackAllocs.Clear()
+        }
+        if scratch.IndexAssignmentValueSpills.Count != 0 {
+            scratch.IndexAssignmentValueSpills.Clear()
+        }
+        if scratch.AssignmentValueSpills.Count != 0 {
+            scratch.AssignmentValueSpills.Clear()
+        }
+        if scratch.NullableUnwraps.Count != 0 {
+            scratch.NullableUnwraps.Clear()
+        }
+        if scratch.NullableCoalesces.Count != 0 {
+            scratch.NullableCoalesces.Clear()
+        }
+        if scratch.LiftedBinaryOperators.Count != 0 {
+            scratch.LiftedBinaryOperators.Clear()
+        }
+        if scratch.NullableConversions.Count != 0 {
+            scratch.NullableConversions.Clear()
+        }
+        FusedSlotCollector(scratch, collectRootStackAllocs).Visit(body)
     }
 
     func CollectExpressionBlockLabels(node BoundNode, sink HashSet[BoundLabel]) -> ExpressionBlockLabelCollector(
         sink
     ).Visit(node)
 
-    func CollectFunctionLiterals() List[BoundFunctionLiteralExpression] {
+    func CollectFunctionLiterals() List[BoundFunctionLiteralExpression] -> this.CollectFunctionLiteralsAndGoStatements(
+        collectGoStatements: false
+    )
+        .Lambdas
+
+    func CollectFunctionLiteralsAndGoStatements(collectGoStatements bool = true)(
+        Lambdas List[BoundFunctionLiteralExpression],
+        GoStatements List[BoundGoStatement]
+    ) {
         let sink = List[BoundFunctionLiteralExpression]()
+        let goSink List[BoundGoStatement] = List[BoundGoStatement]()
         this.LambdaTargetDelegateTypes.Clear()
-        let collector = LambdaCollector(sink, this.LambdaTargetDelegateTypes)
+        let collector = LambdaCollector(
+            sink,
+            this.LambdaTargetDelegateTypes,
+            if collectGoStatements {
+                goSink
+            } else {
+                nil
+            }
+        )
         // Issue #598: iterate Program.Functions in deterministic order
         // (source-position, then name) so lambda literals are collected in a
         // stable sequence regardless of ImmutableDictionary iteration order.
@@ -118,6 +174,7 @@ internal class SlotPlanner {
             }
             collector.Visit(plan.Body)
         }
+        collector.CollectGo = false
         for type in this
             .emitCtx
             .Program
@@ -181,7 +238,7 @@ internal class SlotPlanner {
                 }
             }
         }
-        return sink
+        return (sink, goSink)
     }
 
     func CollectGoStatements() List[BoundGoStatement] {
@@ -597,8 +654,7 @@ internal class SlotPlanner {
                 locals Dictionary[VariableSymbol, int32],
                 localTypes List[TypeSymbol]
             ) {
-                if !locals.ContainsKey(variable) {
-                    locals[variable] = localTypes.Count
+                if locals.TryAdd(variable, localTypes.Count) {
                     localTypes.Add(variable.Type)
                 }
             }
@@ -654,18 +710,16 @@ internal class SlotPlanner {
     }
 
     private class BlockExpressionLocalCollector : BoundTreeWalker {
-        init() {
-            Variables = List[VariableSymbol]()
-        }
+        private let sink List[VariableSymbol]
 
-        prop Variables List[VariableSymbol] {
-            get;
+        init(sink List[VariableSymbol]) {
+            this.sink = sink
         }
 
         protected override func VisitBlockExpression(node BoundBlockExpression) {
             for statement in node.Statements {
                 if statement is BoundVariableDeclaration declaration {
-                    this.Variables.Add(declaration.Variable)
+                    this.sink.Add(declaration.Variable)
                 }
             }
             base.VisitBlockExpression(node)
@@ -699,20 +753,38 @@ internal class SlotPlanner {
     private class LambdaCollector : BoundTreeWalker {
         private let sink List[BoundFunctionLiteralExpression]
         private let targetDelegateTypes Dictionary[BoundFunctionLiteralExpression, TypeSymbol]
+        private let goSink List[BoundGoStatement]?
         private let seen HashSet[BoundFunctionLiteralExpression] = HashSet[BoundFunctionLiteralExpression](
             ReferenceEqualityComparer.Instance
         )
         private let multiTargeted HashSet[BoundFunctionLiteralExpression] = HashSet[BoundFunctionLiteralExpression](
             ReferenceEqualityComparer.Instance
         )
+        private let seenGo HashSet[BoundGoStatement]?
         private var quoteDepth int32
+        internal var CollectGo bool
 
         init(
             sink List[BoundFunctionLiteralExpression],
-            targetDelegateTypes Dictionary[BoundFunctionLiteralExpression, TypeSymbol]
+            targetDelegateTypes Dictionary[BoundFunctionLiteralExpression, TypeSymbol],
+            goSink List[BoundGoStatement]? = nil
         ) {
             this.sink = sink
             this.targetDelegateTypes = targetDelegateTypes
+            this.goSink = goSink
+            this.seenGo = if goSink != nil {
+                HashSet[BoundGoStatement]()
+            } else {
+                nil
+            }
+            this.CollectGo = goSink != nil
+        }
+
+        protected override func VisitGoStatement(node BoundGoStatement) {
+            if this.CollectGo && this.goSink != nil && this.seenGo != nil && this.seenGo.Add(node) {
+                this.goSink.Add(node)
+            }
+            base.VisitGoStatement(node)
         }
 
         private func RecordTarget(lambda BoundFunctionLiteralExpression, targetType TypeSymbol) {
@@ -1473,7 +1545,7 @@ internal class SlotPlanner {
         }
 
         shared {
-            private func IsLiftedValueTypeClrBinary(node BoundClrBinaryOperatorExpression) bool {
+            internal func IsLiftedValueTypeClrBinary(node BoundClrBinaryOperatorExpression) bool {
                 // The binder only ever produces this node with BOTH operands
                 // already Nullable<T>-converted when lifting applies (mixed-mode
                 // wraps the bare side); a plain (non-lifted) Stream C/D call site
@@ -1489,7 +1561,7 @@ internal class SlotPlanner {
                 return node.Left.Type.IsValueTypeNullable && node.Right.Type.IsValueTypeNullable
             }
 
-            private func IsLiftedValueTypeBinary(node BoundBinaryExpression) bool {
+            internal func IsLiftedValueTypeBinary(node BoundBinaryExpression) bool {
                 let leftIsValueNullable = NullableLifting.IsValueTypeNullable(node.Left.Type)
                 if !leftIsValueNullable {
                     return false
@@ -1563,13 +1635,192 @@ internal class SlotPlanner {
         }
 
         shared {
-            private func IsLiftedNullableConversion(
+            internal func IsLiftedNullableConversion(
                 source TypeSymbol,
                 target TypeSymbol
             ) bool -> source.TryGetStatedNullableUnderlying(out var fromUnderlying) &&
                 target.TryGetStatedNullableUnderlying(out var toUnderlying) &&
                 EmitMetadataHelpers.IsImportedOrBuiltInValueType(fromUnderlying) &&
                 EmitMetadataHelpers.IsImportedOrBuiltInValueType(toUnderlying) && fromUnderlying != toUnderlying
+        }
+    }
+
+    /// Single-pass walker that populates all 12 independent slot sinks in (cref:PlannerScratch) (#5144).
+    private class FusedSlotCollector : BoundTreeWalker {
+        private let scratch PlannerScratch
+        private let collectRootStackAllocs bool
+
+        init(scratch PlannerScratch, collectRootStackAllocs bool) {
+            this.scratch = scratch
+            this.collectRootStackAllocs = collectRootStackAllocs
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil {
+                return
+            }
+            if this.collectRootStackAllocs {
+                switch node {
+                    case es is BoundExpressionStatement {
+                        this.AddIfRootStackAlloc(es.Expression)
+                        if es.Expression is BoundAssignmentExpression asn {
+                            this.AddIfRootStackAlloc(asn.Expression)
+                        }
+                    }
+                    case rs is BoundReturnStatement {
+                        this.AddIfRootStackAlloc(rs.Expression)
+                    }
+                    case vd is BoundVariableDeclaration {
+                        this.AddIfRootStackAlloc(vd.Initializer)
+                    }
+                    default { }
+                }
+            }
+            base.VisitStatement(node)
+        }
+
+        private func AddIfRootStackAlloc(expression BoundExpression?) {
+            if expression is BoundStackAllocExpression sa {
+                this.scratch.RootStackAllocs.Add(sa)
+            }
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if node == nil {
+                return
+            }
+            if node is BoundDefaultExpression de {
+                this.scratch.DefaultExpressions.Add(de)
+                return
+            }
+            if node is BoundStackAllocExpression sa {
+                this.scratch.StackAllocs.Add(sa)
+            }
+            base.VisitExpression(node)
+        }
+
+        protected override func VisitNullConditionalAccessExpression(node BoundNullConditionalAccessExpression) {
+            this.scratch.NullConditionals.Add(node)
+            base.VisitNullConditionalAccessExpression(node)
+        }
+
+        protected override func VisitStructLiteralExpression(node BoundStructLiteralExpression) {
+            this.scratch.StructLiterals.Add(node)
+            base.VisitStructLiteralExpression(node)
+        }
+
+        protected override func VisitIndexExpression(node BoundIndexExpression) {
+            if node.Target.Type is MapTypeSymbol {
+                this.scratch.MapIndexReads.Add(node)
+            }
+            base.VisitIndexExpression(node)
+        }
+
+        protected override func VisitIndexAssignmentExpression(node BoundIndexAssignmentExpression) {
+            this.scratch.IndexAssignmentValueSpills.Add(node)
+            base.VisitIndexAssignmentExpression(node)
+        }
+
+        protected override func VisitClrIndexAssignmentExpression(node BoundClrIndexAssignmentExpression) {
+            this.scratch.IndexAssignmentValueSpills.Add(node)
+            base.VisitClrIndexAssignmentExpression(node)
+        }
+
+        protected override func VisitPropertyAssignmentExpression(node BoundPropertyAssignmentExpression) {
+            this.scratch.AssignmentValueSpills.Add(node)
+            base.VisitPropertyAssignmentExpression(node)
+        }
+
+        protected override func VisitClrPropertyAssignmentExpression(node BoundClrPropertyAssignmentExpression) {
+            this.scratch.AssignmentValueSpills.Add(node)
+            base.VisitClrPropertyAssignmentExpression(node)
+        }
+
+        protected override func VisitFieldAssignmentExpression(node BoundFieldAssignmentExpression) {
+            if node.ReceiverExpression != nil {
+                this.scratch.AssignmentValueSpills.Add(node)
+            }
+            base.VisitFieldAssignmentExpression(node)
+        }
+
+        protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
+            if node.Expression.Type != TypeSymbol.Never {
+                if node.Variable is ParameterSymbol ps && ps.RefKind != RefKind.None {
+                    this.scratch.AssignmentValueSpills.Add(node)
+                } else if node.Variable is LocalVariableSymbol lvs && lvs.RefKind != RefKind.None {
+                    this.scratch.AssignmentValueSpills.Add(node)
+                }
+            }
+            base.VisitAssignmentExpression(node)
+        }
+
+        protected override func VisitIndirectAssignmentExpression(node BoundIndirectAssignmentExpression) {
+            this.scratch.AssignmentValueSpills.Add(node)
+            base.VisitIndirectAssignmentExpression(node)
+        }
+
+        protected override func VisitUnaryExpression(node BoundUnaryExpression) {
+            if node.Op.Kind != BoundUnaryOperatorKind.NullAssertion &&
+                node.Op.Kind != BoundUnaryOperatorKind.Identity &&
+                node.Operand.Type.IsStatedNullable &&
+                node.Type.IsStatedNullable &&
+                NullableLifting.IsValueTypeNullable(node.Operand.Type) {
+                this.scratch.NullableUnwraps.Add(node)
+            }
+            if node.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
+                var needsSlot = false
+                if node.Operand.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
+                    needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
+                        (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
+                        NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
+                } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
+                    needsSlot = true
+                }
+                if needsSlot {
+                    this.scratch.NullableUnwraps.Add(node)
+                }
+            }
+            base.VisitUnaryExpression(node)
+        }
+
+        protected override func VisitBinaryExpression(node BoundBinaryExpression) {
+            if node.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
+                var needsSlot = false
+                if node.Left.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
+                    needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
+                        (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
+                        NullableLifting.RequiresSymbolicNullableGetValue(node.Left.Type)
+                } else if SlotPlanner.IsReferenceTypeParameterCoalesceProbe(node, out _) {
+                    needsSlot = true
+                }
+                if needsSlot {
+                    this.scratch.NullableCoalesces.Add(node)
+                }
+            } else if LiftedBinaryOperatorCollector.IsLiftedValueTypeBinary(node) {
+                this.scratch.LiftedBinaryOperators.Add(node)
+            }
+            base.VisitBinaryExpression(node)
+        }
+
+        protected override func VisitClrBinaryOperatorExpression(node BoundClrBinaryOperatorExpression) {
+            if LiftedBinaryOperatorCollector.IsLiftedValueTypeClrBinary(node) {
+                this.scratch.LiftedBinaryOperators.Add(node)
+            }
+            base.VisitClrBinaryOperatorExpression(node)
+        }
+
+        protected override func VisitConversionExpression(node BoundConversionExpression) {
+            if NullableValueTypeConversionCollector.IsLiftedNullableConversion(node.Expression.Type, node.Type) {
+                this.scratch.NullableConversions.Add(node)
+            }
+            base.VisitConversionExpression(node)
+        }
+
+        protected override func VisitClrConversionCallExpression(node BoundClrConversionCallExpression) {
+            if node.IsLifted {
+                this.scratch.NullableConversions.Add(node)
+            }
+            base.VisitClrConversionCallExpression(node)
         }
     }
 

@@ -137,9 +137,9 @@ internal partial class MethodBodyEmitter {
     // ADR-0174 P3-8: async stepping information for a MoveNext body — the
     // yield/resume IL offsets of the hidden await markers keyed by state, and
     // the outermost catch handler (the builder's SetException route).
-    private let awaitYieldOffsets SortedDictionary[int32, int32] = SortedDictionary[int32, int32]()
+    private var awaitYieldOffsets SortedDictionary[int32, int32]?
 
-    private let awaitResumeOffsets SortedDictionary[int32, int32] = SortedDictionary[int32, int32]()
+    private var awaitResumeOffsets SortedDictionary[int32, int32]?
     private var tryDepth int32
     private var outermostCatchHandlerOffset int32 = -1
 
@@ -228,12 +228,14 @@ internal partial class MethodBodyEmitter {
     /// — i.e. it is not a state machine's `MoveNext`.
     prop AsyncStepping AsyncMethodSteppingInfo? {
         get {
-            if this.awaitYieldOffsets.Count == 0 {
+            let yieldOffsets = this.awaitYieldOffsets
+            if yieldOffsets == nil || yieldOffsets.Count == 0 {
                 return nil
             }
-            let awaits = ImmutableArray.CreateBuilder[(Yield int32, Resume int32)](this.awaitYieldOffsets.Count)
-            for (state, yieldOffset) in this.awaitYieldOffsets {
-                if this.awaitResumeOffsets.TryGetValue(state, out var resumeOffset) {
+            let resumeOffsets = this.awaitResumeOffsets
+            let awaits = ImmutableArray.CreateBuilder[(Yield int32, Resume int32)](yieldOffsets.Count)
+            for (state, yieldOffset) in yieldOffsets {
+                if resumeOffsets != nil && resumeOffsets.TryGetValue(state, out var resumeOffset) {
                     awaits.Add((yieldOffset, resumeOffset))
                 }
             }
@@ -261,6 +263,9 @@ internal partial class MethodBodyEmitter {
     }
 
     func EmitMethodBody(body BoundBlockStatement, alwaysAppendRet bool) {
+        if this.coordinator?.emitCtx.Pdb != nil && body.Statements.Length > 4 {
+            this.sequencePoints.EnsureCapacity(body.Statements.Length)
+        }
         if this.runtimeAsyncStructThisCopySlot >= 0 && this.runtimeAsyncStructThisType != nil {
             this.il.OpCode(ILOpCode.Ldarg_0)
             this.il.OpCode(ILOpCode.Ldobj)
@@ -439,9 +444,9 @@ internal partial class MethodBodyEmitter {
                 // ADR-0174 P3-8: the marker's offset is the yield/resume point
                 // the Portable PDB async-stepping blob reports for this await.
                 let markers = if awaitMarker.Kind == BoundNodeKind.AwaitYieldPoint {
-                    this.awaitYieldOffsets
+                    this.awaitYieldOffsets ??= SortedDictionary[int32, int32]()
                 } else {
-                    this.awaitResumeOffsets
+                    this.awaitResumeOffsets ??= SortedDictionary[int32, int32]()
                 }
                 markers.TryAdd(awaitMarker.State, this.il.Offset)
                 this.il.OpCode(ILOpCode.Nop)
