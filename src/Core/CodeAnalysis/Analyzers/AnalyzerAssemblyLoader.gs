@@ -1070,6 +1070,15 @@ class AnalyzerAssemblyLoader : IDisposable {
                 if reader.GetTableRowCount(TableIndex.ImplMap) > 0 {
                     return false
                 }
+                for handle in reader.TypeReferences {
+                    let typeRef = reader.GetTypeReference(handle)
+                    if reader.GetString(typeRef.Namespace) == "System.Runtime.InteropServices" {
+                        let name = reader.GetString(typeRef.Name)
+                        if name == "NativeLibrary" || name == "DllImportAttribute" || name == "LibraryImportAttribute" {
+                            return false
+                        }
+                    }
+                }
                 if !requireReuseContract {
                     return true
                 }

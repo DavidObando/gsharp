@@ -1162,7 +1162,8 @@ open class CompilerWorkerTests : IDisposable {
             "direct-native-analyzer.dll",
             "d1",
             leakMode: "directnative",
-            extraPath: directNativePath
+            extraPath: directNativePath,
+            optInReuse: true
         )
         File.WriteAllText(Path.Combine(directory, "input.gs"), "open class Sample { }")
         let output = List[string]()
