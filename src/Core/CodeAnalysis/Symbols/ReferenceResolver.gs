@@ -88,7 +88,8 @@ class ReferenceResolver : IDisposable {
         ScopedResolveKey,
         Type
     ]()
-    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?]
+    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?] =
+    ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?](ReferenceEqualityComparer.Instance)
 
     private data struct SemanticAggregateKey(Type Type, ConsumerAssemblyName string) : IEquatable[
         SemanticAggregateKey
@@ -847,9 +848,6 @@ class ReferenceResolver : IDisposable {
         )
         this.targetingPackPolicy = targetingPackPolicy
         this.resolveCache = ConcurrentDictionary[string, ResolvedTypeEntry](Environment.ProcessorCount, 1024)
-        this.MissingHierarchyCache = ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?](
-            ReferenceEqualityComparer.Instance
-        )
         this.extensionBlockMembersCache = ConcurrentDictionary[Type, ImportedExtensionBlockMembers](
             ReferenceEqualityComparer.Instance
         )
@@ -914,7 +912,6 @@ class ReferenceResolver : IDisposable {
         this.conflictingExplicitReferenceNames = borrowedState.ConflictingExplicitReferenceNames
         this.targetingPackPolicy = borrowedState.TargetingPackPolicy
         this.resolveCache = borrowedState.PositiveResolveCache
-        this.MissingHierarchyCache = borrowedState.MissingHierarchyCache
         this.extensionBlockMembersCache = borrowedState.ExtensionBlockMembersCache
         this.typeNameIndex = borrowedState.TypeNameIndex
         this.namespaceIndex = Lazy[ImmutableHashSet[string]](
@@ -1446,7 +1443,9 @@ class ReferenceResolver : IDisposable {
         visibleResolveCache.Clear()
         semanticAggregateCache.Clear()
         negativeResolveCache.Clear()
+        MissingHierarchyCache.Clear()
         CurrentAssemblyName = nil
+        Volatile.Write(&downlevelTarget, 0)
         Volatile.Write(&warmNameIndex, default(Dictionary[string, int32]?))
         Volatile.Write(&utf8LiteralMembers, default(ClrSpanTypes.Utf8LiteralMembers?))
         if borrowedState is {} state {
@@ -2122,15 +2121,12 @@ class ReferenceResolver : IDisposable {
         }
     }
 
-    // Issue #4924: TargetsDownlevelFramework, computed once per resolver (0 = not yet
-    // computed, 1 = downlevel, 2 = not). The value cannot change, so a racing first
-    // computation stores the same answer.
+    // Issue #4924 / #5145: TargetsDownlevelFramework resolves System.Object using consumer
+    // visibility, so keep this flag strictly request-local (0 = not yet computed, 1 = downlevel,
+    // 2 = not).
     private var downlevelTarget int32 = 0
 
     private func IsDownlevelTarget() bool {
-        if borrowedState is {} shared {
-            return shared.IsDownlevelTarget(this)
-        }
         var state = Volatile.Read(&downlevelTarget)
         if state == 0 {
             state = if TargetsDownlevelFramework() {
@@ -2254,115 +2250,21 @@ class ReferenceResolver : IDisposable {
     func MapClrTypeToReferences(hostType Type?) Type? -> ProjectClrType(hostType, CurrentAssemblyName)
 
     @return: NotNullIfNotNull("hostType")
-    internal func ProjectClrType(hostType Type?, consumerAssemblyName string?) Type? {
-        if hostType == nil {
-            return nil
-        }
-        // Issue #2126: the overload-resolution sentinels (the inline `out var`
-        // placeholder and the untyped `default` literal) are synthetic marker
-        // types defined in GSharp.Core purely for betterness ranking. They must
-        // be rebound to the resolved parameter's real type before binding
-        // completes and must NEVER be projected — a sentinel reaching here means
-        // an inline `out var`/`default` argument leaked out of a binder exit path
-        // without being rebound. Fail with an actionable internal-compiler-error
-        // that names the bug instead of the opaque MetadataLoadContext projection
-        // failure it would otherwise cause.
-        if object.ReferenceEquals(hostType, ClrOverloadResolution.InlineOutVarArgumentType) || object.ReferenceEquals(
-            hostType,
-            ClrOverloadResolution.DefaultLiteralArgumentType
-        ) ||
-            object.ReferenceEquals(hostType, ClrOverloadResolution.NeverArgumentType) || object.ReferenceEquals(
-            hostType,
-            ClrOverloadResolution.DeferredBranchyArgumentType
+    internal func ProjectClrType(hostType Type?, consumerAssemblyName string?) Type? -> ProjectClrTypeCore(
+        hostType,
+        metadataContext,
+        ownAssemblies,
+        (fullName string) -> if TryResolveType(
+            fullName,
+            requireExternalVisibility: false,
+            consumerAssemblyName,
+            out var mapped
         ) {
-            throw InvalidOperationException(
-                "Internal compiler error: the overload-resolution sentinel '${hostType.FullName}' escaped the " +
-                    "binder and reached type projection. An inline `out var`/`out let`/`out _` or `default` argument " +
-                    "was not rebound to its resolved parameter type on some binder exit path (issue #2126). This is a " +
-                    "compiler bug; the sentinel must never participate in generic inference, projection, or emit."
-            )
+            mapped
+        } else {
+            default(Type?)
         }
-        // The Default resolver searches host-runtime assemblies, so host types
-        // already share identity with anything TryResolveType returns. No
-        // projection is needed (and attempting one would be wasted work).
-        if metadataContext == nil {
-            return hostType
-        }
-        if hostType.IsArray {
-            // Type.GetElementType() is documented to return non-null exactly
-            // when IsArray/IsByRef/IsPointer is true (or the type is a generic
-            // parameter, handled separately below) — guaranteed here by the
-            // IsArray check on this line.
-            let mappedElement = ProjectClrType(hostType.GetElementType()!!, consumerAssemblyName)
-            let rank = hostType.GetArrayRank()
-            return if rank == 1 {
-                mappedElement!!.MakeArrayType()
-            } else {
-                mappedElement!!.MakeArrayType(rank)
-            }
-        }
-        // Byref (T&) and pointer (T*) types have no resolvable FullName, so they
-        // must be projected element-wise and re-wrapped. Handle them before the
-        // name-resolution fallback. The element itself may be an array, generic,
-        // or another shape, so recurse to keep the whole chain in the same
-        // context.
-        if hostType.IsByRef {
-            // See the IsArray branch above: GetElementType() is non-null here
-            // because IsByRef is true.
-            return ProjectClrType(hostType.GetElementType()!!, consumerAssemblyName)!!.MakeByRefType()
-        }
-        if hostType.IsPointer {
-            // See the IsArray branch above: GetElementType() is non-null here
-            // because IsPointer is true.
-            return ProjectClrType(hostType.GetElementType()!!, consumerAssemblyName)!!.MakePointerType()
-        }
-        if hostType.IsGenericType && !hostType.IsGenericTypeDefinition {
-            let mappedDefinition = ProjectClrType(hostType.GetGenericTypeDefinition(), consumerAssemblyName)
-            let hostArguments = hostType.GetGenericArguments()
-            let mappedArgs = [hostArguments.Length]Type
-            for var i = 0; i < hostArguments.Length; i++ {
-                mappedArgs[i] = ProjectClrType(hostArguments[i], consumerAssemblyName)!!
-            }
-            return mappedDefinition!!.MakeGenericType(mappedArgs)
-        }
-        // Open generic type/method parameters (e.g. the T of List`1 or of a
-        // generic method) carry no FullName and cannot be name-resolved. They
-        // are meaningful only relative to the generic definition that declares
-        // them, which is itself projected through this method, so the parameter
-        // is already in the correct context. Pass it through unchanged.
-        if hostType.IsGenericParameter {
-            return hostType
-        }
-        // A leaf type already declared by one of this resolver's own assemblies
-        // keeps its exact identity without name re-resolution (#6070).
-        if ownAssemblies.Contains(hostType.Assembly) {
-            return hostType
-        }
-        let fullName = hostType.FullName
-        if !string.IsNullOrEmpty(fullName) &&
-            TryResolveType(fullName, requireExternalVisibility: false, consumerAssemblyName, out var mapped) &&
-            mapped != nil {
-            return mapped
-        }
-        // No projection was possible. Returning the host type here would yield a
-        // cross-context identity mismatch that fails much later inside
-        // MakeGenericType/MakeGenericMethod with an opaque ArgumentException
-        // ("was not loaded by the MetadataLoadContext that loaded the generic
-        // type or method"). Surface the failure at the projection site instead,
-        // where the offending type is known.
-        let assemblyIdentity = hostType.Assembly?.GetName().FullName ??
-            hostType.Assembly?.GetName().Name ??
-            string.Empty
-        let ex = InvalidOperationException(
-            "Unable to project CLR type '$hostType' (assembly '${hostType.Assembly?.GetName().Name}') " +
-                "into the reference set's MetadataLoadContext. The type could not be resolved by name from the " +
-                "supplied references and is not a recognised array/byref/pointer/generic shape. Returning the host " +
-                "type would cause a cross-context identity mismatch in later reflection calls."
-        )
-        ex.Data[UnprojectableTypeNameKey] = hostType.FullName ?? hostType.Name
-        ex.Data[UnprojectableAssemblyNameKey] = assemblyIdentity
-        throw ex
-    }
+    )
 
     /// Resolves a well-known core CLR type (e.g. `System.Object`,
     /// `System.String`) by full name. Used by the emitter so type
@@ -7653,7 +7555,6 @@ internal sealed class ConsumerIndependentReferenceState {
     private var evicted bool = false
     private var disposed bool = false
     private var imageSet ReferenceImageSet?
-    private var downlevelTarget int32 = 0
 
     internal let Assemblies ImmutableArray[Assembly]
     internal let OwnAssemblies ImmutableHashSet[Assembly]
@@ -7667,8 +7568,6 @@ internal sealed class ConsumerIndependentReferenceState {
     internal let TypeNameIndex Lazy[ReferenceTypeNameIndex]
     internal let PositiveResolveCache ConcurrentDictionary[string, ReferenceResolver.ResolvedTypeEntry] =
     ConcurrentDictionary[string, ReferenceResolver.ResolvedTypeEntry](Environment.ProcessorCount, 1024)
-    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?] =
-    ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?](ReferenceEqualityComparer.Instance)
     internal let ExtensionBlockMembersCache ConcurrentDictionary[Type, ImportedExtensionBlockMembers] =
     ConcurrentDictionary[Type, ImportedExtensionBlockMembers](ReferenceEqualityComparer.Instance)
 
@@ -7754,19 +7653,6 @@ internal sealed class ConsumerIndependentReferenceState {
         }
     }
 
-    internal func IsDownlevelTarget(resolver ReferenceResolver) bool {
-        var state = Volatile.Read(&downlevelTarget)
-        if state == 0 {
-            state = if resolver.TargetsDownlevelFramework() {
-                1
-            } else {
-                2
-            }
-            Volatile.Write(&downlevelTarget, state)
-        }
-        return state == 1
-    }
-
     private func ProjectHostType(hostType Type?) Type? -> ReferenceResolver.ProjectClrTypeCore(
         hostType,
         MetadataContext,
@@ -7847,7 +7733,6 @@ internal sealed class ConsumerIndependentReferenceState {
 
     private func DisposeOwnedResources() {
         PositiveResolveCache.Clear()
-        MissingHierarchyCache.Clear()
         ExtensionBlockMembersCache.Clear()
         Volatile.Write(&imageSet, default(ReferenceImageSet?))
         MetadataContext.Dispose()

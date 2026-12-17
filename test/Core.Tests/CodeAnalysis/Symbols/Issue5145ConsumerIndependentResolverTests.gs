@@ -470,6 +470,68 @@ namespace System.Runtime.CompilerServices {
         }
     }
 
+    @Fact
+    func DownlevelTargetClassification_IsRequestLocalAcrossConsumers_InBothOrders() {
+        let shadowNetstandard = EmitCSharpLibrary(Path.Combine(directory, "netstandard.dll"), "netstandard", `
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendConsumer")]
+[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(string))]
+namespace System {
+    internal class Object { }
+}
+`)
+        // Put the shadowing netstandard assembly before runtime references so FriendConsumer resolves
+        // System.Object from netstandard (downlevel) while StrangerConsumer resolves the public CoreLib Object.
+        let refs = []string{shadowNetstandard}.Concat(
+            RuntimeReferences().Where(
+                (p string) -> !string.Equals(Path.GetFileName(p), "netstandard.dll", StringComparison.OrdinalIgnoreCase)
+            )
+        )
+            .ToArray()
+        let hostOnlyType = typeof(Issue5145ConsumerIndependentResolverTests)
+
+        // Order 1: Friend -> Stranger
+        {
+            using let cache = WorkerReferenceResolverCache()
+            var state1 object? = nil
+            {
+                using let friendResolver = cache.Acquire(refs)
+                friendResolver.CurrentAssemblyName = "FriendConsumer"
+                state1 = friendResolver.BorrowedStateIdentity
+                Assert.True(friendResolver.TargetsDownlevelFramework())
+                Assert.False(friendResolver.TryGetMemberLookupType(hostOnlyType, out _))
+            }
+            {
+                using let strangerResolver = cache.Acquire(refs)
+                strangerResolver.CurrentAssemblyName = "StrangerConsumer"
+                Assert.Same(state1, strangerResolver.BorrowedStateIdentity)
+                Assert.Equal(int64(1), cache.HitCount)
+                Assert.False(strangerResolver.TargetsDownlevelFramework())
+                Assert.True(strangerResolver.TryGetMemberLookupType(hostOnlyType, out _))
+            }
+        }
+
+        // Order 2: Stranger -> Friend
+        {
+            using let cache = WorkerReferenceResolverCache()
+            var state2 object? = nil
+            {
+                using let strangerResolver = cache.Acquire(refs)
+                strangerResolver.CurrentAssemblyName = "StrangerConsumer"
+                state2 = strangerResolver.BorrowedStateIdentity
+                Assert.False(strangerResolver.TargetsDownlevelFramework())
+                Assert.True(strangerResolver.TryGetMemberLookupType(hostOnlyType, out _))
+            }
+            {
+                using let friendResolver = cache.Acquire(refs)
+                friendResolver.CurrentAssemblyName = "FriendConsumer"
+                Assert.Same(state2, friendResolver.BorrowedStateIdentity)
+                Assert.Equal(int64(1), cache.HitCount)
+                Assert.True(friendResolver.TargetsDownlevelFramework())
+                Assert.False(friendResolver.TryGetMemberLookupType(hostOnlyType, out _))
+            }
+        }
+    }
+
     shared {
         private func RuntimeReferences()[]string {
             let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)
