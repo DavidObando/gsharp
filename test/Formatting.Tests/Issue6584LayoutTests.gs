@@ -81,6 +81,23 @@ func Literal() []int32 -> []int32{1, 2}
 `)
     }
 
+    @Fact
+    func Format_KeepsTheReceiverOfAShortChainThatEndsInACall() {
+        AssertFormats(`func Push(child Child, method Method) int32 {
+    let labelsPushed = child.Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(method.Declaration!!.Body), PrefixPremise.RestOfBody, more)
+    return labelsPushed
+}
+`, `func Push(child Child, method Method) int32 {
+    let labelsPushed = child.Diagnostics.PushPremiseIf(
+        PrefixBindingContext.IsOpen(method.Declaration!!.Body),
+        PrefixPremise.RestOfBody,
+        more
+    )
+    return labelsPushed
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
