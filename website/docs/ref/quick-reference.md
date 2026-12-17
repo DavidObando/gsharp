@@ -106,7 +106,7 @@ Here `name` is a `string?` supplied by the surrounding program. The result is ze
 
 ### Null coalescing
 
-`??` supplies a fallback. `!!` asserts presence and throws `NullReferenceException` at runtime when `nil`; prefer `?.`, `??`, or nullable bindings.
+`??` supplies a fallback. `!!` asserts presence and throws `NullReferenceException` for reference types or `InvalidOperationException` for nullable value types when `nil`; prefer `?.`, `??`, or nullable bindings.
 
 ### `if let`, `guard let`, and `while let`
 
@@ -222,7 +222,7 @@ Read [the interop Tour](../tour/dotnet-interop.md) for examples and [CLR interop
 | `new List<int>()` (C#) | `List[int32]()` (square brackets for generics; no `new` keyword). |
 | `where T : new()` (C#) | `[T init()]` (inline bracketed constraints; `init()` replaces `new()`). |
 | `^mask` bitwise NOT (Go) | `~mask` is bitwise complement; `^` is binary bitwise XOR. |
-| `value!!` as a safe cast | `value!!` throws at runtime if `nil`; use `?.`, `??`, `if let`, or `guard let`. |
+| `value!!` as a safe cast | `value!!` throws `NullReferenceException` (reference types) or `InvalidOperationException` (nullable value types) when `nil`; use `?.`, `??`, `if let`, or `guard let`. |
 | `func main()` (Go) | `func Main()` (capital `M`) or top-level statements (`GS0634`). |
 | `prop X int32 = 1` property initializer (C#) | Declare a field (`var x int32 = 1`) or assign the property inside `init` (`GS0640`). |
 

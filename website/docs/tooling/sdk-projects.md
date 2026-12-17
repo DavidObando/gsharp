@@ -125,7 +125,7 @@ The template defaults to `net10.0`. The SDK and compiler also support cross-targ
 </PropertyGroup>
 ```
 
-The compiler itself is hosted on .NET 10, but it loads the project's reference assemblies through handle-backed metadata readers so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
+The compiler itself is hosted on .NET 10, and loads the project's reference assemblies through an isolated metadata load context by default (with an opt-in handle-backed metadata reader path under migration) so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
 
 ## Conditional compilation symbols
 

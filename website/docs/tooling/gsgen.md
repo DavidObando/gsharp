@@ -73,6 +73,6 @@ See [SDK and project files](sdk-projects.md#gsgen-source-generator-host) for ful
 | `GS9204` | Info | Informational host status message. |
 | `GS9207` | Info | Unrecognized flag or malformed `/globaloption:` argument ignored by `gsgen`. Check flag spelling and `key=value` formatting. |
 | `GS9208` | Error | Generated implementing partial method could not be paired with your declaring `partial func` (for example, mismatched parameter names). Match the parameter names expected by the generator. |
-| `GS9209` | Error | Generator output translation error. Inspect the generated C# construct reported in the diagnostic message. |
+| `GS9209` | Error | A generator declared a positional parameter list on a `partial data class` or `partial data struct` that already has one (`gsc` also reports `GS0482`). Only one part of a data type may declare the positional list; remove your positional parameter list if the generator is meant to supply it. |
 
 For details on `GS9200`–`GS9209` and other compiler diagnostics, see the [diagnostics reference](../ref/diagnostics.md).

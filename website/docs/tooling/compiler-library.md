@@ -61,7 +61,7 @@ Choose a `ReferenceResolver` factory based on how strictly your host needs to is
 | Factory | Reference source | Recommended use |
 | --- | --- | --- |
 | `ReferenceResolver.ForReferencePack(targetFramework, packRoot?, runtimeDirectory?)` | Resolves `Microsoft.NETCore.App.Ref/<version>/ref/<tfm>` under `DOTNET_ROOT` (or `dotnet` on `PATH`) plus bundled G# runtimes. Never falls back to host-loaded assemblies. | Hermetic checking, test harnesses, and cross-targeting hosts. |
-| `ReferenceResolver.WithReferences(paths)` | Exact list of assembly paths supplied by the caller. Does not automatically append G# runtimes; pass the output of `ResolveDriverReferencePaths` if you want them included. | MSBuild/SDK-style builds with an explicit reference closure. |
+| `ReferenceResolver.WithReferences(paths)` | Supplied assembly paths, filtering out nonexistent paths, supplementing with host BCL fallback paths when needed, and falling back to `Default()` if no valid paths remain. Does not automatically append G# runtimes; pass the output of `ResolveDriverReferencePaths` if you want them included. | MSBuild/SDK-style builds supplying a complete `/r:` closure (for strict isolation without host-framework fallback, prefer `ForReferencePack`). |
 | `ReferenceResolver.WithRuntimeReferences(paths)` / `CaptureHostAssemblies()` | Builds references from host-loaded runtime assemblies plus explicit paths. Call `CaptureHostAssemblies()` once at startup to snapshot the host set. | Lightweight scripts or hosts mirroring `gsc`'s fallback behavior. |
 | `ReferenceResolver.Default(runtimeDirectory?)` | Host-loaded runtime assemblies plus bundled G# runtimes (replacing host copies when `runtimeDirectory` is supplied). | Quick interactive tooling and prototyping. |
 
@@ -84,7 +84,7 @@ Prefer passing `runtimeDirectory` explicitly rather than setting `GSHARP_SDK_TOO
 ## Incremental updates, prefix binding, and analyzers
 
 - **Non-retiring forks:** call `Compilation.Fork(oldTree, newTree)` (or the multi-tree overload) to create an incremental successor without mutating or retiring the base compilation. Inspect `Compilation.IncrementalReuse` to observe whether `BodyOnlyReuse`, `MemberLevelReuse`, or `FullRebind` was selected.
-- **Incomplete source analysis:** call `Compilation.BindPrefix(tree, cut, options)` to bind source up to a byte/character cut offset and receive `ClassifiedDiagnostic` results tagged as `Final`, `FutureDependent`, or `Artifact`, along with open constructs and optional in-scope symbols.
+- **Incomplete source analysis:** call `Compilation.BindPrefix(tree, cut, options)` with `cut` as a UTF-16 character offset into `SourceText` (`0..SourceText.Length`, not a UTF-8 byte offset) to bind source up to that position and receive `ClassifiedDiagnostic` results tagged as `Final`, `FutureDependent`, or `Artifact`, along with open constructs and optional in-scope symbols.
 - **In-process analyzers and code fixes:** use `Compilation.WithAnalyzers` (`CompilationWithAnalyzers`) to run `GSharpDiagnosticAnalyzer` assemblies with build-equivalent severity options, and use `SyntaxEditor` / `TextChange` with code-fix providers to apply deterministic source edits and measure diagnostic deltas.
 
 ## Thread safety and lifetime contracts

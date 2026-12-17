@@ -53,7 +53,7 @@ dotnet test
 - No property initializers (`prop X int32 = 1` is `GS0640`); declare a field or assign in `init`.
 - Static members go inside a `shared { ... }` block; extension methods use receiver clauses `func (s string) WordCount() int32`.
 - Bitwise NOT is `~` (not Go's `^`); `^` is binary XOR.
-- `x!!` throws `NullReferenceException` at runtime when `x` is `nil`; prefer `?.`, `??`, `if let`, `while let`, or `guard let`.
+- `x!!` throws `NullReferenceException` (reference types) or `InvalidOperationException` (nullable value types) at runtime when `x` is `nil`; prefer `?.`, `??`, `if let`, `while let`, or `guard let`.
 - Entry points are top-level statements or `func Main()` (capital `M`, not Go's `func main()`).
 - Named arguments use `name: value`; `with` copy expressions use `origin with{X = 3}`.
 - Non-interpolating byte/UTF-8 literals: `b"..."` (`bytestring`) and `u8"..."` (`readonly span[uint8]`).
