@@ -514,6 +514,14 @@ shared class GSharpFormatter {
             if right == SyntaxKind.OpenParenthesisToken && IsCallNullableMarker(previous) {
                 return Doc.Empty
             }
+            // A type that starts with `[` (`[]T`, `[n]T`) after a name or a parameter
+            // list is a separate word: `items []Item`, `func f() []int` (ADR-0020).
+            // Index expressions and generic arguments stay glued: their `[` is not the
+            // first token of a type clause.
+            if StartsTypeClause(current) &&
+                (left == SyntaxKind.IdentifierToken || left == SyntaxKind.CloseParenthesisToken) {
+                return Doc.Text(" ")
+            }
             if right == SyntaxKind.OpenSquareBracketToken &&
                 (
                 left == SyntaxKind.IdentifierToken ||
@@ -802,6 +810,10 @@ shared class GSharpFormatter {
                 kind == SyntaxKind.OpenSquareBracketToken ||
                 kind == SyntaxKind.QuestionOpenBracketToken ||
                 kind == SyntaxKind.OpenBraceToken
+
+            private func StartsTypeClause(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.OpenSquareBracketToken &&
+                token.Parent is TypeClauseSyntax clause &&
+                clause.Span.Start == token.Token.Position
 
             private func IsStructuralBrace(parent SyntaxNode?) bool -> (
                 parent is BlockStatementSyntax or

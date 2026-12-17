@@ -92,7 +92,7 @@ class Issue5957IncrementDecrementFormattingTests {
     return -- x
 }
 `
-        const expected = `func use(arr[]int32, p *int32, flag bool) int32 {
+        const expected = `func use(arr []int32, p *int32, flag bool) int32 {
     var x = 0
     var y = 10
     let a = ++x

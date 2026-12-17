@@ -34,6 +34,27 @@ class Issue6584LayoutTests {
 `)
     }
 
+    @Fact
+    func Format_SeparatesANameFromItsArrayTypeButNotIndexesGenericsOrLiterals() {
+        AssertFormats(`class Stock(Items[]Item, Lookup map[string, []int32], Pairs List[[]int32])
+
+func Count(names[]string, parts[]int32)[]int32 {
+    let local[]string = []string{"a"}
+    let grid[2]int32 = [2]int32{1, 2}
+    let list = List[string]()
+    return []int32{names.Length + parts[0], local[0].Length, grid[1], list.Count}
+}
+`, `class Stock(Items []Item, Lookup map[string, []int32], Pairs List[[]int32])
+
+func Count(names []string, parts []int32) []int32 {
+    let local []string = []string{"a"}
+    let grid [2]int32 = [2]int32{1, 2}
+    let list = List[string]()
+    return []int32{names.Length + parts[0], local[0].Length, grid[1], list.Count}
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
