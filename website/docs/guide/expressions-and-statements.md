@@ -86,6 +86,8 @@ closure that captures the same variable.
 
 Members can also use `->` for a single-expression body: `func Square(x int32) int32 -> x * x`, `prop Count int32 -> items.Length`, `get -> field`, and `set -> field = value`. `-> { … }` takes the same block body a lambda does, so `return` statements and void endings work as in a block-bodied member, and a void arrow body accepts what the equivalent block body does (`set -> if value > 0 { n = value }`). The C# fat arrow `=>` is not G# syntax.
 
+To query compile-time conditional symbol state inside an expression, use the intrinsic `@defined("NAME")` primary expression, which evaluates to a constant `bool` valid anywhere a constant boolean expression is accepted. Ordinary `if` statements and expressions still typecheck both arms even when the condition uses `@defined("NAME")`; to exclude code that references unavailable APIs, use `@If(...)` on a declaration or block — see [Scoped conditional symbols and conditional inclusion](declarations-and-packages.md#scoped-conditional-symbols-and-conditional-inclusion).
+
 ## Interpolation
 
 Interpolated strings evaluate `$name` and braced `${expression}` fragments inside normal double-quoted strings — there is no `$"…"` prefix. A braced hole may add an alignment and format clause, `${expr,alignment:format}`, and the delimiter-aware scanner lets a hole contain nested strings, indexers, ternaries, and even newlines. Use `$$` for a literal dollar sign. By default an interpolation lowers to `DefaultInterpolatedStringHandler`; targeting `IFormattable`/`FormattableString` defers formatting via `FormattableStringFactory.Create`. Keep complex interpolation expressions readable by computing intermediate `let` values.
@@ -284,4 +286,4 @@ done: Console.WriteLine("done")
 
 ## Concurrency statements
 
-`go` starts a concurrent call; `scope` joins child work at block exit. Channel send is `ch <- value`; receive is the prefix expression `<-ch`. `select` waits on channel operations and optional default cases. See [Concurrency and async](./concurrency).
+`go` starts a concurrent call; `scope` joins child work at block exit. Channel send is `ch <- value`; receive is the prefix expression `<-ch`. `select` waits on channel operations and optional default cases. See [Concurrency and async](./concurrency.md).

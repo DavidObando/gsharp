@@ -57,14 +57,14 @@
     },
     "utf8-string": {
       "name": "string.quoted.utf8.gsharp",
-      "begin": "(?<![\\w$])u8\"",
+      "begin": "(?<![\\p{L}\\p{Nd}_$])u8\"",
       "end": "\"|(?=$)",
       "applyEndPatternLast": true,
       "patterns": [{ "include": "#string-escape" }]
     },
     "byte-string": {
       "name": "string.quoted.byte.gsharp",
-      "begin": "(?<![\\w$])b\"",
+      "begin": "(?<![\\p{L}\\p{Nd}_$])b\"",
       "end": "\"|(?=$)",
       "applyEndPatternLast": true,
       "patterns": [
@@ -192,7 +192,7 @@
     },
     "interpolation-type-prefix": {
       "comment": "Contextual prefixes share trivia handling. An unfinished physical line keeps the head pending; a non-head token ends it normally.",
-      "match": "(?:readonly(?=(?:\\s|/\\*.*?\\*/)*(?:(?:managed|slice)\\b|/\\*|//|$))|async(?=(?:\\s|/\\*.*?\\*/)*(?:func\\b|sequence\\b|\\(|/\\*|//|$))|(?:in|out)(?=(?:\\s|/\\*.*?\\*/)*(?:chan\\b|/\\*|//|$)))|\\*",
+      "match": "(?:readonly(?=(?:\\s|/\\*.*?\\*/)*(?:(?:managed|slice|span)\\b|/\\*|//|$))|async(?=(?:\\s|/\\*.*?\\*/)*(?:func\\b|sequence\\b|\\(|/\\*|//|$))|(?:in|out)(?=(?:\\s|/\\*.*?\\*/)*(?:chan\\b|/\\*|//|$)))|\\*",
       "captures": { "0": { "patterns": [{ "include": "source.gsharp" }] } }
     },
     "interpolation-pattern-type-head": {
@@ -333,7 +333,7 @@
           "patterns": [
             { "include": "#comments" },
             {
-              "begin": "(?=(?:managed|slice)\\b)",
+              "begin": "(?=(?:managed|slice|span)\\b)",
               "end": "(\\?(?![?.\\[]))|(?=\\S)",
               "endCaptures": { "1": { "name": "keyword.operator.gsharp" } },
               "applyEndPatternLast": true,
@@ -575,8 +575,8 @@
     "annotations": {
       "patterns": [
         {
-          "name": "meta.annotation.assembly.gsharp",
-          "match": "(@)(assembly)(:)\\s*([\\p{L}_][\\p{L}\\p{Nd}_]*)",
+          "name": "meta.annotation.targeted.gsharp",
+          "match": "(@)(assembly|module|file|field|param|return|type|method|property|event|genericparam)(:)\\s*((?:\\$?[\\p{L}_][\\p{L}\\p{Nd}_]*\\.)*\\$?[\\p{L}_][\\p{L}\\p{Nd}_]*)",
           "captures": {
             "1": { "name": "punctuation.definition.annotation.gsharp" },
             "2": { "name": "storage.modifier.annotation-target.gsharp" },
@@ -586,7 +586,7 @@
         },
         {
           "name": "meta.annotation.gsharp",
-          "match": "(@)([\\p{L}_][\\p{L}\\p{Nd}_]*)",
+          "match": "(@)((?:\\$?[\\p{L}_][\\p{L}\\p{Nd}_]*\\.)*\\$?[\\p{L}_][\\p{L}\\p{Nd}_]*)",
           "captures": {
             "1": { "name": "punctuation.definition.annotation.gsharp" },
             "2": { "name": "storage.type.annotation.gsharp" }
@@ -675,7 +675,7 @@
       "patterns": [
         {
           "name": "keyword.control.gsharp",
-          "match": "\\b(if|else|for|while|do|guard|switch|case|default|break|continue|return|goto|fallthrough|range|select)\\b"
+          "match": "\\b(if|else|for|while|do|guard|switch|case|default|break|continue|return|goto|fallthrough|range|select|yield)\\b"
         },
         {
           "name": "keyword.control.flow.gsharp",
@@ -695,7 +695,7 @@
         },
         {
           "name": "keyword.modifier.contextual.gsharp",
-          "match": "\\b(abstract|adapt|and|any|array|cancelled|cast|checked|comparable|convenience|data|deinit|delegate|event|explicit|fixed|implicit|in|init|inline|make|managed|nameof|not|or|out|params|partial|prop|raise|readonly|record|ref|remove|scoped|shared|sizeof|slice|stackalloc|type|typeof|unchecked|unmanaged|unsafe|when|with|yield)\\b"
+          "match": "\\b(abstract|adapt|and|any|array|cancelled|cast|checked|comparable|convenience|data|deinit|delegate|event|explicit|fixed|implicit|in|init|inline|make|managed|nameof|not|notnull|or|out|params|partial|prop|readonly|record|ref|scoped|shared|sizeof|slice|span|stackalloc|type|typeof|unchecked|unmanaged|unsafe|when|with)\\b"
         },
         {
           "name": "keyword.other.accessor.gsharp",
@@ -764,7 +764,7 @@
         },
         {
           "name": "keyword.operator.arrow.gsharp",
-          "match": "->|=>"
+          "match": "->"
         },
         {
           "name": "keyword.operator.channel.gsharp",

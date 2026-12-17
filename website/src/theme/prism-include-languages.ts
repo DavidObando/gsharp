@@ -37,8 +37,19 @@ function skipTrivia(source: string, index: number): number {
 }
 
 function quoteMode(source: string, index: number): string {
-  return source[index] === '"' && source[index - 1] === 'b' &&
-    !/[\p{L}\p{Nd}_$]/u.test(source[index - 2] ?? '') ? 'byte' : source[index];
+  if (source[index] === '"') {
+    if (source[index - 1] === 'b' && !/[\p{L}\p{Nd}_$]/u.test(source[index - 2] ?? '')) {
+      return 'byte';
+    }
+    if (
+      source[index - 1] === '8' &&
+      source[index - 2] === 'u' &&
+      !/[\p{L}\p{Nd}_$]/u.test(source[index - 3] ?? '')
+    ) {
+      return 'utf8';
+    }
+  }
+  return source[index];
 }
 
 // Prism calls RegExp.exec for both top-level and nested grammar patterns.
@@ -56,8 +67,8 @@ function balancedPattern(start: RegExp): RegExp {
       for (; i < source.length && stack.length; i++) {
         const c = source[i];
         const top = stack[stack.length - 1];
-        if (top === '"' || top === "'" || top === '`' || top === 'byte') {
-          if (c === (top === 'byte' ? '"' : top)) stack.pop();
+        if (top === '"' || top === "'" || top === '`' || top === 'byte' || top === 'utf8') {
+          if (c === (top === 'byte' || top === 'utf8' ? '"' : top)) stack.pop();
           else if (top !== '`' && c === '\\') i++;
           else if (top === '"' && c === '$' && source[i + 1] === '$') i++;
           else if (top === '"' && c === '$' && source[i + 1] === '{') {
@@ -170,7 +181,7 @@ function typeEnd(source: string, index: number, depth = 0, pointers = true): num
     const nextWord = wordAt(source, afterWord);
     const signature = word === 'func' ||
       (word === 'unmanaged' && (source[afterWord] === '[' || source[afterWord] === '('));
-    if ((word === 'readonly' && ['managed', 'slice'].includes(nextWord)) ||
+    if ((word === 'readonly' && ['managed', 'slice', 'span'].includes(nextWord)) ||
       (word === 'async' && (['func', 'sequence'].includes(nextWord) || source[afterWord] === '(')) ||
       (['in', 'out'].includes(word) && nextWord === 'chan')) {
       index = afterWord;
@@ -342,7 +353,7 @@ function expressionEnd(source: string, cursor: number, patternOperand = false): 
         cursor = signatureReturnEnd(source, parameters, 0, true, true);
         operand = 'none';
       } else if (!memberName && (['map', 'chan'].includes(word) ||
-        (word === 'readonly' && ['managed', 'slice'].includes(wordAt(source, skipTrivia(source, cursor)))))) {
+        (word === 'readonly' && ['managed', 'slice', 'span'].includes(wordAt(source, skipTrivia(source, cursor)))))) {
         const end = typeEnd(source, start);
         const next = skipTrivia(source, end);
         if (end > start && (source[next] === '{' || source[next] === '(')) cursor = end;
@@ -403,6 +414,211 @@ function expressionEnd(source: string, cursor: number, patternOperand = false): 
   return cursor;
 }
 
+function hasTopLevelComma(source: string, openIndex: number, endIndex: number): boolean {
+  let cursor = skipTrivia(source, openIndex + 1);
+  while (cursor < endIndex - 1) {
+    const c = source[cursor];
+    if (c === ',') return true;
+    if ('"\'`([{'.includes(c)) {
+      const end = groupEnd(source, cursor);
+      if (end <= cursor) return true;
+      cursor = skipTrivia(source, end);
+    } else {
+      cursor = skipTrivia(source, cursor + 1);
+    }
+  }
+  return false;
+}
+
+function lineCommentStart(source: string, index: number): number {
+  let lineStart = index;
+  while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1])) lineStart--;
+  let inQuote = '';
+  for (let i = lineStart; i <= index; i++) {
+    const c = source[i];
+    if (inQuote) {
+      if (inQuote !== '`' && c === '\\') i++;
+      else if (c === inQuote) inQuote = '';
+    } else if (c === '"' || c === "'" || c === '`') {
+      inQuote = c;
+    } else if (c === '/' && source[i + 1] === '/') {
+      return i;
+    } else if (c === '/' && source[i + 1] === '*') {
+      const close = source.indexOf('*/', i + 2);
+      if (close < 0 || close + 1 > index) return -1;
+      i = close + 1;
+    }
+  }
+  return -1;
+}
+
+function isDeclarationContext(source: string, index: number): boolean {
+  let i = index - 1;
+  while (i >= 0) {
+    while (i >= 0 && /\s/.test(source[i])) i--;
+    if (i < 0) return true;
+    const commentStart = lineCommentStart(source, i);
+    if (commentStart >= 0) {
+      i = commentStart - 1;
+      continue;
+    }
+    if (source[i] === '/' && source[i - 1] === '*') {
+      const open = source.lastIndexOf('/*', i - 2);
+      if (open < 0) return true;
+      i = open - 1;
+      continue;
+    }
+    break;
+  }
+  if (i < 0) return true;
+  if (source.startsWith('->', i - 1) || '=([,:?+-*/%&|^!~<>'.includes(source[i])) return false;
+  if (/[\p{L}\p{Nd}_]/u.test(source[i])) {
+    let start = i;
+    while (start > 0 && /[\p{L}\p{Nd}_$]/u.test(source[start - 1])) start--;
+    const prev = source.slice(start, i + 1);
+    if (['return', 'yield', 'throw', 'case', 'await', 'go'].includes(prev)) return false;
+    if (['async', 'suspend', 'unsafe'].includes(prev)) return isDeclarationContext(source, start);
+  }
+  return true;
+}
+
+function isMethodParameterList(source: string, openParen: number, afterParams: number): boolean {
+  let cursor = skipTrivia(source, openParen + 1);
+  const closeParen = afterParams - 1;
+  if (cursor >= closeParen) return true;
+  while (cursor < closeParen) {
+    while (source[cursor] === '@') {
+      cursor = skipTrivia(source, cursor + 1);
+      const seg = wordAt(source, cursor);
+      if (!seg) return false;
+      cursor = skipTrivia(source, cursor + seg.length);
+      if (source[cursor] === ':') {
+        cursor = skipTrivia(source, cursor + 1);
+        const targetSeg = wordAt(source, cursor);
+        if (!targetSeg) return false;
+        cursor = skipTrivia(source, cursor + targetSeg.length);
+      }
+      while (source[cursor] === '.') {
+        cursor = skipTrivia(source, cursor + 1);
+        const nextSeg = wordAt(source, cursor);
+        if (!nextSeg) return false;
+        cursor = skipTrivia(source, cursor + nextSeg.length);
+      }
+      if (source[cursor] === '(') {
+        const afterArgs = groupEnd(source, cursor);
+        if (afterArgs <= cursor || afterArgs > closeParen) return false;
+        cursor = skipTrivia(source, afterArgs);
+      }
+    }
+    let word = wordAt(source, cursor);
+    if (word === 'scoped') {
+      const afterScoped = skipTrivia(source, cursor + word.length);
+      const nextWord = wordAt(source, afterScoped);
+      if (typeName(nextWord)) {
+        cursor = afterScoped;
+        word = nextWord;
+      }
+    }
+    if (['ref', 'out', 'in'].includes(word)) {
+      const afterMod = skipTrivia(source, cursor + word.length);
+      const nextWord = wordAt(source, afterMod);
+      if (typeName(nextWord)) {
+        cursor = afterMod;
+        word = nextWord;
+      }
+    }
+    if (word === 'params') {
+      const afterParamsMod = skipTrivia(source, cursor + word.length);
+      const nextWord = wordAt(source, afterParamsMod);
+      if (typeName(nextWord)) {
+        cursor = afterParamsMod;
+        word = nextWord;
+      }
+    }
+    if (!typeName(word)) return false;
+    cursor = skipTrivia(source, cursor + word.length);
+    if (source.startsWith('...', cursor)) cursor = skipTrivia(source, cursor + 3);
+    const paramTypeEnd = typeEnd(source, cursor);
+    if (paramTypeEnd <= cursor || paramTypeEnd > closeParen) return false;
+    cursor = skipTrivia(source, paramTypeEnd);
+    if (source[cursor] === '=') {
+      cursor = skipTrivia(source, cursor + 1);
+      while (cursor < closeParen && source[cursor] !== ',') {
+        if ('"\'`([{'.includes(source[cursor])) {
+          const end = groupEnd(source, cursor);
+          if (end <= cursor || end > closeParen) return false;
+          cursor = skipTrivia(source, end);
+        } else {
+          cursor = skipTrivia(source, cursor + 1);
+        }
+      }
+    }
+    if (cursor === closeParen) return true;
+    if (source[cursor] !== ',') return false;
+    cursor = skipTrivia(source, cursor + 1);
+  }
+  return true;
+}
+
+function extensionFunctionDeclarationPattern(): RegExp {
+  const head = /(?<![\p{L}\p{Nd}_$])(?:func|sequence)(?![\p{L}\p{Nd}_])/gu;
+  const pattern = new RegExp(head.source, 'gu');
+  pattern.exec = function(source: string): RegExpExecArray | null {
+    head.lastIndex = this.lastIndex;
+    let match: RegExpExecArray | null;
+    while ((match = head.exec(source))) {
+      if (!isDeclarationContext(source, match.index)) continue;
+      const openParen = skipTrivia(source, match.index + match[0].length);
+      if (source[openParen] !== '(') continue;
+      const afterReceiver = groupEnd(source, openParen);
+      if (afterReceiver <= openParen) continue;
+      // Extension receiver clauses carry a single receiver parameter, never an
+      // empty `()` or multi-parameter `(a T, b U)` list from a function literal.
+      if (skipTrivia(source, openParen + 1) >= afterReceiver - 1) continue;
+      if (hasTopLevelComma(source, openParen, afterReceiver)) continue;
+
+      const nameStart = skipTrivia(source, afterReceiver);
+      const name = wordAt(source, nameStart);
+      if (!typeName(name)) continue;
+
+      let cursor = skipTrivia(source, nameStart + name.length);
+      if (source[cursor] === '[') {
+        const afterGenerics = groupEnd(source, cursor);
+        if (afterGenerics <= cursor) continue;
+        cursor = skipTrivia(source, afterGenerics);
+      }
+      if (source[cursor] !== '(') continue;
+      const afterParams = groupEnd(source, cursor);
+      if (afterParams <= cursor) continue;
+      if (!isMethodParameterList(source, cursor, afterParams)) continue;
+
+      if (name === 'unmanaged') {
+        const afterCall = skipTrivia(source, afterParams);
+        if (source.startsWith('->', afterCall)) {
+          const retStart = skipTrivia(source, afterCall + 2);
+          const retWord = wordAt(source, retStart);
+          const retEnd = typeEnd(source, retStart);
+          const afterRet = skipTrivia(source, retEnd);
+          // Exclude function-pointer returns (`unmanaged[Cdecl]() -> int32 { ... }`),
+          // while preserving arrow-bodied extensions returning anonymous objects (`-> object {}`).
+          if (retEnd > retStart && retWord !== 'object' && source[afterRet] === '{') {
+            continue;
+          }
+        }
+      }
+
+      const nameEnd = nameStart + name.length;
+      match[0] = source.slice(match.index, nameEnd);
+      match[1] = source.slice(match.index, nameStart);
+      this.lastIndex = nameEnd;
+      return match;
+    }
+    this.lastIndex = 0;
+    return null;
+  };
+  return pattern;
+}
+
 function interpolationFormatPattern(): RegExp {
   const pattern = /:[\s\S]*$/g;
   pattern.exec = function(source: string): RegExpExecArray | null {
@@ -451,7 +667,7 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
   // unconditionally an extension now, so `extension` is an ordinary
   // identifier again — it is deliberately absent from this list.
   const contextualKeywords =
-    /\b(?:abstract|adapt|add|and|any|array|base|cancelled|cast|checked|comparable|convenience|data|deinit|delegate|event|explicit|fixed|get|implicit|in|init|inline|make|managed|nameof|not|or|out|params|partial|prop|raise|readonly|record|ref|remove|scoped|set|shared|sizeof|slice|stackalloc|this|type|typeof|unchecked|unmanaged|unsafe|when|with)\b/;
+    /\b(?:abstract|adapt|add|and|any|array|base|cancelled|cast|checked|comparable|convenience|data|deinit|delegate|event|explicit|fixed|get|implicit|in|init|inline|make|managed|nameof|not|notnull|or|out|params|partial|prop|raise|readonly|record|ref|remove|scoped|set|shared|sizeof|slice|span|stackalloc|this|type|typeof|unchecked|unmanaged|unsafe|when|with)\b/;
 
   // Built-in primitive type names (TypeSymbol). Width-bearing names are
   // canonical; friendly aliases (`int`, `long`, etc.) are accepted by the
@@ -461,6 +677,18 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
     /\b(?:bool|byte|bytestring|char|decimal|double|float|float32|float64|int|int8|int16|int32|int64|long|nint|nuint|object|sbyte|short|string|uint|uint8|uint16|uint32|uint64|ulong|ushort|void)\b/;
 
   Prism.languages.gsharp = {
+    'doc-comment': {
+      pattern: /\/\/\/.*/,
+      greedy: true,
+      alias: 'comment',
+      inside: {
+        'doc-tag': {
+          pattern:
+            /@(?:summary|remarks|param|typeparam|returns|value|exception|seealso|inheritdoc)\b/,
+          alias: 'keyword',
+        },
+      },
+    },
     comment: [
       {
         pattern: /\/\*[\s\S]*?\*\//,
@@ -477,8 +705,20 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       greedy: true,
       alias: 'string',
     },
+    'utf8-string': {
+      pattern: /(^|[^\p{L}\p{Nd}_$])u8"(?:\\.|[^"\\\r\n])*"/u,
+      lookbehind: true,
+      greedy: true,
+      alias: 'string',
+      inside: {
+        'string-escape': {
+          pattern: /\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{1,4}|['"\\0abfnrtv])/,
+          alias: 'char',
+        },
+      },
+    },
     'byte-string': {
-      pattern: /(^|[^\p{L}\p{N}_$])b"(?:\\.|[^"\\\r\n])*"/u,
+      pattern: /(^|[^\p{L}\p{Nd}_$])b"(?:\\.|[^"\\\r\n])*"/u,
       lookbehind: true,
       greedy: true,
       alias: 'string',
@@ -522,18 +762,20 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       pattern: /'(?:\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{1,4}|['"\\0abfnrtv])|[^'\\\r\n])'/,
       greedy: true,
     },
-    'assembly-annotation': {
-      pattern: /(@assembly:\s*)[\p{L}_][\p{L}\p{Nd}_]*/u,
+    'targeted-annotation': {
+      pattern:
+        /(@(?:assembly|module|file|field|param|return|type|method|property|event|genericparam):\s*)(?:\$?[\p{L}_][\p{L}\p{Nd}_]*\.)*\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
       lookbehind: true,
       alias: 'attr-name',
     },
     'annotation-target': {
-      pattern: /(@)assembly(?=:)/,
+      pattern:
+        /(@)(?:assembly|module|file|field|param|return|type|method|property|event|genericparam)(?=:)/,
       lookbehind: true,
       alias: 'keyword',
     },
     annotation: {
-      pattern: /@[\p{L}_][\p{L}\p{Nd}_]*/u,
+      pattern: /@(?:\$?[\p{L}_][\p{L}\p{Nd}_]*\.)*\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
       alias: 'attr-name',
     },
     'explicit-interface-declaration': {
@@ -558,6 +800,11 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
         punctuation: /[()]/,
       },
     },
+    'extension-function-declaration': {
+      pattern: extensionFunctionDeclarationPattern(),
+      lookbehind: true,
+      alias: 'function',
+    },
     'protocol-declaration': {
       pattern: /(?<![\p{L}\p{Nd}_$])protocol\s+\$?[\p{L}_][\p{L}\p{Nd}_]*(?=\s*[{[:])/u,
       inside: {
@@ -570,20 +817,15 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       lookbehind: true,
       alias: 'function',
     },
-    'class-name': [
-      {
-        // Type after declaration keywords. `delegate Name(...)` is the
-        // canonical named-delegate-type declaration (issue #3510); `type` is
-        // kept for the retired `type Name = delegate func(...)` recovery form.
-        pattern:
-          /((?<![\p{L}\p{Nd}_$])(?:class|struct|enum|interface|type|delegate)\s+)\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
-        lookbehind: true,
-      },
-      {
-        // Conventionally PascalCase identifiers read as types/CLR names.
-        pattern: /(?<![\p{L}\p{Nd}_$])[A-Z][\p{L}\p{Nd}_]*(?![\p{L}\p{Nd}_])/u,
-      },
-    ],
+    'type-declaration': {
+      // Type after declaration keywords. `delegate Name(...)` is the
+      // canonical named-delegate-type declaration (issue #3510); `type` is
+      // kept for the retired `type Name = delegate func(...)` recovery form.
+      pattern:
+        /((?<![\p{L}\p{Nd}_$])(?:class|struct|enum|interface|type|delegate)\s+)\$?[\p{L}_][\p{L}\p{Nd}_]*/u,
+      lookbehind: true,
+      alias: 'class-name',
+    },
     'escaped-identifier': {
       pattern: /\$[\p{L}_][\p{L}\p{Nd}_]*/u,
       alias: 'identifier',
@@ -607,13 +849,17 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       alias: 'constant',
     },
     number: /(?<![\p{L}\p{Nd}_$])(?:0[xX]_*[0-9a-fA-F](?:_*[0-9a-fA-F])*(?:[uU][lL]?|[lL][uU]?)?|0[oO]_*[0-7](?:_*[0-7])*(?:[uU][lL]?|[lL][uU]?)?|0[bB]_*[01](?:_*[01])*(?:[uU][lL]?|[lL][uU]?)?|(?:[0-9](?:_*[0-9])*(?:\.[0-9](?:_*[0-9])*)?|(?<!\.)\.[0-9](?:_*[0-9])*)(?:[eE][+-]?[0-9](?:_*[0-9])*)?(?:[uU][lL]?|[lL][uU]?|[fFdDmM])?)(?![\p{L}\p{Nd}_])/u,
-    // Function/attribute names at call/declaration sites.
-    function: /[\p{L}_][\p{L}\p{Nd}_]*(?=\s*\()/u,
+    // Function/attribute names at call/declaration sites. Placed before the
+    // PascalCase `class-name` fallback so calls like `Console.WriteLine(...)`
+    // highlight `WriteLine` as a function.
+    function: /(?<![\p{L}\p{Nd}_$])[\p{L}_][\p{L}\p{Nd}_]*(?=\s*\()/u,
+    // Conventionally PascalCase identifiers read as types/CLR names.
+    'class-name': /(?<![\p{L}\p{Nd}_$])[A-Z][\p{L}\p{Nd}_]*(?![\p{L}\p{Nd}_])/u,
     identifier: /[\p{L}_][\p{L}\p{Nd}_]*/u,
     operator:
       // Order matters in Prism alternations — list multi-character operators
       // first so they win over their single-character prefixes.
-      /\?\?=|\?\?|\?\.|\?\[|!!|\+\+|--|<-|->|=>|:=|&&|\|\||==|!=|<=|>=|<<=|>>>=|>>=|<<|>>>|>>|\.\.\.|\.\.|&\^=|&\^|[+\-*/%&|^!<>=]=?|@|[~?:.]/,
+      /\?\?=|\?\?|\?\.|\?\[|!!|\+\+|--|<-|->|:=|&&|\|\||==|!=|<=|>=|<<=|>>>=|>>=|<<|>>>|>>|\.\.\.|\.\.|&\^=|&\^|[+\-*/%&|^!<>=]=?|@|[~?:.]/,
     punctuation: /[{}[\];(),]/,
   };
 

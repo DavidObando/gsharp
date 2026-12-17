@@ -121,6 +121,13 @@ static class Program
 | extension method | `func (r Receiver) M()` | A receiver clause always declares a CLR-visible extension method, for any receiver type — including one this package owns, or an enum. No marker is needed. |
 | explicit interface implementation `void IFoo.M()` | `func (IFoo) M()` | The qualifier clause supports methods, properties, indexers, events, and static interface members. |
 | collection spread `[..items]` | `[]T{ ...items }` / `List[T]{ ...items }` | Spread sources are evaluated once and enumerated in lexical order. |
+| `"text"u8` UTF-8 literal | `u8"text"` | Produces `readonly span[byte]` (`System.ReadOnlySpan[byte]`) backed by static RVA storage. |
+| immutable byte sequence | `bytestring` / `b"\xCA\xFE"` | Arbitrary immutable bytes (`Gsharp.Values.ByteString`), distinct from CLR UTF-16 `string`. |
+| `Span<T>` / `ReadOnlySpan<T>` | `span[T]` / `readonly span[T]` | Native span aliases alongside `slice[T]` / `readonly slice[T]` and `managed[T]` / `readonly managed[T]` handles. |
+| `where T : notnull` | `[T notnull]` | Contextual generic constraint requiring a non-nullable reference or value type. |
+| `#define` / `#undef` / `#if` | `@DefineSymbol`, `@UndefineSymbol`, `@If` / `@file:If`, `@defined("NAME")` | Lexically scoped compile-time symbol state and semantic conditional inclusion; no textual preprocessor. |
+| structural capabilities / adapters | `protocol` / `adapt[I](source)` | Native `protocol` provides type-preserving structural capabilities; `adapt[I](source)` wraps a compatible value in a nominal CLR interface. |
+| C# 14/15 `extension(...)`, `[IsClosedType]`, `[Union]` | imported directly | Extension properties/indexers/statics, closed-hierarchy exhaustiveness, and union conversions/patterns interoperate directly. |
 
 ## Packages replace namespaces in source
 
@@ -266,6 +273,16 @@ When the target must be mutable, declare the source with matching element nullab
 C# anonymous types translate to `object { ... }` literals. Field-only literals infer member types; `data object` adds value semantics and `with` copy/update. Rich anonymous objects can implement an interface or extend a base class, but rich object fields need explicit types.
 
 Use `partial` on every split declaration of a class, struct, or interface. The compiler merges parts into one emitted CLR type. A `func` member of a `partial class`/`partial struct` may also be `partial`, split into a signature-only declaring part (which carries the annotations) and one implementing part with the body; both parts carry `partial`, and the compiler merges them into one emitted method. Unlike C#, G# requires the implementing part: there is no silent elision of an unimplemented partial method. Partial properties, partial interface members, and partial enums are not part of the surface.
+
+## C# 14 and C# 15 interop
+
+G# imports modern C# 14 and C# 15 metadata shapes directly from referenced assemblies:
+
+- **C# 14/15 extension members:** Extension properties, extension indexers, and static extension methods or properties defined inside C# `extension(...)` blocks are imported through their lowered grouping-type metadata and resolve cleanly when their namespace is imported.
+- **C# 15 closed hierarchies (`IsClosedTypeAttribute`):** `switch` expressions and statements over imported `[IsClosedType]` classes use full closed-hierarchy exhaustiveness without requiring `default`, and cross-assembly derivation is rejected (`GS0181`). When targeting `net11.0+`, G# also emits `[IsClosedTypeAttribute]` on abstract `sealed class` and payload-bearing `enum` base types and `[CompilerFeatureRequired("ClosedClasses")]` on their constructors so C# 15 consumers get the same guarantees.
+- **C# 15 union types (`UnionAttribute` / `IUnion`):** Expressions implicitly convert to imported C# 15 union types when a unique best case matches; `is` and `switch` unwrap union scrutinees once using non-boxing `HasValue` / `TryGetValue` accessors when available and enforce exhaustive case coverage.
+
+See [CLR interop](../ref/clr-interop.md) for the complete metadata and diagnostic rules.
 
 ## Where to go next
 

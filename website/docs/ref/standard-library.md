@@ -16,11 +16,11 @@ The built-in primitive names and native byte-string alias are:
 | Category | Types | Notes |
 | --- | --- | --- |
 | Boolean | `bool` | Literals are `true` and `false`. |
-| Unsigned integers | `uint8`, `uint16`, `uint32`, `uint64`, `nuint` | Width-bearing names are canonical. Older aliases such as `uint` and `byte` are not built-in primitive names. |
-| Signed integers | `int8`, `int16`, `int32`, `int64`, `nint` | Unsuffixed integer literals default to `int32`. Older aliases such as `int` and `long` are not built-in primitive names. |
-| Floating point and decimal | `float32`, `float64`, `decimal` | Unsuffixed float literals default to `float64`; suffixes include `F`, `D`, and `M`. |
+| Unsigned integers | `uint8`, `uint16`, `uint32`, `uint64`, `nuint` | Width-bearing names are canonical. Friendly aliases (`byte`, `ushort`, `uint`, `ulong`) are accepted everywhere and resolve to the canonical width-bearing types. |
+| Signed integers | `int8`, `int16`, `int32`, `int64`, `nint` | Unsuffixed integer literals default to `int32`. Width-bearing names are canonical; friendly aliases (`sbyte`, `short`, `int`, `long`) are accepted everywhere and resolve to the canonical width-bearing types. |
+| Floating point and decimal | `float32`, `float64`, `decimal` | Unsuffixed float literals default to `float64`; suffixes include `F`, `D`, and `M`. Friendly aliases `float` (`float32`) and `double` (`float64`) are also accepted. |
 | Text | `char`, `string` | `char` is one UTF-16 code unit; `string` is the CLR string type. |
-| Immutable bytes | `bytestring` | Native alias for `Gsharp.Values.ByteString`, not CLR text. The core, explicit UTF-8 boundaries, `DecodeUtf8Scalars`, `FromCodePoints` and `DecodeCodePoints` ship in 0.5.212; see [byte strings](spec.md#byte-string-literals). |
+| Immutable bytes | `bytestring` | Native alias for `Gsharp.Values.ByteString`, not CLR text. Includes core operations, explicit UTF-8 boundaries, `DecodeUtf8Scalars`, `FromCodePoints`, and `DecodeCodePoints`; see [byte strings](spec.md#byte-string-literals). |
 | Top and no-value | `object`, `void` | `object` is the universal upper bound; `void` is the no-result type. |
 | Absence | `nil` | `nil` is a special literal type that converts to nullable types, not a named runtime type. |
 
@@ -31,14 +31,14 @@ The built-in primitive names and native byte-string alias are:
 G# does not perform cross-type operator promotion. Binary operators are defined for same-typed primitive operands unless otherwise noted.
 
 - `bool`: `!`, `&`, `&&`, `|`, `||`, `^`, `==`, `!=`.
-- Signed integers: unary `+`, unary `-`, `^`; binary `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `&^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`.
-- Unsigned integers: unary `+`, `^`; binary `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `&^`, `<<`, `>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`.
+- Signed integers: unary `+`, unary `-`, `~`; binary `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `&^`, `<<`, `>>`, `>>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`.
+- Unsigned integers: unary `+`, `~`; binary `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `&^`, `<<`, `>>`, `>>>`, `==`, `!=`, `<`, `<=`, `>`, `>=`.
 - `float32`, `float64`, `decimal`: unary `+`, unary `-`; binary `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`.
 - `char`: unary `+`; binary `==`, `!=`, `<`, `<=`, `>`, `>=`.
 - `string`: `+`, `==`, `!=`.
 - `object`: `==`, `!=`.
 
-Shift counts are `int32`. Compound assignments exist for the corresponding binary operators: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `&^=`, `<<=`, and `>>=`.
+Shift counts are `int32`. Compound assignments exist for the corresponding binary operators: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `&^=`, `<<=`, `>>=`, and `>>>=`.
 
 <span id="intrinsic-functions-and-operations"></span>
 <span id="gsharpextensionsgo"></span>
@@ -57,7 +57,7 @@ Channel operations are recognized specially by the binder; they are language syn
 | close | `ch.Close()` | `chan[T]` or `out chan[T]` | member call; closing twice throws, `Dispose()` is idempotent |
 | `select` | `select { case … }` | channel operations | chooses uniformly at random among ready arms |
 
-The Go-style built-in functions `len`, `cap`, `append`, `delete`, `close(ch)`, and `make(chan T)` are **retired**. A call reports `GS0566` naming the member replacement for the site — `xs.Length`, `m.Count`, `m.Remove(k)`, `ch.Length()`, `ch.Capacity`, `ch.Close()`, `chan[T](n)` — and a user-defined function of the same name is an ordinary call. See [Go-style built-ins (retired)](../extensions/go-builtins) for the full table.
+The Go-style built-in functions `len`, `cap`, `append`, `delete`, `close(ch)`, and `make(chan T)` are **retired**. A call reports `GS0566` naming the member replacement for the site — `xs.Length`, `m.Count`, `m.Remove(k)`, `ch.Length()`, `ch.Capacity`, `ch.Close()`, `chan[T](n)` — and a user-defined function of the same name is an ordinary call. See [Go-style built-ins (retired)](../extensions/go-builtins.md) for the full table.
 
 ```gsharp
 let ch = chan[int32](3)
