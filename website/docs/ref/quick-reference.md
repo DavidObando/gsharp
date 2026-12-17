@@ -47,7 +47,7 @@ Read [declarations and packages](../guide/declarations-and-packages.md) and [eff
 
 ## Functions, lambdas, and named arguments
 
-G# uses `->` (never `=>`) for expression-bodied functions, properties, switch arms, and lambdas. Named arguments use `name: value`.
+G# uses `->` (never `=>`) for lambdas, function types, and expression-bodied functions and properties. Switch-expression arms use `:` (for example `case 1: "one"`), and named arguments use `name: value`.
 
 ```gsharp
 func Square(x int32) int32 -> x * x

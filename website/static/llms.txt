@@ -46,7 +46,7 @@ dotnet test
 ## Top G# syntax rules (avoid common C#/Go mistakes)
 
 - Use `nil`, never `null` (`GS0273`).
-- Use `->`, never `=>`, for lambdas, expression bodies, and switch expression arms.
+- Use `->`, never `=>`, for lambdas, function types, and expression-bodied members; switch-expression arms use `:` (`case 1: "one"`).
 - Use square brackets `[T]` for generic type parameters and arguments; no `where` keyword (`func Make[T class init()]() T -> T()`, `[T notnull]`).
 - No `new` keyword: construct classes with `Type(args)` and structs with `Type{Field: value}`.
 - Always write `var` or `let` on class/struct fields (`var count int32 = 0`); no Go `:=` short declaration (`let x = 1` / `var x = 1`).
