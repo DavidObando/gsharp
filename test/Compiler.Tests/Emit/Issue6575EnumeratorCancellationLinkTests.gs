@@ -626,15 +626,27 @@ async func Run() {
     using let w3 = CancellationTokenSource()
     let crossSeq = Issue6575Box[string].StaticItems(d2.Token)
     var foreign IAsyncEnumerator[int32]? = nil
+    var workerEx Exception? = nil
     let worker = Thread(
         ThreadStart(
             () -> {
-                foreign = crossSeq.GetAsyncEnumerator(w2.Token)
+                try {
+                    foreign = crossSeq.GetAsyncEnumerator(w2.Token)
+                } catch (ex Exception) {
+                    workerEx = ex
+                }
             }
         )
     )
+    worker.IsBackground = true
     worker.Start()
-    if worker.Join(10_000) && foreign != nil && !object.ReferenceEquals(crossSeq, foreign) {
+    if !worker.Join(10_000) {
+        throw TimeoutException("Worker thread did not finish GetAsyncEnumerator within 10000 ms.")
+    }
+    if workerEx != nil {
+        throw InvalidOperationException("Worker thread GetAsyncEnumerator threw.", workerEx)
+    }
+    if foreign != nil && !object.ReferenceEquals(crossSeq, foreign) {
         crossThreadCloned = 1
     }
     let sameThreadEnum = crossSeq.GetAsyncEnumerator(w3.Token)
@@ -677,7 +689,81 @@ Run().GetAwaiter().GetResult()`
         Assert.Equal(1, GetIntField(assembly, "crossThreadCanceled"))
     }
 
+    @Fact
+    async func TerminalExitPaths_ClearCurrent_ToPreventObjectRetention() {
+        let source = `package Issue6575ClearCurrent
+import System
+import System.Collections.Generic
+import System.Runtime.CompilerServices
+import System.Threading
+import System.Threading.Tasks
+
+async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationToken) IAsyncEnumerable[string] {
+    yield "first-payload"
+    if failAfterFirst {
+        throw InvalidOperationException("boom")
+    }
+    await Task.Yield()
+    yield "last-payload"
+}`
+        let assembly = CompileLibrary(source)
+        let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
+        let wordsMethod = program.GetMethod(
+            "Words",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+        )!!
+
+        // 1. Normal completion on reused kickoff object: <>2__current is cleared so seq does not retain last item.
+        using let d1 = CancellationTokenSource()
+        using let w1 = CancellationTokenSource()
+        let seq1 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object? {false, d1.Token}))
+        let e1 = seq1.GetAsyncEnumerator(w1.Token)
+        Assert.Same(seq1, e1)
+        Assert.True(await e1.MoveNextAsync())
+        Assert.Equal("first-payload", e1.Current)
+        Assert.True(await e1.MoveNextAsync())
+        Assert.Equal("last-payload", e1.Current)
+        Assert.False(await e1.MoveNextAsync())
+        Assert.Null(e1.Current)
+        Assert.Null(GetCurrentField(seq1))
+        await e1.DisposeAsync()
+
+        // 2. Early break / DisposeAsync while suspended at yield: catch path clears <>2__current.
+        using let d2 = CancellationTokenSource()
+        using let w2 = CancellationTokenSource()
+        let seq2 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object? {false, d2.Token}))
+        let e2 = seq2.GetAsyncEnumerator(w2.Token)
+        Assert.Same(seq2, e2)
+        Assert.True(await e2.MoveNextAsync())
+        Assert.Equal("first-payload", e2.Current)
+        await e2.DisposeAsync()
+        Assert.Null(e2.Current)
+        Assert.Null(GetCurrentField(seq2))
+
+        // 3. Exception path: catch path clears <>2__current.
+        using let d3 = CancellationTokenSource()
+        using let w3 = CancellationTokenSource()
+        let seq3 = cast[IAsyncEnumerable[string]](wordsMethod.Invoke(nil, []object? {true, d3.Token}))
+        let e3 = seq3.GetAsyncEnumerator(w3.Token)
+        Assert.Same(seq3, e3)
+        Assert.True(await e3.MoveNextAsync())
+        Assert.Equal("first-payload", e3.Current)
+        await Assert.ThrowsAsync[InvalidOperationException](async () -> await e3.MoveNextAsync())
+        Assert.Null(e3.Current)
+        Assert.Null(GetCurrentField(seq3))
+        await e3.DisposeAsync()
+    }
+
     shared {
+        private func GetCurrentField(stateMachine object) object? {
+            let field FieldInfo? = stateMachine.GetType().GetField(
+                "<>2__current",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+            )
+            Assert.NotNull(field)
+            return field!!.GetValue(stateMachine)
+        }
+
         private func GetCombinedTokens(enumerator object) CancellationTokenSource? {
             let field FieldInfo? = enumerator.GetType().GetField(
                 "<>x__combinedTokens",
@@ -703,15 +789,39 @@ Run().GetAwaiter().GetResult()`
                 "<Main>$$",
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
             )
-            entry!!.Invoke(
-                nil,
-                if entry!!.GetParameters().Length == 0 {
-                    default([]?object?)
-                } else {
-                    []object? {Array.Empty[string]()}
+            InvokeWithHangGuard(entry!!)
+            return assembly
+        }
+
+        private func InvokeWithHangGuard(entry MethodInfo, timeoutMs int32 = 10_000) {
+            var captured Exception? = nil
+            let thread = Thread(
+                () -> {
+                    try {
+                        entry.Invoke(
+                            nil,
+                            if entry.GetParameters().Length == 0 {
+                                default([]?object?)
+                            } else {
+                                []object? {Array.Empty[string]()}
+                            }
+                        )
+                    } catch (ex Exception) {
+                        captured = ex
+                    }
                 }
             )
-            return assembly
+            thread.IsBackground = true
+            thread.Start()
+            let finished = thread.Join(timeoutMs)
+            Assert.True(
+                finished,
+                "Compiled entry-point did not complete within " + timeoutMs.ToString() +
+                    " ms — possible incomplete async-iterator promise."
+            )
+            if captured != nil {
+                throw InvalidOperationException("Compiled entry-point threw.", captured)
+            }
         }
 
         private func CompileLibrary(source string) Assembly {

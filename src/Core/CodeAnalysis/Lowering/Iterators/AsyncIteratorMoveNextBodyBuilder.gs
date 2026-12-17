@@ -172,9 +172,10 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             } else {
                 stmts.Add(rewrittenBody)
             }
-            // End of body: state = -2; dispose linked tokens; promise.SetResult(false);
+            // End of body: state = -2; clear Current; dispose linked tokens; promise.SetResult(false);
             stmts.Add(BoundLabelStatement(nil, endOfBodyLabel))
             stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
+            stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
             EmitDisposeCombinedTokens(stmts, "end")
             stmts.Add(Stmt(EmitPromiseSetResult(false)))
             // Exit label for await suspension.
@@ -238,8 +239,9 @@ shared class AsyncIteratorMoveNextBodyBuilder {
 
         private func BuildCatchBody(exLocal LocalVariableSymbol) BoundBlockStatement {
             let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
-            // state = -2; dispose linked tokens after user finally blocks unwind;
+            // state = -2; clear Current; dispose linked tokens after user finally blocks unwind;
             stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
+            stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
             EmitDisposeCombinedTokens(stmts, "catch")
             let exceptionType = TypeSymbol.FromClrTypeWithoutNullability(
                 typeof(Exception),
