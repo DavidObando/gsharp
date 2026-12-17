@@ -5,6 +5,7 @@ import System.Collections
 import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Diagnostics
+import System.Globalization
 import System.IO
 import System.IO.Pipes
 import System.Runtime.InteropServices
@@ -253,6 +254,10 @@ internal shared class WorkerServer {
     ) bool {
         let oldDirectory = Environment.CurrentDirectory
         let oldEnvironment = Environment.GetEnvironmentVariables()
+        let oldCulture = CultureInfo.CurrentCulture
+        let oldUiCulture = CultureInfo.CurrentUICulture
+        let oldDefaultCulture = CultureInfo.DefaultThreadCurrentCulture
+        let oldDefaultUiCulture = CultureInfo.DefaultThreadCurrentUICulture
         let oldInput = Console.In
         let oldOutput = Console.Out
         let oldError = Console.Error
@@ -268,19 +273,23 @@ internal shared class WorkerServer {
             }
             Environment.SetEnvironmentVariable("GSHARP_WORKER_GRANT", grant.ToString())
             Environment.CurrentDirectory = directory
-            let exitCode = compile(arguments)
+            let exitCode = InvokeCompileIsolated(compile, arguments)
             GC.Collect()
             GC.WaitForPendingFinalizers()
             var retained = GC.GetTotalMemory(forceFullCollection: true)
             GC.WaitForPendingFinalizers()
-            var reusable = canReuse?.Invoke() ?? true
+            var reusable = (canReuse?.Invoke() ?? true) && !HasActiveThreadPoolWork()
             if !reusable {
-                // Collectible load contexts can require a second finalizer cycle.
-                // Retry once; persistent analyzer roots still retire the worker.
+                // Collectible load contexts can require a second finalizer cycle, and
+                // transient runtime JIT work on the thread pool can finish shortly after emit.
+                // Retry once; persistent analyzer roots or leaked work still retire the worker.
+                if HasActiveThreadPoolWork() {
+                    let _ = SpinWait.SpinUntil(() -> !HasActiveThreadPoolWork(), 200)
+                }
                 GC.Collect()
                 GC.WaitForPendingFinalizers()
                 retained = GC.GetTotalMemory(forceFullCollection: false)
-                reusable = canReuse?.Invoke() ?? true
+                reusable = (canReuse?.Invoke() ?? true) && !HasActiveThreadPoolWork()
             }
             Console.Out.Flush()
             Console.Error.Flush()
@@ -292,6 +301,10 @@ internal shared class WorkerServer {
                 retained >= WorkerProtocol.MaxRetainedBytes ||
                 workingSet >= WorkerProtocol.MaxWorkingSetBytes ||
                 !reusable ||
+                !object.Equals(CultureInfo.DefaultThreadCurrentCulture, oldDefaultCulture) || !object.Equals(
+                CultureInfo.DefaultThreadCurrentUICulture,
+                oldDefaultUiCulture
+            ) ||
                 !object.ReferenceEquals(Console.In, oldInput) || !object.ReferenceEquals(Console.Out, oldOutput) ||
                 !object.ReferenceEquals(Console.Error, oldError) || !object.ReferenceEquals(
                 Console.InputEncoding,
@@ -322,6 +335,10 @@ internal shared class WorkerServer {
                     RestoreConsoleEncoding(oldInputEncoding, oldOutputEncoding)
                 }
             } finally {
+                CultureInfo.CurrentCulture = oldCulture
+                CultureInfo.CurrentUICulture = oldUiCulture
+                CultureInfo.DefaultThreadCurrentCulture = oldDefaultCulture
+                CultureInfo.DefaultThreadCurrentUICulture = oldDefaultUiCulture
                 Environment.CurrentDirectory = oldDirectory
                 for entry DictionaryEntry in Environment.GetEnvironmentVariables() {
                     Environment.SetEnvironmentVariable(cast[string](entry.Key), nil)
@@ -331,6 +348,40 @@ internal shared class WorkerServer {
                 }
             }
         }
+    }
+
+    private func InvokeCompileIsolated(compile([]string) -> int32, arguments[]string) int32 {
+        let savedSyncContext = SynchronizationContext.Current
+        let wasFlowSuppressed = ExecutionContext.IsFlowSuppressed()
+        var exitCode = 0
+        try {
+            let savedExecutionContext = ExecutionContext.Capture()
+            if savedExecutionContext != nil {
+                ExecutionContext.Run(
+                    savedExecutionContext,
+                    (_ object?) -> {
+                        exitCode = compile(arguments)
+                    },
+                    nil
+                )
+            } else {
+                exitCode = compile(arguments)
+            }
+        } finally {
+            SynchronizationContext.SetSynchronizationContext(savedSyncContext)
+            if !wasFlowSuppressed && ExecutionContext.IsFlowSuppressed() {
+                ExecutionContext.RestoreFlow()
+            }
+        }
+        return exitCode
+    }
+
+    private func HasActiveThreadPoolWork() bool {
+        ThreadPool.GetMaxThreads(out var maxWorker, out var maxCompletionPort)
+        ThreadPool.GetAvailableThreads(out var availableWorker, out var availableCompletionPort)
+        return availableWorker < maxWorker ||
+            availableCompletionPort < maxCompletionPort ||
+            ThreadPool.PendingWorkItemCount > 0
     }
 
     private func RestoreConsoleEncoding(input Encoding, output Encoding) {

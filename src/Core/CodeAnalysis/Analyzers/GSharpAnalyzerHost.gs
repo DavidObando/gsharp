@@ -87,8 +87,12 @@ shared class GSharpAnalyzerHost {
         cancellationToken CancellationToken = default(CancellationToken)
     ) ImmutableArray[Diagnostic] {
         let analyzers = Load(analyzerPaths, out var hostDiagnostics)
-        let produced = GSharpAnalyzerDriver.Run(compilation, analyzers, options, severityOptions, cancellationToken)
-        return hostDiagnostics.AddRange(produced)
+        try {
+            let produced = GSharpAnalyzerDriver.Run(compilation, analyzers, options, severityOptions, cancellationToken)
+            return hostDiagnostics.AddRange(produced)
+        } finally {
+            AnalyzerAssemblyLoader.Shared.ReleaseConsumers(analyzers)
+        }
     }
 
     // Whether the exported types include an attributed code-fix provider.
