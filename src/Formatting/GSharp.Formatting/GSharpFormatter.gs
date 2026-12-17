@@ -207,19 +207,35 @@ shared class GSharpFormatter {
                             groupSegments: true,
                             groupElements: true
                         )
-                        let afterOpen = if MustKeepFirstCollectionElementOnBraceLine(current) {
-                            Doc.Empty
+                        // A with-expression's update list is padded inside its braces:
+                        // `with { X = 10 }`, and `with { }` when empty (ADR-0115 §B.15).
+                        let padded = current.Parent is WithExpressionSyntax
+                        let edge = if padded {
+                            Doc.Line
                         } else {
                             Doc.SoftLine
                         }
+                        let afterOpen = if MustKeepFirstCollectionElementOnBraceLine(current) {
+                            Doc.Empty
+                        } else {
+                            edge
+                        }
                         let delimited = if close == index + 1 {
-                            Doc.Concat(Doc.Text(current.Text), Doc.Text(tokens[close].Text))
+                            Doc.Concat(
+                                Doc.Text(current.Text),
+                                if padded {
+                                    Doc.Text(" ")
+                                } else {
+                                    Doc.Empty
+                                },
+                                Doc.Text(tokens[close].Text)
+                            )
                         } else {
                             Doc.Group(
                                 Doc.Concat(
                                     Doc.Text(current.Text),
                                     Doc.Nest(4, Doc.Concat(afterOpen, inner)),
-                                    Doc.SoftLine,
+                                    edge,
                                     Doc.Text(tokens[close].Text)
                                 )
                             )
@@ -539,6 +555,11 @@ shared class GSharpFormatter {
             if left == SyntaxKind.CloseSquareBracketToken &&
                 (right == SyntaxKind.IdentifierToken || right == SyntaxKind.QuestionToken) {
                 return Doc.Empty
+            }
+            // `expr with { Field = value }` (ADR-0115 §B.15): `with` is a contextual
+            // identifier, so the brace rule below would glue it to `{`.
+            if right == SyntaxKind.OpenBraceToken && current.Parent is WithExpressionSyntax {
+                return Doc.Text(" ")
             }
             if right == SyntaxKind.OpenBraceToken && !IsStructuralBrace(current.Parent) {
                 return if left == SyntaxKind.IdentifierToken ||
