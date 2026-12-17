@@ -117,6 +117,8 @@ type in the return slot of an `async (T) -> ...` clause is diagnosed —
 the `async` marker already supplies the task shape.
 
 ```gsharp
+// hide-next-line
+import System.Threading.Tasks
 // Field that holds an async callback.
 var onReady (string) -> Task = (msg string) -> Task.CompletedTask
 var publish async (string) -> void = async (msg string) -> Console.WriteLine(msg)
@@ -177,6 +179,16 @@ Two helpers come with the language, by bare name — the namespace they live in 
 imported for you:
 
 ```gs
+// hide-start
+let work = chan[string](1)
+func handle(job string) {}
+let left = chan[int32](1)
+let right = chan[int32](1)
+left <- 1
+left.Close()
+right <- 2
+right.Close()
+// hide-end
 using let deadline = after(TimeSpan.FromSeconds(2))
 select {
 case let job = <-work {
@@ -219,6 +231,13 @@ Declaring your own `after`, `tick` or `merge` shadows these.
 Three arm shapes cover what Go reaches for other tools to express.
 
 ```gs
+// hide-start
+import System.Threading.Tasks
+let work = chan[string](1)
+func handle(job string) {}
+let fetch = Task.FromResult("ok")
+func render(page string) {}
+// hide-end
 scope {
     var draining = false
     select {
@@ -260,10 +279,18 @@ out.
 `async let`.
 
 ```gs
+// hide-start
+func fetchUser(id int32) string -> "Ada"
+func fetchOrders(id int32) []string -> []string{"A-1"}
+func render(user string, orders []string) string -> "$user: ${orders.Length}"
+func Page(id int32) string {
+// hide-end
 scope {
     async let user   = fetchUser(id)
     async let orders = fetchOrders(id)
     return render(await user, await orders)
+}
+// hide-next-line
 }
 ```
 
@@ -294,6 +321,12 @@ when it has to wait, one park. A data pipeline moving millions of elements
 should not pay that per element.
 
 ```gs
+// hide-start
+let input = chan[int32](16)
+input <- 1
+input.Close()
+func process(batch ReadOnlyMemory[int32]) {}
+// hide-end
 for batch in chunks(input, 1024) {
     process(batch)
 }
@@ -424,6 +457,8 @@ with `await for`. The compiler lowers it to `IAsyncEnumerable[T]`, so
 it interoperates directly with .NET async streams.
 
 ```gsharp
+// hide-next-line
+import System.Threading.Tasks
 async func pulses() sequence[int32] {
     for i in 1 ... 4 {
         await Task.Delay(5)
@@ -448,6 +483,14 @@ does not automatically register the iterator's internal tasks.
 `scope`:
 
 ```gsharp
+// hide-start
+import System.IO
+import System.Threading.Tasks
+async func ProcessAsync(stream Stream) Task[int64] {
+    return stream.Length
+}
+let path = Environment.ProcessPath!!
+// hide-end
 scope {
     using let stream = File.OpenRead(path)
     let total = await ProcessAsync(stream)
@@ -480,6 +523,8 @@ When sharing is unavoidable, the toolbox is, in order:
    .NET monitor:
 
    ```gsharp
+   // hide-next-line
+   let gate = Object()
    lock gate {
        // critical section
    }

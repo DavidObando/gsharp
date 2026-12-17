@@ -816,8 +816,8 @@ func Identity[T any](value T) T {
     return value
 }
 
-func Map[T class, U class](self T?, f (T) -> U) U?         { /* class-typed Optional.Map */ }
-func Map[T struct, U struct](self T?, f (T) -> U) U?       { /* struct-typed Optional.Map */ }
+func Map[T class, U class](self T?, f (T) -> U) U?         { return if self == nil { nil } else { f(self!!) } }
+func Map[T struct, U struct](self T?, f (T) -> U) U?       { return if self == nil { nil } else { f(self!!) } }
 func Make[T class init()]() T { return T() }                // class + init(): T() constructs T
 
 let x = Identity[int32](42)
@@ -1043,6 +1043,17 @@ An explicit interface implementation places its interface type immediately
 after the member keyword:
 
 ```gsharp
+// hide-start
+delegate Handler(sender object) void;
+interface ILeft {
+    func Name() string;
+    prop Value int32 { get; }
+}
+interface IRight {
+    func Name() string;
+    event Changed Handler
+}
+// hide-end
 class Both : ILeft, IRight {
     func (ILeft) Name() string -> "left"
     func (IRight) Name() string -> "right"
@@ -1156,6 +1167,9 @@ A type can declare a **user indexer member** with the `prop this[...]` form,
 giving it an element-access syntax (`obj[i]`, `obj[i] = v`):
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+// hide-end
 class Repo[T] {
     private let _items List[T] = List[T]()
     func Add(item T) { _items.Add(item) }
@@ -1489,6 +1503,10 @@ A bare `a[^n]` reads the single element `length - n` from an array/slice, a `str
 `^n` is valid in every expression context: it can be stored, passed, returned, and used later as an index. Its operand is converted to `int32` and evaluated once; creating the value does not inspect any collection length (`^0` is a valid value that fails only when a consuming operation rejects its offset):
 
 ```gsharp
+// hide-start
+func consume(index System.Index) {}
+let xs = []int32{1, 2, 3, 4}
+// hide-end
 let third System.Index = ^3
 let last = ^1            // last : System.Index
 let value = xs[third]    // same element as xs[^3]
@@ -1510,6 +1528,9 @@ Parentheses do not restore a one's-complement reading: `(^x)` is still an Index.
 The `..` operator also forms a **standalone `System.Range` value** outside an index, in the general expression grammar:
 
 ```gsharp
+// hide-start
+let a = []int32{1, 2, 3, 4}
+// hide-end
 let r = 1..3       // r : System.Range
 let s = a[r]       // index an array/slice/string/span by a Range value
 let full = ..      // Range.All
@@ -1546,6 +1567,9 @@ Expression-tree lambdas keep these inputs in tree-local variables. The construct
 A collection construction target followed by a brace-enclosed element list builds and populates a CLR collection in one expression — the analogue of C#'s `new List<int>{1, 2, 3}` / `new Dictionary<K,V>{ ["a"] = 1 }`. The collection type is named at the site (consistent with G#'s `[]T{…}`, `map[K,V]{…}`, and struct-literal traditions); the no-parentheses form `List[T]{…}` is sugar for `List[T](){…}`.
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+// hide-end
 let xs = List[int32]{ 1, 2, 3 }                              // bare elements
 let hs = HashSet[int32]{ 1, 2, 2, 3 }                        // set (deduplicated)
 let d1 = Dictionary[string, int32]{ "a": 1, "b": 2 }         // key: value pairs
@@ -1559,6 +1583,11 @@ A **spread element** is written `...source` and is accepted by array, slice,
 and CLR collection initializers:
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+func Source() []int64 -> []int64{2, 3}
+let items = []int32{1, 2}
+// hide-end
 let values = []int64{ 1, ...Source(), 4 }
 let list = List[int32](){ 0, ...items, 9 }
 ```
@@ -1577,6 +1606,21 @@ Call-headed initializers accept explicit receiver members, `.Member: value`,
 interleaved with content, spreads, keyed entries, and indexed writes:
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+data class Text(Value string)
+class Container {
+    var Width float64
+    var Height float64
+    let Items List[Text] = List[Text]()
+    init(layout string) {}
+    func Add(item Text) {
+        Items.Add(item)
+    }
+}
+let layout = "column"
+let rows = []Text{Text("Name"), Text("Email")}
+// hide-end
 let root = Container(layout){
     .Width: 320.0,
     Text("Account"),
@@ -1623,6 +1667,8 @@ class PersonEntity {
 
 data class PersonDto(Name string, Age int32)
 
+// hide-next-line
+let entity = PersonEntity()
 let dto PersonDto = entity
 ```
 
@@ -1634,6 +1680,15 @@ storage.
 A named target literal makes the projection explicit with one leading spread:
 
 ```gsharp
+// hide-start
+class PersonEntity {
+    var Name string = "ada"
+    var DisplayName string = "Ada"
+    var Age int32 = 36
+}
+data class PersonDto(Name string, Age int32)
+let entity = PersonEntity()
+// hide-end
 let dto = PersonDto{
     ...entity,
     Name: entity.DisplayName
@@ -1674,6 +1729,15 @@ infers the anonymous type for private/internal exposure, but public/protected
 APIs narrow to the declared supertype or to `object`.
 
 ```gsharp
+// hide-start
+interface MouseListener {
+    func onClick();
+}
+open class Animal {
+    init(name string) {}
+    open func SaySomething() string -> "..."
+}
+// hide-end
 let listener = object : MouseListener {
     func onClick() { Console.WriteLine("clicked") }
 }
@@ -1752,6 +1816,8 @@ Switch expressions use `:` between the pattern and the arm value. The legacy `->
 An arm may list several comma-separated patterns, `case 1, 2: …`; each comma means `or`, exactly as in the statement form. A `switch` that starts a statement is the switch expression when its arms use `:` and the [switch statement](#switch-statements) when they use blocks, so a switch expression can be the trailing value of a block, an if-branch or a lambda body. Where its value is discarded (an expression statement, a void arrow body, a lambda body that is void), a switch expression with a void arm is the **void switch**: every arm's value is discarded and, like the switch statement, it needs no `default` arm — an unmatched value runs no arm. Any other switch expression, including one in statement position whose arms all produce values, still needs a `default` arm or an exhaustive discriminator (`GS0176`).
 
 ```gsharp
+// hide-next-line
+let value = 1
 let description = switch value {
 case 0: "zero"
 case 1: "one"
@@ -1767,10 +1833,16 @@ pattern: `string { Length: > 0 }`.
 Boolean `is` accepts the same full pattern grammar and produces `bool`:
 
 ```gsharp
-if kind is "a" or "b" { ... }
-if code is > 100 and < 200 { ... }
-if values is [1, .., 3] { ... }
-if value is string { Length: > 0 } { ... }
+// hide-start
+let kind = "a"
+let code = 150
+let values = []int32{1, 2, 3}
+let value object = "text"
+// hide-end
+if kind is "a" or "b" { Console.WriteLine("kind a or b") }
+if code is > 100 and < 200 { Console.WriteLine("code in range") }
+if values is [1, .., 3] { Console.WriteLine("starts with 1, ends with 3") }
+if value is string { Length: > 0 } { Console.WriteLine("non-empty string") }
 ```
 
 Bare name patterns are resolved semantically. Switch arms preserve their
@@ -1805,10 +1877,22 @@ appear anywhere a pattern may appear, including property and list
 subpatterns. `var _` is a total discard.
 
 ```gsharp
+// hide-start
+open class Node {}
+class Leaf : Node {
+    var Value int32
+}
+func use(text string) {}
+
+func Inspect(value object, node Node) {
+// hide-end
 if value is string text && text.Length > 3 { use(text) }
 if !(node is Leaf leaf) { return }
 Console.WriteLine(leaf.Value)
 let label = value is int32 n ? n.ToString() : "?"
+// hide-start
+}
+// hide-end
 ```
 
 A list pattern (`[p1, p2, ...]`) may include at most one **slice ("rest") subpattern**: a bare `..` discards the middle slice, `..name` captures it into a `[]T` binding, and `..pattern` matches it against a nested pattern (e.g. `[first, .., last]`, `[head, ..rest]`, `[.., > 0]`). The slice subpattern greedily absorbs whichever elements are not matched by the fixed-position patterns before and after it.
@@ -1818,6 +1902,8 @@ Patterns may be combined with the **combinators** `and`, `or`, and `not`, mirror
 A pattern in a `switch` arm — in both the expression form and the statement form — may be followed by an optional `when <bool-expr>` guard, mirroring C#. `when` is a contextual keyword: it introduces a guard only in this position and remains usable as an ordinary identifier everywhere else. An arm with a guard is selected only when **both** the pattern matches **and** the guard expression evaluates to `true`; otherwise control falls through to the next arm. The guard applies to the whole arm after the (possibly combined) pattern matches, and sees any pattern narrowing / smart-cast in effect for the arm (so the guard of `case x is T when …` observes the discriminator as `T`). A non-`bool` guard is rejected with the standard conversion diagnostic. Because a guarded arm can fail at run time, it never contributes to exhaustiveness: a guarded discard (`case _ when …`) does **not** act as a total/`default` arm, so a value-returning `switch` whose only catch-all is guarded still requires a reachable `default` arm (`GS0176`).
 
 ```gsharp
+// hide-next-line
+let value = 7
 let description = switch value {
 case > 0 when value < 10: "small"
 case > 0: "big"
@@ -1830,6 +1916,10 @@ default: "nonpositive"
 `->` introduces a lambda expression. The **canonical** form omits parameter and return types and lets them be **inferred** from the expected delegate type at the use site: `(x) -> x + 1`, `(a, b) -> a + b`. A single-parameter lambda may drop the parentheses entirely: `x -> x + 1`. Parameter types may also be spelled explicitly when desired (`(x int32) -> x + 1`). The body is either a single expression or a brace-delimited block. A block body is a **statement block with an optional trailing value expression**: control-flow statements — including an `if` *without* a matching `else` — run as void statements, explicit `return` statements work anywhere, and a trailing expression (or `return`) supplies the lambda value. The last item is read by the same rule as in every [block expression](#general-block-expressions): a final `if … else …`, `if let … else …`, nested `{ … }` or colon-arm `switch` is the trailing value. A block with no value-producing trailing expression and no value `return` is a **void** (`Action`-like) lambda; so is one whose trailing value is void. An expression body whose value may be void follows the [discarded-position rule](#if-expressions): `(c) -> if c { Log() }` is a void lambda. This brings block-bodied arrow lambdas to full parity with `func` literals while keeping the concise trailing-value form. Lambdas may capture outer locals; the closure machinery is shared with `func` literals.
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+import System.Linq
+// hide-end
 // Canonical: inferred parameter/return types, target-typed from the use site.
 let nums = List[int32]{ 1, 2, 3, 4 }
 let evens = nums.Where(x -> x % 2 == 0)          // bare single parameter
@@ -1870,6 +1960,14 @@ BlockExpression = "{" Statement* ( Expression )? "}" .
 - The nullable-binding variant `if let name = expr [, let n2 = e2]* [&& guard] { value } else { value }` is available in the same value positions and follows all of the rules above; see [`if let` expressions](#if-let-expressions).
 
 ```gsharp
+// hide-start
+class User {
+    var IsAdmin bool
+}
+func log(message string) {}
+let x = 3
+let user = User()
+// hide-end
 let label = if x > 0 { "positive" } else if x < 0 { "negative" } else { "zero" }
 
 let title = if user.IsAdmin {
@@ -1892,9 +1990,22 @@ BlockExpression = "{" Statement* Expression "}" .
 ```
 
 ```gsharp
+// hide-start
+var counter = 0
+func next() int32 {
+    counter += 1
+    return counter
+}
+func consume(item int32) {}
+
+func Total() int32 {
+// hide-end
 let value = { let left = next() let right = next() left + right }
 consume({ let item = next() item })
 return 2 * { let item = next() item }
+// hide-start
+}
+// hide-end
 ```
 
 Prefix statements execute in source order, then the trailing expression is
@@ -2067,6 +2178,9 @@ IfLetExpression = "if" LetBindingHeader BlockExpression
 ```
 
 ```gsharp
+// hide-start
+func GetCopyrights() []?string -> []string{"(c) 2026"}
+// hide-end
 let first = if let copyright = GetCopyrights() && copyright.Length > 0 {
     copyright[0]
 } else {
@@ -2199,6 +2313,22 @@ Ref: [ADR-0069](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0069-sm
 A successful `is` (or `!is`) test against a *stable narrowable receiver* flow-narrows that receiver to the tested type for the rest of the enclosing flow region. For `is` / `!is` type tests, a narrowable receiver is either a *local root* — a local or a parameter — **or** a *stable member-access path*: a chain of immutable members read through a stable receiver chain (rooted at a local, a parameter, or a read-only top-level `let`), such as `b.Pet` or `o.Box.Pet`. A bare top-level `let` or `var` does not narrow on `is` / `!is` type tests; a read-only top-level `let` does narrow as a `switch` discriminator, and top-level `let` and `var` bindings narrow on `if` / conditional nil checks (`== nil` / `!= nil`), `[NotNullWhen]` predicates, and (for `var`) non-null reference assignments (for a top-level `var`, until invalidated by a write, a call or other operation that can run user code, or a suspension point; in `&&` / `||` right-operand short-circuit threading, bare-variable nil guards are restricted to locals and parameters). The narrowing applies to member lookup, overload resolution, conversion, and emit. The same machinery composes through `!`, `&&`, `||`, `if`/`else`, the branches of an `if` expression and of the conditional operator `?:`, `switch` arms, `if let` / `guard let` / `while let`, and the early-exit and branch-exit lifts. The two conditional value forms narrow identically: `s != nil ? s.Length : 0` and `if s != nil { s.Length } else { 0 }` both read `s` as `string` in the first branch, and a nil guard or type test narrows only the branch it proves. Because a branch's type is its narrowed type, the conditional's result type can be the narrowed type: with `n int32?`, `n != nil ? n : 0` has type `int32`. On a value narrowed from a value-type `T?` to `T`, a member that `T` does not have, such as `Value`, `HasValue` or `GetValueOrDefault`, binds against the original `Nullable<T>` storage, so `n != nil ? n.Value : 0` and `if n != nil { return n.Value }` compile; a member `T` does have still binds to `T`.
 
 ```gsharp
+// hide-start
+open class Animal {
+    var Name string = "pet"
+}
+class Dog : Animal {
+    func Bark() string -> "woof"
+}
+class Cat : Animal {
+    func Purr() string -> "purr"
+}
+class Owner {
+    let Pet Animal = Dog()
+}
+
+func Narrow(a Animal, b Owner, silent bool) {
+// hide-end
 if a is Dog {
     a.Bark()                      // a narrowed to Dog inside the then-block
 }
@@ -2215,6 +2345,11 @@ if a is Dog && a.Name != "" {
 if !(a is Dog) || silent { return }
 a.Bark()                          // || + early-exit: a is Dog AND silent is false here
 
+// hide-start
+}
+
+func NarrowSwitch(a Animal, b Owner) {
+// hide-end
 switch a {
     case d is Dog { Console.WriteLine(a.Bark()) }    // a narrowed to Dog in this arm
     case c is Cat { Console.WriteLine(a.Purr()) }    // a narrowed to Cat in this arm
@@ -2224,6 +2359,9 @@ switch a {
 if b.Pet is Dog {
     b.Pet.Bark()                  // stable member path b.Pet narrowed to Dog
 }
+// hide-start
+}
+// hide-end
 ```
 
 Rules summary:
@@ -2553,6 +2691,8 @@ The modern source-generator-shaped `@LibraryImport(...)` form is also accepted o
  /  lifts the v1 deferral on struct- and class-marshalling. A `struct` or `class` declaration may carry an `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation, and the fields of an `Explicit`-layout type each carry an `@FieldOffset(N)` annotation. `LayoutKind.Auto` is rejected (GS0346) — the CLR may reorder fields under `Auto`, which breaks the bit-for-bit ABI contract that P/Invoke relies on. The optional `Pack` and `Size` named arguments are forwarded to the emitted `ClassLayout` row.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @StructLayout(LayoutKind.Sequential)
 struct Point {
     var X int32
@@ -2582,6 +2722,8 @@ Classes follow a stricter rule: a `class` must carry an explicit `@StructLayout(
 **Shape B — raw function pointers.** A type clause of the form `unmanaged[CC] (T1, T2, ...) -> R` denotes a CLR function-pointer type (encoded as `ELEMENT_TYPE_FNPTR` in the metadata blob). The bracketed calling-convention slot is optional: bare `unmanaged (T) -> R` is the platform-default unmanaged convention, and the slot may hold a convention list (`[Cdecl, SuppressGCTransition]`). The four legacy conventions are `Cdecl`, `Stdcall`, `Thiscall`, `Fastcall`; an unknown convention name is rejected with GS0354. An address converts to a function pointer with `cast[unmanaged[CC] (T) -> R](address)` and back with `nint(fp)`; `x as (unmanaged[CC] (T) -> R)?` and `x is unmanaged[CC] (T) -> R` test the function pointer's runtime projection, `System.IntPtr`. Returning a managed delegate from a P/Invoke is rejected with GS0355 because the runtime cannot infer the lifetime contract; use Shape B or `nint` + `Marshal.GetDelegateForFunctionPointer` instead.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @UnmanagedFunctionPointer(CallingConvention.Cdecl)
 delegate Int64Comparer(a nint, b nint) int32;
 
@@ -2599,6 +2741,8 @@ GC contract (Shape A): the CLR keeps the delegate rooted only for the duration o
  /  lets a P/Invoke parameter opt into a custom unmanaged marshalling form via `@MarshalAs(UnmanagedType.…)`. Without `@MarshalAs`, each parameter is marshalled using the implicit  rule for its G# type; `@MarshalAs` is the override.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @DllImport("user32", EntryPoint: "MessageBoxW")
 func MessageBoxW(
     hWnd nint,

@@ -37,10 +37,14 @@ G# accepts ten friendly aliases on top of the canonical width-bearing names: `in
 
 Prefer the canonical width-bearing spellings in documentation, public library APIs, and conformance samples — the explicit width keeps cross-library readability stable as a project grows. The friendly aliases are appropriate inside function bodies, lambdas, and local examples where brevity helps reading.
 
-The following declaration is illustrative; its implementation is omitted:
+The following function uses the canonical names in its signature:
 
 ```gsharp
-func Encode(values []int32) []uint8 { ... }
+// hide-next-line
+import System.Linq
+func Encode(values []int32) []uint8 {
+    return values.Select((v int32) -> uint8(v)).ToArray()
+}
 ```
 
 A counter that changes must use `var`. This complete program is checked in as `samples/WebsiteBindings.gs`:
@@ -113,6 +117,8 @@ Use imported CLR extension methods when they fit existing .NET conventions; G# r
 Use CLR exceptions for exceptional failures and let `try`/`catch`/`finally` show the lifetime of recovery logic. Catch the most specific type available. Use `nil` and nullable types for absence, not `null`. When unwrapping a nullable value, prefer explicit checks or `??`; reserve `!!` for places where failure should be immediate and obvious.
 
 ```gsharp
+// hide-next-line
+let text = "42"
 try {
     var n = Int32.Parse(text)
     Console.WriteLine(n)

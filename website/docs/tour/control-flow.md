@@ -55,6 +55,9 @@ The result type is the common type of all branch tails. Missing the terminal `el
 Both forms of `if` can start with a simple statement and a `;`, such as a `var` declaration, an assignment or a call. It runs once, before the condition, and what it declares is visible in the condition and in every branch, but not after the `if`:
 
 ```gsharp
+// hide-start
+func ReadCount() int32 -> 3
+// hide-end
 if var n = ReadCount(); n > 0 {
     Console.WriteLine("read $n")
 } else {

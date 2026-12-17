@@ -133,6 +133,8 @@ The last Kotlin line prints `true`; the .NET console prints `True`. More importa
 Safe access and coalescing compose naturally:
 
 ```gsharp
+// hide-next-line
+let name string? = "Ada"
 let length = name?.Length ?? 0
 ```
 

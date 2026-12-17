@@ -218,6 +218,14 @@ G# uses an interface qualifier clause to implement a CLR interface member
 without exposing it as an ordinary class member:
 
 ```gsharp
+// hide-start
+interface IText {
+    func Format() string;
+}
+interface IDebugText {
+    func Format() string;
+}
+// hide-end
 class Formatter : IText, IDebugText {
     func (IText) Format() string -> "text"
     func (IDebugText) Format() string -> "debug"
@@ -639,6 +647,8 @@ The diagnostics unique to `@LibraryImport` are GS0342 (mixing with `@DllImport`)
 A `struct` or `class` declaration carries an optional `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation; an explicit-layout type's fields each carry an `@FieldOffset(N)` annotation. Both attributes are CLR *pseudo-custom attributes* — the runtime reconstructs them at reflection time from the `ClassLayout` and `FieldLayout` metadata-table rows, so the emitter writes those rows directly and skips the normal `CustomAttribute` encoding (decompilers therefore see exactly one `[StructLayout]` per type, not two).
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @StructLayout(LayoutKind.Sequential)
 struct Point {
     var X int32
@@ -775,6 +785,8 @@ Use `@return:MarshalAs(...)` to override a P/Invoke return representation.
 For example, a native one-byte boolean return needs `U1`; an unannotated `bool` keeps the four-byte `BOOL` default.
 
 ```gs
+// hide-next-line
+import System.Runtime.InteropServices
 @DllImport("native")
 @return:MarshalAs(UnmanagedType.U1)
 func IsReady() bool;

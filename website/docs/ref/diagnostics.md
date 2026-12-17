@@ -1222,7 +1222,7 @@ removed by the author, and the second already names its target.
 
 Silence it by saying which type you mean, using the spellings G# already has:
 
-```gs
+```gs nocheck
 import Probe.Alpha
 import Probe.Beta
 

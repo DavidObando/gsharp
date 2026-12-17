@@ -212,6 +212,10 @@ default {
 Lambdas use arrow syntax with delegate conversions on the emit path. Parameter and return types are inferred from the target delegate (the canonical form); they can also be written explicitly:
 
 ```gsharp
+// hide-start
+import System.Linq
+let nums = []int32{1, 2, 3, 4}
+// hide-end
 let evens = nums.Where(x -> x % 2 == 0)   // canonical: inferred, bare single param
 let twice = func (x int32) int32 { return x * 2 }   // explicit alternative
 ```

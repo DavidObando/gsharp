@@ -37,6 +37,32 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\Shared\DocCodeBlocks.gs" Link="DocCodeBlocks.cs" />
   </ItemGroup>
+
+  <!-- Issue #6524: stage the MSBuild-resolved Microsoft.NETCore.App targeting pack
+       into the test output so DocCodeBlockTests loads net10.0 ref assemblies and
+       data/FrameworkList.xml relative to the test assembly (no absolute build paths). -->
+  <Target Name="StageNetCoreAppTargetingPack"
+          AfterTargets="Build"
+          DependsOnTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <_NetCoreAppTargetingPack Include="@(ResolvedTargetingPack)"
+                                Condition="'%(ResolvedTargetingPack.Identity)' == 'Microsoft.NETCore.App' and '%(ResolvedTargetingPack.Path)' != ''" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_NetCoreAppTargetingPackPath>@(_NetCoreAppTargetingPack->'%(Path)')</_NetCoreAppTargetingPackPath>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_NetCoreAppTargetingPackPath)' != ''">
+      <_NetCoreAppRefDlls Include="$(_NetCoreAppTargetingPackPath)/ref/$(TargetFramework)/*.dll" />
+      <_NetCoreAppManifest Include="$(_NetCoreAppTargetingPackPath)/data/FrameworkList.xml" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NetCoreAppRefDlls)"
+          DestinationFolder="$(OutputPath)net10-refpack\ref\$(TargetFramework)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_NetCoreAppManifest)"
+          DestinationFolder="$(OutputPath)net10-refpack\data"
+          SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

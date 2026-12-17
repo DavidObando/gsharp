@@ -157,6 +157,8 @@ ALLOWED_PROJECT_TARGETS = {
         "4a5f332b47ec810147c105b412a83cc5445cff3303d9a2d58ea72a845ac3cf03",
     ("src/Sdk/Gsharp.NET.Sdk/Gsharp.NET.Sdk.gsproj", "PackGsharpExtensions"):
         "d8fd2949a5d6843e43538118b10b2fed19b9c24764ed40891bbc661271b14e06",
+    ("test/Compiler.Tests/Compiler.Tests.gsproj", "StageNetCoreAppTargetingPack"):
+        "0c3e0dcbec189a7a9208d8b921e112064312c40b461eeff0cbd709d6de108968",
 }
 ALLOWED_IMPORT_TARGETS = {
     ("build/gsharp.props", "InitGsharpProps"):
