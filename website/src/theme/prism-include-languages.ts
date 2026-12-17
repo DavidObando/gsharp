@@ -512,14 +512,26 @@ function isMethodParameterList(source: string, openParen: number, afterParams: n
     }
     let word = wordAt(source, cursor);
     if (word === 'scoped') {
-      cursor = skipTrivia(source, cursor + word.length);
-      word = wordAt(source, cursor);
+      const afterScoped = skipTrivia(source, cursor + word.length);
+      const nextWord = wordAt(source, afterScoped);
+      if (typeName(nextWord)) {
+        cursor = afterScoped;
+        word = nextWord;
+      }
     }
-    if (['ref', 'out', 'in', 'params'].includes(word)) {
+    if (['ref', 'out', 'in'].includes(word)) {
       const afterMod = skipTrivia(source, cursor + word.length);
       const nextWord = wordAt(source, afterMod);
       if (typeName(nextWord)) {
         cursor = afterMod;
+        word = nextWord;
+      }
+    }
+    if (word === 'params') {
+      const afterParamsMod = skipTrivia(source, cursor + word.length);
+      const nextWord = wordAt(source, afterParamsMod);
+      if (typeName(nextWord)) {
+        cursor = afterParamsMod;
         word = nextWord;
       }
     }

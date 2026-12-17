@@ -182,6 +182,16 @@ test('Prism handles all 11 annotation targets, dotted names, doc comments, exten
   assert.ok(refZeroArgExt.some((t) => t.type === 'extension-function-declaration' && t.content === 'ref'));
   const unmanagedArrowObjExt = flatTokens(Prism.tokenize('func (s Box) unmanaged() -> object {}', Prism.languages.gsharp));
   assert.ok(unmanagedArrowObjExt.some((t) => t.type === 'extension-function-declaration' && t.content === 'unmanaged'));
+  for (const code of [
+    'func (s Box) Echo[T](scoped []int32) {}',
+    'func (s Box) Echo(scoped (int32, int32)) {}',
+    'func (s Box) Echo(scoped () -> int32) {}',
+    'func (s Box) Echo(scoped ref x int32) {}',
+  ]) {
+    const tokens = flatTokens(Prism.tokenize(code, Prism.languages.gsharp));
+    assert.ok(tokens.some((t) => t.type === 'extension-function-declaration' && t.content === 'Echo'), code);
+    assert.ok(!tokens.some((t) => t.type === 'class-name' && t.content === 'Echo'), code);
+  }
   const lam = flatTokens(Prism.tokenize('func (x int32) int32 { return x }', Prism.languages.gsharp));
   assert.ok(!lam.some((t) => t.type === 'extension-function-declaration'));
   assert.ok(lam.filter((t) => t.type === 'builtin-type' && t.content === 'int32').length === 2);
