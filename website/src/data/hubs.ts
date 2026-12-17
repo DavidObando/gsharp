@@ -14,20 +14,40 @@ export const learn: Hub = {
   eyebrow: 'Learn G#',
   title: 'Start small. Build understanding.',
   description:
-    'Find the right way into G#: a first program, a guided tour, or a bridge from the language you already know.',
+    'Follow the path from your first program through the Tour, core language guide, hands-on tutorials, and language bridges.',
   groups: [
     {
-      title: 'Your first steps',
+      title: 'Start here',
       items: [
+        {
+          title: 'What is G#?',
+          description: 'Understand the language, its goals, and where it fits on .NET.',
+          to: '/docs/intro',
+        },
         {
           title: 'Install G#',
           description: 'Set up the published tools and create a project with the .NET SDK.',
           to: '/docs/getting-started/install',
         },
         {
-          title: 'Hello, G#',
-          description: 'Run a complete program, understand each line, and make it your own.',
+          title: 'Quickstart: Hello, G#',
+          description: 'Verify your installation by running a minimal program end to end.',
           to: '/docs/getting-started/quickstart',
+        },
+        {
+          title: 'Tour of G#',
+          description: 'Walk through syntax, types, control flow, concurrency, and .NET interop.',
+          to: '/docs/tour',
+        },
+      ],
+    },
+    {
+      title: 'Core guide and projects',
+      items: [
+        {
+          title: 'Write idiomatic G#',
+          description: 'Learn the conventions that make code clear and predictable.',
+          to: '/docs/guide/effective-gsharp',
         },
         {
           title: 'Build Trail',
@@ -36,14 +56,26 @@ export const learn: Hub = {
           to: '/docs/tutorials/trail',
         },
         {
-          title: 'Inspect and debug',
-          description: 'Explore the running project and inspect values in your editor.',
-          to: '/docs/tooling/debugging',
+          title: 'First data model tutorial',
+          description:
+            'Build a Point data class with structural equality and copy-with-update.',
+          to: '/docs/tutorials/getting-started',
+        },
+        {
+          title: 'Projects and packages',
+          description: 'Organize source files, reference libraries, and build with MSBuild.',
+          to: '/docs/tutorials/project-and-packages',
+        },
+        {
+          title: 'Ten Go/G# concurrency patterns',
+          description:
+            'Read runnable pairs, compare correctness and usability, and inspect separately sourced benchmark measurements.',
+          to: '/concurrency',
         },
       ],
     },
     {
-      title: 'Bring your experience',
+      title: 'Coming from another language',
       items: [
         {
           title: 'For C# developers',
@@ -67,37 +99,6 @@ export const learn: Hub = {
           description:
             'Connect optionals and value types to .NET, and understand lifetime and concurrency differences.',
           to: '/docs/bridges/gsharp-for-swift-developers',
-        },
-        {
-          title: 'What is G#?',
-          description: 'Understand the language, its goals, and where it fits.',
-          to: '/docs/intro',
-        },
-      ],
-    },
-    {
-      title: 'Put it into practice',
-      items: [
-        {
-          title: 'A Tour of G#',
-          description: 'Explore the language one concept at a time, alongside your project.',
-          to: '/docs/tour',
-        },
-        {
-          title: 'Ten Go/G# concurrency patterns',
-          description:
-            'Read runnable pairs, compare correctness and usability, and inspect separately sourced benchmark measurements.',
-          to: '/concurrency',
-        },
-        {
-          title: 'Write idiomatic G#',
-          description: 'Learn the conventions that make code clear and predictable.',
-          to: '/docs/guide/effective-gsharp',
-        },
-        {
-          title: 'Projects and packages',
-          description: 'Organize source files, reference libraries, and build with MSBuild.',
-          to: '/docs/tutorials/project-and-packages',
         },
       ],
     },
@@ -192,10 +193,10 @@ export const tooling: Hub = {
   eyebrow: 'The G# toolchain',
   title: 'Your workflow. Less friction.',
   description:
-    'Create a project with the .NET SDK, add editor support, and use the tools that fit the job. Start with the template workflow; reach for the compiler directly when you need it.',
+    'Start with the SDK and your editor to get productive quickly; reach for analyzers, generators, migration tools, and the compiler library when you need them.',
   groups: [
     {
-      title: 'Create, edit, and run',
+      title: 'Get productive (start here)',
       items: [
         {
           title: 'SDK and project files',
@@ -208,6 +209,12 @@ export const tooling: Hub = {
           description:
             'Install the extension for completion, diagnostics, navigation, and debugging.',
           to: '/docs/tooling/vscode',
+        },
+        {
+          title: 'Visual Studio (Next)',
+          description:
+            'Current project snapshot: CPS .gsproj support, native debugging, and Test Explorer in Visual Studio 2026+.',
+          to: '/docs/next/tooling/visual-studio',
         },
         {
           title: 'REPL and scripts',
@@ -234,10 +241,16 @@ export const tooling: Hub = {
           description: 'Run diagnostics in your build, or write an analyzer for your team.',
           to: '/docs/tooling/analyzers',
         },
+        {
+          title: 'Source generators (gsgen, Next)',
+          description:
+            'Current project snapshot: run Roslyn source generators and translate generated C# into G# partial files.',
+          to: '/docs/next/tooling/gsgen',
+        },
       ],
     },
     {
-      title: 'Go further',
+      title: 'Migrate, automate, and embed',
       items: [
         {
           title: 'Migrate from C#',
@@ -255,6 +268,12 @@ export const tooling: Hub = {
           title: 'Language server',
           description: 'Connect other editors and inspect supported language-server features.',
           to: '/docs/tooling/lsp',
+        },
+        {
+          title: 'Compiler library (GSharp.Core, Next)',
+          description:
+            'Current project snapshot: embed GSharp.Core for parsing, semantic queries, diagnostics, and emission.',
+          to: '/docs/next/tooling/compiler-library',
         },
       ],
     },

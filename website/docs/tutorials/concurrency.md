@@ -209,3 +209,7 @@ total: 3
 - Awaits compose with loops, nested loops, and ordinary control flow
   with no special handling required.
 - `go`, channels, and `select` are language features, not opt-in imports. See [Go-flavored concurrency](../extensions/go-concurrency.md).
+
+## Next steps
+
+Continue with [Async and sequences](async-and-sequences.md).

@@ -1,0 +1,60 @@
+# G# (GSharp)
+
+> G# is a statically typed .NET language compiled directly to ECMA-335 IL and Portable PDBs via `gsc` and `Gsharp.NET.Sdk`. It combines Go-inspired clarity, Kotlin/Swift-style null safety and data models, structured concurrency (`scope`, `go`, `chan`, `select`), and first-class .NET/CLR interoperability.
+
+- Published SDK & templates: `Gsharp.NET.Sdk` `0.6.85` / `Gsharp.Templates` `0.6.85` (.NET 10 SDK)
+- Docs site: https://davidobando.github.io/gsharp/
+- Repository: https://github.com/DavidObando/gsharp
+
+## Quick SDK commands
+
+```bash
+dotnet new install Gsharp.Templates::0.6.85
+dotnet new gsharp-console -n MyApp
+cd MyApp
+dotnet build
+dotnet run
+dotnet test
+```
+
+## Canonical documentation
+
+- [Quick reference](https://davidobando.github.io/gsharp/docs/ref/quick-reference): High-signal syntax cheatsheet, buffer types, and C#/Go pitfalls.
+- [Language specification](https://davidobando.github.io/gsharp/docs/ref/spec): Formal lexical structure, grammar, type system, generics, and semantics.
+- [Diagnostics reference](https://davidobando.github.io/gsharp/docs/ref/diagnostics): Complete catalogue of `GSxxxx` error/warning codes and remedies.
+- [CLR interop](https://davidobando.github.io/gsharp/docs/ref/clr-interop): Nullability platform types (`T!`), delegates, generics, events, P/Invoke, and conditional compilation (`@If` / `@defined`).
+- [Feature matrix](https://davidobando.github.io/gsharp/docs/ref/feature-matrix): Supported capabilities and known limits.
+- [Standard library](https://davidobando.github.io/gsharp/docs/ref/standard-library): Built-in types, `bytestring`, `slice[T]`, `span[T]`, and .NET BCL foundations.
+
+## Learning and guides
+
+- [Install G#](https://davidobando.github.io/gsharp/docs/getting-started/install): Prerequisites and template installation.
+- [Quickstart: Hello, G#](https://davidobando.github.io/gsharp/docs/getting-started/quickstart): Verify setup with a minimal program.
+- [Tour of G#](https://davidobando.github.io/gsharp/docs/tour): Guided walkthrough across basics, types, control flow, concurrency, and .NET interop.
+- [Effective G#](https://davidobando.github.io/gsharp/docs/guide/effective-gsharp): Idiomatic conventions and binding style.
+- [For C# developers](https://davidobando.github.io/gsharp/docs/bridges/gsharp-for-csharp-developers): Side-by-side differences from C#.
+- [For Go developers](https://davidobando.github.io/gsharp/docs/bridges/gsharp-for-go-developers): Side-by-side differences from Go.
+
+## Tooling
+
+- [SDK and project files](https://davidobando.github.io/gsharp/docs/tooling/sdk-projects): `.gsproj` properties (`DefineConstants`, `GSharpRuntimeAsync`, `GSharpMaxWorkers`, ReadyToRun payloads, `gsgen`).
+- [Compiler CLI (`gsc`)](https://davidobando.github.io/gsharp/docs/tooling/gsc): Direct switches (`/out:`, `/r:`, `/define:`, `/runtime-async+`, `/sdktoolsdir:`).
+- [Formatter (`gsfmt`)](https://davidobando.github.io/gsharp/docs/tooling/gsfmt): Canonical 4-space, 120-column formatter (`gsfmt --write .` / `gsfmt --check .`).
+- [VS Code extension](https://davidobando.github.io/gsharp/docs/tooling/vscode) and [Visual Studio extension (Next)](https://davidobando.github.io/gsharp/docs/next/tooling/visual-studio).
+- [Compiler library (`GSharp.Core`, Next)](https://davidobando.github.io/gsharp/docs/next/tooling/compiler-library) and [Source generator host (`gsgen`, Next)](https://davidobando.github.io/gsharp/docs/next/tooling/gsgen).
+
+## Top G# syntax rules (avoid common C#/Go mistakes)
+
+- Use `nil`, never `null` (`GS0273`).
+- Use `->`, never `=>`, for lambdas, expression bodies, and switch expression arms.
+- Use square brackets `[T]` for generic type parameters and arguments; no `where` keyword (`func Make[T class init()]() T -> T()`, `[T notnull]`).
+- No `new` keyword: construct classes with `Type(args)` and structs with `Type{Field: value}`.
+- Always write `var` or `let` on class/struct fields (`var count int32 = 0`); no Go `:=` short declaration (`let x = 1` / `var x = 1`).
+- No property initializers (`prop X int32 = 1` is `GS0640`); declare a field or assign in `init`.
+- Static members go inside a `shared { ... }` block; extension methods use receiver clauses `func (s string) WordCount() int32`.
+- Bitwise NOT is `~` (not Go's `^`); `^` is binary XOR.
+- `x!!` throws `NullReferenceException` at runtime when `x` is `nil`; prefer `?.`, `??`, `if let`, `while let`, or `guard let`.
+- Entry points are top-level statements or `func Main()` (capital `M`, not Go's `func main()`).
+- Named arguments use `name: value`; `with` copy expressions use `origin with{X = 3}`.
+- Non-interpolating byte/UTF-8 literals: `b"..."` (`bytestring`) and `u8"..."` (`readonly span[uint8]`).
+- Conditional compilation uses `@If(@defined("SYMBOL"))`, not `#if`.

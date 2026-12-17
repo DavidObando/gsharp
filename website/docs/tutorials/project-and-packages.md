@@ -11,7 +11,7 @@ In this tutorial, you will grow from one file to a project-shaped program. You w
 
 ## Prerequisites
 
-- A working project from [Getting started](./getting-started).
+- A working project from [Getting started](getting-started.md).
 - Familiarity with `dotnet build` and `dotnet run`.
 
 ## 1. Start from the SDK project
@@ -149,3 +149,7 @@ Do not add explicit `Compile` items for files already included by the SDK defaul
 - A `.gsproj` can contain more than one package and still emit one assembly.
 - `import` works for G# packages, CLR namespaces, and aliases.
 - The SDK is the recommended build entry point; `gsc` is the compiler underneath it.
+
+## Next steps
+
+Continue to the topic walkthroughs starting with [Data and types](data-and-types.md), or put everything together in [Build Trail](trail.md).

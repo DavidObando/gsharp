@@ -172,7 +172,7 @@ migration blockers. M0 does not select their G# lowering or runtime representati
 
 Semantic fidelity and readable, maintainable G# are joint requirements. There is no deadline for first runnable M1. Existing native facilities remain the starting point, but reusable additive language, type-system and runtime design is a first-class route when it improves the result. A passing translation should not leave applications with a Go-prefixed wrapper ecosystem, visible dispatch tables or manual boxing/checking protocols at ordinary operations. Hidden compiler machinery is different from application code; narrow Go-specific policies may still need compatibility support.
 
-The general-purpose `bytestring` capability holds immutable arbitrary bytes, including invalid UTF-8 and embedded zeros. ADR-0204's core, native literals and explicit UTF-8 text conversions are implemented in development; scalar APIs, a published SDK and separate N-1 adoption are still outstanding. This is not a UTF-8-validity promise, an alias for a readonly slice or permission for go2gs to emit unsupported APIs. G# `string` remains CLR `System.String`, even when Go bytes happen to be valid UTF-8. Mutable inputs are copied. Byte-content equality, byte offsets and non-null default empty differ from native slice descriptors.
+The general-purpose `bytestring` capability holds immutable arbitrary bytes, including invalid UTF-8 and embedded zeros. Native `bytestring` literals, explicit UTF-8 text conversions, and scalar/code-point APIs are supported by the language and runtime. This is not a UTF-8-validity promise, an alias for a readonly slice, or permission for go2gs to emit unsupported APIs. G# `string` remains CLR `System.String`, even when Go bytes happen to be valid UTF-8. Mutable inputs are copied. Byte-content equality, byte offsets, and non-null default empty differ from native slice descriptors.
 
 The byte-string proposal is now a separate entry in the [design decisions](../design-decisions.md) index. It compares handwritten protocol, tokenizer and fuzzy-style examples, proposes integrated spelling and exact-byte literals alongside a nominal runtime type, and specifies copying, substring retention and explicit encoding policies. These remain design choices under review, not commands or APIs available to a migration today.
 
@@ -195,7 +195,7 @@ missing fields, null collections, count mismatches, stale payload-derived IDs,
 and dangling identities.
 
 M0 does not emit G#, perform semantic lowering, run a migrated program, or
-provide a Go runtime compatibility layer. See
-[ADR-0191](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0191-go-to-gsharp-migration-tool.md) and the
+provide a Go runtime compatibility layer. See the
+[design decisions index](../design-decisions.md) and the
 [implementation README](https://github.com/DavidObando/gsharp/tree/main/tools/go2gs)
 for the full profile and validation contract.

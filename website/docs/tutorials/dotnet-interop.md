@@ -658,3 +658,7 @@ for kv in counts {
 - Imports bind both G# packages and CLR namespaces.
 - Constructors, inheritance, properties, events, operators, and extension methods are available from CLR metadata.
 - G# lambdas, function values, and method groups can become delegates on every file path, including bare `gsc`.
+
+## Next steps
+
+Put everything together in [Build Trail](trail.md), or consult the [quick reference](../ref/quick-reference.md) and [language specification](../ref/spec.md).

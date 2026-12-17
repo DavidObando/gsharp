@@ -14,7 +14,7 @@ In this tutorial, you will call .NET `Task` APIs from `async func`,
 ## Prerequisites
 
 - A working G# project.
-- Familiarity with `scope` and `async func` from [Concurrency](./concurrency).
+- Familiarity with `scope` and `async func` from [Concurrency](concurrency.md).
 
 ## 1. Write an async function
 
@@ -295,3 +295,7 @@ synchronously or `async sequence[T]` for asynchronous pulls.
   shapes — no special handling required.
 - Sequences use `yield`; async sequences are consumed with `await for`
   and interoperate with `IAsyncEnumerable[T]`.
+
+## Next steps
+
+Continue with [.NET interop](dotnet-interop.md).

@@ -117,7 +117,7 @@ under 64 KiB, or fewer than eight body candidates with no body reaching
 
 ## Target frameworks
 
-The template defaults to `net10.0`. The SDK and compiler also support cross-targeting through MSBuild reference assemblies; `net8.0` and `net10.0` are tested end to end, and the `gsc` runtime-config mapping recognizes `net8.0`, `net9.0`, and `net10.0`.
+The template defaults to `net10.0`. The SDK and compiler also support cross-targeting through MSBuild reference assemblies; `net8.0`, `net10.0`, and `net11.0` are supported, and the `gsc` runtime-config mapping derives the `Microsoft.NETCore.App` version directly from any `.NETCoreApp` target framework moniker (`net8.0`, `net9.0`, `net10.0`, `net11.0`, and OS-qualified forms such as `net11.0-windows`).
 
 ```xml
 <PropertyGroup>
@@ -125,7 +125,45 @@ The template defaults to `net10.0`. The SDK and compiler also support cross-targ
 </PropertyGroup>
 ```
 
-The compiler itself is hosted on .NET 10, but it loads the project's reference assemblies through an isolated metadata context so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
+The compiler itself is hosted on .NET 10, but it loads the project's reference assemblies through handle-backed metadata readers so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
+
+## Conditional compilation symbols
+
+Use `<DefineConstants>` to supply project-wide conditional compilation symbols for `@If` and `@defined("NAME")` predicates. Separate names with semicolons or commas; the SDK forwards them to `gsc` as `/define:<names>`, and changes trigger incremental rebuilds.
+
+```xml
+<PropertyGroup>
+  <DefineConstants>DEBUG;FEATURE_METRICS</DefineConstants>
+</PropertyGroup>
+```
+
+Symbols are case-sensitive, and the compiler defines no symbols implicitly.
+
+## .NET 11 Runtime Async emission
+
+When targeting `net11.0`, you can opt into .NET 11 Runtime Async IL emission (`MethodImplAttributes.Async` with `System.Runtime.CompilerServices.AsyncHelpers`) instead of compiler-synthesized `IAsyncStateMachine` structs. Enable it with the canonical `<GSharpRuntimeAsync>` property or with Roslyn-compatible `<Features>`:
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net11.0</TargetFramework>
+  <GSharpRuntimeAsync>true</GSharpRuntimeAsync>
+</PropertyGroup>
+```
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net11.0</TargetFramework>
+  <Features>$(Features);runtime-async=on</Features>
+</PropertyGroup>
+```
+
+Runtime Async emission is off by default. When both properties are set, an explicit `<GSharpRuntimeAsync>` value takes precedence over `<Features>`. Enabling Runtime Async against a target framework whose core libraries do not expose `AsyncHelpers` (such as `net10.0` or earlier) reports [GS0645](../ref/diagnostics.md).
+
+## ReadyToRun compiler payloads and SDK tools directory
+
+On .NET MSBuild hosts for supported runtime identifiers (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-x64`, and `osx-arm64`), `Gsharp.NET.Sdk` automatically downloads the matching ReadyToRun compiler package (`Gsharp.NET.Sdk.Compiler.<rid>`) to accelerate compiler startup. Set `<GsharpUseReadyToRunCompiler>false</GsharpUseReadyToRunCompiler>` to force the portable IL `gsc.dll` inside `Gsharp.NET.Sdk`.
+
+Because a ReadyToRun compiler executable runs from its own RID package folder rather than alongside the portable SDK tools, the SDK passes `<GsharpSdkToolsDirectory>` to `gsc` via `/sdktoolsdir:<dir>`. `gsc` uses `/sdktoolsdir:` — or the `GSHARP_SDK_TOOLS_DIR` environment variable when invoking `gsc` directly — to locate `gsgen/gsgen.dll` and the portable G# runtime assemblies (`extensions/`, `channels/`, and `values/`). `/sdktoolsdir:` always takes precedence over `GSHARP_SDK_TOOLS_DIR`.
 
 ## References
 
@@ -168,6 +206,8 @@ The SDK uses the standard .NET property names where possible.
 | `EmbedAllSources` | `/embed+` when true. |
 | `GenerateDocumentationFile` / `DocumentationFile` | `/doc:<path>` when documentation output is enabled. |
 | `Deterministic` | `/deterministic+` when true. |
+| `DefineConstants` | `/define:<names>` for `@If` / `@defined("NAME")` conditional compilation. |
+| `GSharpRuntimeAsync` / `Features` | `/runtime-async+` when enabled on `net11.0`+. |
 | `NoWarn` | `/nowarn:<ids>`. |
 | `TreatWarningsAsErrors` | `/warnaserror` when true. |
 | `WarningsAsErrors` | `/warnaserror+:<ids>`. |
