@@ -1632,7 +1632,8 @@ public static class Demo
     }
     public static string Run() =>
         Read(true) + "|" + Read(false) + "|" + Coalesced("c", true) + "|" +
-        Coalesced(null, false) + "|" + Conditional(true, true) + "|" + Conditional(false, true);
+        Coalesced(null, false) + "|" + Coalesced(null, true) + "|" +
+        Conditional(true, true) + "|" + Conditional(false, true);
 }`, `
 #nullable disable
 namespace ObLib5936;
@@ -1642,6 +1643,39 @@ public static class Lib
 }`, rejectConditionalIndexWarnings: true)
         Assert.Contains("s?[0]", printed)
         Assert.Contains("object.ReferenceEquals", printed)
+    }
+
+    @Fact
+    func Issue5955_PlatformCoalescingFallback_PreservesNilBeforeNullableNestedStores() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using ObLib5936;
+public static class Demo
+{
+    static string Nested(string? seed, bool nil)
+    {
+        string? s = null, other = null;
+        s = other = seed ?? Lib.Value(nil);
+        return object.ReferenceEquals(s, null) + ":" + object.ReferenceEquals(other, null) + ":" + s?[0];
+    }
+    static string Single(string? seed, bool nil)
+    {
+        string? s = null;
+        s = seed ?? Lib.Value(nil);
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    public static string Run() =>
+        Nested(null, true) + "|" + Nested(null, false) + "|" + Nested("k", true) + "|" +
+        Single(null, true) + "|" + Single(null, false);
+}`, `
+#nullable disable
+namespace ObLib5936;
+public static class Lib
+{
+    public static string Value(bool nil) => nil ? null : "x";
+}`, rejectConditionalIndexWarnings: true)
+        Assert.DoesNotContain("Lib.Value(nil)!!", printed)
+        Assert.Contains("s?[0]", printed)
     }
 
     @Fact

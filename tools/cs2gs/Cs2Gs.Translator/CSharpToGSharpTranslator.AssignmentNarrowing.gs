@@ -1599,11 +1599,10 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if unwrapped is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                // A platform fallback gives `??` a bare result, unless a literal nil selects that fallback directly.
-                return this.GSharpValueHasNonNullType(
-                    coalesce.Right,
-                    allowPlatform || !IsNullOrSuppressedNull(coalesce.Left)
-                )
+                // Option B (#4364, #5955): a platform fallback propagates `T!`, and
+                // ExpressionBinder.GetAssignedValueType never narrows a nullable target
+                // from a platform-typed `??`.
+                return this.GSharpValueHasNonNullType(coalesce.Right, allowPlatform: false)
             }
             if this.ComposedValueOperands(unwrapped) is {} operands {
                 return operands.Count > 0 && operands.All(
