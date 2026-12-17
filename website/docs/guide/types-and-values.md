@@ -17,8 +17,8 @@ If you type the C# spelling `null` in a value position and no symbol named `null
 
 ## Native protocols {/* #native-protocols-next-adr-0205 */}
 
-The bounded native protocol core is available in the published SDK for
-0.5.767. `protocol` is contextual: ordinary identifiers with that name remain
+The bounded native protocol core is available in the published SDK.
+`protocol` is contextual: ordinary identifiers with that name remain
 legal. A protocol currently contains only nongeneric, synchronous, by-value
 method signatures.
 
@@ -178,6 +178,28 @@ var p = Point{X: 3, Y: 4}
 var q = Point{X: 3, Y: 4}
 Console.WriteLine(p == q)
 ```
+
+### C# record ABI synthesis
+
+Every declared `data class` and `data struct` synthesizes the C# `record` / `record struct` CLR ABI so G# data types and C# records present the same binary surface:
+
+- **`ToString()` and `PrintMembers(StringBuilder)`:** `ToString()` formats in C# record style (`Point { X = 3, Y = 4 }`, or `Empty { }` when no members print) using the current culture, printing public instance fields and readable non-indexer public instance properties in declaration order (with any data base's `PrintMembers` first). A compatible user-declared `ToString()` or `PrintMembers(StringBuilder)` replaces the synthesized slot.
+- **Equality and `IEquatable<Self>`:** Every data type implements `IEquatable<Self>`, synthesizes structural `Equals(Self)`, `Equals(object)`, `GetHashCode()`, `==`, and `!=` (with `left`/`right` parameters). A `data class` additionally synthesizes `EqualityContract`, a copy constructor `.ctor(T original)`, and `<Clone>$()` (used by `with` / `.copy(...)`); a `data struct` copies by value and omits those three members.
+- **Deconstruction:** Positional data types deconstruct their primary-constructor components; body-only data types deconstruct fields in declaration order followed by auto-properties in declaration order (skipped when empty).
+
+### Constructor-owned `data struct` construction
+
+Fresh `data struct` brace construction (`T{...}`) uses the same constructor-owned three-phase model for both source and imported types:
+
+1. Evaluate explicit primary-constructor arguments once in written order.
+2. Invoke the selected ordinary instance constructor once (running required sound-zero setup, primary storage assignment, declaration initializers in declaration order, and any authored constructor body). Body-only data structs emit a public parameterless `.ctor()` when none is authored; empty primary lists (`data struct S()`) use their `.ctor()`.
+3. Evaluate and assign remaining post-construction body-member entries once in written order.
+
+Omitted primary entries in `T{...}` receive legal zero or sound collection-zero values rather than optional-call defaults (ordinary `T(...)` calls still use declared optional defaults). Readonly `let` fields remain CLR `InitOnly` fields: a constructor may initialize them, while external post-construction brace writes report `GS0127`. Plain `struct` literals keep their existing inline-omitted initialization model, and `default(T)` / `with` / `.copy(...)` do not invoke constructors or replay declaration initializers.
+
+### `data class` primary collection shape
+
+When an imported or source `data class` brace literal or structural spread omits a non-nullable primary collection parameter (`[]T`, `[N]T`, `map[K,V]`, or `sequence[T]`), the compiler synthesizes that declaration's distinct sound empty value rather than `nil` by reading the `GSharp.MagicCollectionFields` metadata recorded for the data class's own primary storage (including primary auto-property backing fields). If an older compiled library lacks the required collection-shape metadata for an omitted non-nullable primary collection, the compiler reports `GS0267` instead of guessing between slice and fixed-array shapes. Explicit arguments and nullable omissions remain accepted.
 
 
 ## Classes and interfaces

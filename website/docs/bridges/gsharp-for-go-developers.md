@@ -94,10 +94,12 @@ func main() {
 | no equivalent | `case let v = await task` | A `Task` or `Task[T]` races the channels on the same waiter. |
 | `len(xs)`, `append(xs, v)`, `delete(m, k)` | `xs.Length`, `xs = xs.Append(v)` for native slices, `m.Remove(k)` | The Go-style built-ins are retired (GS0566 names the member). |
 | `defer cleanup()` | `defer cleanup()` | Defers run when the enclosing block exits, not when the function returns as in Go. A `defer` in a loop body runs at the end of each iteration. |
-| `interface{}` | `object` or an interface type | CLR object identity and interfaces apply. |
+| `interface{}` | `object`, `interface`, `protocol`, or `adapt[I](x)` | Nominal CLR interfaces are declared with `interface`; native `protocol` provides structural, type-preserving capabilities; `adapt[I](x)` explicitly adapts a compatible value to a nominal CLR interface. |
+| arbitrary byte `string` / `[]byte` views | `bytestring` (`b"..."`) and `u8"..."` (`readonly span[byte]`) | CLR `string` is UTF-16 text. Use `bytestring` for immutable arbitrary bytes with explicit UTF-8 boundaries, `u8"..."` for static UTF-8 `readonly span[byte]` views, and `span[T]` / `readonly span[T]` or `managed[T]` / `readonly managed[T]` for stack spans and heap-storable managed locations. |
+| `//go:build` build tags | `@file:If(...)`, `@If(...)`, `@DefineSymbol`, `@UndefineSymbol`, `@defined("NAME")` | Lexically scoped compile-time symbols and semantic conditional inclusion controlled via `/define:` or MSBuild `<DefineConstants>`. |
 | `error` returns | exceptions or result values | G# interoperates with .NET exceptions. |
 | nil coalescing | `value ?? fallback` | The operator is `??`, not the old G# `?:` spelling. |
-| generics `func F[T any]` | `func F[T](x T) T` | Type parameters use bracket syntax. `any` is optional, and `comparable` and interface constraints are supported. Go type-set constraints such as `~int` or `int \| float64` are not. |
+| generics `func F[T any]` | `func F[T](x T) T` | Type parameters use bracket syntax. `any` is optional, and `comparable`, `notnull`, `class`, `struct`, `unmanaged`, `init()`, and interface/base constraints are supported. Go type-set constraints such as `~int` or `int \| float64` are not. |
 | automatic semicolons | none | G# has no semicolon insertion, and statements need no separator. A line that begins with a binary operator continues the previous expression; a `;` between statements is an error (GS0005). See [Semicolons and newlines](#semicolons-and-newlines). |
 
 ## Packages are CLR namespaces

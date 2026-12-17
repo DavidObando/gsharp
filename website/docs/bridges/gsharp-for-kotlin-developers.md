@@ -71,6 +71,11 @@ fun main() {
 | `copy(years = 3)` | `with { Years = 3 }` | Copy/update is familiar, but don't assume every object-model rule is identical. |
 | `call(name = value)` | `call(name: value)` | Named call arguments use a colon. |
 | `.use { ... }` on a resource | `using let resource = ...` | Cleanup follows .NET's disposable-resource contracts. |
+| `T : Any` (non-null generic) | `[T notnull]` | Requires any non-nullable reference or value type argument. |
+| `ByteArray` / UTF-8 literals | `bytestring` (`b"..."`) / `u8"..."` (`readonly span[byte]`) | `bytestring` holds immutable arbitrary bytes with explicit UTF-8 boundaries; `u8"..."` yields a zero-allocation `readonly span[byte]`. |
+| views and locations | `slice[T]`, `readonly slice[T]`, `span[T]`, `readonly span[T]`, `managed[T]`, `readonly managed[T]` | Native shared-storage slices, CLR stack spans, and permissioned heap-storable managed locations. |
+| structural capabilities / adapters | `protocol` and `adapt[I](source)` | Native `protocol` adds type-preserving structural capabilities; `adapt[I](source)` forwards structurally to a nominal CLR interface. |
+| build-variant flags | `@DefineSymbol`, `@UndefineSymbol`, `@If` / `@file:If`, `@defined("NAME")` | Lexically scoped compile-time symbol state and semantic conditional inclusion driven by `/define:` or `<DefineConstants>`. |
 
 For visibility defaults, type constraints, and other precise rules, use the [language specification](../ref/spec.md); similar spelling is not a promise of identical semantics.
 
