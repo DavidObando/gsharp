@@ -5,7 +5,6 @@
 package GSharp.Compiler.Tests.LanguageConformance
 
 import GSharp.Compiler
-import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
 import System
 import System.Collections.Generic
@@ -144,10 +143,13 @@ open class DocCodeBlockTests {
     }
 
     @Fact
-    func BuildResolvedTargetingPackMetadata_IsEmbeddedAndValid() {
+    func StagedNet10TargetingPack_ExistsNextToTestAssembly() {
         let (packRoot, refDir) = ResolvedNet10TargetingPack()
-        Assert.NotNull(packRoot)
-        Assert.True(Directory.Exists(refDir), "Expected net10.0 ref pack directory at '$refDir'.")
+        Assert.True(
+            File.Exists(Path.Combine(packRoot, "data", "FrameworkList.xml")),
+            "Expected staged FrameworkList.xml under '$packRoot'."
+        )
+        Assert.True(Directory.Exists(refDir), "Expected staged net10.0 ref pack directory at '$refDir'.")
         Assert.NotEmpty(Net10RefPackAssemblies(refDir))
     }
 
@@ -168,18 +170,11 @@ open class DocCodeBlockTests {
             Path.GetDirectoryName(typeof(DocCodeBlockTests).Assembly.Location)
         )
 
-        private func ResolvedNet10TargetingPack()(PackRoot string?, RefDirectory string) {
-            let metadata = typeof(DocCodeBlockTests)
-                .Assembly
-                .GetCustomAttributes[AssemblyMetadataAttribute]()
-                .FirstOrDefault((attr AssemblyMetadataAttribute) -> attr.Key == "GSharpNetCoreAppTargetingPackPath")
-            if metadata?.Value is {} packRoot && !string.IsNullOrWhiteSpace(packRoot) {
-                let refDir = Path.Combine(packRoot, "ref", "net10.0")
-                if Directory.Exists(refDir) {
-                    return (packRoot, refDir)
-                }
-            }
-            return (nil, ReferenceResolver.FindReferencePackDirectory("net10.0", nil))
+        private func ResolvedNet10TargetingPack()(PackRoot string, RefDirectory string) {
+            let packRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "net10-refpack"))
+            let refDir = Path.Combine(packRoot, "ref", "net10.0")
+            Assert.True(Directory.Exists(refDir), "Expected staged net10.0 targeting pack at '$refDir'.")
+            return (packRoot, refDir)
         }
 
         private func Net10RefPackAssemblies(refDir string)[]string -> Directory
@@ -211,14 +206,12 @@ open class DocCodeBlockTests {
                     "/out:" + Path.Combine(directory, "Block.dll"),
                     "/target:" + target,
                     "/targetframework:net10.0",
+                    "/targetingpack:" + packRoot,
                     "/sdktoolsdir:" + extensionsDir,
                     "/nowarn:GS9100"
                 }
-                if packRoot != nil {
-                    arguments.Add("/targetingpack:" + packRoot)
-                }
-                // Match documented net10.0 SDK builds: supply the MSBuild-resolved net10.0
-                // targeting pack and reference the checkout-built Gsharp.Extensions.dll.
+                // Match documented net10.0 SDK builds: supply the staged net10.0 targeting
+                // pack relative to the test assembly and the checkout-built Gsharp.Extensions.dll.
                 arguments.AddRange(Net10RefPackAssemblies(refDir).Select((path string) -> "/r:" + path))
                 arguments.Add("/r:" + Path.Combine(extensionsDir, "Gsharp.Extensions.dll"))
                 // Analyzer examples reference GSharp.Core, as an analyzer project does.
