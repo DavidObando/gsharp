@@ -2364,9 +2364,9 @@ internal partial class MethodBodyEmitter {
         if MethodBodyHandleQueries.AreSameRuntimeType(declared, narrowed) {
             return
         }
-        if declared is TypeParameterSymbol {
+        if declared.StripTopLevelPlatform() is TypeParameterSymbol declaredTp {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.ResolveElementTypeToken(declared))
+            this.il.Token(this.ResolveElementTypeToken(declaredTp))
         } else if declared.TryGetStatedNullableUnderlying(out var declaredTpUnderlying) &&
             declaredTpUnderlying is TypeParameterSymbol underlyingTypeParameter {
             this.il.OpCode(ILOpCode.Box)
@@ -2428,8 +2428,9 @@ internal partial class MethodBodyEmitter {
         var boxNeeded = MethodBodyHandleQueries.IsValueType(operandType)
         var boxType = operandType
         if !boxNeeded {
-            if operandType is TypeParameterSymbol {
+            if operandType.StripTopLevelPlatform() is TypeParameterSymbol operandTp {
                 boxNeeded = true
+                boxType = operandTp
             } else if operandType.TryGetStatedNullableUnderlying(out var operandUnderlying) &&
                 operandUnderlying is TypeParameterSymbol underlyingTp {
                 boxNeeded = true
@@ -2457,8 +2458,9 @@ internal partial class MethodBodyEmitter {
         var boxNeeded = MethodBodyHandleQueries.IsValueType(operandType)
         var boxType = operandType
         if !boxNeeded {
-            if operandType is TypeParameterSymbol {
+            if operandType.StripTopLevelPlatform() is TypeParameterSymbol operandTp {
                 boxNeeded = true
+                boxType = operandTp
             } else if operandType.TryGetStatedNullableUnderlying(out var operandUnderlying) &&
                 operandUnderlying is TypeParameterSymbol underlyingTp {
                 boxNeeded = true
@@ -2593,7 +2595,7 @@ internal partial class MethodBodyEmitter {
         // underlying `T` there is still correct, since an empty `Nullable<T>`
         // boxes to `null`.
         private func GetOpenTypeParameterProbeBoxType(receiverType TypeSymbol?) TypeSymbol? {
-            if receiverType is TypeParameterSymbol typeParameter {
+            if receiverType != nil && receiverType.StripTopLevelPlatform() is TypeParameterSymbol typeParameter {
                 return typeParameter
             }
             if receiverType != nil && receiverType.TryGetStatedNullableUnderlying(out var underlying) &&

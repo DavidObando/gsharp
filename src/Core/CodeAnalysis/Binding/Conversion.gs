@@ -5234,7 +5234,13 @@ class Conversion {
                 return false
             }
             let unwrapped = destination.StripNullabilityAnnotation()
-            return ConversionMetadataHelpers.IsImportedReferenceBacking(unwrapped) || IsReferenceLikeTarget(unwrapped)
+            return ConversionMetadataHelpers.IsImportedReferenceBacking(unwrapped) ||
+                IsReferenceLikeTarget(unwrapped) ||
+                (
+                unwrapped is TypeParameterSymbol && NullabilityImportRule.ClassifyArgument(
+                    unwrapped
+                ) != TypeArgumentKind.Value
+            )
         }
 
         /// ADR-0186 §3 rule 3: `C[T!]`, `C[T]` and `C[T?]` are three
