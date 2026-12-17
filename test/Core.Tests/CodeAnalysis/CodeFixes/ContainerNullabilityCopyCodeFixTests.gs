@@ -128,6 +128,81 @@ Run()
     }
 
     @Fact
+    func ChannelAndAsyncSequenceElementTypes_PreserveBuiltInSpellingsAndCompileCleanly() {
+        const chanSource = `package P
+
+func F(arr []chan[int32]) []chan[int32]? {
+    return arr
+}
+`
+        let chanFixed = ApplyAndVerifyClean(chanSource, expectLinqImport: true)
+        Assert.Contains("(item chan[int32]) -> cast[chan[int32]?](item)", chanFixed, StringComparison.Ordinal)
+
+        const asyncSeqSource = `package P
+
+func F(arr []async sequence[string]) []async sequence[string]? {
+    return arr
+}
+`
+        let asyncSeqFixed = ApplyAndVerifyClean(asyncSeqSource, expectLinqImport: true)
+        Assert.Contains(
+            "func(item async sequence[string]) async sequence[string]? { return item }",
+            asyncSeqFixed,
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func NestedNullableAndInterfaceElementTargets_CastRecursiveMapperToExactDestinationElementType() {
+        const nullableRowSource = `package P
+
+import System.Collections.Generic
+
+func Run() string {
+    let rows = List[[]string]{ []string{"a", "b"} }
+    let copy List[[]?string?] = rows
+    copy[0] = nil
+    return rows[0][0] + ":" + (if copy[0] == nil { "nil" } else { "non-nil" })
+}
+
+Run()
+`
+        let nullableRowFixed = ApplyAndVerifyClean(nullableRowSource, expectLinqImport: true)
+        Assert.Contains("cast[[]?string?]", nullableRowFixed, StringComparison.Ordinal)
+        let nullableRowResult = GSharp.Tests.EmittedOracle.Evaluate(nullableRowFixed)
+        Assert.Null(nullableRowResult.UnhandledException)
+        Assert.Equal("a:nil", nullableRowResult.ValueText)
+
+        const interfaceElemSource = `package P
+
+import System.Collections.Generic
+
+func Run() string {
+    let rows = List[IEnumerable[[]string]]{ [][]string{ []string{"x", "y"} } }
+    let copy List[IEnumerable[[]string?]] = rows
+    var outText = ""
+    for seq in copy {
+        for row in seq {
+            outText += (row[0] ?? "nil") + (row[1] ?? "nil")
+        }
+    }
+    return outText
+}
+
+Run()
+`
+        let interfaceElemFixed = ApplyAndVerifyClean(interfaceElemSource, expectLinqImport: true)
+        Assert.Contains(
+            "cast[System.Collections.Generic.IEnumerable[[]string?]]",
+            interfaceElemFixed,
+            StringComparison.Ordinal
+        )
+        let interfaceElemResult = GSharp.Tests.EmittedOracle.Evaluate(interfaceElemFixed)
+        Assert.Null(interfaceElemResult.UnhandledException)
+        Assert.Equal("xy", interfaceElemResult.ValueText)
+    }
+
+    @Fact
     func HashSetAndISetTargets_OfferNoCopyFix() {
         const source = `package P
 

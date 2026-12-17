@@ -1795,6 +1795,48 @@ public static class Use
         if (flag) { return Node.Holes(p); }
         return ForEachConvertElement(fixedElem);
     }
+}`, `using ObLib;
+
+public static class Use
+{
+    sealed class NeedsClass<U> where U : class { }
+
+    static T[] TypeOfConstrained<T>(T[] xs) where T : class { _ = typeof(NeedsClass<T>); return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return TypeOfConstrained(fixedElem);
+    }
+}`, `using System;
+using ObLib;
+
+public static class Use
+{
+    static void NeedsClass<U>(U value) where U : class { _ = value.ToString(); }
+
+    static T[] MethodGroupConstrained<T>(T[] xs) where T : class { Action<T> f = NeedsClass<T>; _ = f; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return MethodGroupConstrained(fixedElem);
+    }
+}`, `using System.Collections.Generic;
+using ObLib;
+
+public static class Use
+{
+    static T[] CovariantObjectView<T>(T[] xs) where T : class { IEnumerable<object> view = xs; _ = view; return xs; }
+
+    static string[] PickConstrained(string p, bool flag)
+    {
+        string[] fixedElem = new string[] { "d" };
+        if (flag) { return Node.Holes(p); }
+        return CovariantObjectView(fixedElem);
+    }
 }`} {
             let tree = CSharpSyntaxTree.ParseText(
                 source,

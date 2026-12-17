@@ -10131,6 +10131,37 @@ partial class CSharpToGSharpTranslator {
                 if rootOp == nil {
                     return false
                 }
+                // Invariant 1 (syntax-wide): every symbol, declaration, and type reference
+                // anywhere in the method body must respect `tp`'s relaxed `class?` constraint
+                // (covering `typeof(NeedsClass<T>)`, method groups `Action<T> f = NeedsClass<T>`,
+                // `is`/`as`/`default`, casts, and generic instantiations uniformly).
+                for node in bodyNode.DescendantNodesAndSelf() {
+                    if !CheckSymbolForRelaxedTypeParameter(model.GetSymbolInfo(node).Symbol, tp) {
+                        return false
+                    }
+                    if model.GetDeclaredSymbol(node) is {} declared {
+                        if !CheckSymbolForRelaxedTypeParameter(declared, tp) {
+                            return false
+                        }
+                        let declType = TranslationContext.GetRawCSharpSymbolType(
+                            declared,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                        if declType != nil && TypeUsesTypeParameterInForbiddingConstraint(declType, tp) {
+                            return false
+                        }
+                    }
+                    if node is TypeSyntax typeSyntax {
+                        let resolvedType = TranslationContext.GetRawCSharpExpressionType(
+                            model,
+                            typeSyntax,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                        if resolvedType != nil && TypeUsesTypeParameterInForbiddingConstraint(resolvedType, tp) {
+                            return false
+                        }
+                    }
+                }
                 for forEachNode in bodyNode.DescendantNodesAndSelf().OfType[CommonForEachStatementSyntax]() {
                     let collectionType = TranslationContext.GetRawCSharpExpressionType(
                         model,
@@ -10159,25 +10190,54 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
+                // Invariant 2 (operation-wide): check every constructed symbol/type operand,
+                // every conversion whose source type contains `tp` (including covariant container
+                // conversions such as `T[] -> IEnumerable<object>`), and every direct `T` value use.
                 for op in rootOp.DescendantsAndSelf() {
                     let opType = TranslationContext.GetRawCSharpOpType(op, RawRoslynTypeReason.PrePassAnalysis)
                     if opType != nil && TypeUsesTypeParameterInForbiddingConstraint(opType, tp) {
                         return false
                     }
-                    if op is IInvocationOperation invOp && invOp.TargetMethod.IsGenericMethod {
-                        let targetDef = invOp.TargetMethod.OriginalDefinition
-                        for var i = 0; i < targetDef.TypeParameters.Length &&
-                            i < invOp.TargetMethod.TypeArguments.Length; i++ {
-                            let targetTp = targetDef.TypeParameters[i]
-                            let targetArg = invOp.TargetMethod.TypeArguments[i]
-                            if SymbolEqualityComparer.Default.Equals(targetArg, tp) &&
-                                !SymbolEqualityComparer.Default.Equals(targetTp.OriginalDefinition, tp) &&
-                                NullableTypeArgumentViolatesTranslatedConstraints(targetTp) {
-                                return false
-                            }
-                            if TypeUsesTypeParameterInForbiddingConstraint(targetArg, tp) {
-                                return false
-                            }
+                    if op is ITypeOfOperation typeOfOp &&
+                        TypeUsesTypeParameterInForbiddingConstraint(typeOfOp.TypeOperand, tp) {
+                        return false
+                    }
+                    if op is IIsTypeOperation isTypeOp &&
+                        TypeUsesTypeParameterInForbiddingConstraint(isTypeOp.TypeOperand, tp) {
+                        return false
+                    }
+                    if op is ITypePatternOperation typePatOp &&
+                        TypeUsesTypeParameterInForbiddingConstraint(typePatOp.MatchedType, tp) {
+                        return false
+                    }
+                    if op is IDeclarationPatternOperation declPatOp &&
+                        TypeUsesTypeParameterInForbiddingConstraint(declPatOp.MatchedType, tp) {
+                        return false
+                    }
+                    if op is IInvocationOperation invOp && !CheckSymbolForRelaxedTypeParameter(invOp.TargetMethod, tp) {
+                        return false
+                    }
+                    if op is IMethodReferenceOperation methodRefOp &&
+                        !CheckSymbolForRelaxedTypeParameter(methodRefOp.Method, tp) {
+                        return false
+                    }
+                    if op is IObjectCreationOperation objCreateOp &&
+                        !CheckSymbolForRelaxedTypeParameter(objCreateOp.Constructor, tp) {
+                        return false
+                    }
+                    if op is IMemberReferenceOperation memberRefOp &&
+                        !CheckSymbolForRelaxedTypeParameter(memberRefOp.Member, tp) {
+                        return false
+                    }
+                    if op is IConversionOperation convOp {
+                        let operandType = TranslationContext.GetRawCSharpOpType(
+                            convOp.Operand,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                        if operandType != nil &&
+                            MentionsSpecificTypeParameter(operandType, tp) &&
+                            !IsSafeConversionForRelaxedTypeParameter(convOp, operandType, opType, tp) {
+                            return false
                         }
                     }
                     if opType != nil && SymbolEqualityComparer.Default.Equals(opType, tp) {
@@ -13153,10 +13213,88 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     return true
                 }
+                if type is IPointerTypeSymbol ptr {
+                    return MentionsSpecificTypeParameter(ptr.PointedAtType, target)
+                }
+                if type is IFunctionPointerTypeSymbol fnPtr {
+                    if MentionsSpecificTypeParameter(
+                        TranslationContext.GetRawCSharpReturnType(fnPtr.Signature, RawRoslynTypeReason.PrePassAnalysis),
+                        target
+                    ) {
+                        return true
+                    }
+                    for param in fnPtr.Signature.Parameters {
+                        if MentionsSpecificTypeParameter(
+                            TranslationContext.GetRawCSharpParameterType(param, RawRoslynTypeReason.PrePassAnalysis),
+                            target
+                        ) {
+                            return true
+                        }
+                    }
+                    return false
+                }
                 let arguments = PositionArguments(type)
                 return arguments != nil && arguments.Any(
                     (arg ITypeSymbol) -> MentionsSpecificTypeParameter(arg, target)
                 )
+            }
+
+            private func CheckSymbolForRelaxedTypeParameter(symbol ISymbol?, tp ITypeParameterSymbol) bool {
+                if symbol == nil {
+                    return true
+                }
+                if symbol is ITypeSymbol typeSym {
+                    return !TypeUsesTypeParameterInForbiddingConstraint(typeSym, tp)
+                }
+                if symbol is IMethodSymbol methodSym {
+                    if methodSym.ContainingType != nil &&
+                        TypeUsesTypeParameterInForbiddingConstraint(methodSym.ContainingType, tp) {
+                        return false
+                    }
+                    if methodSym.IsGenericMethod {
+                        let targetDef = methodSym.OriginalDefinition
+                        for var i = 0; i < targetDef.TypeParameters.Length && i < methodSym.TypeArguments.Length; i++ {
+                            let targetTp = targetDef.TypeParameters[i]
+                            let targetArg = methodSym.TypeArguments[i]
+                            if SymbolEqualityComparer.Default.Equals(targetArg, tp) &&
+                                !SymbolEqualityComparer.Default.Equals(targetTp.OriginalDefinition, tp) &&
+                                NullableTypeArgumentViolatesTranslatedConstraints(targetTp) {
+                                return false
+                            }
+                            if TypeUsesTypeParameterInForbiddingConstraint(targetArg, tp) {
+                                return false
+                            }
+                        }
+                    }
+                    return true
+                }
+                return symbol.ContainingType == nil ||
+                    !TypeUsesTypeParameterInForbiddingConstraint(symbol.ContainingType, tp)
+            }
+
+            private func IsSafeConversionForRelaxedTypeParameter(
+                convOp IConversionOperation,
+                operandType ITypeSymbol,
+                targetType ITypeSymbol?,
+                tp ITypeParameterSymbol
+            ) bool {
+                if convOp.Conversion.IsIdentity {
+                    return true
+                }
+                if targetType == nil {
+                    return false
+                }
+                // Direct `T` value converting to `T` or a declared-nullable reference type (`object?`).
+                if SymbolEqualityComparer.Default.Equals(operandType, tp) {
+                    return SymbolEqualityComparer.Default.Equals(targetType, tp) ||
+                        NullabilityImportAdapter.IsDeclaredNullable(targetType)
+                }
+                // Any container/composite type containing `tp` (e.g. `T[] -> IEnumerable<T>`,
+                // `List<T> -> IReadOnlyList<T>`) is only safe if the conversion preserves `tp`
+                // in the destination type rather than substituting a non-nullable reference type
+                // like `IEnumerable<object>` or `object[]`.
+                return MentionsSpecificTypeParameter(targetType, tp) &&
+                    !TypeUsesTypeParameterInForbiddingConstraint(targetType, tp)
             }
 
             private func TypeMentionsAnnotatedTypeParameter(type ITypeSymbol?, target ITypeParameterSymbol) bool {

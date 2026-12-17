@@ -98,7 +98,8 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             usedNames,
             0,
             ref needsLinq,
-            out var replacement
+            out var replacement,
+            out _
         ) {
             return
         }
@@ -128,9 +129,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         usedNames HashSet[string],
         depth int32,
         ref needsLinq bool,
-        out replacement string
+        out replacement string,
+        out producesExactTarget bool
     ) bool {
         replacement = string.Empty
+        producesExactTarget = false
         if depth > MaxNestingDepth ||
             sourceType.IsStatedNullable ||
             sourceType.IsValueTypeNullable != targetType.IsValueTypeNullable ||
@@ -198,6 +201,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             }
             needsLinq = true
             replacement = "${receiver}.Select(${lambdaText}).ToArray()"
+            producesExactTarget = !targetType.IsStatedNullable
             return true
         }
 
@@ -207,8 +211,11 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
             if directElementWidening {
-                let dstElemDisplay = FormatElementType(dstElem)
+                if !TryFormatSourceType(dstElem, out var dstElemDisplay) {
+                    return false
+                }
                 replacement = "${listName}[${dstElemDisplay}](${exprText})"
+                producesExactTarget = !targetType.IsStatedNullable
                 return true
             }
             if !TryBuildElementMapper(
@@ -225,6 +232,7 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             }
             needsLinq = true
             replacement = "${receiver}.Select(${lambdaText}).ToList()"
+            producesExactTarget = !targetType.IsStatedNullable
             return true
         }
 
@@ -252,7 +260,9 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
                 srcDefName == "System.Collections.Generic.IList`1" ||
                 srcDefName == "System.Collections.Generic.ICollection`1" {
                 if directElementWidening {
-                    let dstElemDisplay = FormatElementType(dstElem)
+                    if !TryFormatSourceType(dstElem, out var dstElemDisplay) {
+                        return false
+                    }
                     replacement = "${listName}[${dstElemDisplay}](${exprText})"
                     return true
                 }
@@ -337,10 +347,19 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
     ) bool {
         lambdaText = string.Empty
         let paramName = AllocateFreshParameterName(usedNames)
-        let srcElemDisplay = FormatElementType(srcElem)
+        if !TryFormatSourceType(srcElem, out var srcElemDisplay) {
+            return false
+        }
         if directElementWidening {
-            let dstElemDisplay = FormatElementType(dstElem)
-            lambdaText = "(${paramName} ${srcElemDisplay}) -> cast[${dstElemDisplay}](${paramName})"
+            if !TryFormatSourceType(dstElem, out var dstElemDisplay) {
+                return false
+            }
+            let bareDstElem = dstElem.StripToBareShape()
+            if bareDstElem is AsyncSequenceTypeSymbol || bareDstElem is SequenceTypeSymbol {
+                lambdaText = "func(${paramName} ${srcElemDisplay}) ${dstElemDisplay} { return ${paramName} }"
+            } else {
+                lambdaText = "(${paramName} ${srcElemDisplay}) -> cast[${dstElemDisplay}](${paramName})"
+            }
             return true
         }
         if !TryBuildCopyAdapter(
@@ -352,11 +371,19 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             usedNames,
             depth + 1,
             ref needsLinq,
-            out var innerCopy
+            out var innerCopy,
+            out var innerProducesExactTarget
         ) {
             return false
         }
-        lambdaText = "(${paramName} ${srcElemDisplay}) -> ${innerCopy}"
+        if innerProducesExactTarget {
+            lambdaText = "(${paramName} ${srcElemDisplay}) -> ${innerCopy}"
+            return true
+        }
+        if !TryFormatSourceType(dstElem, out var exactDstDisplay) {
+            return false
+        }
+        lambdaText = "(${paramName} ${srcElemDisplay}) -> cast[${exactDstDisplay}](${innerCopy})"
         return true
     }
 
@@ -434,44 +461,463 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
         default: false
     }
 
-    private func FormatElementType(type TypeSymbol) string ->
-    EscapeTypeDisplayForSource(SymbolDisplay.FormatTypeWithInnerNullability(type))
+    // Renders a `TypeSymbol` directly from its symbol structure into source-valid G# type
+    // syntax (escaping reserved keyword identifiers and preserving built-in forms such as
+    // `chan[T]` and `async sequence[T]`). Returns `false` if the type cannot be spelled in source.
+    private func TryFormatSourceType(type TypeSymbol?, out formatted string) bool {
+        formatted = string.Empty
+        if type == nil || IsSpecialUnusableType(type) {
+            return false
+        }
+        if type.TryGetValueNullableUnderlying(out var underlyingValue) {
+            if !TryFormatSourceType(underlyingValue, out var innerVal) {
+                return false
+            }
+            formatted = "${innerVal}?"
+            return true
+        }
+        let isNullable = type.IsStatedNullable && !type.IsValueTypeNullable
+        let nullSuffix = if isNullable {
+            "?"
+        } else {
+            ""
+        }
+        let stripped = type.StripTopLevelReferenceNullability()
+        let bare = stripped.StripToBareShape()
+        let positions = stripped.GetElementPositions()
 
-    // Escapes G# reserved keyword identifiers (such as `class $defer`) inside a rendered
-    // type string so the emitted lambda parameter and `cast[T]` type clauses parse cleanly.
-    private func EscapeTypeDisplayForSource(formatted string) string {
-        let sb = System.Text.StringBuilder(formatted.Length + 8)
-        var i = 0
-        while i < formatted.Length {
-            let ch = formatted[i]
-            if char.IsLetter(ch) || ch == '_' {
-                let alreadyEscaped = i > 0 && formatted[i - 1] == '$'
-                let start = i
-                i++
-                while i < formatted.Length && (char.IsLetterOrDigit(formatted[i]) || formatted[i] == '_') {
-                    i++
-                }
-                let ident = formatted.Substring(start, i - start)
-                let nextChar = if i < formatted.Length {
-                    formatted[i]
-                } else {
-                    '\0'
-                }
-                let isTypeSyntaxKeyword = (ident == "map" && nextChar == '[') ||
-                    (ident == "sequence" && nextChar == '[') ||
-                    (ident == "asyncsequence" && nextChar == '[') ||
-                    (ident == "func" && (nextChar == '(' || nextChar == '*')) ||
-                    (ident == "chan" && (nextChar == ' ' || nextChar == '<'))
-                if !alreadyEscaped && !isTypeSyntaxKeyword && SyntaxFacts.IsReservedIdentifier(ident) {
-                    sb.Append('$')
-                }
-                sb.Append(ident)
+        if TryFormatBuiltInPrimitive(bare, out var primitiveName) {
+            formatted = "${primitiveName}${nullSuffix}"
+            return true
+        }
+        if ByteStringTypes.IsDefinition(bare) {
+            formatted = "bytestring${nullSuffix}"
+            return true
+        }
+        if NativeSliceTypes.TryGetElement(bare, out var nativeSliceElem, out var readOnlySlice) {
+            let elem = if !positions.IsDefaultOrEmpty {
+                positions[0]
             } else {
-                sb.Append(ch)
-                i++
+                nativeSliceElem
+            }
+            if !TryFormatSourceType(elem, out var elemText) {
+                return false
+            }
+            let prefix = if readOnlySlice {
+                "readonly slice"
+            } else {
+                "slice"
+            }
+            formatted = "${prefix}[${elemText}]${nullSuffix}"
+            return true
+        }
+        if ManagedReferenceTypes.TryGetElement(bare, out var managedElem, out var readOnlyManaged) {
+            let elem = if !positions.IsDefaultOrEmpty {
+                positions[0]
+            } else {
+                managedElem
+            }
+            if !TryFormatSourceType(elem, out var elemText) {
+                return false
+            }
+            let prefix = if readOnlyManaged {
+                "readonly managed"
+            } else {
+                "managed"
+            }
+            formatted = "${prefix}[${elemText}]${nullSuffix}"
+            return true
+        }
+        if bare is SliceTypeSymbol || ConversionMetadataHelpers.IsSzArrayType(bare) {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            formatted = "[]${nullSuffix}${elemText}"
+            return true
+        }
+        if bare is ArrayTypeSymbol fixedArr {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            formatted = "[${fixedArr.Length}]${nullSuffix}${elemText}"
+            return true
+        }
+        if bare is RectangularArrayTypeSymbol rectArr {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            let commas = String(',', rectArr.Rank - 1)
+            formatted = "[${commas}]${nullSuffix}${elemText}"
+            return true
+        }
+        if bare is AsyncSequenceTypeSymbol {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            formatted = "async sequence[${elemText}]${nullSuffix}"
+            return true
+        }
+        if bare is SequenceTypeSymbol {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            formatted = "sequence[${elemText}]${nullSuffix}"
+            return true
+        }
+        if bare is ChannelTypeSymbol channel {
+            if positions.IsDefaultOrEmpty {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var elemText) {
+                return false
+            }
+            formatted = "${ChannelTypeSymbol.FormatName(elemText, channel.Direction)}${nullSuffix}"
+            return true
+        }
+        if bare is MapTypeSymbol {
+            if positions.IsDefaultOrEmpty || positions.Length != 2 {
+                return false
+            }
+            if !TryFormatSourceType(positions[0], out var keyText) ||
+                !TryFormatSourceType(positions[1], out var valText) {
+                return false
+            }
+            formatted = "map[${keyText},${valText}]${nullSuffix}"
+            return true
+        }
+        if bare is PointerTypeSymbol ptr {
+            if !TryFormatSourceType(ptr.PointeeType, out var pointeeText) {
+                return false
+            }
+            formatted = "*${pointeeText}"
+            return true
+        }
+        if bare is TupleTypeSymbol tuple {
+            let elemTypes = if !positions.IsDefaultOrEmpty && positions.Length == tuple.ElementTypes.Length {
+                positions
+            } else {
+                tuple.ElementTypes
+            }
+            let parts = List[string](elemTypes.Length)
+            for var i = 0; i < elemTypes.Length; i++ {
+                if !TryFormatSourceType(elemTypes[i], out var elemText) {
+                    return false
+                }
+                if tuple.HasNames && i < tuple.ElementNames.Length && tuple.ElementNames[i] is {} elemName {
+                    if !TryEscapeSourceIdentifier(elemName, out var escapedName) {
+                        return false
+                    }
+                    parts.Add("${escapedName} ${elemText}")
+                } else {
+                    parts.Add(elemText)
+                }
+            }
+            formatted = "(${string.Join(", ", parts)})${nullSuffix}"
+            return true
+        }
+        if bare is FunctionTypeSymbol fnType {
+            let paramParts = List[string](fnType.ParameterTypes.Length)
+            for p in fnType.ParameterTypes {
+                if !TryFormatSourceType(p, out var pText) {
+                    return false
+                }
+                paramParts.Add(pText)
+            }
+            var retText = "void"
+            if !object.ReferenceEquals(fnType.ReturnType, TypeSymbol.Void) {
+                if !TryFormatSourceType(fnType.ReturnType, out var formattedRet) {
+                    return false
+                }
+                retText = formattedRet
+            }
+            let arrow = "(${string.Join(", ", paramParts)}) -> ${retText}"
+            formatted = if isNullable {
+                "(${arrow})?"
+            } else {
+                arrow
+            }
+            return true
+        }
+        if bare is TypeParameterSymbol tp {
+            if !TryEscapeSourceIdentifier(tp.Name, out var escapedTp) {
+                return false
+            }
+            formatted = "${escapedTp}${nullSuffix}"
+            return true
+        }
+        if bare is StructSymbol aggregate {
+            if aggregate.Declaration == nil {
+                return false
+            }
+            let ownArgs = if !positions.IsDefaultOrEmpty {
+                positions
+            } else if !aggregate.TypeArguments.IsDefaultOrEmpty {
+                aggregate.TypeArguments
+            } else {
+                aggregate.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()
+            }
+            if !TryFormatSourceAggregate(
+                aggregate.Definition?.Name ?? aggregate.Name,
+                aggregate.ContainingType,
+                aggregate.EnclosingTypeArguments,
+                ownArgs,
+                out var namedText
+            ) {
+                return false
+            }
+            formatted = "${namedText}${nullSuffix}"
+            return true
+        }
+        if bare is InterfaceSymbol iface {
+            let ownArgs = if !positions.IsDefaultOrEmpty {
+                positions
+            } else if !iface.TypeArguments.IsDefaultOrEmpty {
+                iface.TypeArguments
+            } else {
+                iface.DeclaredTypeParameters.Cast[TypeSymbol]().ToImmutableArray()
+            }
+            if !TryFormatSourceAggregate(
+                iface.Definition?.Name ?? iface.Name,
+                iface.ContainingType,
+                iface.EnclosingTypeArguments,
+                ownArgs,
+                out var ifaceText
+            ) {
+                return false
+            }
+            formatted = "${ifaceText}${nullSuffix}"
+            return true
+        }
+        if bare is EnumSymbol enumSym {
+            if !TryFormatSourceAggregate(
+                enumSym.Definition?.Name ?? enumSym.Name,
+                enumSym.ContainingType,
+                enumSym.EnclosingTypeArguments,
+                ImmutableArray[TypeSymbol].Empty,
+                out var enumText
+            ) {
+                return false
+            }
+            formatted = "${enumText}${nullSuffix}"
+            return true
+        }
+        if bare is DelegateTypeSymbol del {
+            let ownArgs = if !positions.IsDefaultOrEmpty {
+                positions
+            } else if !del.TypeArguments.IsDefaultOrEmpty {
+                del.TypeArguments
+            } else {
+                del.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()
+            }
+            if !TryFormatSourceAggregate(
+                del.Definition?.Name ?? del.Name,
+                nil,
+                ImmutableArray[TypeSymbol].Empty,
+                ownArgs,
+                out var delText
+            ) {
+                return false
+            }
+            formatted = "${delText}${nullSuffix}"
+            return true
+        }
+        // Imported / metadata named type: escape every namespace and type segment and render
+        // generic arguments recursively from `positions`.
+        let rawName string? = if MetadataTypeSymbolQueries.TryGetGenericDefinitionFullName(bare, out var genDefName) {
+            genDefName
+        } else if MetadataTypeSymbolQueries.TryGetFullName(bare, out var fullName) {
+            fullName
+        } else {
+            nil
+        }
+        if rawName != nil && TryFormatQualifiedClrTypeName(rawName, positions, out var clrFormatted) {
+            formatted = "${clrFormatted}${nullSuffix}"
+            return true
+        }
+        return false
+    }
+
+    private func TryFormatBuiltInPrimitive(bare TypeSymbol, out name string) bool {
+        name = string.Empty
+        if object.ReferenceEquals(bare, TypeSymbol.String) {
+            name = "string"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Object) {
+            name = "object"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Bool) {
+            name = "bool"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Char) {
+            name = "char"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Decimal) {
+            name = "decimal"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Int8) {
+            name = "int8"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Int16) {
+            name = "int16"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Int32) {
+            name = "int32"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Int64) {
+            name = "int64"
+        } else if object.ReferenceEquals(bare, TypeSymbol.UInt8) {
+            name = "uint8"
+        } else if object.ReferenceEquals(bare, TypeSymbol.UInt16) {
+            name = "uint16"
+        } else if object.ReferenceEquals(bare, TypeSymbol.UInt32) {
+            name = "uint32"
+        } else if object.ReferenceEquals(bare, TypeSymbol.UInt64) {
+            name = "uint64"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Float32) {
+            name = "float32"
+        } else if object.ReferenceEquals(bare, TypeSymbol.Float64) {
+            name = "float64"
+        } else if object.ReferenceEquals(bare, TypeSymbol.NInt) {
+            name = "nint"
+        } else if object.ReferenceEquals(bare, TypeSymbol.NUInt) {
+            name = "nuint"
+        } else {
+            return false
+        }
+        return true
+    }
+
+    private func TryFormatSourceAggregate(
+        rawName string,
+        containingType TypeSymbol?,
+        enclosingArgs ImmutableArray[TypeSymbol],
+        ownArgs ImmutableArray[TypeSymbol],
+        out formatted string
+    ) bool {
+        formatted = string.Empty
+        if !TryEscapeSourceIdentifier(rawName, out var escapedName) {
+            return false
+        }
+        var prefix = string.Empty
+        if containingType is StructSymbol parentStruct {
+            let parentArgs = if !enclosingArgs.IsDefaultOrEmpty {
+                enclosingArgs
+            } else {
+                parentStruct.TypeArguments
+            }
+            if !TryFormatSourceAggregate(
+                parentStruct.Definition?.Name ?? parentStruct.Name,
+                parentStruct.ContainingType,
+                parentStruct.EnclosingTypeArguments,
+                parentArgs,
+                out var parentText
+            ) {
+                return false
+            }
+            prefix = "${parentText}."
+        } else if containingType is InterfaceSymbol parentIface {
+            let parentArgs = if !enclosingArgs.IsDefaultOrEmpty {
+                enclosingArgs
+            } else {
+                parentIface.TypeArguments
+            }
+            if !TryFormatSourceAggregate(
+                parentIface.Definition?.Name ?? parentIface.Name,
+                parentIface.ContainingType,
+                parentIface.EnclosingTypeArguments,
+                parentArgs,
+                out var parentText
+            ) {
+                return false
+            }
+            prefix = "${parentText}."
+        } else if containingType != nil {
+            if !TryFormatSourceType(containingType, out var parentText) {
+                return false
+            }
+            prefix = "${parentText}."
+        }
+        if ownArgs.IsDefaultOrEmpty {
+            formatted = "${prefix}${escapedName}"
+            return true
+        }
+        let argTexts = List[string](ownArgs.Length)
+        for arg in ownArgs {
+            if !TryFormatSourceType(arg, out var argText) {
+                return false
+            }
+            argTexts.Add(argText)
+        }
+        formatted = "${prefix}${escapedName}[${string.Join(", ", argTexts)}]"
+        return true
+    }
+
+    private func TryFormatQualifiedClrTypeName(
+        rawFullName string,
+        typeArguments ImmutableArray[TypeSymbol],
+        out formatted string
+    ) bool {
+        formatted = string.Empty
+        let normalized = rawFullName.Replace('+', '.')
+        let rawSegments = normalized.Split('.')
+        if rawSegments.Length == 0 {
+            return false
+        }
+        let escapedSegments = List[string](rawSegments.Length)
+        for segment in rawSegments {
+            let tick = segment.IndexOf('`')
+            let clean = if tick >= 0 {
+                segment.Substring(0, tick)
+            } else {
+                segment
+            }
+            if !TryEscapeSourceIdentifier(clean, out var escaped) {
+                return false
+            }
+            escapedSegments.Add(escaped)
+        }
+        let joined = string.Join(".", escapedSegments)
+        if typeArguments.IsDefaultOrEmpty {
+            formatted = joined
+            return true
+        }
+        let argTexts = List[string](typeArguments.Length)
+        for arg in typeArguments {
+            if !TryFormatSourceType(arg, out var argText) {
+                return false
+            }
+            argTexts.Add(argText)
+        }
+        formatted = "${joined}[${string.Join(", ", argTexts)}]"
+        return true
+    }
+
+    private func TryEscapeSourceIdentifier(name string, out escaped string) bool {
+        escaped = string.Empty
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+        if !(char.IsLetter(name[0]) || name[0] == '_') {
+            return false
+        }
+        for var i = 1; i < name.Length; i++ {
+            if !(char.IsLetterOrDigit(name[i]) || name[i] == '_') {
+                return false
             }
         }
-        return sb.ToString()
+        escaped = if SyntaxFacts.IsReservedIdentifier(name) {
+            `$` + name
+        } else {
+            name
+        }
+        return true
     }
 
     private func GetGenericDefinitionFullName(bareType TypeSymbol) string? ->
