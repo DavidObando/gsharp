@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
+import System.Buffers
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
@@ -28,7 +29,7 @@ import System.Text
 /// (cref:ReadAllNames) spells such a name as reflection does and never refuses (ADR-0209).
 internal shared class MetadataTypeNameReader {
     // Characters that reflection escapes with a backslash in Type.FullName.
-    private let SpecialNameCharacters[]char = []char{',', '+', '&', '*', '[', ']', '\\'}
+    private let SpecialNameCharacters SearchValues[char] = SearchValues.Create(",+&*[]\\")
 
     /// Reads the defined and forwarded type names of [`image`](paramref).
     /// @param image The assembly image.
@@ -175,12 +176,12 @@ internal shared class MetadataTypeNameReader {
     /// @param name The metadata name of a type or a namespace.
     /// @returns The escaped name.
     func Escape(name string) string {
-        if name.IndexOfAny(SpecialNameCharacters) < 0 {
+        if name.AsSpan().IndexOfAny(SpecialNameCharacters) < 0 {
             return name
         }
         let builder = StringBuilder(name.Length + 2)
         for c in name {
-            if Array.IndexOf(SpecialNameCharacters, c) >= 0 {
+            if SpecialNameCharacters.Contains(c) {
                 builder.Append('\\')
             }
             builder.Append(c)
@@ -266,25 +267,93 @@ internal shared class MetadataTypeNameReader {
         definedHandles List[TypeDefinitionHandle]?,
         spellEscaped bool
     ) bool {
-        let spelledByHandle = Dictionary[TypeDefinitionHandle, string]()
+        let typeDefCount = reader.GetTableRowCount(TableIndex.TypeDef)
+        if typeDefCount > 1 {
+            let expected = typeDefCount - 1
+            if defined.Capacity < defined.Count + expected {
+                defined.Capacity = defined.Count + expected
+            }
+            if definedHandles != nil && definedHandles.Capacity < definedHandles.Count + expected {
+                definedHandles.Capacity = definedHandles.Count + expected
+            }
+        }
+        let exportedCount = reader.GetTableRowCount(TableIndex.ExportedType)
+        if exportedCount > 0 && forwarded.Capacity < forwarded.Count + exportedCount {
+            forwarded.Capacity = forwarded.Count + exportedCount
+        }
+        let spelledByRow = [typeDefCount + 1]string?
+        var chain List[(Handle TypeDefinitionHandle, Name string)]? = nil
+        var visiting HashSet[TypeDefinitionHandle]? = nil
+        var lastNsHandle = default(StringHandle)
+        var lastNsSpelled = string.Empty
         for handle in reader.TypeDefinitions {
             // Row 1 is the `<Module>` pseudo-type that holds global members;
             // reflection does not list it.
-            if MetadataTokens.GetRowNumber(handle) == 1 {
+            let row = MetadataTokens.GetRowNumber(handle)
+            if row == 1 {
                 continue
             }
-            let name = SpellDefinition(reader, handle, spellEscaped, spelledByHandle)
+            let definition = reader.GetTypeDefinition(handle)
+            let declaring = definition.GetDeclaringType()
+            var name = spelledByRow[row]
             if name == nil {
-                return false
+                if declaring.IsNil {
+                    let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)
+                    if typeName == nil {
+                        return false
+                    }
+                    let nsHandle = definition.Namespace
+                    if nsHandle.IsNil {
+                        name = typeName
+                    } else {
+                        var spelledNs string?
+                        if nsHandle == lastNsHandle {
+                            spelledNs = lastNsSpelled
+                        } else {
+                            spelledNs = Identifier(reader.GetString(nsHandle), spellEscaped)
+                            if spelledNs == nil {
+                                return false
+                            }
+                            lastNsHandle = nsHandle
+                            lastNsSpelled = spelledNs
+                        }
+                        name = if spelledNs.Length == 0 {
+                            typeName
+                        } else {
+                            spelledNs + "." + typeName
+                        }
+                    }
+                    spelledByRow[row] = name
+                } else {
+                    let parentRow = MetadataTokens.GetRowNumber(declaring)
+                    if parentRow > 0 && parentRow < spelledByRow.Length && spelledByRow[parentRow] is {} parentName {
+                        let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)
+                        if typeName == nil {
+                            return false
+                        }
+                        name = parentName + "+" + typeName
+                        spelledByRow[row] = name
+                    } else {
+                        name = SpellDefinition(reader, handle, spellEscaped, spelledByRow, &chain, &visiting)
+                        if name == nil {
+                            return false
+                        }
+                    }
+                }
             }
             defined.Add(name)
             definedHandles?.Add(handle)
-            let definition = reader.GetTypeDefinition(handle)
-            let declaring = definition.GetDeclaringType()
             let visibility = definition.Attributes & TypeAttributes.VisibilityMask
             if !declaring.IsNil && visibility == TypeAttributes.NestedPublic {
                 // The enclosing name is spelled again: a '+' inside an escaped name is not a separator.
-                let outer = SpellDefinition(reader, declaring, spellEscaped, spelledByHandle)
+                let parentRow = MetadataTokens.GetRowNumber(declaring)
+                let outer = if parentRow > 0 &&
+                    parentRow < spelledByRow.Length &&
+                    spelledByRow[parentRow] is {} cachedOuter {
+                    cachedOuter
+                } else {
+                    SpellDefinition(reader, declaring, spellEscaped, spelledByRow, &chain, &visiting)
+                }
                 if outer == nil {
                     return false
                 }
@@ -295,29 +364,54 @@ internal shared class MetadataTypeNameReader {
                 children.Add(name)
             }
         }
+        var lastExportNsHandle = default(StringHandle)
+        var lastExportNsSpelled = string.Empty
+        var lastTargetRef = default(AssemblyReferenceHandle)
+        var lastTargetName = string.Empty
         for handle in reader.ExportedTypes {
-            let target = ForwardTarget(reader, handle)
-            if target == nil {
+            let exported = reader.GetExportedType(handle)
+            let implementation = exported.Implementation
+            if implementation.Kind != HandleKind.AssemblyReference {
                 continue
             }
-            let name = SpellExport(reader, handle, spellEscaped)
-            if name == nil {
+            let targetRef = cast[AssemblyReferenceHandle](implementation)
+            var target string
+            if targetRef == lastTargetRef {
+                target = lastTargetName
+            } else {
+                target = reader.GetString(reader.GetAssemblyReference(targetRef).Name)
+                lastTargetRef = targetRef
+                lastTargetName = target
+            }
+            let typeName = Identifier(reader.GetString(exported.Name), spellEscaped)
+            if typeName == nil {
                 return false
             }
-            forwarded.Add(KeyValuePair[string, string](name, target))
+            let nsHandle = exported.Namespace
+            var fullName string
+            if nsHandle.IsNil {
+                fullName = typeName
+            } else {
+                var spelledNs string?
+                if nsHandle == lastExportNsHandle {
+                    spelledNs = lastExportNsSpelled
+                } else {
+                    spelledNs = Identifier(reader.GetString(nsHandle), spellEscaped)
+                    if spelledNs == nil {
+                        return false
+                    }
+                    lastExportNsHandle = nsHandle
+                    lastExportNsSpelled = spelledNs
+                }
+                fullName = if spelledNs.Length == 0 {
+                    typeName
+                } else {
+                    spelledNs + "." + typeName
+                }
+            }
+            forwarded.Add(KeyValuePair[string, string](fullName, target))
         }
         return true
-    }
-
-    // Returns the simple name of the assembly that a top-level exported type forwards to.
-    // Returns null for other exports. A nested export is not listed on its own,
-    // because reflection reaches it through the type that encloses it.
-    private func ForwardTarget(reader MetadataReader, handle ExportedTypeHandle) string? {
-        let implementation = reader.GetExportedType(handle).Implementation
-        if implementation.Kind != HandleKind.AssemblyReference {
-            return nil
-        }
-        return reader.GetString(reader.GetAssemblyReference(cast[AssemblyReferenceHandle](implementation)).Name)
     }
 
     // Returns the reflection spelling of a type definition, or null when a name
@@ -327,21 +421,29 @@ internal shared class MetadataTypeNameReader {
         reader MetadataReader,
         handle TypeDefinitionHandle,
         spellEscaped bool,
-        cache Dictionary[TypeDefinitionHandle, string]
+        spelledByRow[]string?,
+        ref chain List[(Handle TypeDefinitionHandle, Name string)]?,
+        ref visiting HashSet[TypeDefinitionHandle]?
     ) string? {
-        if cache.TryGetValue(handle, out var cached) {
+        let row = MetadataTokens.GetRowNumber(handle)
+        if row > 0 && row < spelledByRow.Length && spelledByRow[row] is {} cached {
             return cached
         }
-        let chain = List[(Handle TypeDefinitionHandle, Name string)]()
-        let visiting = HashSet[TypeDefinitionHandle]()
+        let chainList = chain ?? List[(Handle TypeDefinitionHandle, Name string)]()
+        chain = chainList
+        chainList.Clear()
+        let visitingSet = visiting ?? HashSet[TypeDefinitionHandle]()
+        visiting = visitingSet
+        visitingSet.Clear()
         var current = handle
         var prefix string? = nil
         while true {
-            if cache.TryGetValue(current, out var existing) {
+            let currentRow = MetadataTokens.GetRowNumber(current)
+            if currentRow > 0 && currentRow < spelledByRow.Length && spelledByRow[currentRow] is {} existing {
                 prefix = existing
                 break
             }
-            if !visiting.Add(current) {
+            if !visitingSet.Add(current) {
                 throw BadImageFormatException("Cyclic nested type definition.")
             }
             let definition = reader.GetTypeDefinition(current)
@@ -355,29 +457,23 @@ internal shared class MetadataTypeNameReader {
                 if prefix == nil {
                     return nil
                 }
-                cache[current] = prefix
+                if currentRow > 0 && currentRow < spelledByRow.Length {
+                    spelledByRow[currentRow] = prefix
+                }
                 break
             }
-            chain.Add((current, typeName))
+            chainList.Add((current, typeName))
             current = declaring
         }
         var spelled = prefix ?? string.Empty
-        for var i = chain.Count - 1; i >= 0; i-- {
-            spelled = spelled + "+" + chain[i].Name
-            cache[chain[i].Handle] = spelled
+        for var i = chainList.Count - 1; i >= 0; i-- {
+            spelled = spelled + "+" + chainList[i].Name
+            let itemRow = MetadataTokens.GetRowNumber(chainList[i].Handle)
+            if itemRow > 0 && itemRow < spelledByRow.Length {
+                spelledByRow[itemRow] = spelled
+            }
         }
         return spelled
-    }
-
-    // Returns the reflection spelling of a top-level exported type, or null when
-    // a name needs escaping and the caller does not spell escaped names.
-    private func SpellExport(reader MetadataReader, handle ExportedTypeHandle, spellEscaped bool) string? {
-        let exported = reader.GetExportedType(handle)
-        let typeName = Identifier(reader.GetString(exported.Name), spellEscaped)
-        if typeName == nil {
-            return nil
-        }
-        return Qualify(reader.GetString(exported.Namespace), typeName, spellEscaped)
     }
 
     // Takes the already spelled type name.
@@ -404,5 +500,5 @@ internal shared class MetadataTypeNameReader {
         }
     }
 
-    private func NeedsEscaping(name string) bool -> name.IndexOfAny(SpecialNameCharacters) >= 0
+    private func NeedsEscaping(name string) bool -> name.AsSpan().IndexOfAny(SpecialNameCharacters) >= 0
 }

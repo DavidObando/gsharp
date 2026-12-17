@@ -379,7 +379,7 @@ Console.WriteLine(matrix[1, 2])
 
 </CodeOutput>
 
-For maps, use `map[K,V]` for the G# map type or import `System.Collections.Generic` and use CLR `Dictionary[K, V]`, as shown in [Projects and packages](./project-and-packages).
+For maps, use `map[K,V]` for the G# map type or import `System.Collections.Generic` and use CLR `Dictionary[K, V]`, as shown in [Projects and packages](project-and-packages.md).
 
 ## What you learned
 
@@ -388,3 +388,7 @@ For maps, use `map[K,V]` for the G# map type or import `System.Collections.Gener
 - `data struct` creates structural value aggregates.
 - `inline struct` creates a nominal single-field wrapper.
 - Arrays, slices, maps, nullable values, and CLR collections compose with ordinary G# control flow.
+
+## Next steps
+
+Continue with [Control flow](control-flow.md).

@@ -17,7 +17,9 @@ G# source is Unicode text. Line terminators are LF, CR, or CRLF. Whitespace sepa
 
 Identifiers start with a Unicode letter or `_` and continue with Unicode letters, digits, or `_`. The lexer uses .NET Unicode classification, so non-ASCII letters are accepted.
 
-The reserved keywords may not be used as identifiers. The complete set is:
+Prefixing an identifier with `$` (immediately followed by a letter or `_`, with no whitespace) forms an **escaped identifier** such as `$defer` or `$class`. The lexer produces an ordinary identifier token whose semantic and metadata name is the text after `$`, never a keyword.
+
+The reserved keywords may not be used as identifiers unless `$`-escaped. The complete set is:
 
 - Declarations: `package`, `import`, `using`, `func`, `operator`, `var`, `let`, `const`
 - Type and member kinds: `class`, `struct`, `interface`, `enum`, `map`, `sequence`, `chan`
@@ -28,7 +30,13 @@ The reserved keywords may not be used as identifiers. The complete set is:
 - Access and inheritance modifiers: `public`, `internal`, `protected`, `private`, `open`, `override`, `sealed`
 - Literals: `true`, `false`, `nil`
 
-Some words are contextual: `type`, `data`, `inline`, `partial`, `prop`, `event`, `shared`, `init`, `get`, `set`, `add`, `remove`, `raise`, `in`, `out`, `with`, `unsafe`, `fixed`, `stackalloc`, `sizeof`, `typeof`, `nameof`, `unmanaged`, `object`, and `make` are ordinary identifiers except in the syntax positions that give them special meaning.
+Some words are contextual — they remain ordinary identifiers except in the specific grammar positions that give them special meaning:
+
+- Declarations, types, and modifiers: `abstract`, `convenience`, `data`, `deinit`, `delegate`, `event`, `explicit`, `implicit`, `init`, `inline`, `partial`, `prop`, `protocol`, `readonly`, `shared`, `type`
+- Accessors: `add`, `get`, `raise`, `remove`, `set`
+- Generic constraints and native collection/reference spellings: `any`, `array`, `comparable`, `managed`, `notnull`, `slice`, `span`, `unmanaged`
+- Parameters and receivers: `base`, `in`, `out`, `params`, `ref`, `scoped`, `this`
+- Expressions, patterns, and low-level constructs: `adapt`, `and`, `cancelled`, `cast`, `checked`, `fixed`, `make`, `nameof`, `not`, `object`, `or`, `sizeof`, `stackalloc`, `typeof`, `unchecked`, `unsafe`, `when`, `with`
 
 ## Numeric literals
 
@@ -55,9 +63,20 @@ Console.WriteLine("answer = ${n * 7}")
 Console.WriteLine("$$ stays literal")
 ```
 
+### UTF-8 span literals (`u8"..."`) and byte-string literals (`b"..."`)
+
+Two prefixed double-quoted literal forms produce non-`string` byte representations without interpolation (dollar signs stay literal, and physical newlines or raw backtick delimiters are rejected):
+
+- **UTF-8 span literals (`u8"..."`):** An adjacent lowercase `u8"` produces a `readonly span[byte]` (`System.ReadOnlySpan[byte]`) backed by deterministic static RVA storage with a hidden trailing zero terminator. Standard text escapes (`\0`, `\n`, `\xH`..`\xHHHH`, `\uHHHH`, `\UHHHHHHHH`, etc.) decode to Unicode scalars and encode to UTF-8 without normalization or a BOM. Literal-only `+` folds at compile time (`u8"A" + u8"é"`). See [UTF-8 span literals](../ref/spec.md#utf-8-span-literals).
+- **Byte-string literals (`b"..."`):** An adjacent unescaped `b"` produces an immutable `bytestring` (`Gsharp.Values.ByteString`) holding arbitrary bytes. `\xHH` (exact two hex digits) inserts a single raw byte, `\0`, `\n`, `\r`, `\t`, `\\`, and `\"` insert their byte values, and Unicode scalars or `\uHHHH`/`\UHHHHHHHH` escapes encode to UTF-8. See [Byte-string literals](../ref/spec.md#byte-string-literals).
+
+```gsharp
+let header readonly span[byte] = u8"HTTP/1.1\r\n"
+let magic bytestring = b"\xCA\xFE\x00"
+```
 
 ## Operators and punctuation
 
-G# includes compact operators plus CLR-oriented additions: non-null assertion `!!`, null-conditional access `?.`, null-conditional indexing `?[`, null coalescing `??`, null-coalescing compound assignment `??=`, from-end indexing `^`, ranges `..`, postfix and prefix `++` / `--`, channel receive and send `<-`, the lambda, function-type, and expression-bodied-member arrow `->`, and annotations introduced by `@`. The `->` arrow introduces a lambda body (`(x int32) -> x * 2`, or the bare single-parameter `x -> x * 2`), a function-type clause (`(T1, T2) -> R`), or a one-expression member body; switch-expression and switch-statement arms use a colon `:`. Compound assignment exists for arithmetic, bitwise, bit-clear, and shift operators.
+G# includes compact operators plus CLR-oriented additions: bitwise complement `~`, bit-clear `&^`, unsigned (logical) right shift `>>>`, non-null assertion `!!`, null-conditional access `?.`, null-conditional indexing `?[`, null coalescing `??`, null-coalescing compound assignment `??=`, from-end indexing `^`, ranges `..`, ellipsis/variadic/spread `...`, postfix and prefix `++` / `--`, channel receive and send `<-`, the lambda, function-type, and expression-bodied-member arrow `->`, and annotations introduced by `@`. The `->` arrow introduces a lambda body (`(x int32) -> x * 2`, or the bare single-parameter `x -> x * 2`), a function-type clause (`(T1, T2) -> R`), or a one-expression member body; switch-expression and switch-statement arms use a colon `:`. Compound assignment exists for arithmetic, bitwise, bit-clear (`&^=`), and shift (`<<=`, `>>=`, `>>>=`) operators.
 
 `null`, `nameof`, `typeof`, `sizeof`, and `make` are not all keywords. `null` is not a keyword at all: it is an ordinary identifier, and the null literal is `nil`. `nameof`, `typeof`, `sizeof`, and `make` are contextual identifiers.

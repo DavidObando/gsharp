@@ -41,7 +41,7 @@ dict["answer"] = 42
 
 Constructor overload resolution uses the same imported member machinery as method calls, including numeric conversion ranking and optional/default argument support where metadata supplies defaults.
 
-### Native CLR span aliases {/* #native-clr-span-aliases-next */}
+### Native CLR span aliases
 
 `span[T]` denotes `System.Span[T]`.
 `readonly span[T]` denotes `System.ReadOnlySpan[T]`.
@@ -72,7 +72,7 @@ CLR ref-safety rules still apply.
 Readonly element stores report `GS0226`.
 Ordinary heap fields, closure capture, and locals live across an `await` remain restricted.
 A local consumed before suspension is permitted.
-The subsequent native literal slice adds [`u8"..."`](./spec.md#utf-8-span-literals-next)
+The subsequent native literal slice adds [`u8"..."`](./spec.md#utf-8-span-literals)
 and literal-only UTF-8 addition with the same CLR identity.
 It does not make spans heap-storable or safe across suspension.
 Later cs2gs adoption remains tracked by #5242 and #5218.
@@ -133,7 +133,7 @@ Precedence, accessibility, and diagnostics match normal CLR members:
 - Compiler-synthesized grouping (`<G>$...`) and marker (`<M>$...`) nested types are hidden from user-visible type lookup and `SemanticModel.LookupMembers`.
 - Internal extension holders and internal extension members require `[InternalsVisibleTo]` friendship with the consuming assembly.
 
-## Native protocol contract boundary {/* #native-protocol-contract-boundary-next */}
+## Native protocol contract boundary
 
 Native protocols are distinct from nominal interfaces and `adapt`. The admitted
 profile is metadata-aware G# to G# with finite, canonical conformance evidence.
@@ -321,7 +321,7 @@ Imported CLR types, constructors, and members decorated with a non-optional `Sys
 
 ### C# 15 closed hierarchies (`IsClosedTypeAttribute`)
 
-`gsc` imports C# 15 closed class hierarchies marked with `System.Runtime.CompilerServices.IsClosedTypeAttribute` across both reflection and handle-backed metadata (ADR-0209):
+`gsc` imports C# 15 closed class hierarchies marked with `System.Runtime.CompilerServices.IsClosedTypeAttribute` across both reflection and handle-backed metadata:
 
 - Exhaustive `switch` expressions and statements over an imported closed class (or a type parameter constrained to one) do not require a `default` arm when every possible direct or transitive closed subtype in the defining assembly is covered. Missing variants report `GS0177` (switch expression) or `GS0178` (switch statement).
 - Exhaustiveness obeys C# 15 closed-hierarchy semantics: closedness is non-transitive (an open intermediate subtype must be covered directly), inaccessible concrete subtypes prevent exhaustiveness without a `default` arm unless `[InternalsVisibleTo]` grants access, zero-subtype closed classes require covering the base or `default`, and generic closed hierarchies filter out impossible subtype instantiations while conservatively requiring coverage when an in-scope type parameter leaves a subtype unspeakable.
@@ -331,7 +331,7 @@ When targeting a framework whose reference assemblies define `System.Runtime.Com
 
 ### C# 15 union types (`UnionAttribute` / `IUnion`)
 
-`gsc` imports C# 15 union types marked with `System.Runtime.CompilerServices.UnionAttribute` (including `union U(T1, T2);` declarations, custom `[Union]` structs/classes, generic unions, `IUnionMembers` member providers, and non-boxing `HasValue` / `TryGetValue` accessors) across both reflection and handle-backed metadata (ADR-0209):
+`gsc` imports C# 15 union types marked with `System.Runtime.CompilerServices.UnionAttribute` (including `union U(T1, T2);` declarations, custom `[Union]` structs/classes, generic unions, `IUnionMembers` member providers, and non-boxing `HasValue` / `TryGetValue` accessors) across both reflection and handle-backed metadata:
 
 - **Implicit union conversions**: an expression implicitly converts to an imported union `U` (or `U?` for a struct union) when a standard implicit conversion reaches a unique best case parameter type via `U`'s single-parameter constructor (by-value or `in`) or `IUnionMembers.Create` factory method. Exact/standard conversions and user-defined conversion operators (`op_Implicit` / explicit `op_Explicit` casts) take precedence over union conversions, and ambiguous case conversions are rejected.
 - **Pattern matching**: `is`, `switch` expressions, and `switch` statements unwrap imported union scrutinees (`U`, `U?`, `U!`) for type, declaration, typed property, constant, relational, and `nil` patterns while evaluating the scrutinee once. When accessible non-boxing `TryGetValue(out T)` or `HasValue` members exist on the union-defining type, `gsc` emits calls to them instead of boxing through `Value`. Patterns matching the union type itself (`case _ is U:`) and untyped property patterns (`{ Value: ... }`) match the union carrier directly.
@@ -339,74 +339,11 @@ When targeting a framework whose reference assemblies define `System.Runtime.Com
 
 ### Scoped conditional symbols
 
-The development compiler implements scoped conditional symbols (ADR-0230) and
-semantic conditional inclusion (ADR-0231). These features are not supported by
-the published 0.5.803 SDK.
+`@DefineSymbol("NAME")`, `@UndefineSymbol("NAME")`, `@If(predicate)` / `@file:If(predicate)`, and `@defined("NAME")` control compile-time symbol state and semantic conditional inclusion without emitting CLR custom attributes or runtime variables. Calls to imported or source `@Conditional("NAME")` methods observe the effective symbol state at each call site.
 
-`@DefineSymbol("NAME")` and `@UndefineSymbol("NAME")` set compile-time symbol state
-on eligible declarations and ordinary blocks. Use `@file:` after imports for a
-file-wide override. The nearest enclosing override wins independently for each
-symbol; leaving that scope restores the outer state. A local declaration's
-annotation affects its initializer, not subsequent statements.
+Supply compilation-wide base symbols with repeatable `/define:DEBUG,TRACE` or `/d:FEATURE` compiler switches, or through MSBuild's `<DefineConstants>DEBUG;TRACE;FEATURE</DefineConstants>` property in `.gsproj` files. The raw compiler defines no symbols implicitly; symbol changes invalidate incremental compilation, and the language server reads the same response-file symbols. `cs2gs` preserves source-file conditional-call symbol state when migrating C# code.
 
-```gsharp
-import System.Diagnostics
-
-@file:UndefineSymbol("DEBUG")
-
-func report() {
-    @DefineSymbol("DEBUG")
-    {
-        Debug.WriteLine("This call is included.")
-    }
-    Debug.WriteLine("This call and its arguments are omitted.")
-}
-```
-
-Symbols are case-sensitive, valid identifier names without an `@` prefix.
-`true` and `false` are not symbol names. Annotation arguments must be string
-literals. Defining and undefining the same name on one owner is an error.
-Definitions create neither runtime variables nor CLR attributes.
-
-`@defined("NAME")` is an intrinsic constant boolean expression, not a function
-lookup. A user function named `defined` does not affect it.
-`@If(predicate)` includes a file, eligible declaration, or block only when its
-predicate is true:
-
-```gsharp
-@If(@defined("WINDOWS") && !@defined("MINIMAL"))
-func platformName() string -> "Windows"
-
-@If(!@defined("WINDOWS") || @defined("MINIMAL"))
-func platformName() string -> "Other"
-```
-
-Predicates support `@defined`, boolean literals, `!`, `&&`, `||`, and parentheses.
-They use strictly enclosing symbol state: a definition on the annotated node
-cannot enable that node. Inactive code must still parse, but contributes no
-declarations, binding errors, flow effects, or emitted code. Ordinary `if` still
-checks both arms, even when its condition uses `@defined`. Annotated blocks
-retain ordinary variable and disposal scopes.
-
-Supply base symbols with repeatable `/define:DEBUG,TRACE` or `/d:FEATURE`
-compiler switches. Commas and semicolons separate names; invalid individual
-names produce warnings and are ignored. Missing switch values are errors.
-The raw compiler defines no symbols implicitly.
-
-SDK projects forward their evaluated `DefineConstants` property:
-
-```xml
-<PropertyGroup>
-  <DefineConstants>DEBUG;TRACE;FEATURE</DefineConstants>
-</PropertyGroup>
-```
-
-The SDK also accepts comma and whitespace separators. Symbol changes invalidate
-incremental compilation, and the language server reads the same response-file
-symbols. No additional Debug, Trace, or framework defaults are introduced.
-cs2gs preserves source-file conditional-call symbol state; an old or unknown
-destination SDK produces an explicit unsupported-translation diagnostic instead
-of unsupported annotation syntax.
+See [Scoped conditional symbols and conditional inclusion](./spec.md#scoped-conditional-symbols-and-conditional-inclusion) for the normative specification and [Declarations and packages](../guide/declarations-and-packages.md#scoped-conditional-symbols-and-conditional-inclusion) for usage examples.
 
 ## By-ref pointers (`&` / `*` / `*T`)
 
@@ -464,7 +401,7 @@ The by-ref surface is deliberately scoped to managed references for CLR interop.
 
 G# can consume CLR `ref struct` types — most importantly `System.Span[T]` and `System.ReadOnlySpan[T]` — as ordinary stack-only locals, parameters, and fields. This surface builds on the by-ref machinery above.
 
-A by-ref-like (`ref struct`) value carries `System.Runtime.CompilerServices.IsByRefLikeAttribute` and is stack-only: the CLR forbids any use that would let it reach the heap. G# enforces this with **`GS0219`** — boxing or converting it to a reference type, storing it in a non-`ref struct` field, capturing it in a closure, hoisting it into an `async`/iterator state machine, using it as a generic type argument, or declaring it at top level in a library compilation are all rejected. In executable top-level statements, by-ref-like bindings live in entry-point local slots on `<Main>$` rather than `<Program>` static fields (ADR-0228), so top-level span bindings work directly, while referencing them from declared functions or lambdas reports `GS9004` and stack-only REPL bindings never persist across submissions.
+A by-ref-like (`ref struct`) value carries `System.Runtime.CompilerServices.IsByRefLikeAttribute` and is stack-only: the CLR forbids any use that would let it reach the heap. G# enforces this with **`GS0219`** — boxing or converting it to a reference type, storing it in a non-`ref struct` field, capturing it in a closure, hoisting it into an `async`/iterator state machine, using it as a generic type argument, or declaring it at top level in a library compilation are all rejected. In executable top-level statements, by-ref-like bindings live in entry-point local slots on `<Main>$` rather than `<Program>` static fields, so top-level span bindings work directly, while referencing them from declared functions or lambdas reports `GS9004` and stack-only REPL bindings never persist across submissions.
 
 ### Span element access
 
@@ -604,7 +541,7 @@ Every primitive integer (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `nint`/
 
 ### Diagnostics
 
-`GS0322`–`GS0329` cover every malformed P/Invoke shape — missing library name, body present, unsupported marshalling type, unsupported function shape (async / generic / extension / `shared` / ref-returning), bad `CharSet` / `CallingConvention` / `EntryPoint` values, and `;` body without `@DllImport`. The historical `GS0211` blanket-rejection is retired. See the [Diagnostics reference](./diagnostics) for the full table.
+`GS0322`–`GS0329` cover every malformed P/Invoke shape — missing library name, body present, unsupported marshalling type, unsupported function shape (async / generic / extension / `shared` / ref-returning), bad `CharSet` / `CallingConvention` / `EntryPoint` values, and `;` body without `@DllImport`. The historical `GS0211` blanket-rejection is retired. See the [Diagnostics reference](./diagnostics.md) for the full table.
 
 ### Source-generator-shaped P/Invoke (`@LibraryImport`)
 
@@ -640,7 +577,7 @@ Method-level `@SuppressGCTransition` and
 where the runtime observes them, and not on the managed outer wrapper. Other
 method attributes remain on the outer method.
 
-The diagnostics unique to `@LibraryImport` are GS0342 (mixing with `@DllImport`), GS0343 (invalid `StringMarshalling`), and GS0344 (string surface — parameter or return — without `StringMarshalling`). A `string` return type is supported: the outer stub materializes the managed string via `Marshal.PtrToStringUTF8`/`PtrToStringUni` and treats the returned native buffer as non-owning. The existing GS0322–GS0329 codes continue to apply where relevant. See the [Diagnostics reference](./diagnostics) for the full table.
+The diagnostics unique to `@LibraryImport` are GS0342 (mixing with `@DllImport`), GS0343 (invalid `StringMarshalling`), and GS0344 (string surface — parameter or return — without `StringMarshalling`). A `string` return type is supported: the outer stub materializes the managed string via `Marshal.PtrToStringUTF8`/`PtrToStringUni` and treats the returned native buffer as non-owning. The existing GS0322–GS0329 codes continue to apply where relevant. See the [Diagnostics reference](./diagnostics.md) for the full table.
 
 ### Struct and class marshalling (`@StructLayout` / `@FieldOffset`)
 
@@ -672,7 +609,7 @@ A struct or class appearing in a P/Invoke signature must be *blittable*: every f
 
 Classes are special-cased: a `class` must carry an explicit `@StructLayout(LayoutKind.Sequential|Explicit)` annotation before it can appear in a P/Invoke signature (the default class layout is `Auto`), and even then it can only flow *by reference* — using a class as a P/Invoke return type is rejected with GS0351. Return a struct or `nint` instead.
 
-The diagnostics introduced by this feature are GS0346 (invalid `LayoutKind`), GS0347 (missing `@FieldOffset` on an explicit-layout field), GS0348 (`@FieldOffset` on a non-explicit type), GS0349 (non-blittable type in a P/Invoke signature), GS0350 (invalid `@FieldOffset` value), and GS0351 (class as P/Invoke return type). See the [Diagnostics reference](./diagnostics) for the full table and worked examples.
+The diagnostics introduced by this feature are GS0346 (invalid `LayoutKind`), GS0347 (missing `@FieldOffset` on an explicit-layout field), GS0348 (`@FieldOffset` on a non-explicit type), GS0349 (non-blittable type in a P/Invoke signature), GS0350 (invalid `@FieldOffset` value), and GS0351 (class as P/Invoke return type). See the [Diagnostics reference](./diagnostics.md) for the full table and worked examples.
 
 ### Byref parameters (`ref` / `out` / `in`)
 
@@ -806,4 +743,4 @@ The diagnostics introduced by this feature are GS0357 (unsupported `UnmanagedTyp
 
 ## Unsupported interop surface
 
-The following are not yet implemented as source features: user-supplied custom marshallers (`StringMarshalling.Custom` and per-field `[MarshalAs]`), fixed-size buffers inside marshalled structs, default parameter values in G# declarations, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are now supported with a non-owning return policy.)
+The following are not yet implemented as source features: user-supplied custom marshallers (`StringMarshalling.Custom` and per-field `[MarshalAs]`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are supported with a non-owning return policy.)
