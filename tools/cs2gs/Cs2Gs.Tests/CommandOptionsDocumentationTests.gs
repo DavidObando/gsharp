@@ -122,6 +122,28 @@ class CommandOptionsDocumentationTests {
     }
 
     @Fact
+    func DocumentationOptionTable_IgnoresCs2GsTestSourceRoot() {
+        let fakeRoot = Path.Combine(Path.GetTempPath(), "gs_fake_cs2gs_root_" + Guid.NewGuid().ToString("N"))
+        let fakeToolingDir = Path.Combine(fakeRoot, "website", "docs", "tooling")
+        Directory.CreateDirectory(fakeToolingDir)
+        File.WriteAllText(Path.Combine(fakeRoot, "GSharp.sln"), "")
+        File.WriteAllText(
+            Path.Combine(fakeToolingDir, "cs2gs.md"),
+            "Useful `migrate` options:\n\n| Option | Effect |\n| --- | --- |\n| `--stale-only` | From frozen csharp-source. |\n"
+        )
+        let previous = Environment.GetEnvironmentVariable(RepositoryRootMarker.SourceRootEnvironmentVariable)
+        Environment.SetEnvironmentVariable(RepositoryRootMarker.SourceRootEnvironmentVariable, fakeRoot)
+        try {
+            let forms = DocumentationOptionTable.FirstColumnCode("tooling/cs2gs.md", "Useful `migrate` options:")
+            Assert.Contains(forms, (form string) -> Name(form) == "--artifacts")
+            Assert.DoesNotContain(forms, (form string) -> Name(form) == "--stale-only")
+        } finally {
+            Environment.SetEnvironmentVariable(RepositoryRootMarker.SourceRootEnvironmentVariable, previous)
+            Directory.Delete(fakeRoot, recursive: true)
+        }
+    }
+
+    @Fact
     async func EveryReportEntry_HasAHandler() {
         Assert.NotEmpty(CommandOptions.Report.Entries)
         for entry in CommandOptions.Report.Entries {

@@ -56,11 +56,17 @@ internal shared class DocumentationOptionTable {
     }
 
     private func PageFile(pagePath string) string {
-        let root = RepositoryRootMarker.Locate() ??
-            throw InvalidOperationException(
-            "The repository root was not found; set ${RepositoryRootMarker.SourceRootEnvironmentVariable}."
-        )
-        return Path.Combine(root, "website", "docs", pagePath)
+        // Walk up from the built test assembly rather than calling RepositoryRootMarker.Locate():
+        // CI sets CS2GS_TEST_SOURCE_ROOT to the frozen csharp-source tree for Cs2Gs.Tests,
+        // which would redirect documentation lookups away from the checkout under test.
+        var directory string? = AppContext.BaseDirectory
+        while !string.IsNullOrEmpty(directory) {
+            if RepositoryRootMarker.IsRoot(directory) {
+                return Path.Combine(directory, "website", "docs", pagePath)
+            }
+            directory = Path.GetDirectoryName(directory)
+        }
+        throw InvalidOperationException("The repository root was not found above '${AppContext.BaseDirectory}'.")
     }
 
     private func Cells(row string)[]string -> Regex.Split(row.Trim().Trim('|'), "(?<!\\\\)\\|")
