@@ -1861,104 +1861,21 @@ internal class MemberLookup {
             includeExplicitInterfaceMembers bool,
             canAccessInternals((Type?) -> bool)? = nil
         ) IReadOnlyList[MethodInfo] {
-            let GetBaseTypeSafe = func (type Type) Type? {
-                try {
-                    return type.BaseType
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
-                    return nil
-                }
-            }
             if clrType == nil {
                 return Array.Empty[MethodInfo]()
             }
-            let CollectCandidates = func (levelCanAccessInternals(Type) -> bool) IReadOnlyList[MethodInfo] {
-                let n = name
-                let selfMethods = ClrTypeUtilities.SafeGetMethods(clrType, BindingFlags.Public | BindingFlags.Instance)
-                let result = List[MethodInfo]()
-                for m in selfMethods {
-                    if ClrTypeUtilities.EmittedMemberNameMatches(m, n) {
-                        result.Add(m)
-                    }
-                }
-                // Issues #2614 / #2638: an aggregate metadata walk may return a
-                // usable but incomplete set. Always probe each declaration level
-                // and union accessible methods without duplicating inherited slots.
-                for var current Type? = clrType; current != nil; current = GetBaseTypeSafe(current!!) {
-                    for m in ClrTypeUtilities.SafeGetMethods(
-                        current,
-                        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    ) {
-                        if ClrTypeUtilities.EmittedMemberNameMatches(m, n) && !IsMethodHiddenByExisting(result, m) {
-                            result.Add(m)
-                        }
-                    }
-                    // Issue #3679 / #4467: an `internal` or `protected internal`
-                    // instance method is a candidate only when its own declaring
-                    // assembly grants internal access to the consuming compilation.
-                    if !levelCanAccessInternals(current) {
-                        continue
-                    }
-                    for m in ClrTypeUtilities.SafeGetMethods(
-                        current,
-                        BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    ) {
-                        if ClrMemberVisibility.IsVisible(m, includeInternal: true) &&
-                            ClrTypeUtilities.EmittedMemberNameMatches(m, n) && !IsMethodHiddenByExisting(result, m) {
-                            result.Add(m)
-                        }
-                    }
-                }
-                if clrType.IsConstructedGenericType {
-                    for openMethod in ClrTypeUtilities.SafeGetMethods(
-                        clrType.GetGenericTypeDefinition(),
-                        BindingFlags.Public | BindingFlags.Instance
-                    ) {
-                        if !ClrTypeUtilities.EmittedMemberNameMatches(openMethod, n) {
-                            continue
-                        }
-                        // TypeBuilder.GetMethod accepts only a TypeBuilder instantiation of the
-                        // method's own generic declaring type; every other shape would throw.
-                        let openDeclaringType = openMethod.DeclaringType
-                        if !ClrTypeUtilities.IsTypeBuilderInstantiation(clrType) ||
-                            openDeclaringType == nil ||
-                            !openDeclaringType.IsGenericTypeDefinition ||
-                            openDeclaringType != clrType.GetGenericTypeDefinition() ||
-                            (openMethod.IsGenericMethod && !openMethod.IsGenericMethodDefinition) {
-                            continue
-                        }
-                        try {
-                            let mapped = ClrTypeUtilities.MapConstructedGenericMethod(clrType, openMethod)
-                            if !IsMethodHiddenByExisting(result, mapped) {
-                                result.Add(mapped)
-                            }
-                        } catch (ArgumentException) {
-                            // Runtime constructed types already exposed their methods above.
-
-                        }
-                    }
-                }
-                // Walk transitive interfaces for DIMs not surfaced by the concrete type.
-                let receiverIsInterface = clrType.IsInterface
-                for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                    for m in ClrTypeUtilities.SafeGetMethods(iface, BindingFlags.Public | BindingFlags.Instance) {
-                        if !ClrTypeUtilities.EmittedMemberNameMatches(m, n) {
-                            continue
-                        }
-                        if receiverIsInterface || includeExplicitInterfaceMembers || !m.IsAbstract {
-                            if !IsMethodHiddenByExisting(result, m) {
-                                result.Add(m)
-                            }
-                        }
-                    }
-                }
-                return result
-            }
             if canAccessInternals != nil {
-                for var ancestor Type? = GetBaseTypeSafe(clrType);
+                for var ancestor Type? = SafeGetBaseTypeForMethodLookup(clrType);
                     ancestor != nil;
-                    ancestor = GetBaseTypeSafe(ancestor!!) {
+                    ancestor = SafeGetBaseTypeForMethodLookup(ancestor!!) {
                     if !object.ReferenceEquals(ancestor.Assembly, clrType.Assembly) && canAccessInternals(ancestor) {
-                        return CollectCandidates((owner Type) -> canAccessInternals(owner))
+                        return CollectMethodsIncludingSelfAndInterfaces(
+                            clrType,
+                            name,
+                            includeInternal,
+                            includeExplicitInterfaceMembers,
+                            canAccessInternals
+                        )
                     }
                 }
             }
@@ -1987,8 +1904,12 @@ internal class MemberLookup {
             if bucket.TryGetValue(cacheKey, out var cached) {
                 return cached
             }
-            let candidates = CollectCandidates(
-                (owner Type) -> includeInternal && object.ReferenceEquals(owner.Assembly, clrType.Assembly)
+            let candidates = CollectMethodsIncludingSelfAndInterfaces(
+                clrType,
+                name,
+                includeInternal,
+                includeExplicitInterfaceMembers,
+                canAccessInternals: nil
             )
             if candidates.Count > 0 {
                 return bucket.GetOrAdd(cacheKey, candidates)
@@ -2006,6 +1927,107 @@ internal class MemberLookup {
                 }
             }
             return empty
+        }
+
+        private func SafeGetBaseTypeForMethodLookup(type Type) Type? {
+            try {
+                return type.BaseType
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                return nil
+            }
+        }
+
+        private func CollectMethodsIncludingSelfAndInterfaces(
+            clrType Type,
+            name string,
+            includeInternal bool,
+            includeExplicitInterfaceMembers bool,
+            canAccessInternals((Type?) -> bool)?
+        ) IReadOnlyList[MethodInfo] {
+            let selfMethods = ClrTypeUtilities.SafeGetMethods(clrType, BindingFlags.Public | BindingFlags.Instance)
+            let result = List[MethodInfo]()
+            for m in selfMethods {
+                if ClrTypeUtilities.EmittedMemberNameMatches(m, name) {
+                    result.Add(m)
+                }
+            }
+            // Issues #2614 / #2638: an aggregate metadata walk may return a
+            // usable but incomplete set. Always probe each declaration level
+            // and union accessible methods without duplicating inherited slots.
+            for var current Type? = clrType; current != nil; current = SafeGetBaseTypeForMethodLookup(current!!) {
+                for m in ClrTypeUtilities.SafeGetMethods(
+                    current,
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                ) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(m, name) && !IsMethodHiddenByExisting(result, m) {
+                        result.Add(m)
+                    }
+                }
+                // Issue #3679 / #4467: an `internal` or `protected internal`
+                // instance method is a candidate only when its own declaring
+                // assembly grants internal access to the consuming compilation.
+                let levelAllowsInternal = if canAccessInternals != nil {
+                    canAccessInternals(current)
+                } else {
+                    includeInternal && object.ReferenceEquals(current.Assembly, clrType.Assembly)
+                }
+                if !levelAllowsInternal {
+                    continue
+                }
+                for m in ClrTypeUtilities.SafeGetMethods(
+                    current,
+                    BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                ) {
+                    if ClrMemberVisibility.IsVisible(m, includeInternal: true) &&
+                        ClrTypeUtilities.EmittedMemberNameMatches(m, name) && !IsMethodHiddenByExisting(result, m) {
+                        result.Add(m)
+                    }
+                }
+            }
+            if clrType.IsConstructedGenericType {
+                for openMethod in ClrTypeUtilities.SafeGetMethods(
+                    clrType.GetGenericTypeDefinition(),
+                    BindingFlags.Public | BindingFlags.Instance
+                ) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(openMethod, name) {
+                        continue
+                    }
+                    // TypeBuilder.GetMethod accepts only a TypeBuilder instantiation of the
+                    // method's own generic declaring type; every other shape would throw.
+                    let openDeclaringType = openMethod.DeclaringType
+                    if !ClrTypeUtilities.IsTypeBuilderInstantiation(clrType) ||
+                        openDeclaringType == nil ||
+                        !openDeclaringType.IsGenericTypeDefinition ||
+                        openDeclaringType != clrType.GetGenericTypeDefinition() ||
+                        (openMethod.IsGenericMethod && !openMethod.IsGenericMethodDefinition) {
+                        continue
+                    }
+                    try {
+                        let mapped = ClrTypeUtilities.MapConstructedGenericMethod(clrType, openMethod)
+                        if !IsMethodHiddenByExisting(result, mapped) {
+                            result.Add(mapped)
+                        }
+                    } catch (ArgumentException) {
+                        // Runtime constructed types already exposed their methods above.
+
+                    }
+                }
+            }
+            // Walk transitive interfaces for DIMs not surfaced by the concrete type.
+            let receiverIsInterface = clrType.IsInterface
+            for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
+                for m in ClrTypeUtilities.SafeGetMethods(iface, BindingFlags.Public | BindingFlags.Instance) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(m, name) {
+                        continue
+                    }
+                    if receiverIsInterface || includeExplicitInterfaceMembers || !m.IsAbstract {
+                        if !IsMethodHiddenByExisting(result, m) {
+                            result.Add(m)
+                        }
+                    }
+                }
+            }
+            return result
         }
 
         /// Issue #4013: the interface declaring an abstract instance member named
