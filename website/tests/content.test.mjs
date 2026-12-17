@@ -167,12 +167,33 @@ test('Prism handles all 11 annotation targets, dotted names, doc comments, exten
   assert.ok(kwCall.some((t) => t.type === 'keyword' && t.content === 'if'));
   assert.ok(kwCall.some((t) => t.type === 'contextual-keyword' && t.content === 'typeof'));
 
-  // Extension methods (including generic) highlight their name as function, while lambdas keep return types.
+  // Extension methods (including nested generic constraints and contextual names) highlight as function,
+  // while function literals with ordinary or function-type returns preserve keyword/type scopes.
   const ext = flatTokens(Prism.tokenize('func (value int32) Echo[T](item T) T { return item }', Prism.languages.gsharp));
   assert.ok(ext.some((t) => t.type === 'extension-function-declaration' && t.content === 'Echo'));
+  const nestedExt = flatTokens(Prism.tokenize('func (s B) N[T IComparable[T]](x T) int32 { return 2 }', Prism.languages.gsharp));
+  assert.ok(nestedExt.some((t) => t.type === 'extension-function-declaration' && t.content === 'N'));
+  assert.ok(!nestedExt.some((t) => t.type === 'class-name' && t.content === 'N'));
+  for (const name of ['init', 'make', 'unmanaged']) {
+    const ctxExt = flatTokens(Prism.tokenize(`func (s Box) ${name}(x int32) int32 { return x }`, Prism.languages.gsharp));
+    assert.ok(ctxExt.some((t) => t.type === 'extension-function-declaration' && t.content === name), name);
+  }
   const lam = flatTokens(Prism.tokenize('func (x int32) int32 { return x }', Prism.languages.gsharp));
   assert.ok(!lam.some((t) => t.type === 'extension-function-declaration'));
   assert.ok(lam.filter((t) => t.type === 'builtin-type' && t.content === 'int32').length === 2);
+  for (const [label, code, expectedKeyword, expectedCount] of [
+    ['func return', 'func (x int32) func() int32 { return nil }', 'func', 2],
+    ['async arrow return', 'func (x int32) async () -> int32 { return nil }', 'async', 1],
+    ['unmanaged pointer return', 'func (x int32) unmanaged[Cdecl](int32) -> int32 { return nil }', 'unmanaged', 1],
+  ]) {
+    const tokens = flatTokens(Prism.tokenize(code, Prism.languages.gsharp));
+    assert.ok(!tokens.some((t) => t.type === 'extension-function-declaration'), label);
+    assert.equal(
+      tokens.filter((t) => (t.type === 'keyword' || t.type === 'contextual-keyword') && t.content === expectedKeyword).length,
+      expectedCount,
+      label,
+    );
+  }
 
   // Doc comments highlight KDoc tags.
   const tags = ['@summary', '@remarks', '@param', '@typeparam', '@returns', '@value', '@exception', '@seealso', '@inheritdoc'];

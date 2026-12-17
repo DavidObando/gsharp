@@ -414,6 +414,80 @@ function expressionEnd(source: string, cursor: number, patternOperand = false): 
   return cursor;
 }
 
+function hasTopLevelComma(source: string, openIndex: number, endIndex: number): boolean {
+  let cursor = skipTrivia(source, openIndex + 1);
+  while (cursor < endIndex - 1) {
+    const c = source[cursor];
+    if (c === ',') return true;
+    if ('"\'`([{'.includes(c)) {
+      const end = groupEnd(source, cursor);
+      if (end <= cursor) return true;
+      cursor = skipTrivia(source, end);
+    } else {
+      cursor = skipTrivia(source, cursor + 1);
+    }
+  }
+  return false;
+}
+
+function extensionFunctionDeclarationPattern(): RegExp {
+  const head = /(?<![\p{L}\p{Nd}_$])(?:func|sequence)(?![\p{L}\p{Nd}_])/gu;
+  const pattern = new RegExp(head.source, 'gu');
+  pattern.exec = function(source: string): RegExpExecArray | null {
+    head.lastIndex = this.lastIndex;
+    let match: RegExpExecArray | null;
+    while ((match = head.exec(source))) {
+      const openParen = skipTrivia(source, match.index + match[0].length);
+      if (source[openParen] !== '(') continue;
+      const afterReceiver = groupEnd(source, openParen);
+      if (afterReceiver <= openParen) continue;
+      // Extension receiver clauses carry a single receiver parameter, never an
+      // empty `()` or multi-parameter `(a T, b U)` list from a function literal.
+      if (skipTrivia(source, openParen + 1) >= afterReceiver - 1) continue;
+      if (hasTopLevelComma(source, openParen, afterReceiver)) continue;
+
+      const nameStart = skipTrivia(source, afterReceiver);
+      const name = wordAt(source, nameStart);
+      if (!typeName(name)) continue;
+
+      let cursor = skipTrivia(source, nameStart + name.length);
+      if (source[cursor] === '[') {
+        const afterGenerics = groupEnd(source, cursor);
+        if (afterGenerics <= cursor) continue;
+        cursor = skipTrivia(source, afterGenerics);
+      }
+      if (source[cursor] !== '(') continue;
+      const afterParams = groupEnd(source, cursor);
+      if (afterParams <= cursor) continue;
+
+      if (name === 'unmanaged') {
+        const afterCall = skipTrivia(source, afterParams);
+        if (source.startsWith('->', afterCall)) {
+          const retStart = skipTrivia(source, afterCall + 2);
+          const retEnd = typeEnd(source, retStart);
+          const afterRet = skipTrivia(source, retEnd);
+          if (retEnd > retStart && (afterRet >= source.length || '{;,)'.includes(source[afterRet]))) {
+            continue;
+          }
+        }
+      }
+
+      const nameEnd = nameStart + name.length;
+      const result = [
+        source.slice(match.index, nameEnd),
+        source.slice(match.index, nameStart),
+      ] as RegExpExecArray;
+      result.index = match.index;
+      result.input = source;
+      this.lastIndex = nameEnd;
+      return result;
+    }
+    this.lastIndex = 0;
+    return null;
+  };
+  return pattern;
+}
+
 function interpolationFormatPattern(): RegExp {
   const pattern = /:[\s\S]*$/g;
   pattern.exec = function(source: string): RegExpExecArray | null {
@@ -596,8 +670,7 @@ function registerGSharp(Prism: typeof PrismNamespace): void {
       },
     },
     'extension-function-declaration': {
-      pattern:
-        /((?<![\p{L}\p{Nd}_$])(?:func|sequence)\s+\((?:\([^)\r\n]*\)|[^()\r\n])+\)\s+)(?!operator\b)\$?[\p{L}_][\p{L}\p{Nd}_]*(?=\s*(?:\[[^\]\r\n]*\]\s*)?\()/u,
+      pattern: extensionFunctionDeclarationPattern(),
       lookbehind: true,
       alias: 'function',
     },
