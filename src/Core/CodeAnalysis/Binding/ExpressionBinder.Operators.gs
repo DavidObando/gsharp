@@ -2549,16 +2549,8 @@ internal partial class ExpressionBinder {
             }
         }
         if boundOperator == nil && operatorKind == SyntaxKind.QuestionQuestionToken {
-            let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
-                leftNullable
-            } else {
-                boundLeft.Type
-            }
-            let rightUnderlying TypeSymbol = if boundRight.Type.TryGetStatedNullableUnderlying(out var rightNullable) {
-                rightNullable
-            } else {
-                boundRight.Type
-            }
+            let leftUnderlying TypeSymbol = boundLeft.Type.UnwrapAnyNullability()
+            let rightUnderlying TypeSymbol = boundRight.Type.UnwrapAnyNullability()
             if leftUnderlying != TypeSymbol.Null &&
                 ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
                 boundRight,
@@ -3240,11 +3232,7 @@ internal partial class ExpressionBinder {
             boundRight.Type == TypeSymbol.Never {
             return false
         }
-        let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
-            leftNullable
-        } else {
-            boundLeft.Type
-        }
+        let leftUnderlying TypeSymbol = boundLeft.Type.UnwrapAnyNullability()
         if leftUnderlying == TypeSymbol.Null {
             return false
         }

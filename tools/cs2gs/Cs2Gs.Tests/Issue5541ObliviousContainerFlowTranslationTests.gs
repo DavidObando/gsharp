@@ -190,8 +190,8 @@ public static class Use
     public static int MixedArms(string p) { string[] other = new string[] { "x" }; string[] lines = other ?? Node.Lines(p); return lines[0].Length; }
 }`, []string{
                 "lines = if p.Length > 1 { Node.Lines(p)!! } else { Node.Holes(p)!! }",
-                "lines = Node.Holes(p) ?? Node.Lines(p)\n",
-                "let lines []string? = other ?? Node.Lines(p)"
+                "lines = (Node.Holes(p) ?? Node.Lines(p))!!\n",
+                "let lines []string? = (other ?? Node.Lines(p))!!"
             }, []string{"Conditional", "2", "Coalesce", "1", "Switch", "2", "MixedArms", "1"})
     }
 

@@ -102,12 +102,15 @@ Console.Write(object.ReferenceEquals(inferred, nil))
 Console.Write("|")
 Console.Write(Ob.Field ?? "fallback")
 Console.Write("|")
+let general = nullable ?? Ob.Field
+Console.Write(object.ReferenceEquals(general, nil))
+Console.Write("|")
 try {
-    let general = nullable ?? Ob.Field
-    Console.Write(object.ReferenceEquals(general, nil))
+    let nonNull string = general
+    Console.Write(object.ReferenceEquals(nonNull, nil))
 } catch (NullReferenceException) { Console.Write("checked") }
 `, "Controls5565App", true, "/r:" + library)
         IlVerifier.Verify(app, []string{library})
-        Assert.Equal(Encoding.UTF8.GetBytes("True|True|fallback|checked"), fixture.RunBytes(app))
+        Assert.Equal(Encoding.UTF8.GetBytes("True|True|fallback|True|checked"), fixture.RunBytes(app))
     }
 }

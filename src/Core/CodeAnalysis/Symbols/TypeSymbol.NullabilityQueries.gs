@@ -565,12 +565,12 @@ open partial class TypeSymbol : Symbol {
             return common
         }
 
-        /// ADR-0193 §2 / ADR-0186 §6: computes the result nullability of `??`
-        /// from the common stripped type and the original, unstripped fallback
-        /// operand type. Returns `common?` when [`originalFallback`](paramref)
-        /// is stated-nullable (`T?` or `V?`), and bare [`common`](paramref)
-        /// otherwise (a `T!` fallback yields bare `common`, preserving issue
-        /// #4364's current behavior).
+        /// ADR-0193 §2 / ADR-0186 §6 (issues #4364, #5955): computes the result
+        /// nullability of `??` from the common stripped type and the original,
+        /// unstripped fallback operand type. Returns `common?` when
+        /// [`originalFallback`](paramref) is stated-nullable (`T?` or `V?`),
+        /// `common!` when [`originalFallback`](paramref) is platform-typed
+        /// (`T!`), and bare [`common`](paramref) otherwise.
         /// @param common The unified common type computed from stripped operands.
         /// @param originalFallback The unstripped right-hand operand type.
         /// @returns The coalesced result type.
@@ -578,11 +578,14 @@ open partial class TypeSymbol : Symbol {
             if common == Error || common == Never || common.IsStatedNullable {
                 return common
             }
-            return if originalFallback.IsStatedNullable {
-                cast[TypeSymbol](NullableTypeSymbol.Get(common))
-            } else {
-                common
+            if originalFallback.IsStatedNullable {
+                return NullableTypeSymbol.Get(common)
             }
+            if originalFallback.ReferenceNullability == ReferenceNullabilityKind.Platform &&
+                common.ReferenceNullability != ReferenceNullabilityKind.Platform {
+                return PlatformTypeSymbol.Get(common)
+            }
+            return common
         }
 
         @NullabilityRepresentation(

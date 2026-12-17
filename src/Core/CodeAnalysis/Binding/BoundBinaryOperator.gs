@@ -328,13 +328,11 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // Issue #614 audit: intentionally a single arm — there is only ONE
             // null-coalescing operator token; no combinatorial dimension to tabulate.
             if syntaxKind == SyntaxKind.QuestionQuestionToken {
-                // ADR-0186 §6: `??` accepts a `T!` left operand, and the RESULT of
-                // a coalesce is non-null — that is the whole point of supplying a
-                // fallback. Stripping only `T?` here left `T! ?? T` typed `T!`,
-                // which is wrong twice over: it claims the compiler still does not
-                // know whether the value can be nil when the expression has just
-                // guaranteed it cannot, and it drags a spurious `T! -> T` check
-                // (and §3's overload tie-break) into everything downstream.
+                // ADR-0186 §6 (issues #4364, #5955): `??` accepts a `T!` left
+                // operand, computes the common underlying type from stripped
+                // operands, and preserves the fallback's nullability via
+                // CoalesceReferenceNullability (`T` for non-null, `T!` for
+                // platform, `T?` for stated-nullable).
                 let leftUnderlying TypeSymbol = leftType.UnwrapAnyNullability()
                 let rightUnderlying TypeSymbol = rightType.UnwrapAnyNullability()
                 // Issue #1018: `x ?? throw e`. The RHS is a throw-expression whose

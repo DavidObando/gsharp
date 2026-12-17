@@ -192,7 +192,7 @@ class Adr0193NullabilityQueryApiTests {
         let nonNullInt = TypeSymbol.Int32
         let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
 
-        // T? ?? T -> T; T? ?? T? -> T?; T? ?? T! -> T (issue #4364 settled behavior)
+        // T? ?? T -> T; T? ?? T? -> T?; T? ?? T! -> T! (issues #4364 / #5955 Option B)
         Assert.Equal(
             ReferenceNullabilityKind.NotNull,
             TypeSymbol.CoalesceReferenceNullability(nonNull, nonNull).ReferenceNullability
@@ -202,12 +202,14 @@ class Adr0193NullabilityQueryApiTests {
             TypeSymbol.CoalesceReferenceNullability(nonNull, nullable).ReferenceNullability
         )
         Assert.Equal(
-            ReferenceNullabilityKind.NotNull,
+            ReferenceNullabilityKind.Platform,
             TypeSymbol.CoalesceReferenceNullability(nonNull, platform).ReferenceNullability
         )
-        // Value nullables: int32? ?? int32 -> int32; int32? ?? int32? -> int32?
+        // Value nullables: int32? ?? int32 -> int32; int32? ?? int32? -> int32?;
+        // a value-type common result is never wrapped in PlatformTypeSymbol.
         Assert.Same(nonNullInt, TypeSymbol.CoalesceReferenceNullability(nonNullInt, nonNullInt))
         Assert.Same(nullableInt, TypeSymbol.CoalesceReferenceNullability(nonNullInt, nullableInt))
+        Assert.Same(nonNullInt, TypeSymbol.CoalesceReferenceNullability(nonNullInt, platform))
     }
 
     @Fact

@@ -1632,7 +1632,8 @@ public static class Demo
     }
     public static string Run() =>
         Read(true) + "|" + Read(false) + "|" + Coalesced("c", true) + "|" +
-        Coalesced(null, false) + "|" + Conditional(true, true) + "|" + Conditional(false, true);
+        Coalesced(null, false) + "|" + Coalesced(null, true) + "|" +
+        Conditional(true, true) + "|" + Conditional(false, true);
 }`, `
 #nullable disable
 namespace ObLib5936;
@@ -1642,6 +1643,153 @@ public static class Lib
 }`, rejectConditionalIndexWarnings: true)
         Assert.Contains("s?[0]", printed)
         Assert.Contains("object.ReferenceEquals", printed)
+    }
+
+    @Fact
+    func Issue5955_PlatformCoalescingFallback_PreservesNilBeforeNullableNestedStores() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using ObLib5936;
+public static class Demo
+{
+    static string Nested(string? seed, bool nil)
+    {
+        string? s = null, other = null;
+        s = other = seed ?? Lib.Value(nil);
+        return object.ReferenceEquals(s, null) + ":" + object.ReferenceEquals(other, null) + ":" + s?[0];
+    }
+    static string Single(string? seed, bool nil)
+    {
+        string? s = null;
+        s = seed ?? Lib.Value(nil);
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string Conditional(bool flag, string? seed, bool nil)
+    {
+        string? s = null;
+        s = (flag ? seed ?? Lib.Value(nil) : "ok");
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string DirectConditional(bool flag, bool nil)
+    {
+        string? s = null;
+        s = (flag ? Lib.Value(nil) : "ok");
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string Switched(bool flag, string? seed, bool nil)
+    {
+        string? s = null;
+        s = (flag switch { true => seed ?? Lib.Value(nil), _ => "ok" });
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    public static string Run() =>
+        Nested(null, true) + "|" + Nested(null, false) + "|" + Nested("k", true) + "|" +
+        Single(null, true) + "|" + Single(null, false) + "|" +
+        Conditional(true, null, true) + "|" + Conditional(false, null, true) + "|" +
+        DirectConditional(true, true) + "|" + DirectConditional(false, true) + "|" +
+        Switched(true, null, true) + "|" + Switched(false, null, true);
+}`, `
+#nullable disable
+namespace ObLib5936;
+public static class Lib
+{
+    public static string Value(bool nil) => nil ? null : "x";
+}`, rejectConditionalIndexWarnings: true)
+        Assert.DoesNotContain("Lib.Value(nil)!!", printed)
+        Assert.Contains("s?[0]", printed)
+    }
+
+    @Fact
+    func Issue5955_InferredLocalPlatformCoalesce_KeepsConditionalIndexOnFallbackStore() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using ObLib5936;
+public static class Demo
+{
+    static string InferredLocal(string? seed, string? other, bool nil)
+    {
+        var p = seed ?? Lib.Value(nil);
+        string? s = null;
+        s = other ?? p;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string DirectCopy(string? seed, bool nil)
+    {
+        var p = seed ?? Lib.Value(nil);
+        string? s = null;
+        s = p;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string ChainedCopy(string? seed, bool nil)
+    {
+        var p = seed ?? Lib.Value(nil);
+        var q = p;
+        string? s = null;
+        s = q;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string ConditionalCopy(bool flag, string? seed, bool nil)
+    {
+        var p = flag ? (seed ?? Lib.Value(nil)) : "ok";
+        string? s = null;
+        s = p;
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    public static string Run() =>
+        InferredLocal(null, null, true) + "|" + InferredLocal(null, null, false) + "|" +
+        InferredLocal(null, "k", true) + "|" +
+        DirectCopy(null, true) + "|" + DirectCopy(null, false) + "|" +
+        ChainedCopy(null, true) + "|" + ChainedCopy(null, false) + "|" +
+        ConditionalCopy(true, null, false) + "|" + ConditionalCopy(false, null, true);
+}`, `
+#nullable disable
+namespace ObLib5936;
+public static class Lib
+{
+    public static string Value(bool nil) => nil ? null : "x";
+}`, rejectConditionalIndexWarnings: true)
+        Assert.Contains("s?[0]", printed)
+        Assert.Contains("object.ReferenceEquals(receiver, nil)", printed)
+    }
+
+    @Fact
+    func Issue5955_CheckedAndUncheckedPlatformStores_MatchCompilerNarrowing() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using ObLib5936;
+public static class Demo
+{
+    static string CheckedDirect(bool nil)
+    {
+        string? s = null;
+        s = checked(Lib.Value(nil));
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string UncheckedDirect(bool nil)
+    {
+        string? s = null;
+        s = unchecked(Lib.Value(nil));
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    static string CheckedCoalesced(string? seed, bool nil)
+    {
+        string? s = null;
+        s = checked(seed ?? Lib.Value(nil));
+        return object.ReferenceEquals(s, null) + ":" + s?[0];
+    }
+    public static string Run() =>
+        CheckedDirect(true) + "|" + CheckedDirect(false) + "|" +
+        UncheckedDirect(true) + "|" + UncheckedDirect(false) + "|" +
+        CheckedCoalesced(null, true) + "|" + CheckedCoalesced(null, false);
+}`, `
+#nullable disable
+namespace ObLib5936;
+public static class Lib
+{
+    public static string Value(bool nil) => nil ? null : "x";
+}`, rejectConditionalIndexWarnings: true)
+        Assert.Contains("s?[0]", printed)
+        Assert.Contains("object.ReferenceEquals(receiver, nil)", printed)
     }
 
     @Fact

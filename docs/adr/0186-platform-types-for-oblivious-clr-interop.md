@@ -676,7 +676,13 @@ change:
   GS0296 ("initializer must be of nullable type") must accept `T!`.
 - **`?.` and `?[`** accept a `T!` receiver and yield `U?` as usual. GS0300 (null
   conditional on a non-nullable receiver) does **not** fire for `T!`.
-- **`??` and `??=`** accept a `T!` left operand. GS0298 does not fire.
+- **`??` and `??=`** accept a `T!` left operand. GS0298 does not fire. For
+  `??`, the result propagates the fallback operand's nullability per §3
+  (issues #4364, #5955 Option B): `T? ?? T! → T!` and `T! ?? T! → T!`, while
+  a non-null fallback yields `T` (`T! ?? T → T`) and a stated-nullable
+  fallback yields `T?` (`T! ?? T? → T?`). Thus `T? ?? T!` preserves `nil`
+  when flowing into a `T?` or `T!` destination and enforces §4's boundary check
+  when flowing into a non-null `T` destination.
 - **`!!`** on a `T!` yields `T` and emits the check. It is legal, it is not
   redundant, and **GS0536 must not fire on it** — it is the explicit spelling of
   a conversion the compiler would otherwise perform implicitly at the same point.
