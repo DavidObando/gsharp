@@ -165,6 +165,23 @@ jobs:
             --published-at "$PUBLISHED_AT" \
             --highlights-file "$RUNNER_TEMP/highlights.md"
 
+      - name: Compile the code blocks of the docs snapshot with the released SDK
+        if: steps.target.outputs.should_sync == 'true'
+        # Issue #6524: each block of the snapshot is an example for the release it pins, so it
+        # must compile with that release's compiler. Only DocumentationBlock_Compiles runs; the
+        # other DocCodeBlockTests facts (block count, exempt pages, excerpts) describe `next`.
+        run: |
+          VERSION=$(jq -r '.version' website/src/data/release.json)
+          DOCS_VERSION=$(jq -r '.docsVersion' website/src/data/release.json)
+          SDK_DIR="$RUNNER_TEMP/gsharp-sdk-$VERSION"
+          curl -fsSL -o "$RUNNER_TEMP/gsharp-sdk.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/gsharp.net.sdk/$VERSION/gsharp.net.sdk.$VERSION.nupkg"
+          unzip -q "$RUNNER_TEMP/gsharp-sdk.nupkg" -d "$SDK_DIR"
+          dotnet build test/Compiler.Tests/Compiler.Tests.gsproj --configuration Release
+          GSHARP_DOC_VERSION="$DOCS_VERSION" GSHARP_DOC_SDK="$SDK_DIR" \
+            dotnet test test/Compiler.Tests/Compiler.Tests.gsproj --configuration Release --no-build \
+            --filter "FullyQualifiedName~DocCodeBlockTests.DocumentationBlock_Compiles"
+
       - name: Verify website examples, Trail download, types, content, and build
         if: steps.target.outputs.should_sync == 'true'
         run: |
