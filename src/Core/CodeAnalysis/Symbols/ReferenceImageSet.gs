@@ -9,9 +9,11 @@ import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection.Metadata
+import System.Runtime.ExceptionServices
 import System.Runtime.InteropServices
 import System.Text
 import System.Threading
+import System.Threading.Tasks
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
 internal class ReferenceImage {
@@ -976,10 +978,32 @@ internal class ReferenceImageSet {
     }
 
     private func BuildIndexedNames() IndexedNames {
-        let index = Dictionary[string, int32](StringComparer.Ordinal)
+        // Warm per-module type-name tables in parallel while capturing per-slot failures so
+        // the ordered pass below deterministically rethrows the first failing module's exact
+        // exception without Parallel.For wrapping it in AggregateException (#5167).
+        var prewarmFailures([]ExceptionDispatchInfo?)? = nil
+        if SearchedCount >= 8 && Environment.ProcessorCount > 1 {
+            let failures = [SearchedCount]ExceptionDispatchInfo?
+            prewarmFailures = failures
+            let options = ParallelOptions(){MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8)}
+            Parallel.For(
+                0,
+                SearchedCount,
+                options,
+                (i int32) -> {
+                    try {
+                        let _ = Modules[i].DefinedNames
+                    } catch (ex Exception) {
+                        failures[i] = ExceptionDispatchInfo.Capture(ex)
+                    }
+                }
+            )
+        }
         let namesByModule = List[List[string]](SearchedCount)
         let forwarded = List[Dictionary[string, ResolvedTypeReference]](SearchedCount)
+        var totalNames = 0
         for var i = 0; i < SearchedCount; i++ {
+            prewarmFailures?[i]?.Throw()
             let module = Modules[i]
             let names = List[string](module.DefinedNames)
             let resolutions = Dictionary[string, ResolvedTypeReference](StringComparer.Ordinal)
@@ -994,9 +1018,11 @@ internal class ReferenceImageSet {
                     AddWithPublicNestedTypes(declaringModule, forward.Key, names, resolutions)
                 }
             }
+            totalNames += names.Count
             namesByModule.Add(names)
             forwarded.Add(resolutions)
         }
+        let index = Dictionary[string, int32](totalNames, StringComparer.Ordinal)
         // The first module in reference order owns a name.
         for var i = 0; i < namesByModule.Count; i++ {
             for name in namesByModule[i] {

@@ -574,25 +574,34 @@ internal class FixedArrayAbi {
         metadata.Read(
             (reader MetadataReader) -> {
                 var marker string? = nil
+                var validatedCtor = default(EntityHandle)
+                var rejectedCtor = default(EntityHandle)
                 for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
                     let attribute = reader.GetCustomAttribute(handle)
-                    if !TryReadCustomAttributeTypeName(
-                        reader,
-                        attribute.Constructor,
-                        out var attrNs,
-                        out var attrName,
-                        out var sigHandle
-                    ) ||
-                        attrNs != "System.Reflection" ||
-                        attrName != "AssemblyMetadataAttribute" {
+                    let ctor = attribute.Constructor
+                    if ctor == rejectedCtor {
                         continue
                     }
-                    ValidateCanonicalAssemblyMetadataCtor(reader, sigHandle)
+                    if ctor != validatedCtor {
+                        if !TryMatchCustomAttributeType(
+                            reader,
+                            ctor,
+                            "System.Reflection",
+                            "AssemblyMetadataAttribute",
+                            out var sigHandle,
+                            out _
+                        ) {
+                            rejectedCtor = ctor
+                            continue
+                        }
+                        ValidateCanonicalAssemblyMetadataCtor(reader, sigHandle)
+                        validatedCtor = ctor
+                    }
                     var blob = reader.GetBlobReader(attribute.Value)
                     if blob.ReadUInt16() != 1 {
                         throw InvalidDataException("malformed fixed-array assembly metadata")
                     }
-                    if blob.ReadSerializedString() != key {
+                    if !SerializedStringEqualsAscii(ref blob, key) {
                         continue
                     }
                     let decoded = blob.ReadSerializedString()
@@ -604,6 +613,97 @@ internal class FixedArrayAbi {
                 return marker
             }
         )
+
+        internal func SerializedStringEqualsAscii(ref blob BlobReader, expected string) bool {
+            if blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("truncated serialized string")
+            }
+            let first = blob.ReadByte()
+            if first == 0xFF {
+                return false
+            }
+            blob.Offset = blob.Offset - 1
+            let byteLen = blob.ReadCompressedInteger()
+            if byteLen < 0 || byteLen > blob.RemainingBytes {
+                throw BadImageFormatException("invalid serialized string length")
+            }
+            if byteLen != expected.Length {
+                blob.Offset = blob.Offset + byteLen
+                return false
+            }
+            for var i = 0; i < byteLen; i++ {
+                if blob.ReadByte() != uint8(expected[i]) {
+                    blob.Offset = blob.Offset + (byteLen - i - 1)
+                    return false
+                }
+            }
+            return true
+        }
+
+        internal func SkipSerializedString(ref blob BlobReader) {
+            if blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("truncated serialized string")
+            }
+            let first = blob.ReadByte()
+            if first == 0xFF {
+                return
+            }
+            blob.Offset = blob.Offset - 1
+            let byteLen = blob.ReadCompressedInteger()
+            if byteLen < 0 || byteLen > blob.RemainingBytes {
+                throw BadImageFormatException("invalid serialized string length")
+            }
+            blob.Offset = blob.Offset + byteLen
+        }
+
+        internal func TryMatchCustomAttributeType(
+            reader MetadataReader,
+            ctorHandle EntityHandle,
+            expectedNs string,
+            expectedName string,
+            out sigHandle BlobHandle,
+            out typeHandle EntityHandle
+        ) bool {
+            sigHandle = default(BlobHandle)
+            typeHandle = default(EntityHandle)
+            var parent = default(EntityHandle)
+            if ctorHandle.Kind == HandleKind.MethodDefinition {
+                let md = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctorHandle))
+                parent = md.GetDeclaringType()
+                sigHandle = md.Signature
+            } else if ctorHandle.Kind == HandleKind.MemberReference {
+                let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
+                parent = mr.Parent
+                sigHandle = mr.Signature
+            } else {
+                return false
+            }
+            return TryMatchAttributeParent(reader, parent, expectedNs, expectedName, out typeHandle)
+        }
+
+        internal func TryMatchAttributeParent(
+            reader MetadataReader,
+            handle EntityHandle,
+            expectedNs string,
+            expectedName string,
+            out typeHandle EntityHandle
+        ) bool {
+            if !TryResolveAttributeParentHandle(reader, handle, out typeHandle) {
+                return false
+            }
+            if typeHandle.Kind == HandleKind.TypeReference {
+                let tr = reader.GetTypeReference(cast[TypeReferenceHandle](typeHandle))
+                return reader.StringComparer.Equals(tr.Name, expectedName) && reader.StringComparer.Equals(
+                    tr.Namespace,
+                    expectedNs
+                )
+            }
+            let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](typeHandle))
+            return reader.StringComparer.Equals(td.Name, expectedName) && reader.StringComparer.Equals(
+                td.Namespace,
+                expectedNs
+            )
+        }
 
         internal func TryReadCustomAttributeTypeName(
             reader MetadataReader,
@@ -656,25 +756,36 @@ internal class FixedArrayAbi {
         ) bool {
             attrNs = ""
             attrName = ""
+            if !TryResolveAttributeParentHandle(reader, handle, out typeHandle) {
+                return false
+            }
+            if typeHandle.Kind == HandleKind.TypeReference {
+                let tr = reader.GetTypeReference(cast[TypeReferenceHandle](typeHandle))
+                attrNs = reader.GetString(tr.Namespace)
+                attrName = reader.GetString(tr.Name)
+                return true
+            }
+            let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](typeHandle))
+            attrNs = reader.GetString(td.Namespace)
+            attrName = reader.GetString(td.Name)
+            return true
+        }
+
+        private func TryResolveAttributeParentHandle(
+            reader MetadataReader,
+            handle EntityHandle,
+            out typeHandle EntityHandle
+        ) bool {
             typeHandle = default(EntityHandle)
             var current = handle
+            var firstTypeSpec = default(TypeSpecificationHandle)
             var visiting HashSet[TypeSpecificationHandle]? = nil
             let typeSpecCount = reader.GetTableRowCount(TableIndex.TypeSpec)
             for var step = 0; step < MaxDepth; step++ {
                 if current.IsNil {
                     return false
                 }
-                if current.Kind == HandleKind.TypeReference {
-                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](current))
-                    attrNs = reader.GetString(tr.Namespace)
-                    attrName = reader.GetString(tr.Name)
-                    typeHandle = current
-                    return true
-                }
-                if current.Kind == HandleKind.TypeDefinition {
-                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](current))
-                    attrNs = reader.GetString(td.Namespace)
-                    attrName = reader.GetString(td.Name)
+                if current.Kind == HandleKind.TypeReference || current.Kind == HandleKind.TypeDefinition {
                     typeHandle = current
                     return true
                 }
@@ -684,10 +795,16 @@ internal class FixedArrayAbi {
                     if row <= 0 || row > typeSpecCount {
                         throw BadImageFormatException("out-of-range TypeSpec attribute parent")
                     }
-                    let seen = visiting ?? HashSet[TypeSpecificationHandle]()
-                    visiting = seen
-                    if !seen.Add(tsHandle) {
+                    if firstTypeSpec.IsNil {
+                        firstTypeSpec = tsHandle
+                    } else if tsHandle == firstTypeSpec {
                         throw BadImageFormatException("cyclic TypeSpec attribute parent")
+                    } else {
+                        let seen = visiting ?? HashSet[TypeSpecificationHandle](){firstTypeSpec}
+                        visiting = seen
+                        if !seen.Add(tsHandle) {
+                            throw BadImageFormatException("cyclic TypeSpec attribute parent")
+                        }
                     }
                     var blob = reader.GetBlobReader(reader.GetTypeSpecification(tsHandle).Signature)
                     if blob.RemainingBytes <= 0 {

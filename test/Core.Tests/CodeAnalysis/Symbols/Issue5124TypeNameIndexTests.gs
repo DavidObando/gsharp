@@ -91,6 +91,19 @@ open class Issue5124TypeNameIndexTests {
         let imageSet = ReferenceImageSet(ImmutableArray.Create(ReferenceImage(cyclicBytes, nil, true)))
         Assert.Throws[BadImageFormatException](() -> imageSet.TryResolveName("BeforeCycle"))
 
+        // Reach the parallel prewarm threshold (>= 8 searched images): TryResolveName must still
+        // throw BadImageFormatException directly, never an AggregateException from Parallel.For (#5167).
+        let parallelImages = ImmutableArray.CreateBuilder[ReferenceImage](9)
+        for var i = 0; i < 7; i++ {
+            parallelImages.Add(
+                ReferenceImage(EmitNestedMetadataAssembly("ValidParallel5167_${i}", cyclic: false), nil, true)
+            )
+        }
+        parallelImages.Add(ReferenceImage(cyclicBytes, nil, true))
+        parallelImages.Add(ReferenceImage(EmitNestedMetadataAssembly("CyclicParallel5167", cyclic: true), nil, true))
+        let parallelImageSet = ReferenceImageSet(parallelImages.MoveToImmutable())
+        Assert.Throws[BadImageFormatException](() -> parallelImageSet.TryResolveName("BeforeCycle"))
+
         // ReferenceResolver.WithReferences must not fall back to unbounded reflection or publish a partial index.
         let tempDir = Path.Combine(
             AppContext.BaseDirectory,
