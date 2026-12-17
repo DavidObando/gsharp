@@ -81,6 +81,7 @@ async func Stream(@EnumeratorCancellation ct CancellationToken) sequence[int32] 
 
 public var yielded = 0
 public var canceled = 0
+public var linkedTokenDistinct = 0
 public var directStillAlive = 0
 
 async func Run() {
@@ -91,8 +92,13 @@ async func Run() {
             yielded = yielded + n
             withCts.Cancel()
         }
-    } catch (OperationCanceledException) {
+    } catch (ex OperationCanceledException) {
         canceled = 1
+        if ex.CancellationToken.CanBeCanceled &&
+            !ex.CancellationToken.Equals(directCts.Token) &&
+            !ex.CancellationToken.Equals(withCts.Token) {
+            linkedTokenDistinct = 1
+        }
     }
     if !directCts.IsCancellationRequested {
         directStillAlive = 1
@@ -103,6 +109,7 @@ Run().GetAwaiter().GetResult()`
         let assembly = CompileAndRun(source)
         Assert.Equal(1, GetIntField(assembly, "yielded"))
         Assert.Equal(1, GetIntField(assembly, "canceled"))
+        Assert.Equal(1, GetIntField(assembly, "linkedTokenDistinct"))
         Assert.Equal(1, GetIntField(assembly, "directStillAlive"))
     }
 
@@ -317,49 +324,69 @@ import System.Runtime.CompilerServices
 import System.Threading
 import System.Threading.Tasks
 
-public var breakFinallyObserved = 0
-public var faultFinallyObserved = 0
+public var breakFinallyLiveAndCanceled = 0
+public var faultFinallyLiveAndCanceled = 0
+public var breakDisposedAfter = 0
+public var faultDisposedAfter = 0
+public var capturedBreakToken CancellationToken = default(CancellationToken)
+public var capturedFaultToken CancellationToken = default(CancellationToken)
 
-async func Stream(@EnumeratorCancellation ct CancellationToken) sequence[int32] {
+async func Stream(isBreakCase bool, @EnumeratorCancellation ct CancellationToken) sequence[int32] {
     try {
         yield 1
         await Task.Delay(300, ct)
         yield 2
     } finally {
         await Task.Yield()
-        if ct.IsCancellationRequested {
-            if breakFinallyObserved == 0 {
-                breakFinallyObserved = 1
+        // Reading WaitHandle throws ObjectDisposedException if the linked source was already disposed.
+        let handle = ct.WaitHandle
+        if handle != nil && ct.IsCancellationRequested {
+            if isBreakCase {
+                capturedBreakToken = ct
+                breakFinallyLiveAndCanceled = 1
             } else {
-                faultFinallyObserved = 1
+                capturedFaultToken = ct
+                faultFinallyLiveAndCanceled = 1
             }
         }
     }
 }
 
 async func Run() {
-    // 1. Early break after direct token is canceled: async finally must observe cancellation.
+    // 1. Early break after direct token is canceled: linked source stays live across async finally, then disposes.
     using let d1 = CancellationTokenSource()
     using let w1 = CancellationTokenSource()
-    await for _ in Stream(d1.Token).WithCancellation(w1.Token) {
+    await for _ in Stream(true, d1.Token).WithCancellation(w1.Token) {
         d1.Cancel()
         break
     }
+    try {
+        let _ = capturedBreakToken.WaitHandle
+    } catch (ObjectDisposedException) {
+        breakDisposedAfter = 1
+    }
 
-    // 2. Exception via direct cancellation: async finally must observe cancellation.
+    // 2. Exception via direct cancellation: linked source stays live across async finally, then disposes.
     using let d2 = CancellationTokenSource()
     using let w2 = CancellationTokenSource()
     try {
-        await for _ in Stream(d2.Token).WithCancellation(w2.Token) {
+        await for _ in Stream(false, d2.Token).WithCancellation(w2.Token) {
             d2.Cancel()
         }
     } catch (OperationCanceledException) { }
+    try {
+        let _ = capturedFaultToken.WaitHandle
+    } catch (ObjectDisposedException) {
+        faultDisposedAfter = 1
+    }
 }
 
 Run().GetAwaiter().GetResult()`
         let assembly = CompileAndRun(source)
-        Assert.Equal(1, GetIntField(assembly, "breakFinallyObserved"))
-        Assert.Equal(1, GetIntField(assembly, "faultFinallyObserved"))
+        Assert.Equal(1, GetIntField(assembly, "breakFinallyLiveAndCanceled"))
+        Assert.Equal(1, GetIntField(assembly, "faultFinallyLiveAndCanceled"))
+        Assert.Equal(1, GetIntField(assembly, "breakDisposedAfter"))
+        Assert.Equal(1, GetIntField(assembly, "faultDisposedAfter"))
     }
 
     @Fact
@@ -371,7 +398,10 @@ import System.Runtime.CompilerServices
 import System.Threading
 import System.Threading.Tasks
 
+public var lastObservedToken CancellationToken = default(CancellationToken)
+
 async func Stream(start int32, @EnumeratorCancellation ct CancellationToken) sequence[int32] {
+    lastObservedToken = ct
     var v = start
     yield v
     v = v + 10
@@ -382,8 +412,10 @@ async func Stream(start int32, @EnumeratorCancellation ct CancellationToken) seq
 public var firstSum = 0
 public var secondYielded = 0
 public var secondCanceled = 0
+public var concurrentTokensDistinct = 0
 public var concurrentE1Canceled = 0
-public var concurrentE2AliveAfterE1 = 0
+public var concurrentE2TokenAliveAfterWA = 0
+public var concurrentE2TokenCanceledByDirect = 0
 public var concurrentE2CanceledByDirect = 0
 
 async func Run() {
@@ -417,18 +449,26 @@ async func Run() {
     let e2 = seq2.GetAsyncEnumerator(wB.Token)
     try {
         let _ = await e1.MoveNextAsync()
+        let e1ObservedToken = lastObservedToken
         let _ = await e2.MoveNextAsync()
+        let e2ObservedToken = lastObservedToken
+        if !e1ObservedToken.Equals(e2ObservedToken) {
+            concurrentTokensDistinct = 1
+        }
         wA.Cancel()
         try {
             let _ = await e1.MoveNextAsync()
         } catch (OperationCanceledException) {
             concurrentE1Canceled = 1
         }
-        // Canceling wA must not cancel e2; canceling direct2 must cancel e2.
-        if !wB.IsCancellationRequested {
-            concurrentE2AliveAfterE1 = 1
+        // Canceling wA must not cancel the token actually observed by e2.
+        if !e2ObservedToken.IsCancellationRequested {
+            concurrentE2TokenAliveAfterWA = 1
         }
         direct2.Cancel()
+        if e2ObservedToken.IsCancellationRequested {
+            concurrentE2TokenCanceledByDirect = 1
+        }
         try {
             let _ = await e2.MoveNextAsync()
         } catch (OperationCanceledException) {
@@ -445,8 +485,10 @@ Run().GetAwaiter().GetResult()`
         Assert.Equal(20, GetIntField(assembly, "firstSum"))
         Assert.Equal(5, GetIntField(assembly, "secondYielded"))
         Assert.Equal(1, GetIntField(assembly, "secondCanceled"))
+        Assert.Equal(1, GetIntField(assembly, "concurrentTokensDistinct"))
         Assert.Equal(1, GetIntField(assembly, "concurrentE1Canceled"))
-        Assert.Equal(1, GetIntField(assembly, "concurrentE2AliveAfterE1"))
+        Assert.Equal(1, GetIntField(assembly, "concurrentE2TokenAliveAfterWA"))
+        Assert.Equal(1, GetIntField(assembly, "concurrentE2TokenCanceledByDirect"))
         Assert.Equal(1, GetIntField(assembly, "concurrentE2CanceledByDirect"))
     }
 
@@ -557,6 +599,9 @@ class Issue6575Box[U any] {
 
 public var genericClassYielded = 0
 public var genericClassCanceled = 0
+public var crossThreadCloned = 0
+public var kickoffThreadReused = 0
+public var secondKickoffCallCloned = 0
 public var crossThreadYielded = 0
 public var crossThreadCanceled = 0
 
@@ -573,26 +618,61 @@ async func Run() {
         genericClassCanceled = 1
     }
 
-    // Kick off on this thread, enumerate on a worker thread (forces clone via initialThreadId).
+    // Kick off on this thread, obtain enumerator on a dedicated worker thread:
+    // worker must receive a clone, while the first kickoff-thread call still reuses this,
+    // and a second kickoff-thread call clones.
     using let d2 = CancellationTokenSource()
     using let w2 = CancellationTokenSource()
+    using let w3 = CancellationTokenSource()
     let crossSeq = Issue6575Box[string].StaticItems(d2.Token)
-    await Task.Run(async () -> {
-        try {
-            await for n in crossSeq.WithCancellation(w2.Token) {
-                crossThreadYielded = crossThreadYielded + n
-                d2.Cancel()
+    var foreign IAsyncEnumerator[int32]? = nil
+    let worker = Thread(
+        ThreadStart(
+            () -> {
+                foreign = crossSeq.GetAsyncEnumerator(w2.Token)
             }
-        } catch (OperationCanceledException) {
-            crossThreadCanceled = 1
+        )
+    )
+    worker.Start()
+    if worker.Join(10_000) && foreign != nil && !object.ReferenceEquals(crossSeq, foreign) {
+        crossThreadCloned = 1
+    }
+    let sameThreadEnum = crossSeq.GetAsyncEnumerator(w3.Token)
+    if object.ReferenceEquals(crossSeq, sameThreadEnum) {
+        kickoffThreadReused = 1
+    }
+    let secondEnum = crossSeq.GetAsyncEnumerator(w3.Token)
+    if !object.ReferenceEquals(crossSeq, secondEnum) {
+        secondKickoffCallCloned = 1
+    }
+    try {
+        if foreign != nil {
+            if await foreign!!.MoveNextAsync() {
+                crossThreadYielded = foreign!!.Current
+            }
+            d2.Cancel()
+            try {
+                let _ = await foreign!!.MoveNextAsync()
+            } catch (OperationCanceledException) {
+                crossThreadCanceled = 1
+            }
         }
-    })
+    } finally {
+        if foreign != nil {
+            await foreign!!.DisposeAsync()
+        }
+        await sameThreadEnum.DisposeAsync()
+        await secondEnum.DisposeAsync()
+    }
 }
 
 Run().GetAwaiter().GetResult()`
         let assembly = CompileAndRun(source)
         Assert.Equal(11, GetIntField(assembly, "genericClassYielded"))
         Assert.Equal(1, GetIntField(assembly, "genericClassCanceled"))
+        Assert.Equal(1, GetIntField(assembly, "crossThreadCloned"))
+        Assert.Equal(1, GetIntField(assembly, "kickoffThreadReused"))
+        Assert.Equal(1, GetIntField(assembly, "secondKickoffCallCloned"))
         Assert.Equal(42, GetIntField(assembly, "crossThreadYielded"))
         Assert.Equal(1, GetIntField(assembly, "crossThreadCanceled"))
     }

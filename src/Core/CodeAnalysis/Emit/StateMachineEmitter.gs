@@ -1538,8 +1538,7 @@ internal class StateMachineEmitter {
                 disposeModeField,
                 promiseField,
                 builderField,
-                moveNext,
-                combinedTokensField
+                moveNext
             )
             // GetAsyncEnumerator: reuse initial instance or clone fresh state machine and bind tokens.
             if getAsyncEnumerator != nil && initialThreadField != nil {
@@ -1740,8 +1739,7 @@ internal class StateMachineEmitter {
         disposeModeField FieldSymbol,
         promiseField FieldSymbol,
         builderField FieldSymbol,
-        moveNextMethod FunctionSymbol,
-        combinedTokensField FieldSymbol?
+        moveNextMethod FunctionSymbol
     ) BoundBlockStatement {
         let thisParam = Invariant.Required(
             disposeAsync.ThisParameter,
@@ -1749,7 +1747,7 @@ internal class StateMachineEmitter {
             expression: "disposeAsync.ThisParameter"
         )
         let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
-        // if (state == -2) { dispose combinedTokens if any; return default(ValueTask); }
+        // if (state == -2) return default(ValueTask);
         let finishedCheck = BoundBinaryExpression(
             nil,
             BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, stateField),
@@ -1760,75 +1758,14 @@ internal class StateMachineEmitter {
             ),
             BoundLiteralExpression(nil, StateMachineStates.FinishedState)
         )
-        let finishedStmts = ImmutableArray.CreateBuilder[BoundStatement]()
-        if combinedTokensField != nil {
-            let ctsType = TypeSymbol.FromClrTypeWithoutNullability(
-                typeof(CancellationTokenSource),
-                NullabilityFreeReason.TypeLiteral
-            )
-            let ctsLocal = LocalVariableSymbol("<>combinedTokens_dispose", isReadOnly: false, ctsType)
-            finishedStmts.Add(
-                BoundVariableDeclaration(
-                    nil,
-                    ctsLocal,
-                    BoundFieldAccessExpression(
-                        nil,
-                        BoundVariableExpression(nil, thisParam),
-                        smClass,
-                        combinedTokensField
-                    )
-                )
-            )
-            let notNull = BoundBinaryExpression(
+        let earlyReturn = BoundReturnStatement(
+            nil,
+            BoundDefaultExpression(
                 nil,
-                BoundVariableExpression(nil, ctsLocal),
-                BoundBinaryOperator.MakeReferenceEquality(SyntaxKind.BangEqualsToken, ctsType, ctsType),
-                BoundDefaultExpression(nil, ctsType)
-            )
-            let disposeCtsMethod = BclMember.Method(typeof(CancellationTokenSource), "Dispose", Type.EmptyTypes)
-            finishedStmts.Add(
-                BoundIfStatement(
-                    nil,
-                    notNull,
-                    BoundBlockStatement(
-                        nil,
-                        ImmutableArray.Create[BoundStatement](
-                            BoundExpressionStatement(
-                                nil,
-                                BoundFieldAssignmentExpression(
-                                    nil,
-                                    thisParam,
-                                    smClass,
-                                    combinedTokensField,
-                                    BoundDefaultExpression(nil, ctsType)
-                                )
-                            ),
-                            BoundExpressionStatement(
-                                nil,
-                                BoundImportedInstanceCallExpression(
-                                    nil,
-                                    BoundVariableExpression(nil, ctsLocal),
-                                    disposeCtsMethod,
-                                    TypeSymbol.Void,
-                                    ImmutableArray[BoundExpression].Empty
-                                )
-                            )
-                        )
-                    ),
-                    elseStatement: nil
-                )
-            )
-        }
-        finishedStmts.Add(
-            BoundReturnStatement(
-                nil,
-                BoundDefaultExpression(
-                    nil,
-                    TypeSymbol.FromClrTypeWithoutNullability(typeof(ValueTask), NullabilityFreeReason.TypeLiteral)
-                )
+                TypeSymbol.FromClrTypeWithoutNullability(typeof(ValueTask), NullabilityFreeReason.TypeLiteral)
             )
         )
-        stmts.Add(BoundIfStatement(nil, finishedCheck, BoundBlockStatement(nil, finishedStmts.ToImmutable()), nil))
+        stmts.Add(BoundIfStatement(nil, finishedCheck, earlyReturn, nil))
         // this.<>w__disposeMode = true;
         stmts.Add(
             BoundExpressionStatement(
