@@ -342,16 +342,36 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
                 return StepType(s, current, rectangular.ElementType)
             }
             case sequence_ is SequenceTypeSymbol {
-                return StepType(s, current, sequence_.ElementType)
+                let next = if sequence_.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, next, sequence_.ElementType)
             }
             case asyncSequence is AsyncSequenceTypeSymbol {
-                return StepType(s, current, asyncSequence.ElementType)
+                let next = if asyncSequence.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, next, asyncSequence.ElementType)
             }
             case channel is ChannelTypeSymbol {
-                return StepType(s, current, channel.ElementType)
+                let next = if channel.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, next, channel.ElementType)
             }
             case map_ is MapTypeSymbol {
-                return StepType(s, StepType(s, current, map_.KeyType), map_.ValueType)
+                let next = if map_.ProjectionScope is {} scopeKey {
+                    StepKey(s, current, scopeKey)
+                } else {
+                    current
+                }
+                return StepType(s, StepType(s, next, map_.KeyType), map_.ValueType)
             }
             case tuple is TupleTypeSymbol {
                 var next = current

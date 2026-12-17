@@ -56,6 +56,7 @@ import SystemObject = System.Object
 /// (cref:Dispose) while any compilation uses the resolver.
 class ReferenceResolver : IDisposable {
     private let borrowedState ConsumerIndependentReferenceState?
+    internal let ProjectionScopeToken object = SystemObject()
     private let assemblies ImmutableArray[Assembly]
     private let ownAssemblies ImmutableHashSet[Assembly]
     private let ownAssemblySimpleNames ImmutableHashSet[string]
@@ -7683,7 +7684,7 @@ internal sealed class ConsumerIndependentReferenceState {
         }
     }
 
-    private func TryGetActiveRequestScope() object? -> TryGetActiveRequestResolver()
+    private func TryGetActiveRequestScope() object? -> TryGetActiveRequestResolver()?.ProjectionScopeToken
 
     private func PruneDeadRequestResolvers_Locked() {
         for var i = activeRequestResolvers.Count - 1; i >= 0; i-- {

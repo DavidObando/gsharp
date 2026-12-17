@@ -575,22 +575,53 @@ namespace System.Collections.Generic {
             Assert.NotEqual("ShadowDictionary", standaloneStrangerAsm)
         }
 
-        // Order 1: Friend -> Stranger (keep first MapTypeSymbol rooted so no GC can hide cache bleed).
+        // Order 1: Friend -> Stranger (keep first map, tuple, and function symbols strongly rooted
+        // across requests so no GC can hide cache bleed).
         {
             using let cache = WorkerReferenceResolverCache()
             var state1 object? = nil
             var friendMap MapTypeSymbol? = nil
+            var friendListMap MapTypeSymbol? = nil
+            var friendTuple TupleTypeSymbol? = nil
+            var friendFunc FunctionTypeSymbol? = nil
             {
                 using let friendResolver = cache.Acquire(refs)
                 friendResolver.CurrentAssemblyName = "FriendConsumer"
                 state1 = friendResolver.BorrowedStateIdentity
                 Assert.True(friendResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                Assert.True(friendResolver.TryResolveType("System.Collections.Generic.List`1", out var listDef))
                 let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let listItemSym = ImportedTypeSymbol.GetConstructed(
+                    listDef.MakeGenericType(itemType),
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](itemSym)
+                )
                 let resolved = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
                 Assert.Same(resolved, MapTypeSymbol.Get(TypeSymbol.String, itemSym))
                 Assert.NotNull(resolved.ClrType)
                 Assert.Equal(standaloneFriendAsm, resolved.ClrType!!.Assembly.GetName().Name)
+                let resolvedListMap = MapTypeSymbol.Get(TypeSymbol.String, listItemSym)
+                Assert.NotNull(resolvedListMap.ClrType)
+                Assert.Equal(standaloneFriendAsm, resolvedListMap.ClrType!!.Assembly.GetName().Name)
+                let resolvedTuple = TupleTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](resolvedListMap, TypeSymbol.Int32)
+                )
+                Assert.Same(
+                    resolvedTuple,
+                    TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](resolvedListMap, TypeSymbol.Int32))
+                )
+                let resolvedFunc = FunctionTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](resolvedListMap),
+                    TypeSymbol.Int32
+                )
+                Assert.Same(
+                    resolvedFunc,
+                    FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](resolvedListMap), TypeSymbol.Int32)
+                )
                 friendMap = resolved
+                friendListMap = resolvedListMap
+                friendTuple = resolvedTuple
+                friendFunc = resolvedFunc
             }
             {
                 using let strangerResolver = cache.Acquire(refs)
@@ -598,31 +629,80 @@ namespace System.Collections.Generic {
                 Assert.Same(state1, strangerResolver.BorrowedStateIdentity)
                 Assert.Equal(int64(1), cache.HitCount)
                 Assert.True(strangerResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                Assert.True(strangerResolver.TryResolveType("System.Collections.Generic.List`1", out var listDef))
                 let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let listItemSym = ImportedTypeSymbol.GetConstructed(
+                    listDef.MakeGenericType(itemType),
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](itemSym)
+                )
                 let strangerMap = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
                 Assert.NotSame(friendMap, strangerMap)
                 Assert.NotNull(strangerMap.ClrType)
                 Assert.Equal(standaloneStrangerAsm, strangerMap.ClrType!!.Assembly.GetName().Name)
+                let strangerListMap = MapTypeSymbol.Get(TypeSymbol.String, listItemSym)
+                Assert.NotSame(friendListMap, strangerListMap)
+                Assert.NotNull(strangerListMap.ClrType)
+                Assert.Equal(standaloneStrangerAsm, strangerListMap.ClrType!!.Assembly.GetName().Name)
+                let strangerTuple = TupleTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](strangerListMap, TypeSymbol.Int32)
+                )
+                Assert.NotSame(friendTuple, strangerTuple)
+                let tupleElemMap = Assert.IsType[MapTypeSymbol](strangerTuple.ElementTypes[0])
+                Assert.Equal(standaloneStrangerAsm, tupleElemMap.ClrType!!.Assembly.GetName().Name)
+                let strangerFunc = FunctionTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](strangerListMap),
+                    TypeSymbol.Int32
+                )
+                Assert.NotSame(friendFunc, strangerFunc)
+                let funcParamMap = Assert.IsType[MapTypeSymbol](strangerFunc.ParameterTypes[0])
+                Assert.Equal(standaloneStrangerAsm, funcParamMap.ClrType!!.Assembly.GetName().Name)
             }
             GC.KeepAlive(friendMap)
+            GC.KeepAlive(friendListMap)
+            GC.KeepAlive(friendTuple)
+            GC.KeepAlive(friendFunc)
         }
 
-        // Order 2: Stranger -> Friend (keep first MapTypeSymbol rooted so no GC can hide cache bleed).
+        // Order 2: Stranger -> Friend (keep first map, tuple, and function symbols strongly rooted
+        // across requests so no GC can hide cache bleed).
         {
             using let cache = WorkerReferenceResolverCache()
             var state2 object? = nil
             var strangerMap MapTypeSymbol? = nil
+            var strangerListMap MapTypeSymbol? = nil
+            var strangerTuple TupleTypeSymbol? = nil
+            var strangerFunc FunctionTypeSymbol? = nil
             {
                 using let strangerResolver = cache.Acquire(refs)
                 strangerResolver.CurrentAssemblyName = "StrangerConsumer"
                 state2 = strangerResolver.BorrowedStateIdentity
                 Assert.True(strangerResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                Assert.True(strangerResolver.TryResolveType("System.Collections.Generic.List`1", out var listDef))
                 let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let listItemSym = ImportedTypeSymbol.GetConstructed(
+                    listDef.MakeGenericType(itemType),
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](itemSym)
+                )
                 let resolved = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
                 Assert.Same(resolved, MapTypeSymbol.Get(TypeSymbol.String, itemSym))
                 Assert.NotNull(resolved.ClrType)
                 Assert.Equal(standaloneStrangerAsm, resolved.ClrType!!.Assembly.GetName().Name)
+                let resolvedListMap = MapTypeSymbol.Get(TypeSymbol.String, listItemSym)
+                Assert.NotNull(resolvedListMap.ClrType)
+                Assert.Equal(standaloneStrangerAsm, resolvedListMap.ClrType!!.Assembly.GetName().Name)
+                let resolvedTuple = TupleTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](resolvedListMap, TypeSymbol.Int32)
+                )
+                let resolvedFunc = FunctionTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](resolvedListMap),
+                    TypeSymbol.Int32
+                )
                 strangerMap = resolved
+                strangerListMap = resolvedListMap
+                strangerTuple = resolvedTuple
+                strangerFunc = resolvedFunc
             }
             {
                 using let friendResolver = cache.Acquire(refs)
@@ -630,13 +710,39 @@ namespace System.Collections.Generic {
                 Assert.Same(state2, friendResolver.BorrowedStateIdentity)
                 Assert.Equal(int64(1), cache.HitCount)
                 Assert.True(friendResolver.TryResolveType("ShadowTypes.ImportedItem", out var itemType))
+                Assert.True(friendResolver.TryResolveType("System.Collections.Generic.List`1", out var listDef))
                 let itemSym = ImportedTypeSymbol.GetWithoutNullability(itemType, NullabilityFreeReason.TypeStructure)
+                let listItemSym = ImportedTypeSymbol.GetConstructed(
+                    listDef.MakeGenericType(itemType),
+                    listDef,
+                    ImmutableArray.Create[TypeSymbol](itemSym)
+                )
                 let friendMap = MapTypeSymbol.Get(TypeSymbol.String, itemSym)
                 Assert.NotSame(strangerMap, friendMap)
                 Assert.NotNull(friendMap.ClrType)
                 Assert.Equal(standaloneFriendAsm, friendMap.ClrType!!.Assembly.GetName().Name)
+                let friendListMap = MapTypeSymbol.Get(TypeSymbol.String, listItemSym)
+                Assert.NotSame(strangerListMap, friendListMap)
+                Assert.NotNull(friendListMap.ClrType)
+                Assert.Equal(standaloneFriendAsm, friendListMap.ClrType!!.Assembly.GetName().Name)
+                let friendTuple = TupleTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](friendListMap, TypeSymbol.Int32)
+                )
+                Assert.NotSame(strangerTuple, friendTuple)
+                let tupleElemMap = Assert.IsType[MapTypeSymbol](friendTuple.ElementTypes[0])
+                Assert.Equal(standaloneFriendAsm, tupleElemMap.ClrType!!.Assembly.GetName().Name)
+                let friendFunc = FunctionTypeSymbol.Get(
+                    ImmutableArray.Create[TypeSymbol](friendListMap),
+                    TypeSymbol.Int32
+                )
+                Assert.NotSame(strangerFunc, friendFunc)
+                let funcParamMap = Assert.IsType[MapTypeSymbol](friendFunc.ParameterTypes[0])
+                Assert.Equal(standaloneFriendAsm, funcParamMap.ClrType!!.Assembly.GetName().Name)
             }
             GC.KeepAlive(strangerMap)
+            GC.KeepAlive(strangerListMap)
+            GC.KeepAlive(strangerTuple)
+            GC.KeepAlive(strangerFunc)
         }
     }
 

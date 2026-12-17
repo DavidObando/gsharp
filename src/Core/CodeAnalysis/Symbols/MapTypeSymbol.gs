@@ -26,7 +26,8 @@ class MapTypeSymbol : TypeSymbol {
         keyType TypeSymbol,
         valueType TypeSymbol,
         ownerImageSet ReferenceImageSet? = nil,
-        isBuiltInOnly bool = false
+        isBuiltInOnly bool = false,
+        projectionScope object? = nil
     ) : base(
         "map[${keyType.Name},${valueType.Name}]",
         MakeClrType(keyType, valueType),
@@ -36,6 +37,7 @@ class MapTypeSymbol : TypeSymbol {
     ) {
         KeyType = keyType
         ValueType = valueType
+        ProjectionScope = projectionScope
     }
 
     /// Gets the key type.
@@ -45,6 +47,11 @@ class MapTypeSymbol : TypeSymbol {
 
     /// Gets the value type.
     prop ValueType TypeSymbol {
+        get;
+    }
+
+    /// Request-local projection scope token when backed by a worker-shared reference state (#5145).
+    internal prop ProjectionScope object? {
         get;
     }
 
@@ -93,7 +100,13 @@ class MapTypeSymbol : TypeSymbol {
                     cacheScope,
                     keyType,
                     valueType,
-                    () -> MapTypeSymbol(keyType, valueType, ownerImageSet: nil, isBuiltInOnly)
+                    () -> MapTypeSymbol(
+                        keyType,
+                        valueType,
+                        ownerImageSet: nil,
+                        isBuiltInOnly,
+                        projectionScope: cacheScope
+                    )
                 )
             }
             return Cache.GetOrAdd(

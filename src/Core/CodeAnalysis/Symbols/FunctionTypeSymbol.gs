@@ -188,6 +188,7 @@ class FunctionTypeSymbol : TypeSymbol {
         // System.Type within one compilation collapse to the same id (still
         // interned).
         private let ClrTypeIds ConditionalWeakTable[Type, object] = ConditionalWeakTable[Type, object]()
+        private let ProjectionScopeIds ConditionalWeakTable[object, object] = ConditionalWeakTable[object, object]()
 
         private var typeParameterIdSeed int64
 
@@ -471,6 +472,17 @@ class FunctionTypeSymbol : TypeSymbol {
             }
         }
 
+        private func AppendProjectionScopeSuffix(
+            builder StringBuilder,
+            projectionScope object?,
+            includeProcessLocalIdentity bool
+        ) {
+            if includeProcessLocalIdentity && projectionScope != nil {
+                let sid = int64(ProjectionScopeIds.GetValue(projectionScope, (_ object) -> NextTypeParameterId()))
+                builder.Append("@ps").Append(sid)
+            }
+        }
+
         /// Issue #1620: builds a shape-plus-identity key for a composite type that
         /// structurally contains a (cref:TypeParameterSymbol). Each
         /// composite kind contributes a stable shape tag (its generic definition
@@ -489,6 +501,7 @@ class FunctionTypeSymbol : TypeSymbol {
             appendComponent((StringBuilder, TypeSymbol?) -> void)? = nil,
             appendLeaf((StringBuilder, TypeSymbol?) -> void)? = nil
         ) {
+            let includeProcessLocalIdentity = appendLeaf == nil
             var appendComponent = appendComponent
             var appendLeaf = appendLeaf
             appendComponent ??= AppendIdentityKey
@@ -561,24 +574,31 @@ class FunctionTypeSymbol : TypeSymbol {
                     builder.Append(')')
                 }
                 case seq is SequenceTypeSymbol {
-                    builder.Append("!seq(")
+                    builder.Append("!seq")
+                    AppendProjectionScopeSuffix(builder, seq.ProjectionScope, includeProcessLocalIdentity)
+                    builder.Append('(')
                     appendComponent(builder, seq.ElementType)
                     builder.Append(')')
                 }
                 case aseq is AsyncSequenceTypeSymbol {
-                    builder.Append("!aseq(")
+                    builder.Append("!aseq")
+                    AppendProjectionScopeSuffix(builder, aseq.ProjectionScope, includeProcessLocalIdentity)
+                    builder.Append('(')
                     appendComponent(builder, aseq.ElementType)
                     builder.Append(')')
                 }
                 case channel is ChannelTypeSymbol {
                     builder.Append("!chan")
                     builder.Append(int32(channel.Direction))
+                    AppendProjectionScopeSuffix(builder, channel.ProjectionScope, includeProcessLocalIdentity)
                     builder.Append('(')
                     appendComponent(builder, channel.ElementType)
                     builder.Append(')')
                 }
                 case m is MapTypeSymbol {
-                    builder.Append("!map(")
+                    builder.Append("!map")
+                    AppendProjectionScopeSuffix(builder, m.ProjectionScope, includeProcessLocalIdentity)
+                    builder.Append('(')
                     appendComponent(builder, m.KeyType)
                     builder.Append(',')
                     appendComponent(builder, m.ValueType)
