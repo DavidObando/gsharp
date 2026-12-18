@@ -18,6 +18,9 @@ Declaration type uses remain deferred until attributes and lexical declaration c
 Both paths share attribute decoding, suppression, severity, and deterministic reporting.
 Compilation supplies diagnostic policy separately from incremental body-cache options, including native-protocol passes.
 Synthetic functions retain their enclosing function for lexical annotation and suppression queries.
+Declaration contexts are built by one shared collector and installed in every body-pass scope, including property accessors and delegates.
+The walker also inspects members retained by patterns, explicit composite stores, default-interface accesses, and both base-initializer representations.
+Attribute decoding follows substituted fields to their original definitions.
 
 G# reports the following from source-bound and imported symbols:
 

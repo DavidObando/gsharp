@@ -330,6 +330,108 @@ func SuppressedCaller() { Dynamic() }
     }
 
     @Fact
+    func Experimental_AccessorBodiesRetainPropertyAnnotationsAndSuppressions() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@Experimental("ACCESSOR")
+func Trial() {}
+class Container {
+    @Experimental("ACCESSOR")
+    prop Preview int32 {
+        get { let nested = func() { Trial() }
+            nested()
+            return 0 }
+        set { Trial() }
+    }
+    @UnconditionalSuppressMessage("Experimental", "ACCESSOR")
+    prop Hidden int32 {
+        get { Trial()
+            return 0 }
+        set { let nested = func() { Trial() }
+            nested() }
+    }
+    prop Outside int32 { get { Trial()
+        return 0 } }
+}
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let diagnostic = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "ACCESSOR")
+        Assert.Equal(source.IndexOf("Trial()", source.IndexOf("prop Outside")), diagnostic.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "ACCESSOR")
+    }
+
+    @Fact
+    func Experimental_DelegateSignaturesHonorTheirLexicalAnnotation() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@Experimental("DELEGATE")
+class Preview {}
+@Experimental("DELEGATE")
+delegate Allowed(value Preview?);
+delegate Outside(value Preview?);
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let diagnostic = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "DELEGATE")
+        Assert.Equal(source.LastIndexOf("Preview?"), diagnostic.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "DELEGATE")
+    }
+
+    @Fact
+    func Experimental_DefaultInterfaceBasePropertyChecksOwningProperty() {
+        let source = `import System.Diagnostics.CodeAnalysis
+interface DefaultShape {
+    @Experimental("INTERFACE")
+    prop Value int32 { get { return 0 } set {} }
+}
+class Consumer : DefaultShape {
+    func Use() int32 {
+        base[DefaultShape].Value = 1
+        return base[DefaultShape].Value
+    }
+}
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let reports = diagnostics.Where((item Diagnostic) -> item.Id == "INTERFACE").ToArray()
+        Assert.Equal(2, reports.Length)
+        Assert.All(
+            reports,
+            (item Diagnostic) -> Assert.Equal(
+                "Value",
+                source.Substring(item.Location.Span.Start, item.Location.Span.Length)
+            )
+        )
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "INTERFACE")
+    }
+
+    @Fact
+    func Experimental_CompositeStoresCheckOnlyExplicitMembers() {
+        let source = `import System.Diagnostics.CodeAnalysis
+class Target {
+    @Experimental("STORE")
+    var Field int32 = 0
+    @Experimental("STORE")
+    prop Value int32 { get; set; }
+}
+func Use() {
+    let target = Target{Field: 1, Value: 2}
+    let omitted = Target{}
+}
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let reports = diagnostics.Where((item Diagnostic) -> item.Id == "STORE").ToArray()
+        Assert.Equal(2, reports.Length)
+        Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("Field:"))
+        Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("Value:"))
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "STORE")
+    }
+
+    @Fact
     func Experimental_AssemblyAttribute_SuppressesMatchingUseSites() {
         let source = `import System.Diagnostics.CodeAnalysis
 @assembly:Experimental("TEST0002")
@@ -853,7 +955,7 @@ func Main() {
 }
 
 func Main() {
-    let p = Point{ X: 1, Y: 2 }
+    let p = default(Point)
     _ = p.X
 }`
         let program = BindProgramFromSource(source)
@@ -873,7 +975,7 @@ func Main() {
 }
 
 func Main() {
-    var p = Point{ X: 1 }
+    var p = default(Point)
     p.X = 5
 }`
         let program = BindProgramFromSource(source)
@@ -893,7 +995,7 @@ func Main() {
 }
 
 func Main() {
-    let p = Point{ X: 1, Y: 2 }
+    let p = default(Point)
     _ = p.X
 }`
         let program = BindProgramFromSource(source)

@@ -7092,9 +7092,7 @@ partial class Binder {
     private let pendingObsoleteUseChecks List[
         (Location TextLocation, Target object, DisplayName string, Context FunctionSymbol?, Owner TypeSymbol?)
     ] = List[(Location TextLocation, Target object, DisplayName string, Context FunctionSymbol?, Owner TypeSymbol?)]()
-    private let useSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
-        ReferenceEqualityComparer.Instance
-    )
+    private prop useSiteContexts Dictionary[SyntaxNode, Symbol] -> binderCtx.Services.AttributeUseSiteContexts
     private var useSiteLocation TextLocation
     private var useSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     private var useSiteModuleAttributes ImmutableArray[BoundAttribute]
@@ -7485,12 +7483,19 @@ partial class Binder {
                 case assignment is FieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
                 case assignment is MemberFieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
                 case subscription is EventSubscriptionExpressionSyntax: UseLocation(subscription.LeftHandSide)
+                case call is BaseInterfaceCallExpressionSyntax: call.MethodIdentifier.Location
+                case call is BaseClassCallExpressionSyntax: call.Call.Identifier.Location
+                case field is PropertyPatternFieldSyntax: field.Identifier.Location
+                case field is FieldInitializerSyntax: field.FieldIdentifier.Location
+                case constructor is ConstructorDeclarationSyntax: constructor.BaseKeyword?.Location ??
+                    constructor.InitKeyword.Location
+                case owner is StructDeclarationSyntax: owner.BaseTypeIdentifier?.Location ?? owner.Identifier.Location
                 default: syntax.Location
             }
         }
 
-        private func Check(node BoundExpression, target object?) {
-            let syntax = node.Syntax ?? currentAnchor
+        private func Check(node BoundNode?, target object?, anchor SyntaxNode? = nil) {
+            let syntax = anchor ?? node?.Syntax ?? currentAnchor
             if target == nil || syntax == nil {
                 return
             }
@@ -7501,7 +7506,7 @@ partial class Binder {
                         property.SetterSymbol,
                         selected
                     ) {
-                        Check(node, property)
+                        Check(node, property, syntax)
                     }
                 }
             }
@@ -7518,6 +7523,64 @@ partial class Binder {
             binder.pendingObsoleteUseChecks.Add(
                 (UseLocation(syntax), target, displayName, binder.function, binder.binderCtx.CurrentContainingType)
             )
+        }
+
+        internal func VisitBaseInitializer(initializer BaseConstructorInitializer?, syntax SyntaxNode?) {
+            if initializer == nil {
+                return
+            }
+            let saved = currentAnchor
+            currentAnchor = syntax
+            try {
+                Check(nil, initializer.ClrConstructor)
+                Check(nil, initializer.GSharpConstructor?.Function)
+                for argument in initializer.Arguments {
+                    VisitExpression(argument)
+                }
+            } finally {
+                currentAnchor = saved
+            }
+        }
+
+        protected override func VisitPropertyPattern(node BoundPropertyPattern) {
+            for field in node.Fields {
+                Check(field, field.Field)
+                Check(field, field.Property)
+                Check(field, field.Property?.GetterSymbol)
+                Check(field, field.ClrMember)
+                if field.ClrMember is PropertyInfo property {
+                    Check(field, property.GetMethod)
+                }
+            }
+            base.VisitPropertyPattern(node)
+        }
+
+        protected override func VisitStructLiteralExpression(node BoundStructLiteralExpression) {
+            if node.Syntax is StructLiteralExpressionSyntax syntax {
+                for initializer in node.Initializers {
+                    if initializer.IsDeclarationInitializer {
+                        continue
+                    }
+                    if (node.CallsDataConstructor || node.CallsPrimaryConstructor) &&
+                        BoundStructLiteralExpression.GetPrimaryMember(
+                        node.StructType,
+                        initializer.MemberName
+                    ) is {} primary &&
+                        (initializer.Field == primary || initializer.Property == primary) {
+                        continue
+                    }
+                    let memberSyntax = syntax.Initializers.FirstOrDefault(
+                        (entry FieldInitializerSyntax) -> entry.FieldIdentifier.ValueText == initializer.MemberName
+                    )
+                    if memberSyntax == nil {
+                        continue
+                    }
+                    Check(node, initializer.Field, memberSyntax)
+                    Check(node, initializer.Property, memberSyntax)
+                    Check(node, initializer.Property?.SetterSymbol, memberSyntax)
+                }
+            }
+            base.VisitStructLiteralExpression(node)
         }
 
         override func VisitStatement(node BoundStatement?) {
@@ -7652,6 +7715,9 @@ partial class Binder {
                 case conversion is BoundClrConversionCallExpression {
                     Check(node, conversion.Method)
                     Check(node, conversion.Function)
+                }
+                case baseCall is BoundBaseInterfaceCallExpression {
+                    Check(node, baseCall.Property)
                 }
                 case baseCall is BoundBaseClassCallExpression {
                     Check(node, baseCall.Method)
@@ -9053,48 +9119,15 @@ partial class Binder {
             binder.binderCtx.CompleteSourceNullableConstraints()
             binder.useSiteAssemblyAttributes = boundAssemblyAttributes
             binder.useSiteModuleAttributes = boundModuleAttributes
-            for owner in structs {
-                if owner.Declaration != nil {
-                    binder.useSiteContexts[owner.Declaration!!] = owner
-                }
-                for member in owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods) {
-                    if member.Declaration != nil {
-                        binder.useSiteContexts[member.Declaration!!] = member
-                    }
-                }
-                for property in owner.Properties.AddRange(owner.StaticProperties) {
-                    if property.Declaration != nil {
-                        binder.useSiteContexts[property.Declaration!!] = property
-                    }
-                }
-                for field in owner.Fields.AddRange(owner.StaticFields) {
-                    if field.Declaration != nil {
-                        binder.useSiteContexts[field.Declaration!!] = field
-                    }
-                }
-            }
-            for member in functions {
-                if member.Declaration != nil {
-                    binder.useSiteContexts[member.Declaration!!] = member
-                }
-            }
-            for owner in interfaces {
-                if owner.Declaration != nil {
-                    binder.useSiteContexts[owner.Declaration] = owner
-                }
-                for member in owner.Methods.AddRange(owner.StaticMethods) {
-                    if member.Declaration != nil {
-                        binder.useSiteContexts[member.Declaration!!] = member
-                    }
-                }
-            }
-            for owner in structs {
-                for constructor in owner.ExplicitConstructors {
-                    if constructor.Declaration is {} syntax {
-                        binder.useSiteContexts[syntax] = constructor.Function
-                    }
-                }
-            }
+            binder
+                .binderCtx
+                .Services
+                .AttributeUseSiteContexts = CreateUseSiteContexts(
+                structs,
+                interfaces,
+                functions,
+                binder.$scope.GetDeclaredDelegates()
+            )
             let declarationUses = UseSiteWalker(binder)
             for owner in structs {
                 binder.binderCtx.CurrentContainingType = owner
@@ -9108,13 +9141,10 @@ partial class Binder {
                         declarationUses.VisitExpression(initializer)
                     }
                 }
+                declarationUses.VisitBaseInitializer(owner.BaseConstructorInitializer, owner.Declaration)
                 for constructor in owner.ExplicitConstructors {
                     binder.function = constructor.Function
-                    if constructor.BaseInitializer is {} initializer {
-                        for argument in initializer.Arguments {
-                            declarationUses.VisitExpression(argument)
-                        }
-                    }
+                    declarationUses.VisitBaseInitializer(constructor.BaseInitializer, constructor.Declaration)
                 }
                 binder.function = nil
             }
@@ -10434,6 +10464,66 @@ partial class Binder {
             }
         }
 
+        private func CreateUseSiteContexts(
+            structs IEnumerable[StructSymbol],
+            interfaces IEnumerable[InterfaceSymbol],
+            functions IEnumerable[FunctionSymbol],
+            delegates IEnumerable[DelegateTypeSymbol]
+        ) Dictionary[SyntaxNode, Symbol] {
+            let contexts = Dictionary[SyntaxNode, Symbol](ReferenceEqualityComparer.Instance)
+            for owner in structs {
+                if owner.Declaration is {} syntax {
+                    contexts[syntax] = owner
+                }
+                for member in owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods) {
+                    if member.Declaration is {} syntax {
+                        contexts[syntax] = member
+                    }
+                }
+                for property in owner.Properties.AddRange(owner.StaticProperties) {
+                    if property.Declaration is {} syntax {
+                        contexts[syntax] = property
+                    }
+                }
+                for field in owner.Fields.AddRange(owner.StaticFields) {
+                    if field.Declaration is {} syntax {
+                        contexts[syntax] = field
+                    }
+                }
+                for constructor in owner.ExplicitConstructors {
+                    if constructor.Declaration is {} syntax {
+                        contexts[syntax] = constructor.Function
+                    }
+                }
+            }
+            for member in functions {
+                if member.Declaration is {} syntax {
+                    contexts[syntax] = member
+                }
+            }
+            for owner in interfaces {
+                if owner.Declaration is {} syntax {
+                    contexts[syntax] = owner
+                }
+                for member in owner.Methods.AddRange(owner.StaticMethods).AddRange(owner.PrivateMethods) {
+                    if member.Declaration is {} syntax {
+                        contexts[syntax] = member
+                    }
+                }
+                for property in owner.Properties {
+                    if property.Declaration is {} syntax {
+                        contexts[syntax] = property
+                    }
+                }
+            }
+            for member in delegates {
+                if member.Declaration is {} syntax {
+                    contexts[syntax] = member
+                }
+            }
+            return contexts
+        }
+
         // The scope chain of a body pass over [`globalScope`](paramref): the declarations, the
         // synthesis registries that the declaration pass started, and the body-binding options. A
         // speculative pass (ADR-0227 D4, issue #6128) gets copies of every registry, so it cannot
@@ -10470,6 +10560,13 @@ partial class Binder {
                 )
             }
             parentScope.GetBindingServices().AttributeUseSiteOptions = bodyOptions
+            parentScope.GetBindingServices()
+                .AttributeUseSiteContexts = CreateUseSiteContexts(
+                globalScope.Structs,
+                globalScope.Interfaces,
+                globalScope.Functions,
+                globalScope.Delegates
+            )
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
             parentScope.GetBindingServices().AttributeUseSiteModuleAttributes = globalScope.ModuleAttributes
             if !globalScope.HasNativeProtocols {

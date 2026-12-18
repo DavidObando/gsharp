@@ -104,6 +104,12 @@ internal shared class KnownAttributes {
         if symbol == nil {
             return false
         }
+        if symbol is FieldSymbol field && field.OriginalDefinition is {} definition && !object.ReferenceEquals(
+            field,
+            definition
+        ) {
+            return TryGetUseSiteAttribute(definition, kind, out info)
+        }
         if TryGetBoundUseSiteAttribute(symbol.Attributes, kind, out info) {
             return true
         }

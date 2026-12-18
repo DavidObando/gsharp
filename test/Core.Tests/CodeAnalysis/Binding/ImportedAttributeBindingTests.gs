@@ -181,7 +181,10 @@ func Main() {
             "func Test() { let left = UseTarget()\n let right = left + left }",
             "func Test() { let target = UseTarget()\n let value = target[0] }",
             "func Test() { let target = UseTarget()\n target[0] = 1 }",
-            "class Holder { var Value int32 = UseTarget.Static() }"
+            "class Holder { var Value int32 = UseTarget.Static() }",
+            "func Test(target UseTarget) int32 -> switch target { case { Value: > 0 }: 1 default: 0 }",
+            "func Test(box FieldBox[int32]) int32 -> box.Value",
+            "func Test(box FieldBox[int32]) { box.Value = 1 }"
         }
         let expectedAnchors = []string{
             "Static",
@@ -200,7 +203,10 @@ func Main() {
             "left + left",
             "target[0]",
             "target[0]",
-            "Static"
+            "Static",
+            "Value",
+            "Value",
+            "Value"
         }
         for var caseIndex = 0; caseIndex < cases.Length; caseIndex++ {
             let use = cases[caseIndex]
@@ -299,6 +305,87 @@ func Main() {
         Assert.Equal("https://example.test/CUSTOMOLD", custom.Descriptor!!.HelpLinkUri)
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func PropertyPatterns_CheckMemberAndSelectedGetter(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+namespace PatternAttributes;
+public class Target {
+    [Experimental("PATTERN")] public int Value { [RequiresUnreferencedCode("getter")] get => 1; }
+    [Obsolete("old")] public int Old => 1;
+}`)
+        using let resolver = fixture.RuntimeReferences()
+        let source = `import PatternAttributes
+func Match(target Target) int32 -> switch target { case { Value: > 0, Old: > 0 }: 1 default: 0 }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+        let program = Binder.BindProgram(declarations, resolver, BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true))
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        for id in[]string{"PATTERN", "IL2026", "GS0204"} {
+            let diagnostic = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == id)
+            Assert.Equal(
+                source.IndexOf(
+                    if id == "GS0204" {
+                        "Old:"
+                    } else {
+                        "Value:"
+                    }
+                ),
+                diagnostic.Location.Span.Start
+            )
+        }
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "PATTERN")
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc, false)
+    @InlineData(MetadataModelMode.Handles, false)
+    @InlineData(MetadataModelMode.Mlc, true)
+    @InlineData(MetadataModelMode.Handles, true)
+    func BaseInitializers_CheckSelectedConstructorsAndPrimaryArguments(mode MetadataModelMode, imported bool) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`using System.Diagnostics.CodeAnalysis;
+namespace BaseAttributes {
+public class MarkedBase { [Experimental("BASE")] public MarkedBase() {} }
+public class ArgumentBase { public ArgumentBase(int seed) {} }
+public static class Seeds { [Experimental("BASE")] public static int Next() => 0; }
+}`)
+        using let resolver = fixture.RuntimeReferences()
+        let prefix = if imported {
+            "import System.Diagnostics.CodeAnalysis\nimport BaseAttributes\n"
+        } else {
+            `import System.Diagnostics.CodeAnalysis
+open class MarkedBase { @Experimental("BASE") init() {} }
+open class ArgumentBase(seed int32) {}
+class Seeds { shared { @Experimental("BASE") func Next() int32 -> 0 } }
+`
+        }
+        let source = prefix + `class Explicit : MarkedBase { init() : base() {} }
+class Primary(value int32) : ArgumentBase(Seeds.Next()) {}
+@Experimental("BASE")
+class Allowed : MarkedBase { init() : base() {} }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+        let program = Binder.BindProgram(declarations, resolver)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let reports = diagnostics.Where((item Diagnostic) -> item.Id == "BASE").ToArray()
+        Assert.Equal(2, reports.Length)
+        Assert.Contains(
+            reports,
+            (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("base()", source.IndexOf("class Explicit"))
+        )
+        Assert.Contains(
+            reports,
+            (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("Next()", source.IndexOf("class Primary"))
+        )
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "BASE")
+    }
+
     shared {
         private const UseSiteShapeSource string = `import System
 import System.Collections.Generic
@@ -317,6 +404,7 @@ class UseTarget {
         func Static() int32 -> 0
     }
 }
+class FieldBox[T] { @Experimental("SHAPE") var Value T }
 class CtorTarget {
     @Experimental("SHAPE")
     init() {}
@@ -343,6 +431,7 @@ public class UseTarget {
     [Experimental("SHAPE")] public int this[int index] { get => 0; set {} }
     [Experimental("SHAPE")] public static UseTarget operator +(UseTarget left, UseTarget right) => left;
 }
+public class FieldBox<T> { [Experimental("SHAPE")] public T Value; }
 public class CtorTarget { [Experimental("SHAPE")] public CtorTarget() {} }
 [Experimental("SHAPE")] public class Token {}
 [Experimental("SHAPE")] public class ShapeMarkerAttribute : Attribute {}

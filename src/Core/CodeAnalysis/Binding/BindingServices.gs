@@ -77,6 +77,9 @@ internal class BindingServices {
     /// for a (cref:Binder.BindProgram) pass (ADR-0212 slice S8, issue #5312).
     var BodyBindingOptions BodyBindingOptions
     internal var AttributeUseSiteOptions BodyBindingOptions
+    internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
+        ReferenceEqualityComparer.Instance
+    )
     internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
     internal let AttributeUseSiteCache Dictionary[
