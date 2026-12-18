@@ -249,6 +249,25 @@ func getpid() int32;
     }
 
     @Fact
+    func PartialLibraryImport_ExplainsNativeBodylessSpelling() {
+        const source = `
+package P
+import System.Runtime.InteropServices
+partial class Native {
+    shared {
+        @LibraryImport("libc", EntryPoint: "getpid")
+        public partial func GetPid() int32;
+    }
+}
+`
+        let diagnostics = GetDiagnostics(BindSource(source)).ToList()
+        let diagnostic = Assert.Single(diagnostics.Where((d Diagnostic) -> d.Id == "GS0609"))
+        Assert.Contains("Remove 'partial'", diagnostic.Message)
+        Assert.Contains("@LibraryImport", diagnostic.Message)
+        Assert.Equal(6, diagnostic.Location.StartLine)
+    }
+
+    @Fact
     func LibraryImport_With_Empty_EntryPoint_Reports_GS0329() {
         const source = `
 package P

@@ -346,7 +346,23 @@ internal shared class PartialMethodMerger {
                     PrefixBindingContext.Current?.Remainder == PrefixRemainder.Nothing,
                     PrefixPremise.RestOfType
                 )
-                diagnostics.ReportPartialMethodHasNoImplementation(declaringParts[0].Identifier.Location, name)
+                let declaring = declaringParts[0]
+                diagnostics.ReportPartialMethodHasNoImplementation(
+                    declaring.Identifier.Location,
+                    name,
+                    declaring.Annotations.Any(
+                        (annotation AnnotationSyntax) -> {
+                            if annotation.HasTypeArgumentList {
+                                return false
+                            }
+                            let spelling = annotation.GetNameText()
+                            return spelling == "LibraryImport" ||
+                                spelling == "LibraryImportAttribute" ||
+                                spelling == "System.Runtime.InteropServices.LibraryImport" ||
+                                spelling == "System.Runtime.InteropServices.LibraryImportAttribute"
+                        }
+                    )
+                )
                 diagnostics.PopPremiseIf(pushed)
                 continue
             }

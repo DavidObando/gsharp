@@ -2355,7 +2355,7 @@ internal shared class DiagnosticDescriptors {
     internal let PartialMethodHasNoImplementation DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0609",
         DiagnosticSeverity.Error,
-        "Partial method '{0}' has no implementing part; every partial method declared in G# must be implemented by exactly one part with a body."
+        "Partial method '{0}' has no implementing part; every partial method declared in G# must be implemented by exactly one part with a body.{1}"
     )
     internal let PartialMethodPartCount DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0610",

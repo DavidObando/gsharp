@@ -1172,10 +1172,16 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (ADR-0086 §1 / GS0325).
     /// @param location The source location of the declaring part's identifier.
     /// @param name The method name.
-    func ReportPartialMethodHasNoImplementation(location TextLocation, name string) -> Report(
+    /// @param isLibraryImport Whether the declaration uses the native library-import spelling.
+    func ReportPartialMethodHasNoImplementation(location TextLocation, name string, isLibraryImport bool) -> Report(
         location,
         DiagnosticDescriptors.PartialMethodHasNoImplementation,
-        name
+        name,
+        if isLibraryImport {
+            " Remove 'partial': G# lowers @LibraryImport directly without a generated implementing part."
+        } else {
+            string.Empty
+        }
     )
 
     /// ADR-0192 / issue #4301: GS0610 — the parts of a partial method do not
