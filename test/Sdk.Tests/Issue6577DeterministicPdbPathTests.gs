@@ -364,6 +364,120 @@ class Generated {
         Assert.Contains("PathMap=$$(PathMap)", hashItems)
     }
 
+    @Theory
+    @InlineData("/", "/")
+    @InlineData("", "/")
+    @InlineData("/", "")
+    @InlineData("/", "/sub/../")
+    func DuplicateSourceRoots_AreMergedDuringProjectBuild(first string, second string) {
+        let dir = Path.Combine(this.root, "duplicate-root", "ReproLib")
+        let project = WriteStandaloneProject(dir, enableSourceControl: false)
+        let source = File.ReadAllText(project).Replace("</Project>", `<ItemGroup>
+    <SourceRoot Include="$(MSBuildProjectDirectory)__FIRST__"><RevisionId>first</RevisionId></SourceRoot>
+    <SourceRoot Include="$(MSBuildProjectDirectory)__SECOND__"><RevisionId>second</RevisionId><RepositoryUrl>example</RepositoryUrl></SourceRoot>
+  </ItemGroup>
+  <Target Name="CheckRootMetadata" AfterTargets="InitializeSourceRootMappedPaths">
+    <Message Importance="high" Text="RootMetadata=@(SourceRoot->'%(RevisionId)|%(RepositoryUrl)', ';')" />
+  </Target></Project>`.Replace("__FIRST__", first).Replace("__SECOND__", second))
+        File.WriteAllText(project, source)
+        let result = RunDotnet(
+            dir,
+            "build",
+            project,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:m",
+            "-p:ContinuousIntegrationBuild=true"
+        )
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.Contains("first|example", result.Output)
+        let pdb = File.ReadAllBytes(Path.Combine(dir, "bin", "Release", TargetFrameworkName(), "ReproLib.pdb"))
+        let docs = ReadDocumentNames(pdb)
+        Assert.Contains(
+            docs,
+            (name string) -> name.StartsWith("/_", StringComparison.Ordinal) && name.EndsWith(
+                "/Lib.gs",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Theory
+    @InlineData(",", "/_user/")
+    @InlineData(",", "/_user,,/")
+    func LeadingEmptyPathMap_ComposesWithSourceRoots(prefix string, destination string) {
+        let dir = Path.Combine(this.root, "map,with=escapes", "ReproLib")
+        let project = WriteStandaloneProject(dir, enableSourceControl: false)
+        let otherRoot = Path.Combine(this.root, "other-root")
+        Directory.CreateDirectory(otherRoot)
+        File.WriteAllText(
+            project,
+            File.ReadAllText(project).Replace(
+                "</Project>",
+                `<ItemGroup><SourceRoot Include="__ROOT__/" /></ItemGroup></Project>`.Replace(
+                    "__ROOT__",
+                    SecurityElement.Escape(otherRoot)
+                )
+            )
+        )
+        let escapedDir = dir.Replace(",", ",,").Replace("=", "==")
+        let xml = XDocument.Load(project)
+        xml.Root!!.Element("PropertyGroup")!!.SetElementValue("PathMap", prefix + escapedDir + "/=" + destination)
+        xml.Save(project)
+        let result = RunDotnet(
+            dir,
+            "build",
+            project,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:q",
+            "-p:ContinuousIntegrationBuild=true"
+        )
+        Assert.True(result.ExitCode == 0, result.Output)
+        let pdb = File.ReadAllBytes(Path.Combine(dir, "bin", "Release", TargetFrameworkName(), "ReproLib.pdb"))
+        Assert.Contains(destination.Replace(",,", ",") + "Lib.gs", ReadDocumentNames(pdb))
+
+        xml.Root!!.Element("PropertyGroup")!!.SetElementValue(
+            "PathMap",
+            ",,unrelated=/unused/," + escapedDir + "/=" + destination
+        )
+        xml.Save(project)
+        let escapedResult = RunDotnet(
+            dir,
+            "build",
+            project,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:q",
+            "-p:ContinuousIntegrationBuild=true"
+        )
+        Assert.True(escapedResult.ExitCode == 0, escapedResult.Output)
+        Assert.Contains(
+            destination.Replace(",,", ",") + "Lib.gs",
+            ReadDocumentNames(
+                File.ReadAllBytes(Path.Combine(dir, "bin", "Release", TargetFrameworkName(), "ReproLib.pdb"))
+            )
+        )
+
+        xml.Root!!.Element("PropertyGroup")!!.SetElementValue("PathMap", ",=/invalid/")
+        xml.Save(project)
+        let invalidResult = RunDotnet(
+            dir,
+            "build",
+            project,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:q",
+            "-p:ContinuousIntegrationBuild=true"
+        )
+        Assert.NotEqual(0, invalidResult.ExitCode)
+        Assert.Contains("/pathmap", invalidResult.Output)
+    }
+
     @Fact
     func MapGsharpSourceRootsTask_AssignsDeterministicAndLocalMappedPaths() {
         let top1 = TaskItem("/repo/main")
@@ -401,7 +515,10 @@ class Generated {
         }
         Assert.True(localTask.Execute())
         let localMapped = Assert.Single(localTask.MappedSourceRoots)
-        Assert.Equal("/repo/main" + Path.DirectorySeparatorChar.ToString(), localMapped.GetMetadata("MappedPath"))
+        Assert.Equal(
+            Path.GetFullPath("/repo/main") + Path.DirectorySeparatorChar.ToString(),
+            localMapped.GetMetadata("MappedPath")
+        )
     }
 
     private func WriteStandaloneProject(

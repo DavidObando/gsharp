@@ -98,6 +98,12 @@ open class BuildTask : Task, ICancelableTask {
     /// `gsc /pathmap:<value>`).
     prop PathMap string?
 
+    /// Gets or sets the source root mappings passed before the user path map.
+    prop SourceRootPathMap string?
+
+    /// Gets or sets the fallback mappings passed after the user path map.
+    prop FallbackPathMap string?
+
     /// Gets or sets whether .NET 11 Runtime Async emission is enabled (GSharpRuntimeAsync MSBuild property).
     prop RuntimeAsync string?
 
@@ -323,8 +329,10 @@ open class BuildTask : Task, ICancelableTask {
         ) {
             args.Add("/deterministic-source-paths+")
         }
-        if !string.IsNullOrWhiteSpace(this.PathMap) {
-            args.Add(QuoteIfNeeded("/pathmap:${this.PathMap}"))
+        for pathMap in[]string? {this.SourceRootPathMap, this.PathMap, this.FallbackPathMap} {
+            if !string.IsNullOrWhiteSpace(pathMap) {
+                args.Add(QuoteIfNeeded("/pathmap:${pathMap}"))
+            }
         }
         if ResolveRuntimeAsync(this.RuntimeAsync, this.Features) {
             args.Add("/runtime-async+")
