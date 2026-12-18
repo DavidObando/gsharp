@@ -4017,6 +4017,13 @@ partial class CSharpToGSharpTranslator {
                             RawRoslynTypeReason.PrePassAnalysis
                         )
                     }
+                    if invocation.Expression is MemberBindingExpressionSyntax binding &&
+                        this.GetConditionalBindingReceiver(binding) is {} conditionalReceiver {
+                        return this.context.GetRawCSharpExpressionType(
+                            conditionalReceiver,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    }
                 }
                 if argument.Parent?.Parent is ObjectCreationExpressionSyntax objectCreation {
                     return this.context.GetRawCSharpExpressionType(objectCreation, RawRoslynTypeReason.PrePassAnalysis)

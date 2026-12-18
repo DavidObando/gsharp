@@ -552,9 +552,11 @@ using Imports;
 namespace Demo;
 public sealed class Node { }
 public sealed class Derived<U> : Base<Node> { }
+public sealed class GenericDerived<U> : Base<U> { }
 public static class P
 {
     private static string? Get() => null;
+    private static string? GetConditional() => null;
     private static Node? GetNode() => null;
     private static string[]? GetArray() => null;
     private static List<string?>? GetList() => null;
@@ -566,6 +568,7 @@ public static class P
         return store.WasNull;
     }
     public static void FixedReceiver() => Api.Fixed.Add(Get());
+    public static void ConditionalInheritedReceiver() => new GenericDerived<string>()?.Add(GetConditional());
     public static void SourceDefinedReceiver()
     {
         var nodeStore = new Store<Node>();
@@ -609,6 +612,7 @@ public static class P
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             Assert.Contains("store.Add(Get())", printed)
             Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
+            Assert.Contains("GetConditional()!!", printed)
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)
