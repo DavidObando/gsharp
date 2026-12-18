@@ -2823,7 +2823,7 @@ partial class CSharpToGSharpTranslator {
             if symbol is IMethodSymbol returningMethod &&
                 !returningMethod.ReturnsByRef &&
                 !returningMethod.ReturnsByRefReadonly &&
-                NullabilityImportAdapter.IsPlatformImportedTypeParameter(declared) &&
+                NullabilityImportAdapter.IsDeclaredOblivious(declared) &&
                 PartialPartnerAllowsObliviousPromotion(symbol) &&
                 this.ObliviousMethodReturnsNullableRefStorage(returningMethod) {
                 return true
@@ -3648,7 +3648,7 @@ partial class CSharpToGSharpTranslator {
             // gratuitous assertion on a legitimately-null argument turns a legal
             // C# call into a crash that translate, compile and ILVerify all pass.
             if this.IsImportedObliviousNullableTarget(targetSymbol, targetType, writtenValue) ||
-                this.IsObliviousImportedClassTypeParameterTarget(targetSymbol, writtenValue) {
+                this.IsObliviousImportedClassTypeParameterTarget(targetSymbol, targetType, writtenValue) {
                 return false
             }
             // Issue #3886: the DECLARATION side deliberately never promotes a
@@ -3950,6 +3950,7 @@ partial class CSharpToGSharpTranslator {
         // preserves C# behavior; `!!` would turn an allowed null into a throw.
         private func IsObliviousImportedClassTypeParameterTarget(
             targetSymbol ISymbol?,
+            targetType ITypeSymbol?,
             writtenValue ExpressionSyntax? = nil
         ) bool {
             if targetSymbol is not IParameterSymbol parameter {
@@ -3965,7 +3966,8 @@ partial class CSharpToGSharpTranslator {
                 TranslationContext.GetRawCSharpParameterType(original, RawRoslynTypeReason.PrePassAnalysis)
             }
             return declared is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Type} typeParameter &&
-                NullabilityImportAdapter.IsDeclaredOblivious(declared) &&
+                NullabilityImportAdapter.IsPlatformImportedTypeParameter(declared) &&
+                NullabilityImportAdapter.IsDeclaredOblivious(targetType) &&
                 !typeParameter.HasValueTypeConstraint &&
                 !typeParameter.HasUnmanagedTypeConstraint &&
                 this.TargetContractIsFrozenInMetadata(parameter)

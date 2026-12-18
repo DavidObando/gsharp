@@ -506,6 +506,14 @@ public static class C
         public void Add(T value) => WasNull = value is null;
     }
 }
+#nullable enable
+namespace Imports
+{
+    public static class Api
+    {
+        public static Store<string> Fixed { get; } = new Store<string>();
+    }
+}
 `
             let libraryTree = CSharpSyntaxTree.ParseText(librarySource, CSharpParseOptions(LanguageVersion.Latest))
             let library = CSharpCompilation.Create(
@@ -536,6 +544,7 @@ public static class P
         store.Add(Get());
         return store.WasNull;
     }
+    public static void FixedReceiver() => Api.Fixed.Add(Get());
     public static void Main() => Console.WriteLine(Run());
 }`
             let references = CSharpProjectLoader
@@ -563,6 +572,7 @@ public static class P
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             Assert.Contains("store.Add(Get())", printed)
+            Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
             let nativePath = Path.Combine(directory, "Native.dll")
             {
                 using let stream = File.Create(nativePath)
