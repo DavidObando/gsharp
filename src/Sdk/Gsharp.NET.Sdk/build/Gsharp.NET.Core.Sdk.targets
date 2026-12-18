@@ -210,9 +210,11 @@
     </ItemGroup>
     <MapGsharpSourceRootsTask SourceRoots="@(SourceRoot)"
                               Deterministic="$(DeterministicSourcePaths)"
-                              ProjectDirectory="$(MSBuildProjectDirectory)">
+                              ProjectDirectory="$(MSBuildProjectDirectory)"
+                              IntermediateDirectory="$(IntermediateOutputPath)">
       <Output TaskParameter="MappedSourceRoots" ItemName="_GsharpMappedSourceRoot" />
       <Output TaskParameter="ProjectDirectoryCovered" PropertyName="_GsharpProjectDirectoryCoveredBySourceRoot" />
+      <Output TaskParameter="IntermediateDirectoryCovered" PropertyName="_GsharpIntermediateDirectoryCoveredBySourceRoot" />
     </MapGsharpSourceRootsTask>
     <ItemGroup>
       <SourceRoot Remove="@(SourceRoot)" />
@@ -242,19 +244,32 @@
       <PathMap Condition="'$(PathMap)' == ''">$(_GsharpSourceRootPathMap)</PathMap>
     </PropertyGroup>
 
-    <!-- Fallback when DeterministicSourcePaths=true and no SourceRoot covers the
-         project directory (and no explicit PathMap was provided): map the
-         project directory (and any out-of-tree intermediate directory) so clean
-         CI builds across different directories emit identical PDB paths. -->
-    <PropertyGroup Condition="'$(_GsharpProjectDirectoryCoveredBySourceRoot)' != 'true' and '$(_GsharpHasUserPathMap)' != 'true'">
+    <PropertyGroup>
       <_GsharpNormalizedProjectDir>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)'))))</_GsharpNormalizedProjectDir>
       <_GsharpEscapedProjectDir>$(_GsharpNormalizedProjectDir.Replace(',', ',,').Replace('=', '=='))</_GsharpEscapedProjectDir>
       <_GsharpNormalizedIntermediateDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))'))))</_GsharpNormalizedIntermediateDir>
-      <_GsharpEscapedIntermediateDir Condition="'$(_GsharpNormalizedIntermediateDir)' != '' and !$(_GsharpNormalizedIntermediateDir.StartsWith('$(_GsharpNormalizedProjectDir)'))">$(_GsharpNormalizedIntermediateDir.Replace(',', ',,').Replace('=', '=='))</_GsharpEscapedIntermediateDir>
-      <_GsharpFallbackProjectPathMap Condition="'$(_GsharpEscapedIntermediateDir)' != ''">$(_GsharpEscapedProjectDir)=/_src/,$(_GsharpEscapedIntermediateDir)=/_obj/</_GsharpFallbackProjectPathMap>
-      <_GsharpFallbackProjectPathMap Condition="'$(_GsharpEscapedIntermediateDir)' == ''">$(_GsharpEscapedProjectDir)=/_src/</_GsharpFallbackProjectPathMap>
-      <PathMap Condition="'$(PathMap)' != ''">$(PathMap),$(_GsharpFallbackProjectPathMap)</PathMap>
-      <PathMap Condition="'$(PathMap)' == ''">$(_GsharpFallbackProjectPathMap)</PathMap>
+      <_GsharpEscapedIntermediateDir Condition="'$(_GsharpNormalizedIntermediateDir)' != ''">$(_GsharpNormalizedIntermediateDir.Replace(',', ',,').Replace('=', '=='))</_GsharpEscapedIntermediateDir>
+      <_GsharpIntermediateWithinProject Condition="'$(_GsharpNormalizedIntermediateDir)' != '' and $(_GsharpNormalizedIntermediateDir.StartsWith('$(_GsharpNormalizedProjectDir)'))">true</_GsharpIntermediateWithinProject>
+    </PropertyGroup>
+
+    <!-- Map an uncovered project only when the user has not supplied a path map. -->
+    <PropertyGroup Condition="'$(_GsharpProjectDirectoryCoveredBySourceRoot)' != 'true' and '$(_GsharpHasUserPathMap)' != 'true'">
+      <_GsharpProjectFallbackPathMap>$(_GsharpEscapedProjectDir)=/_src/</_GsharpProjectFallbackPathMap>
+      <_GsharpProjectFallbackActive>true</_GsharpProjectFallbackActive>
+    </PropertyGroup>
+
+    <!-- Map an uncovered intermediate directory independently of project coverage.
+         Append the fallback after user mappings so an explicit equal-length mapping wins. -->
+    <PropertyGroup Condition="'$(_GsharpIntermediateDirectoryCoveredBySourceRoot)' != 'true' and '$(_GsharpEscapedIntermediateDir)' != '' and ('$(_GsharpProjectFallbackActive)' != 'true' or '$(_GsharpIntermediateWithinProject)' != 'true')">
+      <_GsharpIntermediateFallbackPathMap>$(_GsharpEscapedIntermediateDir)=/_obj/</_GsharpIntermediateFallbackPathMap>
+    </PropertyGroup>
+
+    <PropertyGroup>
+      <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' != '' and '$(_GsharpIntermediateFallbackPathMap)' != ''">$(_GsharpProjectFallbackPathMap),$(_GsharpIntermediateFallbackPathMap)</_GsharpFallbackPathMap>
+      <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' != '' and '$(_GsharpIntermediateFallbackPathMap)' == ''">$(_GsharpProjectFallbackPathMap)</_GsharpFallbackPathMap>
+      <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' == '' and '$(_GsharpIntermediateFallbackPathMap)' != ''">$(_GsharpIntermediateFallbackPathMap)</_GsharpFallbackPathMap>
+      <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' != ''">$(PathMap),$(_GsharpFallbackPathMap)</PathMap>
+      <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' == ''">$(_GsharpFallbackPathMap)</PathMap>
     </PropertyGroup>
   </Target>
 

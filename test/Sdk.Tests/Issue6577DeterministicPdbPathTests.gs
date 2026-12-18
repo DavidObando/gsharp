@@ -99,6 +99,78 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
     }
 
     @Fact
+    func CleanReleaseBuilds_MapsIntermediateDocumentsOutsideCoveredSourceRoot() {
+        let dirA = Path.Combine(this.root, "intermediate-a", "ReproLib")
+        let dirB = Path.Combine(this.root, "intermediate-b-longer", "ReproLib")
+        let intermediateA = Path.Combine(this.root, "external-obj-a") + Path.DirectorySeparatorChar.ToString()
+        let intermediateB = Path.Combine(this.root, "external-obj-b-longer") + Path.DirectorySeparatorChar.ToString()
+        Directory.CreateDirectory(intermediateA)
+        Directory.CreateDirectory(intermediateB)
+        let generatedSource = `package ReproLib
+
+class Generated {
+    func Value() int32 -> 1
+}
+`
+        File.WriteAllText(Path.Combine(intermediateA, "Generated.gs"), generatedSource)
+        File.WriteAllText(Path.Combine(intermediateB, "Generated.gs"), generatedSource)
+        let projA = WriteStandaloneProject(
+            dirA,
+            enableSourceControl: false,
+            includeSourceRoot: true,
+            includeIntermediateSource: true
+        )
+        let projB = WriteStandaloneProject(
+            dirB,
+            enableSourceControl: false,
+            includeSourceRoot: true,
+            includeIntermediateSource: true
+        )
+
+        let resA = RunDotnet(
+            dirA,
+            "build",
+            projA,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:q",
+            "-p:ContinuousIntegrationBuild=true",
+            "-p:IntermediateOutputPath=${intermediateA}"
+        )
+        Assert.True(resA.ExitCode == 0, resA.Output)
+        let resB = RunDotnet(
+            dirB,
+            "build",
+            projB,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:q",
+            "-p:ContinuousIntegrationBuild=true",
+            "-p:IntermediateOutputPath=${intermediateB}"
+        )
+        Assert.True(resB.ExitCode == 0, resB.Output)
+
+        let tfm = TargetFrameworkName()
+        let dllA = File.ReadAllBytes(Path.Combine(dirA, "bin", "Release", tfm, "ReproLib.dll"))
+        let dllB = File.ReadAllBytes(Path.Combine(dirB, "bin", "Release", tfm, "ReproLib.dll"))
+        let pdbA = File.ReadAllBytes(Path.Combine(dirA, "bin", "Release", tfm, "ReproLib.pdb"))
+        let pdbB = File.ReadAllBytes(Path.Combine(dirB, "bin", "Release", tfm, "ReproLib.pdb"))
+        Assert.Equal(Sha256Hex(dllA), Sha256Hex(dllB))
+        Assert.Equal(Sha256Hex(pdbA), Sha256Hex(pdbB))
+
+        let docs = ReadDocumentNames(pdbA)
+        let libDoc = Assert.Single(docs, (name string) -> name.EndsWith("/Lib.gs", StringComparison.Ordinal))
+        Assert.StartsWith("/_", libDoc, StringComparison.Ordinal)
+        Assert.Contains("/_obj/Generated.gs", docs)
+        for doc in docs {
+            Assert.DoesNotContain("intermediate-a", doc, StringComparison.OrdinalIgnoreCase)
+            Assert.DoesNotContain("intermediate-b", doc, StringComparison.OrdinalIgnoreCase)
+            Assert.DoesNotContain("external-obj", doc, StringComparison.OrdinalIgnoreCase)
+        }
+    }
+
     func CleanReleaseBuilds_AcrossDifferentGitClones_WithContinuousIntegrationBuild_AreByteIdenticalWithSourceLink() {
         let originDir = Path.Combine(this.root, "origin-repo")
         let cloneA = Path.Combine(this.root, "git-a")
@@ -287,6 +359,16 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
         Assert.Equal("/_1/", detTask.MappedSourceRoots[1].GetMetadata("MappedPath"))
         Assert.Equal("/_/sub/", detTask.MappedSourceRoots[2].GetMetadata("MappedPath"))
 
+        let intermediateTask = MapGsharpSourceRootsTask{
+            SourceRoots: cast[[]ITaskItem]([]TaskItem{TaskItem("/repo/main")}),
+            Deterministic: true,
+            ProjectDirectory: "/repo/main/project",
+            IntermediateDirectory: "../../obj"
+        }
+        Assert.True(intermediateTask.Execute())
+        Assert.True(intermediateTask.ProjectDirectoryCovered)
+        Assert.False(intermediateTask.IntermediateDirectoryCovered)
+
         let localTask = MapGsharpSourceRootsTask{
             SourceRoots: cast[[]ITaskItem]([]TaskItem{TaskItem("/repo/main")}),
             Deterministic: false
@@ -300,7 +382,9 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
         directory string,
         enableSourceControl bool,
         publishRepositoryUrl bool = false,
-        useSharedCompilation bool = false
+        useSharedCompilation bool = false,
+        includeSourceRoot bool = false,
+        includeIntermediateSource bool = false
     ) string {
         Directory.CreateDirectory(directory)
         let targetFramework = TargetFrameworkName()
@@ -333,6 +417,8 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup><Compile Include="Lib.gs" /></ItemGroup>
+  <ItemGroup Condition="'__SOURCE_ROOT__' == 'true'"><SourceRoot Include="$(MSBuildProjectDirectory)" /></ItemGroup>
+  <ItemGroup Condition="'__INTERMEDIATE_SOURCE__' == 'true'"><Compile Include="$(IntermediateOutputPath)Generated.gs" /></ItemGroup>
 </Project>`.Replace(
                 "__TFM__",
                 targetFramework
@@ -362,6 +448,20 @@ class Issue6577DeterministicPdbPathTests : IDisposable {
             ).Replace(
                 "__PUBURL__",
                 if publishRepositoryUrl {
+                    "true"
+                } else {
+                    "false"
+                }
+            ).Replace(
+                "__SOURCE_ROOT__",
+                if includeSourceRoot {
+                    "true"
+                } else {
+                    "false"
+                }
+            ).Replace(
+                "__INTERMEDIATE_SOURCE__",
+                if includeIntermediateSource {
                     "true"
                 } else {
                     "false"

@@ -33,6 +33,10 @@ open class MapGsharpSourceRootsTask : Task {
     /// Gets or sets the project directory to test against top-level source roots.
     prop ProjectDirectory string?
 
+    /// Gets or sets the intermediate output directory to test against source roots.
+    /// Relative paths are resolved from (cref:ProjectDirectory).
+    prop IntermediateDirectory string?
+
     private var _mappedSourceRoots[]ITaskItem = Array.Empty[ITaskItem]()!!
 
     /// Gets the deduplicated `@(SourceRoot)` items with `MappedPath` populated.
@@ -54,11 +58,19 @@ open class MapGsharpSourceRootsTask : Task {
         private set;
     }
 
+    /// Gets whether (cref:IntermediateDirectory) falls inside a top-level source root.
+    @Output
+    prop IntermediateDirectoryCovered bool {
+        get;
+        private set;
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
     open override func Execute() bool {
         this.ProjectDirectoryCovered = false
+        this.IntermediateDirectoryCovered = false
         let items = this.SourceRoots
         if items == nil || items.Length == 0 {
             this.MappedSourceRoots = Array.Empty[ITaskItem]()!!
@@ -100,6 +112,24 @@ open class MapGsharpSourceRootsTask : Task {
         } else {
             nil
         }
+        let intermediateDir = this.IntermediateDirectory
+        let normalizedIntermediateDir string? = if intermediateDir != nil && !string.IsNullOrWhiteSpace(
+            intermediateDir
+        ) {
+            let baseDirectory = if projectDir != nil && !string.IsNullOrWhiteSpace(projectDir) {
+                projectDir
+            } else {
+                Directory.GetCurrentDirectory()
+            }
+            let fullPath = if Path.IsPathRooted(intermediateDir) {
+                Path.GetFullPath(intermediateDir)
+            } else {
+                Path.GetFullPath(Path.Combine(baseDirectory, intermediateDir))
+            }
+            NormalizeForPrefixMatch(fullPath)
+        } else {
+            nil
+        }
         let prefixComparison = if Path.DirectorySeparatorChar == '\\' {
             StringComparison.OrdinalIgnoreCase
         } else {
@@ -108,9 +138,15 @@ open class MapGsharpSourceRootsTask : Task {
         if !this.Deterministic {
             for item in deduplicated {
                 item.SetMetadata("MappedPath", item.ItemSpec)
-                if normalizedProjectDir != nil && string.IsNullOrEmpty(item.GetMetadata("NestedRoot")) &&
-                    IsDirectoryPrefixOf(item.ItemSpec, normalizedProjectDir, prefixComparison) {
-                    this.ProjectDirectoryCovered = true
+                if string.IsNullOrEmpty(item.GetMetadata("NestedRoot")) {
+                    if normalizedProjectDir != nil &&
+                        IsDirectoryPrefixOf(item.ItemSpec, normalizedProjectDir, prefixComparison) {
+                        this.ProjectDirectoryCovered = true
+                    }
+                    if normalizedIntermediateDir != nil &&
+                        IsDirectoryPrefixOf(item.ItemSpec, normalizedIntermediateDir, prefixComparison) {
+                        this.IntermediateDirectoryCovered = true
+                    }
                 }
             }
             this.MappedSourceRoots = deduplicated.ToArray()
@@ -129,6 +165,10 @@ open class MapGsharpSourceRootsTask : Task {
             if normalizedProjectDir != nil &&
                 IsDirectoryPrefixOf(item.ItemSpec, normalizedProjectDir, prefixComparison) {
                 this.ProjectDirectoryCovered = true
+            }
+            if normalizedIntermediateDir != nil &&
+                IsDirectoryPrefixOf(item.ItemSpec, normalizedIntermediateDir, prefixComparison) {
+                this.IntermediateDirectoryCovered = true
             }
         }
         for item in deduplicated {

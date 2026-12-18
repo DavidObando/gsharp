@@ -5241,7 +5241,8 @@ internal partial class ExpressionBinder {
             } else {
                 default(ExpressionSyntax?)
             },
-            suppliedIndexCount
+            suppliedIndexCount,
+            pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
         )
         var orderedArguments = arguments
         if arguments.Length < indexParameters.Length {
@@ -13110,7 +13111,8 @@ internal partial class ExpressionBinder {
                 getCurrentFunction(),
                 parameters,
                 callSyntax.Arguments,
-                downstreamMapping
+                downstreamMapping,
+                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
             )
         )
         if resolution.IsExpanded {

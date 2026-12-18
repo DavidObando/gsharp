@@ -579,7 +579,8 @@ internal partial class DeclarationBinder {
                     getCurrentFunction(),
                     ctorParams,
                     argSyntax,
-                    boundArguments.Count
+                    boundArguments.Count,
+                    pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
                 )
             } else {
                 default(CallerInfoContext)
@@ -617,7 +618,8 @@ internal partial class DeclarationBinder {
                         getCurrentFunction(),
                         ctorParams,
                         argSyntax,
-                        boundArguments.Count
+                        boundArguments.Count,
+                        pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
                     )
                 } else {
                     default(CallerInfoContext)
@@ -630,7 +632,8 @@ internal partial class DeclarationBinder {
                 getCurrentFunction(),
                 ctorParams,
                 argSyntax,
-                suppliedArgumentCount
+                suppliedArgumentCount,
+                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
             )
         } else {
             default(CallerInfoContext)
@@ -1042,7 +1045,8 @@ internal partial class DeclarationBinder {
                         default(ExpressionSyntax?)
                     }
                 ),
-                boundArguments.Count
+                boundArguments.Count,
+                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
             )
         } else {
             default(CallerInfoContext)
@@ -1239,7 +1243,8 @@ internal partial class DeclarationBinder {
                         default(ExpressionSyntax?)
                     }
                 ),
-                boundArguments.Count
+                boundArguments.Count,
+                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
             )
         } else {
             default(CallerInfoContext)

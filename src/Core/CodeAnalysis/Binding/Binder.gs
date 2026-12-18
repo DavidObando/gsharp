@@ -8674,7 +8674,8 @@ partial class Binder {
                         IsFork: bodyOptions.IsFork,
                         ReuseCounter: bodyOptions.ReuseCounter,
                         IsBodyOnlyDelta: false,
-                        DirtyMembersOnly: false
+                        DirtyMembersOnly: false,
+                        PathMap: bodyOptions.PathMap
                     )
                 } else {
                     let mergedDirty = if bodyOptions.DirtyMembers is {} existing {
@@ -8690,7 +8691,8 @@ partial class Binder {
                         IsFork: bodyOptions.IsFork,
                         ReuseCounter: bodyOptions.ReuseCounter,
                         IsBodyOnlyDelta: false,
-                        DirtyMembersOnly: false
+                        DirtyMembersOnly: false,
+                        PathMap: bodyOptions.PathMap
                     )
                 }
             } else {

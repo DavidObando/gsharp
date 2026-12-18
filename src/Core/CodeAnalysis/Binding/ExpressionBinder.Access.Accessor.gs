@@ -5743,7 +5743,8 @@ internal partial class ExpressionBinder {
                     ce.Location,
                     getCurrentFunction(),
                     method.Parameters,
-                    parameterSyntax
+                    parameterSyntax,
+                    pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
                 )
                 for var i = 0; i < filledArguments.Count; i++ {
                     filledArguments[i] ??= OverloadResolver.CreateOptionalUserDefaultArgument(
@@ -5762,7 +5763,8 @@ internal partial class ExpressionBinder {
                 ce.Location,
                 getCurrentFunction(),
                 method.Parameters,
-                parameterSyntax
+                parameterSyntax,
+                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
             )
             if isVariadic && arguments.Length < fixedParamCount {
                 let padded = ImmutableArray.CreateBuilder[BoundExpression](fixedParamCount)

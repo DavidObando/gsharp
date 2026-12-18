@@ -111,7 +111,8 @@ open class Compilation : IDisposable {
             submission SubmissionBindingOptions?,
             recordMemberGroups bool,
             assemblyName string?,
-            preprocessorSymbols ImmutableHashSet[string]?
+            preprocessorSymbols ImmutableHashSet[string]?,
+            pathMap ImmutableArray[KeyValuePair[string, string]]
         ) {
             ExplicitReferences = explicitReferences
             ResolvedReferences = resolvedReferences
@@ -126,6 +127,7 @@ open class Compilation : IDisposable {
             RecordMemberGroups = recordMemberGroups
             AssemblyName = assemblyName
             PreprocessorSymbols = preprocessorSymbols
+            PathMap = pathMap
         }
 
         internal prop ExplicitReferences ReferenceResolver? {
@@ -167,6 +169,9 @@ open class Compilation : IDisposable {
         internal prop PreprocessorSymbols ImmutableHashSet[string]? {
             get;
         }
+        internal prop PathMap ImmutableArray[KeyValuePair[string, string]] {
+            get;
+        }
 
         internal func Matches(target Compilation) bool {
             let sameRefs = if ExplicitReferences == nil && target.References == nil {
@@ -187,7 +192,10 @@ open class Compilation : IDisposable {
                 object.ReferenceEquals(Submission, target.Submission) &&
                 RecordMemberGroups == target.RecordMemberGroups &&
                 string.Equals(AssemblyName, target.assemblyName, StringComparison.Ordinal) &&
-                target.SamePreprocessorSymbols(PreprocessorSymbols, target.PreprocessorSymbols)
+                target.SamePreprocessorSymbols(PreprocessorSymbols, target.PreprocessorSymbols) &&
+                PathMap.SequenceEqual(
+                target.DebugInformation?.PathMap ?? ImmutableArray[KeyValuePair[string, string]].Empty
+            )
         }
     }
 
@@ -786,7 +794,7 @@ open class Compilation : IDisposable {
         while true {
             ThrowIfDisposed()
             let published = Volatile.Read[BoundProgram?](&this.boundProgram)
-            if published != nil {
+            if published != nil && MatchesBoundProgramOptions(this) {
                 return published
             }
             let generation = Volatile.Read(&this.bindingGeneration)
@@ -823,7 +831,19 @@ open class Compilation : IDisposable {
                     continue
                 }
                 if boundProgram != nil {
-                    return boundProgram!!
+                    if MatchesBoundProgramOptions(this) {
+                        return boundProgram!!
+                    }
+                    // PathMap affects bound caller-file constants, so discard stale bodies before rebinding.
+                    Volatile.Write[BoundProgram?](&this.boundProgram, nil)
+                    Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
+                    Volatile.Write[BindingOptionsSnapshot?](
+                        &this.boundGlobalScopeOptions,
+                        CaptureCurrentBindingOptions(declarations.References)
+                    )
+                    if BodyCache is {} bodyCache {
+                        bodyCache.Clear()
+                    }
                 }
                 using let measurement = CompilationMeasurements.BeginPhase("bodies")
                 using let overlayScope = EnterSymbolOverlay()
@@ -850,7 +870,8 @@ open class Compilation : IDisposable {
                         reuseCounter,
                         IsBodyOnlyDelta: isBodyOnlyReuse,
                         DirtyMembersOnly: dirtyMembersOnly,
-                        RelocatedBodyDiagnostics: relocatedBodyDiagnostics
+                        RelocatedBodyDiagnostics: relocatedBodyDiagnostics,
+                        PathMap: DebugInformation?.PathMap ?? ImmutableArray[KeyValuePair[string, string]].Empty
                     ),
                     WorkBudget
                 )
@@ -2129,7 +2150,8 @@ open class Compilation : IDisposable {
         Submission,
         RecordMemberGroups,
         assemblyName,
-        PreprocessorSymbols
+        PreprocessorSymbols,
+        DebugInformation?.PathMap ?? ImmutableArray[KeyValuePair[string, string]].Empty
     )
 
     private func CanReuseBoundStateFor(target Compilation) bool {
@@ -2196,7 +2218,10 @@ open class Compilation : IDisposable {
             Submission == nil &&
             bound.RecordMemberGroups == RecordMemberGroups &&
             string.Equals(bound.assemblyName, assemblyName, StringComparison.Ordinal) &&
-            SamePreprocessorSymbols(bound.PreprocessorSymbols, PreprocessorSymbols)
+            SamePreprocessorSymbols(bound.PreprocessorSymbols, PreprocessorSymbols) &&
+            (bound.DebugInformation?.PathMap ?? ImmutableArray[KeyValuePair[string, string]].Empty).SequenceEqual(
+            DebugInformation?.PathMap ?? ImmutableArray[KeyValuePair[string, string]].Empty
+        )
     }
 
     private func SamePreprocessorSymbols(left ImmutableHashSet[string]?, right ImmutableHashSet[string]?) bool {

@@ -1985,7 +1985,8 @@ internal partial class ExpressionBinder {
                     default(ImmutableArray[int32])
                 } else {
                     resolution.ParameterMapping
-                }
+                },
+                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
             )
         )
         let refKinds = ComputeArgumentRefKinds(parameters)
@@ -6204,7 +6205,8 @@ internal partial class ExpressionBinder {
                             default(ExpressionSyntax?)
                         },
                         boundIndices.Length + 1,
-                        resolveReceiverText: () -> CallerInfo.ResolveIndexerReceiverText(boundIndices, receiverSyntax)
+                        resolveReceiverText: () -> CallerInfo.ResolveIndexerReceiverText(boundIndices, receiverSyntax),
+                        pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
                     )
                 )
                 if rk == RefKind.In {

@@ -8,14 +8,17 @@ import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Text
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
+import System.Runtime.CompilerServices
 import Xunit
 
 /// Issue #6577: deterministic CodeView PDB paths and `/pathmap:` Portable PDB
@@ -120,6 +123,54 @@ open class Issue6577DeterministicPdbPathTests {
         Assert.Equal(buildA.Pdb, buildB.Pdb)
         Assert.Equal("App.pdb", ReadCodeViewPath(buildA.Pe))
         Assert.Equal([]string{"/_/src/Main.gs"}, ReadDocumentNames(buildA.Pdb))
+    }
+
+    @Fact
+    func Compilation_RebindsCallerFilePathWhenPathMapChanges() {
+        let source = `package App
+import System.Runtime.CompilerServices
+
+func CallerFile(@CallerFilePath path string? = nil) string -> path ?? ""
+func ReadCallerFile() string -> CallerFile()
+`
+        using let references = ReferenceResolver.Default()
+        let compilation = Compilation(references, SyntaxTree.Parse(SourceText.From(source, "/dirA/Main.gs"))){
+            IsLibrary = true,
+            DebugInformation = DebugInformationOptions{
+                Format: DebugInformationFormat.Portable,
+                Deterministic: true,
+                DeterministicSourcePaths: true,
+                PathMap: ImmutableArray.Create(KeyValuePair[string, string]("/dirA", "/_a/"))
+            }
+        }
+
+        using let firstPe = MemoryStream()
+        using let firstPdb = MemoryStream()
+        let firstResult = compilation.Emit(
+            peStream: firstPe,
+            pdbStream: firstPdb,
+            refStream: nil,
+            assemblyName: "App",
+            assemblyVersion: "1.0.0.0"
+        )
+        Assert.True(firstResult.Success, string.Join("\n", firstResult.Diagnostics.Select((d Diagnostic) -> d.Message)))
+        Assert.Contains("/_a/Main.gs", Encoding.Unicode.GetString(firstPe.ToArray()), StringComparison.Ordinal)
+
+        compilation.DebugInformation!!.PathMap = ImmutableArray.Create(KeyValuePair[string, string]("/dirA", "/_b/"))
+        using let secondPe = MemoryStream()
+        using let secondPdb = MemoryStream()
+        let secondResult = compilation.Emit(
+            peStream: secondPe,
+            pdbStream: secondPdb,
+            refStream: nil,
+            assemblyName: "App",
+            assemblyVersion: "1.0.0.0"
+        )
+        Assert.True(
+            secondResult.Success,
+            string.Join("\n", secondResult.Diagnostics.Select((d Diagnostic) -> d.Message))
+        )
+        Assert.Contains("/_b/Main.gs", Encoding.Unicode.GetString(secondPe.ToArray()), StringComparison.Ordinal)
     }
 
     @Fact
