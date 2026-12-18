@@ -1939,6 +1939,8 @@ internal shared class RefCapabilities {
                 (property.Receiver == nil || ReceiverContributesRefScope(property, property.Receiver))
         )
         case call is BoundCallExpression: call.Function.ReturnRefKind == RefKind.RefReadOnly
+        case call is BoundFunctionPointerInvocationExpression: call.FunctionPointerType.ReturnRefKind ==
+        RefKind.RefReadOnly
         case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly ||
             (
             call.Method.ReturnRefKind == RefKind.Ref &&

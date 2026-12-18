@@ -1070,6 +1070,9 @@ internal shared class ConversionMetadataHelpers {
     ) bool {
         let a = StripModifiers(left) ?? left
         let b = StripModifiers(right) ?? right
+        if !FunctionPointerRefKindsMatch(a, b) {
+            return false
+        }
         if a is FunctionPointerTypeSymbol srcA && b is FunctionPointerTypeSymbol srcB {
             return srcA.SignatureEquals(srcB, equivalent)
         }
@@ -1187,6 +1190,9 @@ internal shared class ConversionMetadataHelpers {
         }
         let a = StripModifiers(left) ?? left
         let b = StripModifiers(right) ?? right
+        if !FunctionPointerRefKindsMatch(a, b) {
+            return false
+        }
         if a is MetadataFunctionPointerTypeSymbol && b is MetadataFunctionPointerTypeSymbol {
             return false
         }
@@ -1207,6 +1213,96 @@ internal shared class ConversionMetadataHelpers {
         }
         for var i = 0; i < paramsA.Length; i++ {
             if !equivalent(paramsA[i], paramsB[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func FunctionPointerRefKindsMatch(left TypeSymbol, right TypeSymbol) bool {
+        if !TryGetFunctionPointerRefKinds(left, out var leftParameters, out var leftReturn) ||
+            !TryGetFunctionPointerRefKinds(right, out var rightParameters, out var rightReturn) ||
+            leftReturn != rightReturn ||
+            leftParameters.Length != rightParameters.Length {
+            return false
+        }
+        for var i = 0; i < leftParameters.Length; i++ {
+            if leftParameters[i] != rightParameters[i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func TryGetFunctionPointerRefKinds(
+        pointer TypeSymbol,
+        out parameters ImmutableArray[RefKind],
+        out result RefKind
+    ) bool {
+        parameters = default(ImmutableArray[RefKind])
+        result = RefKind.None
+        if pointer is FunctionPointerTypeSymbol source {
+            if source.HasUnsupportedModifiers {
+                return false
+            }
+            let kinds = ImmutableArray.CreateBuilder[RefKind](source.Arity)
+            for var i = 0; i < source.Arity; i++ {
+                kinds.Add(source.GetParameterRefKind(i))
+            }
+            parameters = kinds.MoveToImmutable()
+            result = source.ReturnRefKind
+            return true
+        }
+        if pointer is MetadataFunctionPointerTypeSymbol metadata {
+            if !TryGetMetadataPositionRefKind(metadata.ReturnType, isReturn: true, out result) {
+                return false
+            }
+            let kinds = ImmutableArray.CreateBuilder[RefKind](metadata.ParameterTypes.Length)
+            for parameter in metadata.ParameterTypes {
+                if !TryGetMetadataPositionRefKind(parameter, isReturn: false, out var kind) {
+                    return false
+                }
+                kinds.Add(kind)
+            }
+            parameters = kinds.MoveToImmutable()
+            return true
+        }
+        return false
+    }
+
+    private func TryGetMetadataPositionRefKind(position TypeSymbol, isReturn bool, out kind RefKind) bool {
+        let stripped = StripModifiers(position) ?? position
+        kind = if stripped is ByRefTypeSymbol {
+            RefKind.Ref
+        } else {
+            RefKind.None
+        }
+        for modifier in MetadataModifiers.Of(position) {
+            let key = MetadataTypeKeys.Of(modifier.Type)
+            let separator = key.IndexOf('!')
+            let name = if separator >= 0 {
+                key.Substring(separator + 1)
+            } else {
+                key
+            }
+            if !modifier.IsRequired {
+                if name == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
+                    return false
+                }
+                continue
+            }
+            if kind != RefKind.Ref {
+                return false
+            }
+            if name == "System.Runtime.InteropServices.InAttribute" {
+                kind = if isReturn {
+                    RefKind.RefReadOnly
+                } else {
+                    RefKind.In
+                }
+            } else if !isReturn && name == "System.Runtime.InteropServices.OutAttribute" {
+                kind = RefKind.Out
+            } else {
                 return false
             }
         }
@@ -1238,7 +1334,7 @@ internal shared class ConversionMetadataHelpers {
                 return false
             }
             for modifier in MetadataModifiers.Of(metaFp.ReturnType) {
-                if modifier.IsRequired || !MetadataModifiers.IsCallingConvention(modifier.Type) {
+                if !modifier.IsRequired && !MetadataModifiers.IsCallingConvention(modifier.Type) {
                     return false
                 }
             }
@@ -1251,8 +1347,10 @@ internal shared class ConversionMetadataHelpers {
             }
             let paramBuilder = ImmutableArray.CreateBuilder[TypeSymbol](metaFp.ParameterTypes.Length)
             for p in metaFp.ParameterTypes {
-                if !MetadataModifiers.Of(p).IsEmpty {
-                    return false
+                for modifier in MetadataModifiers.Of(p) {
+                    if !modifier.IsRequired {
+                        return false
+                    }
                 }
                 paramBuilder.Add(StripModifiers(p) ?? p)
             }

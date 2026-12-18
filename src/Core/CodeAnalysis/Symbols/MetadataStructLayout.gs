@@ -1808,7 +1808,7 @@ internal shared class MetadataStructLayout {
         if type is TypeParameterSymbol {
             return false
         }
-        if (unmanaged || callback) && type is TupleTypeSymbol tupleSym {
+        if unmanaged && type is TupleTypeSymbol tupleSym {
             if !visiting.Add(tupleSym) {
                 return false
             }

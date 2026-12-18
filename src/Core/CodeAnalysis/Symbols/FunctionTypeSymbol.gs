@@ -644,6 +644,9 @@ class FunctionTypeSymbol : TypeSymbol {
                     builder.Append(')')
                 }
                 case functionPointer is FunctionPointerTypeSymbol {
+                    if functionPointer.HasUnsupportedModifiers {
+                        builder.Append("!unsupported:").Append(functionPointer.UnsupportedModifierKey)
+                    }
                     if functionPointer.IsManaged {
                         builder.Append("!fnptr:m(")
                     } else if functionPointer.IsUnmanagedExtended {
@@ -660,9 +663,10 @@ class FunctionTypeSymbol : TypeSymbol {
                         if i > 0 {
                             builder.Append(',')
                         }
+                        builder.Append(int32(functionPointer.GetParameterRefKind(i))).Append(':')
                         appendComponent(builder, functionPointer.ParameterTypes[i])
                     }
-                    builder.Append(")->")
+                    builder.Append(")->").Append(int32(functionPointer.ReturnRefKind)).Append(':')
                     appendComponent(builder, functionPointer.ReturnType)
                     builder.Append(')')
                 }

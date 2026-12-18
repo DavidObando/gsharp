@@ -236,11 +236,7 @@ internal partial class ExpressionBinder {
             return operand
         }
         if operand is BoundClrMethodGroupExpression clrGroup {
-            if !binderCtx.InUnsafeContext ||
-                clrGroup.Receiver != nil ||
-                clrGroup.Candidates.Length != 1 ||
-                !clrGroup.Candidates[0].IsStatic ||
-                clrGroup.Candidates[0].ContainsGenericParameters {
+            if clrGroup.Candidates.Length != 1 {
                 Diagnostics.ReportFunctionPointerAddressOfMismatch(
                     syntax.OperatorToken.Location,
                     "taking the address requires an unsafe context and a single static, non-generic method"
@@ -248,8 +244,12 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression.WithFailedOperands(clrGroup)
             }
             let method = clrGroup.Candidates[0]
+            if !IsMethodAddressable(syntax, nil, method, clrGroup.Receiver != nil) {
+                return BoundErrorExpression.WithFailedOperands(clrGroup)
+            }
             let parameters = method.GetParameters()
             let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
+            let parameterKinds = ImmutableArray.CreateBuilder[RefKind](parameters.Length)
             let declaringType = method.DeclaringType
             let owner = clrGroup.DeclaringTypeSymbol ?? if declaringType != nil {
                 ImportedTypeSymbol.GetWithoutNullability(declaringType, NullabilityFreeReason.TypeStructure)
@@ -265,8 +265,10 @@ internal partial class ExpressionBinder {
             }
             for var i = 0; i < parameters.Length; i++ {
                 parameterTypes.Add(MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, i))
+                parameterKinds.Add(RefCapabilities.GetParameterRefKind(parameters[i]))
             }
             let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
+            let returnKind = RefCapabilities.GetReturnRefKind(method)
             let conventions = ImmutableArray.CreateBuilder[string]()
             let seen = HashSet[string](StringComparer.Ordinal)
             var isUnmanaged = false
@@ -323,21 +325,15 @@ internal partial class ExpressionBinder {
             if fpType == nil {
                 return BoundErrorExpression.WithFailedOperands(clrGroup)
             }
-            let resolved = BoundClrMethodGroupExpression(syntax, nil, method, fpType){
+            let exactType = fpType.WithRefKinds(parameterKinds.MoveToImmutable(), returnKind)
+            let resolved = BoundClrMethodGroupExpression(syntax, nil, method, exactType){
                 DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol
             }
             // The wrapper keeps conversions from treating this pointer as a delegate method group.
-            return BoundConversionExpression(syntax, fpType, resolved)
+            return BoundConversionExpression(syntax, exactType, resolved)
         }
         // ADR-0122 §9: `&StaticMethod` produces a function pointer with CIL `ldftn`.
         if operand is BoundMethodGroupExpression methodGroup {
-            if !binderCtx.InUnsafeContext {
-                Diagnostics.ReportFunctionPointerAddressOfMismatch(
-                    syntax.OperatorToken.Location,
-                    "taking the address of a method as a function pointer requires an 'unsafe' context"
-                )
-                return BoundErrorExpression.WithFailedOperands(methodGroup)
-            }
             if methodGroup.Candidates.Length != 1 || methodGroup.Function == nil {
                 Diagnostics.ReportFunctionPointerAddressOfMismatch(
                     syntax.OperatorToken.Location,
@@ -346,18 +342,7 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
             let target = methodGroup.Function
-            if methodGroup.Receiver != nil || target.IsInstanceMethod {
-                Diagnostics.ReportFunctionPointerAddressOfMismatch(
-                    syntax.OperatorToken.Location,
-                    "only a static or free function can be taken as a function pointer (instance methods are not supported)"
-                )
-                return BoundErrorExpression.WithFailedOperands(methodGroup)
-            }
-            if target.IsGeneric {
-                Diagnostics.ReportFunctionPointerAddressOfMismatch(
-                    syntax.OperatorToken.Location,
-                    "a generic method cannot be taken as a function pointer"
-                )
+            if !IsMethodAddressable(syntax, target, nil, methodGroup.Receiver != nil) {
                 return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
             // Issue #2067: `&Foo.Private` (method-group-to-delegate /
@@ -378,19 +363,36 @@ internal partial class ExpressionBinder {
                 )
             }
             let fpParamTypes = ImmutableArray.CreateBuilder[TypeSymbol](target.Parameters.Length)
+            let fpParamKinds = ImmutableArray.CreateBuilder[RefKind](target.Parameters.Length)
             for p in target.Parameters {
-                fpParamTypes.Add(p.Type)
+                fpParamTypes.Add(
+                    if p.RefKind == RefKind.None {
+                        p.Type
+                    } else {
+                        ByRefTypeSymbol.Get(p.Type)
+                    }
+                )
+                fpParamKinds.Add(p.RefKind)
             }
+            let resultType = target.Type ?? TypeSymbol.Void
             let fpType = TryBindFunctionPointerTypeFromMethod(
                 syntax,
                 target,
                 fpParamTypes.MoveToImmutable(),
-                target.Type ?? TypeSymbol.Void
+                if target.ReturnRefKind == RefKind.None {
+                    resultType
+                } else {
+                    ByRefTypeSymbol.Get(resultType)
+                }
             )
             if fpType == nil {
                 return BoundErrorExpression.WithFailedOperands(methodGroup)
             }
-            return BoundFunctionPointerFromMethodExpression(syntax, target, fpType)
+            return BoundFunctionPointerFromMethodExpression(
+                syntax,
+                target,
+                fpType.WithRefKinds(fpParamKinds.MoveToImmutable(), target.ReturnRefKind)
+            )
         }
         // GS9005: cannot take address of a constant binding. General block
         // expressions preserve the trailing lvalue's mutability contract.
@@ -420,6 +422,67 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression.WithFailedOperands(operand)
         }
         return BoundAddressOfExpression(nil, operand, unmanaged: binderCtx.InUnsafeContext)
+    }
+
+    private func IsMethodAddressable(
+        syntax UnaryExpressionSyntax,
+        target FunctionSymbol?,
+        method MethodInfo?,
+        hasReceiver bool
+    ) bool {
+        var reason string? = nil
+        if !binderCtx.InUnsafeContext {
+            reason = "taking the address of a method requires an 'unsafe' context"
+        } else if hasReceiver || target?.IsInstanceMethod == true || (method != nil && !method.IsStatic) {
+            reason = "only a static or free function can be taken as a function pointer"
+        } else if target?.IsGeneric == true || method?.ContainsGenericParameters == true {
+            reason = "a generic method cannot be taken as a function pointer"
+        } else if target?.IsAbstract == true ||
+            method?.IsAbstract == true ||
+            (method?.IsVirtual == true && method.DeclaringType?.IsInterface == true) {
+            reason = "an abstract or virtual interface method cannot be taken as a function pointer"
+        } else if method != nil && (method.CallingConvention & CallingConventions.VarArgs) != 0 {
+            reason = "a variadic CLR method cannot be taken as a function pointer"
+        } else if method != nil && !HasRepresentableMethodAddressModifiers(method) {
+            reason = "the method signature contains unsupported modifiers"
+        }
+        if reason != nil {
+            Diagnostics.ReportFunctionPointerAddressOfMismatch(syntax.OperatorToken.Location, reason)
+            return false
+        }
+        return true
+    }
+
+    private func HasRepresentableMethodAddressModifiers(method MethodInfo) bool {
+        let parameters = method.GetParameters()
+        for parameter in parameters.Append(method.ReturnParameter) {
+            let isReturn = parameter.Position < 0
+            let kind = if isReturn {
+                RefCapabilities.GetReturnRefKind(method)
+            } else {
+                RefCapabilities.GetParameterRefKind(parameter)
+            }
+            for modifier in parameter.GetRequiredCustomModifiers() {
+                let name = modifier.FullName
+                let isReadOnlyModifier = name == "System.Runtime.InteropServices.InAttribute" ||
+                    name == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                if !(isReadOnlyModifier && (kind == RefKind.In || kind == RefKind.RefReadOnly)) &&
+                    !(name == "System.Runtime.InteropServices.OutAttribute" && kind == RefKind.Out) {
+                    return false
+                }
+            }
+            for modifier in parameter.GetOptionalCustomModifiers() {
+                if modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
+                    return false
+                }
+            }
+            for attribute in parameter.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     private func TryBindFunctionPointerTypeFromMethod(

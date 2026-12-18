@@ -282,6 +282,13 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string],
         parameterNames ImmutableArray[string] = default(ImmutableArray[string])
     ) BoundExpression {
+        if functionPointerType.HasUnsupportedModifiers {
+            Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                calleeLocation,
+                "the function pointer signature contains unsupported modifiers"
+            )
+            return BoundErrorExpression(nil)
+        }
         if functionPointerType.IsManaged && !binderCtx.InUnsafeContext {
             Diagnostics.ReportUnmanagedPointerOutsideUnsafe(calleeLocation)
             return BoundErrorExpression(nil)
@@ -325,11 +332,48 @@ internal partial class OverloadResolver {
             }
         }
         let convertedArguments = ImmutableArray.CreateBuilder[BoundExpression](functionPointerType.Arity)
+        var hasRefKindErrors = false
         for var i = 0; i < functionPointerType.Arity; i++ {
             let argumentLocation = if i < parameterSyntax.Length {
                 parameterSyntax[i]?.Location ?? calleeLocation
             } else {
                 calleeLocation
+            }
+            let argumentSyntax = if i < parameterSyntax.Length && parameterSyntax[i] is {} parameterExpression {
+                UnwrapNamedArgumentValue(parameterExpression)
+            } else {
+                default(ExpressionSyntax?)
+            }
+            let parameterKind = functionPointerType.GetParameterRefKind(i)
+            var argumentKind = if argumentSyntax is RefArgumentExpressionSyntax refArgument {
+                getRefKindFromModifier(refArgument.RefKindModifier)
+            } else {
+                RefKind.None
+            }
+            if argumentKind == RefKind.None &&
+                parameterKind != RefKind.None &&
+                (arguments[i] is BoundAddressOfExpression or BoundConditionalAddressExpression) {
+                argumentKind = parameterKind
+            }
+            if argumentKind != parameterKind {
+                if parameterKind == RefKind.In &&
+                    argumentKind == RefKind.None &&
+                    functionPointerType.ParameterTypes[i] is ByRefTypeSymbol inType {
+                    convertedArguments.Add(
+                        conversions.BindImplicitInArgument(argumentLocation, arguments[i], inType.PointeeType, nil)
+                    )
+                    continue
+                }
+                Diagnostics.ReportRefKindMismatch(
+                    argumentLocation,
+                    i + 1,
+                    "arg${i + 1}",
+                    refKindToString(parameterKind),
+                    refKindToString(argumentKind)
+                )
+                hasRefKindErrors = true
+                convertedArguments.Add(arguments[i])
+                continue
             }
             let finalizedArg = FinalizeBranchyArgument(
                 arguments[i],
@@ -344,6 +388,9 @@ internal partial class OverloadResolver {
             convertedArguments.Add(
                 conversions.BindConversion(argumentLocation, finalizedArg, functionPointerType.ParameterTypes[i])
             )
+        }
+        if hasRefKindErrors {
+            return BoundErrorExpression(nil)
         }
         let finalArguments = PreserveNamedArgumentEvaluationOrder(
             syntax.Arguments,

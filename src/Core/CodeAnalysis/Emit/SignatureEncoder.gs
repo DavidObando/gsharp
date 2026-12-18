@@ -594,9 +594,13 @@ internal class SignatureEncoder {
             let fnPtrSig = encoder.FunctionPointer(fnPtrConvention, FunctionPointerAttributes.None, 0)
             fnPtrSig.Parameters(fnPtr.ParameterTypes.Length, out var fnRetEnc, out var fnParamsEnc)
             this.EncodeCallConvModifiers(fnRetEnc, fnPtr)
-            this.EncodeFunctionPointerReturn(fnRetEnc, fnPtr.ReturnType)
+            this.EncodeFunctionPointerReturn(fnRetEnc, fnPtr.ReturnType, fnPtr.ReturnRefKind)
             for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-                this.EncodeFunctionPointerParameter(fnParamsEnc.AddParameter(), fnPtr.ParameterTypes[i])
+                this.EncodeFunctionPointerParameter(
+                    fnParamsEnc.AddParameter(),
+                    fnPtr.ParameterTypes[i],
+                    fnPtr.GetParameterRefKind(i)
+                )
             }
         } else if type is FunctionTypeSymbol fn {
             // ADR-0087 §3 R6 / issue #2666: encode delegates from their symbolic shape.
@@ -672,14 +676,27 @@ internal class SignatureEncoder {
         let sig = BlobEncoder(sigBlob).MethodSignature(convention, 0, isInstanceMethod: false)
         sig.Parameters(fnPtr.ParameterTypes.Length, out var retEnc, out var paramsEnc)
         this.EncodeCallConvModifiers(retEnc, fnPtr)
-        this.EncodeFunctionPointerReturn(retEnc, fnPtr.ReturnType)
+        this.EncodeFunctionPointerReturn(retEnc, fnPtr.ReturnType, fnPtr.ReturnRefKind)
         for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-            this.EncodeFunctionPointerParameter(paramsEnc.AddParameter(), fnPtr.ParameterTypes[i])
+            this.EncodeFunctionPointerParameter(
+                paramsEnc.AddParameter(),
+                fnPtr.ParameterTypes[i],
+                fnPtr.GetParameterRefKind(i)
+            )
         }
         return this.emitCtx.Metadata.AddStandaloneSignature(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
     }
 
-    private func EncodeFunctionPointerParameter(encoder ParameterTypeEncoder, type TypeSymbol) {
+    private func EncodeFunctionPointerParameter(
+        encoder ParameterTypeEncoder,
+        type TypeSymbol,
+        refKind RefKind = RefKind.None
+    ) {
+        if refKind == RefKind.In {
+            encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetInAttributeTypeRef(), isOptional: false)
+        } else if refKind == RefKind.Out {
+            encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetOutAttributeTypeRef(), isOptional: false)
+        }
         if type is ByRefTypeSymbol byRef {
             this.EncodeTypeSymbol(encoder.Type(isByRef: true), byRef.PointeeType)
         } else {
@@ -687,7 +704,14 @@ internal class SignatureEncoder {
         }
     }
 
-    private func EncodeFunctionPointerReturn(encoder ReturnTypeEncoder, type TypeSymbol) {
+    private func EncodeFunctionPointerReturn(
+        encoder ReturnTypeEncoder,
+        type TypeSymbol,
+        refKind RefKind = RefKind.None
+    ) {
+        if refKind == RefKind.RefReadOnly {
+            encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetInAttributeTypeRef(), isOptional: false)
+        }
         if type is ByRefTypeSymbol byRef {
             this.EncodeTypeSymbol(encoder.Type(isByRef: true), byRef.PointeeType)
         } else {

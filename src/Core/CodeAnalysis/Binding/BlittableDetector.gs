@@ -144,7 +144,7 @@ internal class BlittableDetector {
         if unmanaged && type is TypeParameterSymbol tp {
             return Binder.IsUnmanagedTypeForConstraint(tp)
         }
-        if (unmanaged || callback) && type is TupleTypeSymbol tupleSym {
+        if unmanaged && type is TupleTypeSymbol tupleSym {
             if !visiting.Add(tupleSym) {
                 return false
             }

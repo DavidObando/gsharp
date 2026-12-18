@@ -20,6 +20,128 @@ import Xunit
 /// coverage for passing `&Method` on `@UnmanagedCallersOnly` static methods
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
+    @Theory
+    @InlineData("@UnmanagedCallersOnly func Bad(x (int32, int32)) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad() (int32, int32) { return (1, 2) }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var pair (int32, int32) }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x GenericHolder[(int32, int32)]) void {}")
+    func UnmanagedCallersOnly_AutoLayoutTuple_IsRejected(declaration string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\nimport System.Runtime.InteropServices\n" + declaration
+        let result = Compile(fixture.DirectoryPath, "TupleCallback", source, fixture.AssemblyPath, executable: false)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0648", result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("RefBridge.InvokeManagedRef(&RefBridge.ManagedIn)")
+    @InlineData("RefBridge.InvokeManagedIn(&RefBridge.ManagedRef)")
+    @InlineData("RefBridge.InvokeManagedRef(&RefBridge.ManagedOut)")
+    @InlineData("RefBridge.InvokeManagedOut(&RefBridge.ManagedRef)")
+    @InlineData("RefBridge.InvokeManagedReturn(&RefBridge.ManagedReadOnlyRef)")
+    @InlineData("RefBridge.InvokeManagedReadonlyReturn(&RefBridge.ManagedReturn)")
+    func ImportedMethodPointer_MismatchedRefContracts_AreRejected(expression string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\nunsafe func Main() { let _ = " + expression + " }\n"
+        let result = Compile(fixture.DirectoryPath, "WrongRefContract", source, fixture.AssemblyPath)
+        Assert.True(result.Code != 0, result.Diagnostics)
+        Assert.True(result.Diagnostics.Contains("GS0159") || result.Diagnostics.Contains("GS0154"), result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("ManagedIn", "ref")
+    @InlineData("ManagedOut", "in")
+    @InlineData("ManagedRef", "out")
+    func ImportedMethodPointer_MismatchedInvocationRefKind_IsRejected(method string, modifier string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\nunsafe func Main() {\nvar x = 1\nlet p = &RefBridge." +
+            method +
+            "\nlet _ = p(" +
+            modifier +
+            " x)\n}\n"
+        let result = Compile(fixture.DirectoryPath, "WrongRefInvocation", source, fixture.AssemblyPath)
+        Assert.True(result.Code != 0, result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("RefBridge.ManagedVarargs")
+    @InlineData("IAbstract.Static")
+    @InlineData("IAbstract.Virtual")
+    @InlineData("RefBridge.ManagedRefReadonly")
+    func ImportedMethodPointer_AbstractOrVarargs_AreRejected(method string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\nunsafe func Main() { let _ = &" + method + " }\n"
+        let result = Compile(fixture.DirectoryPath, "InvalidAddress", source, fixture.AssemblyPath)
+        Assert.True(result.Code != 0, result.Diagnostics)
+        Assert.Contains("GS0405", result.Diagnostics)
+    }
+
+    @Fact
+    func ImportedMethodPointer_UnsupportedRefReadonlyParameter_IsRejected() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+unsafe func Main() {
+    var x = 1
+    let p = RefBridge.RefReadonlyPointer()
+    let _ = p(in x)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "UnsupportedPointer", source, fixture.AssemblyPath)
+        Assert.True(result.Code != 0, result.Diagnostics)
+        Assert.Contains("GS0405", result.Diagnostics)
+    }
+
+    @Fact
+    func ImportedMethodPointer_ReadonlyReturn_CannotBeWritten() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+unsafe func Main() {
+    var x = 1
+    let p = &RefBridge.ManagedReadOnlyRef
+    *p(ref x) = 2
+}
+`
+        let result = Compile(fixture.DirectoryPath, "ReadonlyResult", source, fixture.AssemblyPath)
+        Assert.True(result.Code != 0, result.Diagnostics)
+    }
+
+    @Fact
+    func SourceMethodPointer_RefKinds_PreserveAndInvoke() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+import System
+func Input(in x int32) int32 { return x + 3 }
+func Output(out x int32) int32 {
+    x = 9
+    return x
+}
+func Writable(ref x int32) int32 {
+    x++
+    return x
+}
+func View(ref x int32) ref readonly int32 { return ref x }
+unsafe func Main() {
+    Console.Write("${RefBridge.InvokeManagedIn(&Input)},")
+    Console.Write("${RefBridge.InvokeManagedOut(&Output)},")
+    Console.Write("${RefBridge.InvokeManagedRef(&Writable)},")
+    Console.Write("${RefBridge.InvokeManagedReadonlyReturn(&View)}")
+}
+`
+        let compiled = Compile(fixture.DirectoryPath, "SourceByRef", source, fixture.AssemblyPath)
+        Assert.True(compiled.Code == 0, compiled.Diagnostics)
+        // ILVerify rejects even a valid `ldarg; ret` byref forwarder; scope that exception to View.
+        IlVerifier.Verify(
+            compiled.Path,
+            []string{fixture.AssemblyPath},
+            UnsafeIlVerifyIgnored.Concat([]string{"ReturnPtrToStack"}),
+            ignoredErrorScope: "View$$"
+        )
+        Assert.Equal("8,9,6,5", Run(compiled.Path))
+    }
+
     @Fact
     func ImportedMethodPointer_ByRefSignatures_PreserveAndInvoke() {
         using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
@@ -32,6 +154,7 @@ unsafe func Main() {
     Console.Write("${RefBridge.InvokeManagedIn(&RefBridge.ManagedIn)},")
     Console.Write("${RefBridge.InvokeManagedOut(&RefBridge.ManagedOut)},")
     Console.Write("${RefBridge.InvokeManagedReturn(&RefBridge.ManagedReturn)},")
+    Console.Write("${RefBridge.InvokeManagedReadonlyReturn(&RefBridge.ManagedReadOnlyRef)},")
     Console.Write("${RefBridge.InvokeManagedReadOnly(&RefBridge.ManagedReadOnly)},")
     Console.Write("${RefBridge.InvokeManagedRef(&GenericRef[int32].ManagedRef)},")
     Console.Write("${RefBridge.InvokeManagedIn(&GenericRef[int32].ManagedIn)},")
@@ -54,7 +177,7 @@ unsafe func Main() {
         try {
             IlVerifier.Verify(compiled.Path, []string{fixture.AssemblyPath}, UnsafeIlVerifyIgnored)
         } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) { }
-        Assert.Equal("6,8,9,10,5,6,8,9,10,5,6,9,9,9,6", Run(compiled.Path))
+        Assert.Equal("6,8,9,10,5,5,6,8,9,10,5,6,9,9,9,6", Run(compiled.Path))
     }
 
     @Fact
@@ -342,17 +465,23 @@ unsafe func Main() {
         private const ByRefContract string = `using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 namespace Contracts {
+    public struct GenericHolder<T> where T : unmanaged { public T Value; }
     public static unsafe class RefBridge {
         public static int ManagedRef(ref int x) => ++x;
         public static int ManagedIn(in int x) => x + 3;
         public static int ManagedOut(out int x) { x = 9; return x; }
         public static ref int ManagedReturn(ref int x) => ref x;
         public static ref readonly int ManagedReadOnly(in int x) => ref x;
+        public static ref readonly int ManagedReadOnlyRef(ref int x) => ref x;
+        public static int ManagedRefReadonly(ref readonly int x) => x;
+        public static delegate*<ref readonly int, int> RefReadonlyPointer() => &ManagedRefReadonly;
+        public static int ManagedVarargs(int x, __arglist) => x;
         public static int InvokeManagedRef(delegate*<ref int, int> p) { int x = 5; return p(ref x); }
         public static int InvokeManagedIn(delegate*<in int, int> p) { int x = 5; return p(in x); }
         public static int InvokeManagedOut(delegate*<out int, int> p) { int x; return p(out x); }
         public static int InvokeManagedReturn(delegate*<ref int, ref int> p) { int x = 5; p(ref x) = 10; return x; }
         public static int InvokeManagedReadOnly(delegate*<in int, ref readonly int> p) { int x = 5; return p(in x); }
+        public static int InvokeManagedReadonlyReturn(delegate*<ref int, ref readonly int> p) { int x = 5; return p(ref x); }
     }
     public static class GenericRef<T> {
         public static int ManagedRef(ref int x) => ++x;
@@ -360,6 +489,10 @@ namespace Contracts {
         public static int ManagedOut(out int x) { x = 9; return x; }
         public static ref int ManagedReturn(ref int x) => ref x;
         public static ref readonly int ManagedReadOnly(in int x) => ref x;
+    }
+    public interface IAbstract {
+        static abstract int Static(int x);
+        static virtual int Virtual(int x) => x;
     }
 }`
 
