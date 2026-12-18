@@ -6958,7 +6958,8 @@ internal class ReflectionMetadataEmitter {
     ) bool {
         // A constrained type parameter needs an address even though its
         // value/reference shape is unknown until the generic is closed.
-        if !IsValueTypeSymbol(receiver.Type) && !(receiver.Type is TypeParameterSymbol) {
+        let receiverCore = receiver.Type.StripTopLevelPlatform()
+        if !IsValueTypeSymbol(receiverCore) && !(receiverCore is TypeParameterSymbol) {
             return false
         }
         // ADR-0184 amendment: shared with the binder's ref-safe-scope walk —
@@ -6966,11 +6967,25 @@ internal class ReflectionMetadataEmitter {
         if RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(receiver, isReadOnlyCall) {
             return true
         }
+        if SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+            receiver,
+            out var unwrappedReceiver,
+            out _,
+            out _,
+            out _
+        ) &&
+            !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrappedReceiver, isReadOnlyCall) &&
+            this.IsAddressableReceiverStorage(
+            unwrappedReceiver,
+            (variable VariableSymbol) -> this.CanLoadVariableAddressForReceiverSpill(variable, function, locals)
+        ) {
+            return false
+        }
         if receiver is BoundDereferenceExpression {
             return false
         }
-        if receiver.Type is not TypeParameterSymbol &&
-            IsValueTypeSymbol(receiver.Type) &&
+        if receiverCore is not TypeParameterSymbol &&
+            IsValueTypeSymbol(receiverCore) &&
             SideEffectSpiller.GetReceiverStorageView(receiver) is {} storage && !object.ReferenceEquals(
             storage,
             receiver
@@ -6984,8 +6999,10 @@ internal class ReflectionMetadataEmitter {
         ) {
             return false
         }
-        if receiver is BoundVariableExpression bve &&
-            bve.NarrowedType == nil &&
+        if receiver is BoundVariableExpression bve && !BinderContext.NarrowedReadChangesRuntimeType(
+            bve.Variable.Type,
+            bve.NarrowedType
+        ) &&
             this.CanLoadVariableAddressForReceiverSpill(bve.Variable, function, locals) {
             return false
         }
@@ -7075,13 +7092,26 @@ internal class ReflectionMetadataEmitter {
         receiver BoundExpression,
         canLoadVariableAddress(VariableSymbol) -> bool
     ) bool -> switch receiver {
+        case {} wrapped when SideEffectSpiller.TryUnwrapPlatformOpenTypeParameterReceiver(
+            wrapped,
+            out var unwrapped,
+            out _,
+            out _,
+            out _
+        ): !RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(unwrapped) && this.IsAddressableReceiverStorage(
+            unwrapped,
+            canLoadVariableAddress
+        )
         case variable is BoundVariableExpression: (
-            variable.NarrowedType == nil ||
-                variable.NarrowedType == variable.Variable.Type ||
+            !BinderContext.NarrowedReadChangesRuntimeType(variable.Variable.Type, variable.NarrowedType) ||
                 (variable.Type is not TypeParameterSymbol && IsValueTypeSymbol(variable.Type))
         ) &&
             canLoadVariableAddress(variable.Variable)
-        case field is BoundFieldAccessExpression: field.NarrowedType == nil && if field.Receiver is {} owner {
+        case field is BoundFieldAccessExpression: !BinderContext.NarrowedReadChangesRuntimeType(
+            field.SubstitutedType ?? field.Field.Type,
+            field.NarrowedType
+        ) &&
+            if field.Receiver is {} owner {
             Binder.IsReferenceTypeForConstraint(owner.Type) || this.IsAddressableReceiverStorage(
                 owner,
                 canLoadVariableAddress
@@ -7092,7 +7122,7 @@ internal class ReflectionMetadataEmitter {
         case BoundClrPropertyAccessExpression{
             Member: FieldInfo field,
             Receiver: var owner
-        } access: access.NarrowedType == nil &&
+        } access: !BinderContext.NarrowedReadChangesRuntimeType(access.EffectiveDeclaredType, access.NarrowedType) &&
             !field.IsLiteral &&
             !(field.IsStatic && field.IsInitOnly) &&
             (

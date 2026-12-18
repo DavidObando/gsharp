@@ -423,7 +423,14 @@ internal class PatternBinder {
         // reference type before the right side of `and` is bound. Keep
         // `T and not nil` legal in that narrowed context: nil can still be
         // tested at runtime even though the static annotation is non-nullable.
-        if isNilLiteral(expression) && IsNonNullableReferencePatternInput(discriminantType) {
+        if isNilLiteral(expression) &&
+            (
+            IsNonNullableReferencePatternInput(discriminantType) ||
+                (
+                discriminantType.TryGetPlatformUnderlying(out var nilPlatformUnderlying) &&
+                    nilPlatformUnderlying is TypeParameterSymbol
+            )
+        ) {
             return BoundConstantPattern(syntax, discriminantType, expression)
         }
         let conversionTarget = if expression.Type.ReferenceNullability == ReferenceNullabilityKind.Nullable &&

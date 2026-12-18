@@ -2076,6 +2076,10 @@ internal partial class ExpressionBinder {
                 argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
                 continue
             }
+            if boundArguments[i] is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
+                argTypes[i] = ClrOverloadResolution.DefaultLiteralArgumentType
+                continue
+            }
             // Issue #530: use GetEffectiveArgumentClrType (see instance method path).
             // Issue #533: allow null (nil literal) to flow through; overload
             // resolution now handles null source as compatible with reference

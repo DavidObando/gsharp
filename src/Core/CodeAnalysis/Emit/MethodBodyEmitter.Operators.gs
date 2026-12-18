@@ -692,8 +692,8 @@ internal partial class MethodBodyEmitter {
         // `box T` each operand before invoking the static Object.Equals
         // overload that takes (object, object). The JIT elides the box
         // when T resolves to a reference type at runtime.
-        if b.Left.Type is TypeParameterSymbol leftTp &&
-            b.Right.Type is TypeParameterSymbol rightTp &&
+        if b.Left.Type.StripTopLevelPlatform() is TypeParameterSymbol leftTp &&
+            b.Right.Type.StripTopLevelPlatform() is TypeParameterSymbol rightTp &&
             (b.Op.Kind == BoundBinaryOperatorKind.Equals || b.Op.Kind == BoundBinaryOperatorKind.NotEquals) {
             this.EmitExpression(b.Left)
             this.il.OpCode(ILOpCode.Box)
@@ -1915,7 +1915,9 @@ internal partial class MethodBodyEmitter {
         // an opaque VAR/MVAR stack slot against a managed reference. Already-
         // reference operands (`object`, `object?`, interfaces, user classes) leave
         // a reference on the stack and need no box.
-        private func RefEqOperandNeedsBox(type TypeSymbol) bool -> type is TypeParameterSymbol ||
+        private func RefEqOperandNeedsBox(
+            type TypeSymbol
+        ) bool -> type.StripTopLevelPlatform() is TypeParameterSymbol ||
             (type.TryGetStatedNullableUnderlying(out var underlying) && underlying is TypeParameterSymbol)
 
         private func IsNullableUserEnum(type TypeSymbol) bool -> NullableLifting.IsUserValueTypeNullable(type)
@@ -1968,14 +1970,16 @@ internal partial class MethodBodyEmitter {
         /// to be verifier-clean: boxing a reference is a JIT-elided no-op,
         /// while boxing `Nullable<T>` per ECMA-335 III.4.1 yields a
         /// managed-null reference when HasValue is false.
-        private func IsOpenTypeParameterOrNullable(t TypeSymbol) bool -> t is TypeParameterSymbol ||
+        private func IsOpenTypeParameterOrNullable(
+            t TypeSymbol
+        ) bool -> t.StripTopLevelPlatform() is TypeParameterSymbol ||
             (t.TryGetStatedNullableUnderlying(out var underlying) && underlying is TypeParameterSymbol)
 
         private func TryGetOpenTypeParameter(
             t TypeSymbol,
             @NotNullWhen(true) out typeParameter TypeParameterSymbol?
         ) bool {
-            if t is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
+            if t.StripTopLevelPlatform() is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
                 typeParameter = bare
                 return true
             }

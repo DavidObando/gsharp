@@ -205,15 +205,14 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // gated by a narrow type-parameter predicate. No combinatorial growth risk;
             // a table would add indirection without reducing duplication.
             if (syntaxKind == SyntaxKind.EqualsEqualsToken || syntaxKind == SyntaxKind.BangEqualsToken) &&
-                leftType is TypeParameterSymbol ltp &&
-                ltp == rightType &&
-                ltp.Constraint == TypeParameterConstraint.Comparable {
+                leftType.StripTopLevelPlatform() is TypeParameterSymbol ltp &&
+                ltp == rightType.StripTopLevelPlatform() && ltp.Constraint == TypeParameterConstraint.Comparable {
                 let cmpKind = if syntaxKind == SyntaxKind.EqualsEqualsToken {
                     BoundBinaryOperatorKind.Equals
                 } else {
                     BoundBinaryOperatorKind.NotEquals
                 }
-                return BoundBinaryOperator(syntaxKind, cmpKind, ltp, ltp, TypeSymbol.Bool)
+                return BoundBinaryOperator(syntaxKind, cmpKind, leftType, rightType, TypeSymbol.Bool)
             }
             // Issues #534, #574, and 6.6 unification: all C# §11.10 enum
             // operators (==, !=, <, <=, >, >=, |, &, ^, + underlying,

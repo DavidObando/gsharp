@@ -28,17 +28,17 @@ import Xunit.Sdk
 /// two query members (cref:TypeSymbol.ReferenceNullability) and
 /// (cref:TypeSymbol.GetElementPositions).
 class Adr0193NullabilityImportRuleTests {
-    /// ADR-0193 §1's `DecideOpenSlot` table, every cell. Only an explicit
-    /// `[Nullable(2)]` over a known reference argument widens; the
-    /// `Annotated` × `Unknown` cell is `Unchanged` by the
-    /// owner's ruling on Open question 1 (revisit: #4385).
+    /// ADR-0193 §1 / #4385 `DecideOpenSlot` table, every cell. An explicit
+    /// `[Nullable(2)]` widens a reference argument to `Nullable` and wraps an
+    /// unknown-kind argument (such as an unconstrained type parameter) in
+    /// `Platform`; value arguments and all other rows stay `Unchanged`.
     /// @param state The declared state at the slot.
     /// @param kind The argument's kind.
     /// @param expected The decision.
     @Theory
     @InlineData("Annotated", "Reference", "Nullable")
     @InlineData("Annotated", "Value", "Unchanged")
-    @InlineData("Annotated", "Unknown", "Unchanged")
+    @InlineData("Annotated", "Unknown", "Platform")
     @InlineData("NotAnnotated", "Reference", "Unchanged")
     @InlineData("NotAnnotated", "Value", "Unchanged")
     @InlineData("NotAnnotated", "Unknown", "Unchanged")
@@ -81,13 +81,13 @@ class Adr0193NullabilityImportRuleTests {
         Assert.Same(argument, NullabilityImportRule.ApplyOpenSlot(argument, Enum.Parse[ClrNullabilityState](state)))
     }
 
-    /// ADR-0193 owner decision 1, at the gsc applier: an annotated open slot
-    /// widens a reference argument only. `Min<int>()` returns
-    /// `int`; an unconstrained `T` stays `T`; a
-    /// reference-constrained `T` becomes `T?`; a platform argument's
-    /// unstated nullability yields to the declarer's explicit `?`.
+    /// ADR-0193 / #4385 at the gsc applier: an annotated open slot widens a
+    /// reference argument to `T?`, leaves a value argument as `T`, and wraps
+    /// an unknown-kind type parameter (`U`, `notnull`, interface-only) in
+    /// `U!` (`PlatformTypeSymbol`). A platform reference argument yields to
+    /// the declarer's explicit `?`.
     @Fact
-    func ApplyOpenSlot_Annotated_Widens_Only_A_Reference_Argument() {
+    func ApplyOpenSlot_Annotated_Widens_Reference_And_Wraps_Unknown_As_Platform() {
         const Annotated = ClrNullabilityState.Annotated
         Assert.Same(
             NullableTypeSymbol.Get(TypeSymbol.String),
@@ -97,7 +97,16 @@ class Adr0193NullabilityImportRuleTests {
         let tuple = TupleTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.String, TypeSymbol.Int32))
         Assert.Same(tuple, NullabilityImportRule.ApplyOpenSlot(tuple, Annotated))
         let unconstrained = TypeParameter()
-        Assert.Same(unconstrained, NullabilityImportRule.ApplyOpenSlot(unconstrained, Annotated))
+        Assert.Same(
+            PlatformTypeSymbol.Get(unconstrained),
+            NullabilityImportRule.ApplyOpenSlot(unconstrained, Annotated)
+        )
+        let notNullConstrained = TypeParameter()
+        notNullConstrained.HasNotNullConstraint = true
+        Assert.Same(
+            PlatformTypeSymbol.Get(notNullConstrained),
+            NullabilityImportRule.ApplyOpenSlot(notNullConstrained, Annotated)
+        )
         let classConstrained = TypeParameter()
         classConstrained.HasReferenceTypeConstraint = true
         Assert.Same(
@@ -107,6 +116,9 @@ class Adr0193NullabilityImportRuleTests {
         let structConstrained = TypeParameter()
         structConstrained.HasValueTypeConstraint = true
         Assert.Same(structConstrained, NullabilityImportRule.ApplyOpenSlot(structConstrained, Annotated))
+        let unmanagedConstrained = TypeParameter()
+        unmanagedConstrained.HasUnmanagedConstraint = true
+        Assert.Same(unmanagedConstrained, NullabilityImportRule.ApplyOpenSlot(unmanagedConstrained, Annotated))
         Assert.Same(
             NullableTypeSymbol.Get(TypeSymbol.String),
             NullabilityImportRule.ApplyOpenSlot(PlatformTypeSymbol.Get(TypeSymbol.String), Annotated)
@@ -285,6 +297,20 @@ func Take(b Box[string?]) {
         // A value-type argument takes no `?`, and neither do its inner positions.
         Assert.Equal([]uint8{0, 1, 1}, NullabilityImportRule.ApplyOpenSlotToFlags(pair, ClrNullabilityState.Annotated))
         Assert.Empty(NullabilityImportRule.ApplyOpenSlotToFlags(typeof(int32), ClrNullabilityState.Annotated))
+        // Issue #4385: an unconstrained CLR generic parameter gets byte `0` (`Platform`) at an Annotated open slot.
+        let openListParam = listDefinition.GetGenericArguments()[0]
+        Assert.Equal(
+            []uint8{0},
+            NullabilityImportRule.ApplyOpenSlotToFlags(openListParam, ClrNullabilityState.Annotated)
+        )
+        Assert.Equal(
+            []uint8{1},
+            NullabilityImportRule.ApplyOpenSlotToFlags(openListParam, ClrNullabilityState.NotAnnotated)
+        )
+        Assert.Equal(
+            []uint8{1},
+            NullabilityImportRule.ApplyOpenSlotToFlags(openListParam, ClrNullabilityState.Oblivious)
+        )
     }
 
     /// The projection regression end to end, through the real reader and the
@@ -315,14 +341,11 @@ func Take(b Box[string?]) {
         }
     }
 
-    /// ADR-0193 Open question 1, at the merge reader: an explicit
-    /// `[Nullable(2)]` open slot over an unconstrained G# type parameter
-    /// leaves it alone. On `main` before Phase 1 the merge widened it to
-    /// `T?` (the round-2 guard from PR #4362 was reverted with round 3);
-    /// the owner's ruling is `Unchanged`. A reference-constrained
-    /// parameter still widens.
+    /// Issue #4385 at the merge reader: an explicit `[Nullable(2)]` open slot
+    /// over an unconstrained G# type parameter wraps it in `Platform` (`T!`),
+    /// while a reference-constrained parameter widens to `T?`.
     @Fact
-    func Merge_Leaves_An_Unconstrained_Type_Parameter_Alone_At_An_Annotated_Slot() {
+    func Merge_Wraps_An_Unconstrained_Type_Parameter_As_Platform_At_An_Annotated_Slot() {
         using let scope_ = NullabilityOptions.Enter(NullabilityMode.PlatformTypes)
         using let resolver = ReferenceResolver.Default()
         Assert.True(resolver.TryResolveType("System.Linq.Enumerable", out var enumerable))
@@ -333,7 +356,7 @@ func Take(b Box[string?]) {
         Assert.Equal(ClrNullabilityState.Annotated, ClrNullability.ClassifyPosition(flags, 0))
         let unconstrained = TypeParameter()
         Assert.Same(
-            unconstrained,
+            PlatformTypeSymbol.Get(unconstrained),
             NullableFlagsBuilder.MergeDeclarationNullability(unconstrained, open_.ReturnType, flags)
         )
         let classConstrained = TypeParameter()
@@ -375,15 +398,12 @@ func Take(b Box[string?]) {
         )
     }
 
-    /// The Open question 1 cell at the program level, where users see it:
-    /// `List<T>.Find` returns `[Nullable(2)] T`, and inside a
-    /// generic G# function over an unconstrained `T` the call binds as
-    /// `T` — the same answer `values.Min()` gives
-    /// (`Issue2494EnumLinqExtremaTests`). Before ADR-0193 Phase 1 the
-    /// receiver merge widened it to `T?`, and this function reported a
-    /// `T?`-to-`T` conversion error.
+    /// Issue #4385 at the program level: `List<T>.Find` returns `[Nullable(2)] T`,
+    /// and inside a generic G# function over an unconstrained `T` the call binds as
+    /// `T!` (`PlatformTypeSymbol`), coercing implicitly to `T` with a runtime nil
+    /// check for reference instantiations.
     @Fact
-    func Find_On_A_List_Of_An_Unconstrained_Type_Parameter_Binds_As_T() {
+    func Find_On_A_List_Of_An_Unconstrained_Type_Parameter_Binds_As_Platform_T() {
         const source = `package adr0193find
 import System
 import System.Collections.Generic
@@ -405,7 +425,9 @@ func FindIn[T](xs List[T], match Predicate[T]) T -> xs.Find(match)`
         let function = compilation.BoundProgram.Functions.Keys.Single((f FunctionSymbol) -> f.Name == "FindIn")
         let finder = FindCallFinder()
         finder.Visit(compilation.BoundProgram.Functions[function])
-        Assert.IsType[TypeParameterSymbol](Assert.Single(finder.Types))
+        let findType = Assert.Single(finder.Types)
+        let platform = Assert.IsType[PlatformTypeSymbol](findType)
+        Assert.IsType[TypeParameterSymbol](platform.UnderlyingType)
     }
 
     /// A slot is "unsubstituted" only when the argument is the slot's OWN
@@ -477,7 +499,10 @@ public class Concrete<A, B, C> where A : Animal where B : A where C : B { }`)},
             TypeParameterBound = bound
         }
         Assert.Equal(TypeArgumentKind.Unknown, NullabilityImportRule.ClassifyArgument(dependent))
-        Assert.Same(dependent, NullabilityImportRule.ApplyOpenSlot(dependent, ClrNullabilityState.Annotated))
+        Assert.Same(
+            PlatformTypeSymbol.Get(dependent),
+            NullabilityImportRule.ApplyOpenSlot(dependent, ClrNullabilityState.Annotated)
+        )
         Assert.False(ClrTypeUtilities.IsReferenceTypeForVariance(Parameter("Chain`2", 1)))
         bound.ClassConstraint = TypeSymbol.FromClrType(typeof(Stream))
         Assert.Equal(TypeArgumentKind.Reference, NullabilityImportRule.ClassifyArgument(dependent))

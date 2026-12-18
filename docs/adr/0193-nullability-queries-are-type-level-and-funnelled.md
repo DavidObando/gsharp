@@ -324,35 +324,29 @@ internal static class NullabilityImportRule
 
   | Declared state at the open slot | `Reference` argument | `Value` argument | `Unknown` argument |
   |---|---|---|---|
-  | `Annotated` (`[Nullable(2)]T`) | `Nullable` | `Unchanged` | `Unchanged` |
+  | `Annotated` (`[Nullable(2)]T`) | `Nullable` | `Unchanged` | `Platform` |
   | `NotAnnotated` | `Unchanged` | `Unchanged` | `Unchanged` |
   | `Oblivious` / absent | `Unchanged` | `Unchanged` | `Unchanged` |
 
-  The `Unknown` column is `Unchanged`: the argument (a G# type parameter `T`)
-  keeps whatever it already says. That is what PR #4362 round 2 did
-  (`4d6001c08`, *"unconstrained T is not widened"*), and it is the only choice
-  in the column that does not reintroduce the round-1 regression. (*Phase 1
-  correction:* round 3, `b0c76053d`, reverted round 2's `NullableFlagsBuilder`
-  guard along with the symbolic-return merge. So on `main` before Phase 1 the
-  merge reader *did* widen an unconstrained `T` at an `Annotated` open slot:
-  `List[T].Find` through `GetClrMethodReturnTypeSymbol` read `T?`. Phase 1
-  implements the owner's `Unchanged`, which is a behaviour change on that
-  path. See the Phase 1 implementation note.) It
-  carries a known soundness cost, stated rather than hidden: an `Annotated`
-  open slot (`TSource? Min<TSource>`) substituted with an unconstrained G# `T`
-  that is later instantiated with a reference type can yield nil into a
-  position typed `T`. The alternative — `Platform` for that one cell, i.e.
-  "nullability not known here" — is ADR-0186's own answer for unknown
-  nullability and would be checked at the coercion point, but it depends on a
-  platform wrapper over a type parameter that may be instantiated with a value
-  type, which Phase 1's `PlatformTypeSymbol.Get` normalisation does not yet
-  define, and on symbolic-projection consumers that peel that wrapper, which
-  Phase 3 adds (PR #4362's attempts without them failed with GS0159 and
-  ILVerify `StackUnexpected`). This cell was the one entry in the rule that needed the repository
-  owner's explicit confirmation before Phase 1 (Open question 1). **Resolved
-  2026-09-24: the owner confirmed `Unchanged` as written.** Revisiting
-  `Platform` for this cell is deferred until Phase 3 lands and is tracked in
-  #4385, which is a Phase 3 exit criterion.
+  Phase 1 initially kept `Annotated` × `Unknown` as `Unchanged` by the
+  2026-09-24 owner ruling until Phase 3 landed (tracked in #4385). Once Phase 3
+  (#5133, PR #6463) landed, #4385 switched `Annotated` × `Unknown` from
+  `Unchanged` to `Platform` (`T!`), with owner approval. An `Annotated` open
+  slot (`TSource? FirstOrDefault<TSource>`) substituted with an unknown-kind G#
+  type parameter `U` (unconstrained, `notnull`, or interface-only constrained)
+  now produces `U!` (`PlatformTypeSymbol`). At non-null coercion destinations
+  (concrete non-null reference types, `ProvesNotNullConstraint` parameters such
+  as `notnull` or non-nullable interfaces, member receivers, and explicit `!!`),
+  emit spills and checks via `box !!U; brtrue`: reference instantiations throw
+  an attributed `NullReferenceException` on `nil`, while non-nullable
+  value-type instantiations never fail and allow RyuJIT to elide the box and
+  branch. Because unconstrained `U` accepts complete nullable arguments
+  (`int32?`, `string?`) under ADR-0224, `U! -> U` for unconstrained `U` does
+  not insert an implicit check that would reject valid absent nullable values.
+  Literal `nil` into unknown-kind `U!` is rejected (`GS0155`), while `default`
+  materializes via `initobj !!U`, and operators/patterns over `U!` (`== nil`,
+  `??`, `?.`, `if let`, `is`/`as`, and `!!`) box `!!U` so generic IL remains
+  verifier-clean for both reference and value instantiations.
 - **`Unchanged` preserves the input's own nullability, on both type models.**
   gsc's `ApplyConcrete`/`ApplyOpenSlot` map the decision onto `TypeSymbol`:
   `Unchanged` → the input symbol exactly as given (a `string?` argument stays
@@ -1589,14 +1583,20 @@ something the plan left open:
 
 ## Open questions for the implementer
 
-1. **The `Annotated` × `Unknown` cell of `DecideOpenSlot` — resolved
-   2026-09-24.** Decision 1 rules on reference and value-type arguments; an
-   unconstrained G# type parameter is neither. The repository owner confirmed
-   §1's `Unchanged` (today's behaviour on `main`, and the only value that does
-   not reintroduce PR #4362 round 1's `Min()` regression), accepting the
-   soundness cost §1 states. `Platform` (`T!`) is deferred, not rejected: it
-   needs Phase 3's peeling consumers and a definition of `T!` over a type
-   parameter that may be a value type. The revisit is tracked in #4385 and is a
-   Phase 3 exit criterion. Phase 1 implements `Unchanged` in that one cell.
+1. **The `Annotated` × `Unknown` cell of `DecideOpenSlot` — initially deferred
+   2026-09-24, resolved by #4385.** Phase 1 implemented `Unchanged` while
+   waiting on Phase 3's peeling consumers and `T!` semantics over unknown-kind
+   type parameters. After Phase 3 merged (#5133, PR #6463), the repository
+   owner approved switching `Annotated` × `Unknown` to `Platform` (`T!`) in
+   #4385: `NullabilityImportRule.DecideOpenSlot` returns `Platform`,
+   `ApplyOpenSlotToFlags` emits byte `0` for unknown-kind CLR parameters,
+   `Conversion.IsNonNullReferenceDestination` inserts ADR-0186 §4 coercion
+   checks for proven non-null destinations (`ProvesNotNullConstraint`
+   parameters such as `notnull` and non-nullable interfaces, concrete non-null
+   reference destinations, receivers, and explicit `!!`) while preserving
+   ADR-0224 nullable instantiations (`int32?`, `string?`) on unconstrained `U`,
+   literal `nil` into unknown-kind `U!` is rejected (`GS0155`), `default`
+   materializes via `initobj !!U`, and emit boxes `!!U` for `!!`, `== nil`,
+   `??`, `?.`, `if let`, `is`/`as`, and patterns.
 2. **The audit's third Layer 5 predicate** was not located. Phase 3 either finds
    it (GSA0008 will) or records that there were two.
