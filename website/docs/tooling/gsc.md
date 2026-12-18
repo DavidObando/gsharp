@@ -33,7 +33,7 @@ For executables, the runtime config defaults to `net10.0`. Passing `/targetframe
 
 Every non-switch argument is treated as a source file. `gsc` requires at least one source file and reports an error if any file does not exist.
 
-Switches may begin with `/` or `-`. On Unix-like systems, absolute source paths such as `/Users/me/app/Program.gs` are treated as files, not switches, when they contain path separators. Unknown switches are ignored for SDK forward compatibility.
+Switches may begin with `/` or `-`. On Unix-like systems, absolute source paths such as `/Users/me/app/Program.gs` are treated as files, not switches, when they contain path separators. A value follows `:` or `=`, so `/out:app.dll` and `-out=app.dll` are the same. An unknown switch is an error: `gsc` prints `Unrecognized option` and exits with failure.
 
 Response files are supported with `@file.rsp`. Each non-empty UTF-8 line becomes one argument; lines whose first non-space character is `#` are comments.
 
@@ -75,14 +75,15 @@ gsc @app.rsp
 | `/gsanalyzer:<file>` | Load a G# diagnostic analyzer assembly and run it in-process after binding. Analyzers run only when `/out:` is supplied; immediate execution without `/out:` reports no analyzer diagnostics. May be repeated. This is different from `/analyzer`, which names a source-generator assembly for `gsgen`. |
 | `/gsdiag:<ID>=<severity>` | Override the severity of one diagnostic ID. Severities are `none`, `hidden` (alias `silent`), `info` (alias `suggestion`), `warning`, and `error`. Separate several entries with commas or semicolons; may be repeated. Applied in the same pass as `/nowarn` and `/warnaserror`. `none` suppresses the diagnostic; promoting a hidden diagnostic makes it visible. |
 | `/lib:<path>` | Accepted for csc compatibility. Currently a no-op; pass full references with `/r:` or `/reference:`. |
-| `/implicitimports` | Enable the implicit `System` import. |
+| `/implicitimports`, `/implicitimports+` | Enable the implicit `System` import. |
+| `/implicitimports-` | Disable the implicit `System` import. |
 | `/implicitimports:true`, `/implicitimports:false` | Enable or disable implicit imports. Boolean values accepted by the parser are `true`, `false`, `1`, `0`, `on`, `off`, `yes`, and `no`. |
-| `/implicit-imports` | Hyphenated alias for `/implicitimports`. Also accepts the same optional boolean value. |
+| `/implicit-imports` | Hyphenated alias for `/implicitimports`. Also accepts the same `+`, `-` and boolean values. |
 | `/noimplicitimports` | Disable the implicit `System` import. |
 | `/no-implicit-imports` | Hyphenated alias for `/noimplicitimports`. |
-| `/nullability:platform-types` | Default: import annotated references as `T` / `T?`, and oblivious references as platform types displayed as `T!`. The display notation is not source syntax. |
+| `/nullability:platform-types`, `/nullability:platformtypes` | Default: import annotated references as `T` / `T?`, and oblivious references as platform types displayed as `T!`. The display notation is not source syntax. |
 | `/nullability:oblivious` | Reads imports as platform types and marks this compilation's own declarations oblivious. Prefer the default for new projects. |
-| `/platform-nil-checks:on`, `/platform-nil-checks:off` | Control the nil check inserted where a platform value (`T!`) converts to a non-null type. On by default; `/platform-nil-checks` alone also means on, and `/platformnilchecks` is an alias. `off` is a measurement and escape-hatch switch, not a supported mode: it is weaker than checking, because a nil then causes neither an error nor a check at that point. |
+| `/platform-nil-checks:on`, `/platform-nil-checks:off`, `/platform-nil-checks`, `/platformnilchecks:off` | Control the nil check inserted where a platform value (`T!`) converts to a non-null type. On by default; `/platform-nil-checks` alone also means on, `true` and `+` mean on, `false` and `-` mean off, and `/platformnilchecks` is an alias. `off` is a measurement and escape-hatch switch, not a supported mode: it is weaker than checking, because a nil then causes neither an error nor a check at that point. |
 | `/nowarn:<ids>` | Suppress warning diagnostics with the listed comma- or semicolon-separated IDs. IDs may be canonical, such as `GS9100`, or numeric, such as `9100`; numeric forms normalize to `GS####`. |
 | `/warnaserror` | Promote warnings to errors, except advisory `GS9100`. `/warnaserror+` is an alias. |
 | `/warnaserror-` | Disable global warning promotion. The last global enable or disable option wins; selected-ID settings remain unchanged. |
@@ -92,7 +93,7 @@ gsc @app.rsp
 | `/optimize`, `/optimize+` | Enable JIT optimization for emitted assemblies. This is the default. |
 | `/optimize-` | Disable JIT optimization for emitted assemblies. |
 | `/optimize:true`, `/optimize:false` | Enable or disable JIT optimization. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
-| `/runtime-async`, `/runtime-async+` | Opt into .NET 11 Runtime Async emission. Off by default. The core library in the supplied references must be .NET 11 (`net11.0`) or newer; otherwise the compilation fails with GS0645. The check reads the references, so `/targetframework:net11.0` with .NET 10 references still fails. SDK projects use the `GSharpRuntimeAsync` property instead. `/runtimeasync` is an alias. |
+| `/runtime-async`, `/runtime-async+`, `/runtimeasync` | Opt into .NET 11 Runtime Async emission. Off by default. The core library in the supplied references must be .NET 11 (`net11.0`) or newer; otherwise the compilation fails with GS0645. The check reads the references, so `/targetframework:net11.0` with .NET 10 references still fails. SDK projects use the `GSharpRuntimeAsync` property instead. `/runtimeasync` is an alias. |
 | `/runtime-async-` | Disable Runtime Async emission. |
 | `/runtime-async:true`, `/runtime-async:false` | Enable or disable Runtime Async emission. Also accepts `1`, `0`, `on`, `off`, `yes`, and `no`. |
 | `/debug` | Emit a sidecar Portable PDB. Equivalent to `/debug:portable`. |
@@ -117,7 +118,7 @@ gsc @app.rsp
 | `--worker-memory-mib:<MiB>` | Concurrent workspace estimate budget; minimum 256, default 1024. Larger inputs reduce concurrency. This is not a total process memory limit. |
 | `/?`, `/help`, `--help` | Show compiler help. |
 
-Unsupported values for `/target:<value>`, `/debug:<value>`, and boolean switches are errors. Missing required values, such as `/doc` without a path or `/globaloption` without `key=value`, are also errors. Although the help text shows `/implicitimports[+|-]`, the parser accepts `/implicitimports` and `/implicitimports:<bool>` but rejects `/implicitimports+` and `/implicitimports-`; use `/noimplicitimports` or `/implicitimports:false` to disable it.
+Unsupported values for `/target:<value>`, `/debug:<value>`, and boolean switches are errors. Missing required values, such as `/doc` without a path or `/globaloption` without `key=value`, are also errors. A switch that takes no value, such as `/noimplicitimports` or `/help`, rejects one.
 
 ## References and target frameworks
 

@@ -107,8 +107,8 @@ Use these requirements:
 
 For `[Nullable(2)]` on an open type-parameter position, the compiler gives reference-type arguments the type `T?`.
 The compiler does not change value-type arguments.
-The compiler does not change an unconstrained type parameter when that parameter is in scope.
-Do not change these decisions without maintainer approval.
+The compiler gives an in-scope unconstrained type parameter (or any type parameter with unknown value/reference kind, such as `notnull` or interface-only bounds) the platform type `T!` (`PlatformTypeSymbol`).
+Do not make unscheduled policy reversals or new language-semantics decisions without maintainer approval; scheduled follow-up work explicitly recorded in an accepted ADR or tracking issue may proceed once its documented prerequisites have landed.
 
 The expression `x!!` throws when `x` is null.
 It is a runtime check, not an annotation.

@@ -803,7 +803,8 @@ partial class CSharpToGSharpTranslator {
             let flags = List[string]()
             if tp.HasReferenceTypeConstraint {
                 flags.Add(
-                    if NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNullable(tp) {
+                    if NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNullable(tp) ||
+                        this.IsRelaxedClassConstraint(tp) {
                         "class?"
                     } else {
                         "class"

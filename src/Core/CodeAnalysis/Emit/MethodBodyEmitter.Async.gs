@@ -200,7 +200,7 @@ internal partial class MethodBodyEmitter {
         this.il.MarkLabel(completedLabel)
         this.EmitRuntimeAsyncReceiverCall(awaiterSlot, awaiterIsValueType, awaiterTypeSymbol, shape.GetResultMethod)
         // 5. Clear awaiter (and value-type awaitable) locals so loop iterations do not retain references.
-        if awaiterIsValueType || awaiterTypeSymbol is TypeParameterSymbol {
+        if awaiterIsValueType || awaiterTypeSymbol.StripTopLevelPlatform() is TypeParameterSymbol {
             this.il.LoadLocalAddress(awaiterSlot)
             this.il.OpCode(ILOpCode.Initobj)
             this.il.Token(this.ResolveElementTypeToken(awaiterTypeSymbol))
@@ -208,7 +208,7 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ldnull)
             this.il.StoreLocal(awaiterSlot)
         }
-        if (awaitableIsValueType || bare is TypeParameterSymbol) && awaitableSlot >= 0 {
+        if (awaitableIsValueType || bare.StripTopLevelPlatform() is TypeParameterSymbol) && awaitableSlot >= 0 {
             this.il.LoadLocalAddress(awaitableSlot)
             this.il.OpCode(ILOpCode.Initobj)
             this.il.Token(this.ResolveElementTypeToken(bare))
@@ -281,7 +281,7 @@ internal partial class MethodBodyEmitter {
             shape.GetResult.DeclaringType
         )
         // 5. Clear awaiter (and value-type awaitable) locals so loop iterations do not retain references.
-        if awaiterIsValueType || awaiterTypeSymbol is TypeParameterSymbol {
+        if awaiterIsValueType || awaiterTypeSymbol.StripTopLevelPlatform() is TypeParameterSymbol {
             this.il.LoadLocalAddress(awaiterSlot)
             this.il.OpCode(ILOpCode.Initobj)
             this.il.Token(this.ResolveElementTypeToken(awaiterTypeSymbol))
@@ -289,7 +289,7 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ldnull)
             this.il.StoreLocal(awaiterSlot)
         }
-        if (awaitableIsValueType || bare is TypeParameterSymbol) && awaitableSlot >= 0 {
+        if (awaitableIsValueType || bare.StripTopLevelPlatform() is TypeParameterSymbol) && awaitableSlot >= 0 {
             this.il.LoadLocalAddress(awaitableSlot)
             this.il.OpCode(ILOpCode.Initobj)
             this.il.Token(this.ResolveElementTypeToken(bare))
@@ -305,7 +305,7 @@ internal partial class MethodBodyEmitter {
     ) {
         let methodDecl = method.Owner
         let isVirtual = (method.Flags & MethodAttributes.Virtual) != 0
-        let requiresConstrained = receiverTypeSymbol is TypeParameterSymbol ||
+        let requiresConstrained = receiverTypeSymbol.StripTopLevelPlatform() is TypeParameterSymbol ||
             (receiverIsValueType && (methodDecl.IsInterface || (isVirtual && !methodDecl.Kinds.IsValueType)))
         if requiresConstrained {
             this.il.LoadLocalAddress(receiverSlot)
@@ -331,7 +331,7 @@ internal partial class MethodBodyEmitter {
         let methodDecl = method.DeclaringType
         // Interface-declared (including explicit interface implementations) and non-struct virtual calls
         // on a value-type or type-parameter receiver require constrained. + callvirt (ECMA-335 III.2.1).
-        let requiresConstrained = receiverTypeSymbol is TypeParameterSymbol ||
+        let requiresConstrained = receiverTypeSymbol.StripTopLevelPlatform() is TypeParameterSymbol ||
             (
             receiverIsValueType &&
                 (methodDecl?.IsInterface == true || (method.IsVirtual && methodDecl?.IsValueTypeSafe() != true))

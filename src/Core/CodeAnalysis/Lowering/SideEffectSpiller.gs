@@ -13,6 +13,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
 
@@ -64,10 +65,39 @@ import System.Reflection
 /// tree size grows only where duplication risk was real.
 internal class SideEffectSpiller : NestedFunctionBodyRewriter {
     private var counter int32
+    private var inQuotedExpressionTreeLambda bool
     private let tempPrefix string
 
     internal init(tempPrefix string) {
         this.tempPrefix = tempPrefix
+    }
+
+    protected override func RewriteExpression(node BoundExpression) BoundExpression {
+        // Elided calls suppress operand evaluation; leave the complete call untouched.
+        if node is BoundCallOperationExpression{IsElidedConditionalCall: true} {
+            return node
+        }
+        return base.RewriteExpression(node)
+    }
+
+    protected override func RewriteConversionExpression(node BoundConversionExpression) BoundExpression {
+        var expression = node.Expression
+        while expression is BoundConversionExpression conversion {
+            expression = conversion.Expression
+        }
+        if expression is BoundFunctionLiteralExpression && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+            node.Type,
+            out _
+        ) {
+            let wasInQuotedExpressionTreeLambda = this.inQuotedExpressionTreeLambda
+            this.inQuotedExpressionTreeLambda = true
+            try {
+                return base.RewriteConversionExpression(node)
+            } finally {
+                this.inQuotedExpressionTreeLambda = wasInQuotedExpressionTreeLambda
+            }
+        }
+        return base.RewriteConversionExpression(node)
     }
 
     /// ```xmldoc
@@ -216,6 +246,95 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
+    protected override func RewriteImportedInstanceCallExpression(
+        node BoundImportedInstanceCallExpression
+    ) BoundExpression {
+        let rewritten = cast[BoundImportedInstanceCallExpression](base.RewriteImportedInstanceCallExpression(node))
+        if !rewritten.IsConstrainedTypeParameterCall ||
+            !HasObservableSideEffectArgument(rewritten.Arguments) ||
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver, this.inQuotedExpressionTreeLambda) {
+            return rewritten
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let capturedReceiver = this.CapturePropertyStorageReceiver(
+            rewritten.Receiver,
+            statements,
+            captureComponents: true
+        )
+        let call = BoundImportedInstanceCallExpression(
+            rewritten.Syntax,
+            capturedReceiver,
+            rewritten.Method,
+            rewritten.SignatureReturnType,
+            rewritten.Arguments,
+            rewritten.ArgumentRefKinds,
+            rewritten.TypeArgumentSymbols,
+            rewritten.ConstrainedReceiverTypeParameter,
+            rewritten.ConstrainedInterfaceType,
+            rewritten.IsNonVirtualBaseCall
+        ){
+            NonVirtualBaseTargetType = rewritten.NonVirtualBaseTargetType,
+            AssociatedProperty = rewritten.AssociatedProperty
+        }
+        rewritten.CopySignatureReturnTypeTo(call)
+        return BoundBlockExpression(rewritten.Syntax, statements.ToImmutable(), call)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
+    protected override func RewriteUserInstanceCallExpression(node BoundUserInstanceCallExpression) BoundExpression {
+        let rewritten = cast[BoundUserInstanceCallExpression](base.RewriteUserInstanceCallExpression(node))
+        if !rewritten.IsConstrainedTypeParameterCall ||
+            !HasObservableSideEffectArgument(rewritten.Arguments) ||
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver, this.inQuotedExpressionTreeLambda) {
+            return rewritten
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let capturedReceiver = this.CapturePropertyStorageReceiver(
+            rewritten.Receiver,
+            statements,
+            captureComponents: true
+        )
+        let call = BoundUserInstanceCallExpression(
+            rewritten.Syntax,
+            capturedReceiver,
+            rewritten.Method,
+            rewritten.Arguments,
+            rewritten.Type,
+            rewritten.ConstrainedReceiverTypeParameter,
+            rewritten.ConstrainedInterfaceType
+        ){MethodTypeArguments = rewritten.MethodTypeArguments}
+        return BoundBlockExpression(rewritten.Syntax, statements.ToImmutable(), call)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
+    protected override func RewriteClrIndexExpression(node BoundClrIndexExpression) BoundExpression {
+        let rewritten = cast[BoundClrIndexExpression](base.RewriteClrIndexExpression(node))
+        if !rewritten.IsConstrainedTypeParameterAccess ||
+            !HasObservableSideEffectArgument(rewritten.Arguments) ||
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Target, this.inQuotedExpressionTreeLambda) {
+            return rewritten
+        }
+        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        let capturedTarget = this.CapturePropertyStorageReceiver(rewritten.Target, statements, captureComponents: true)
+        let index = BoundClrIndexExpression(
+            rewritten.Syntax,
+            capturedTarget,
+            rewritten.Indexer,
+            rewritten.Arguments,
+            rewritten.Type,
+            rewritten.ConstrainedReceiverTypeParameter,
+            rewritten.ConstrainedInterfaceType
+        )
+        return BoundBlockExpression(rewritten.Syntax, statements.ToImmutable(), index)
+    }
+
+    /// ```xmldoc
+    /// <inheritdoc />
+    /// ```
     protected override func RewriteClrIndexAssignmentExpression(
         node BoundClrIndexAssignmentExpression
     ) BoundExpression {
@@ -229,6 +348,18 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return rewritten
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        var targetExpression = rewritten.TargetExpression
+        if rewritten.IsConstrainedTypeParameterAccess {
+            let candidateTarget = targetExpression ??
+                BoundVariableExpression(nil, BoundNodeForm.VariableTarget(rewritten))
+            if ShouldCaptureConstrainedCallReceiver(candidateTarget, this.inQuotedExpressionTreeLambda) {
+                targetExpression = this.CapturePropertyStorageReceiver(
+                    candidateTarget,
+                    statements,
+                    captureComponents: true
+                )
+            }
+        }
         let argsBuilder = ImmutableArray.CreateBuilder[BoundExpression](rewritten.Arguments.Length)
         for var i = 0; i < rewritten.Arguments.Length; i++ {
             let arg = rewritten.Arguments[i]
@@ -237,10 +368,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         }
         let value = this.MaybeSpill(rewritten.Value, spillValue, "val", statements)
         // Same form preservation as the slice/array path above.
-        let assignment = if rewritten.TargetExpression != nil {
+        let assignment = if targetExpression != nil {
             BoundClrIndexAssignmentExpression.WithExpressionTarget(
                 rewritten.Syntax,
-                rewritten.TargetExpression,
+                targetExpression,
                 rewritten.Indexer,
                 argsBuilder.ToImmutable(),
                 value,
@@ -332,7 +463,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     "an element write has a receiver",
                     expression: "rewritten.Receiver"
                 ),
-                statements
+                statements,
+                captureComponents: SideEffectAnalyzer.HasObservableSideEffect(value)
             )
             if !object.ReferenceEquals(receiver, rewritten.Receiver) {
                 value = ReceiverSubstitutionRewriter.Replace(value, rewritten.Receiver!!, receiver)
@@ -393,7 +525,11 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         } else if original != nil && IsInPlaceStorageWriteReceiver(original) {
             // Once-only evaluation for the storage chain (see
             // RewritePropertyAssignmentExpression).
-            receiver = this.CapturePropertyStorageReceiver(original, statements)
+            receiver = this.CapturePropertyStorageReceiver(
+                original,
+                statements,
+                captureComponents: SideEffectAnalyzer.HasObservableSideEffect(value)
+            )
             if !object.ReferenceEquals(receiver, original) {
                 value = ReceiverSubstitutionRewriter.Replace(value, original, receiver)
             }
@@ -514,6 +650,12 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         statements ImmutableArray[BoundStatement].Builder,
         captureComponents bool = false
     ) BoundExpression {
+        if this.inQuotedExpressionTreeLambda {
+            return receiver
+        }
+        if IsKnownReferenceTypeParameterReceiver(receiver) {
+            return this.MaybeSpill(receiver, true, "recv", statements)
+        }
         return CaptureRuntimeGenericStorageReceiver(
             this.SpillStorageReceiverParts(receiver, statements, captureComponents),
             receiver.Syntax,
@@ -608,6 +750,26 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return CaptureOpaqueStorageReceiver(receiver, receiver.Syntax, statements, local)
         }
         switch receiver {
+            case {} wrapped when TryUnwrapPlatformOpenTypeParameterReceiver(
+                wrapped,
+                out var unwrapped,
+                out _,
+                out _,
+                out _
+            ) {
+                let inner = this.SpillStorageReceiverParts(unwrapped, statements, captureComponents)
+                if object.ReferenceEquals(inner, unwrapped) {
+                    return wrapped
+                }
+                return if wrapped is BoundUnaryExpression unary {
+                    cast[BoundExpression](
+                        BoundUnaryExpression(unary.Syntax, unary.Op, inner, unary.IsChecked, unary.PlatformCheckMessage)
+                    )
+                } else {
+                    let conv = cast[BoundConversionExpression](wrapped)
+                    cast[BoundExpression](BoundConversionExpression(conv.Syntax, conv.Type, inner))
+                }
+            }
             case block is BoundBlockExpression {
                 statements.AddRange(block.Statements)
                 return this.SpillStorageReceiverParts(block.Expression, statements, captureComponents)
@@ -994,12 +1156,18 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             declareLocal(string, bool, TypeSymbol) -> LocalVariableSymbol
         ) BoundExpression {
             if IsBoxedTypeParameterReceiver(storage) ||
-                storage.Type is not TypeParameterSymbol parameter ||
+                storage.Type.StripTopLevelPlatform() is not TypeParameterSymbol parameter ||
                 parameter.HasValueTypeConstraint ||
-                BindingBinder.IsReferenceTypeForConstraint(parameter) ||
                 IsCapturedRuntimeGenericStorageReceiver(storage) {
                 return storage
             }
+            // Snapshot known references; unknown parameters need runtime-kind capture.
+            if IsKnownReferenceTypeParameterReceiver(storage) {
+                let snapshot = declareLocal("Generic", false, storage.Type)
+                statements.Add(BoundVariableDeclaration(anchor, snapshot, storage))
+                return BoundVariableExpression(storage.Syntax, snapshot)
+            }
+            let storageType = storage.Type
             // Snapshot reference instantiations, but reconstruct value-type storage after the RHS.
             let systemType = ImportedTypeSymbol.GetWithoutNullability(typeof(Type), NullabilityFreeReason.TypeLiteral)
             let kind = declareLocal("Recv", true, TypeSymbol.Bool)
@@ -1016,7 +1184,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 )
             )
             let isValueType = BoundVariableExpression(anchor, kind)
-            let snapshot = declareLocal("Generic", false, parameter)
+            let snapshot = declareLocal("Generic", false, storageType)
             statements.Add(
                 BoundVariableDeclaration(
                     anchor,
@@ -1024,9 +1192,9 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     BoundConditionalExpression(
                         anchor,
                         isValueType,
-                        BoundDefaultExpression(anchor, parameter),
+                        BoundDefaultExpression(anchor, storageType),
                         storage,
-                        parameter
+                        storageType
                     )
                 )
             )
@@ -1037,7 +1205,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     isValueType,
                     storage,
                     BoundVariableExpression(anchor, snapshot),
-                    parameter
+                    storageType
                 )
             )
         }
@@ -1125,6 +1293,74 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             default: false
         }
 
+        private func HasObservableSideEffectArgument(arguments ImmutableArray[BoundExpression]) bool {
+            for argument in arguments {
+                if SideEffectAnalyzer.HasObservableSideEffect(argument) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func IsKnownReferenceTypeParameterReceiver(receiver BoundExpression) bool ->
+        receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
+            !parameter.HasValueTypeConstraint &&
+            BindingBinder.IsReferenceTypeForConstraint(parameter)
+
+        private func ShouldCaptureConstrainedCallReceiver(
+            receiver BoundExpression,
+            inQuotedExpressionTreeLambda bool = false
+        ) bool ->
+        !inQuotedExpressionTreeLambda &&
+            !IsBoxedTypeParameterReceiver(receiver) &&
+            !IsCapturedRuntimeGenericStorageReceiver(receiver) &&
+            receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
+            !parameter.HasValueTypeConstraint &&
+            (BindingBinder.IsReferenceTypeForConstraint(parameter) || IsInPlaceStorageWriteReceiver(receiver))
+
+        /// Issue #4385: peels a representation-preserving `U! -> U` receiver
+        /// wrapper — either an inserted/explicit `!!` platform nil check
+        /// (`requiresNilCheck = true`) or a `/platform-nil-checks:off`
+        /// platform-erasing conversion (`requiresNilCheck = false`) — over an
+        /// unknown-kind (neither struct-constrained nor reference-constrained)
+        /// open type parameter.
+        internal func TryUnwrapPlatformOpenTypeParameterReceiver(
+            expression BoundExpression,
+            @NotNullWhen(true) out operand BoundExpression?,
+            @NotNullWhen(true) out typeParameter TypeParameterSymbol?,
+            out requiresNilCheck bool,
+            out platformCheckMessage string?
+        ) bool {
+            if expression is BoundUnaryExpression unary &&
+                unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
+                unary.Operand.Type.TryGetPlatformUnderlying(out var unaryUnderlying) &&
+                unaryUnderlying is TypeParameterSymbol unaryTp &&
+                !unaryTp.HasValueTypeConstraint &&
+                !BindingBinder.IsReferenceTypeForConstraint(unaryTp) && object.ReferenceEquals(unary.Type, unaryTp) {
+                operand = unary.Operand
+                typeParameter = unaryTp
+                requiresNilCheck = true
+                platformCheckMessage = unary.PlatformCheckMessage
+                return true
+            }
+            if expression is BoundConversionExpression conv &&
+                conv.Expression.Type.TryGetPlatformUnderlying(out var convUnderlying) &&
+                convUnderlying is TypeParameterSymbol convTp &&
+                !convTp.HasValueTypeConstraint &&
+                !BindingBinder.IsReferenceTypeForConstraint(convTp) && object.ReferenceEquals(conv.Type, convTp) {
+                operand = conv.Expression
+                typeParameter = convTp
+                requiresNilCheck = false
+                platformCheckMessage = nil
+                return true
+            }
+            operand = nil
+            typeParameter = nil
+            requiresNilCheck = false
+            platformCheckMessage = nil
+            return false
+        }
+
         /// Whether [`receiver`](paramref) denotes value storage rather than
         /// a copy: field/element chains and captured conditional addresses.
         /// Only reference owners and collection/index components may be spilled
@@ -1139,6 +1375,19 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                     return false
                 }
                 switch receiver {
+                    case {} wrapped when TryUnwrapPlatformOpenTypeParameterReceiver(
+                        wrapped,
+                        out var unwrapped,
+                        out _,
+                        out _,
+                        out _
+                    ) {
+                        if RefCapabilities.IsReadOnlyReference(unwrapped) {
+                            return false
+                        }
+                        receiver = unwrapped
+                        continue
+                    }
                     case BoundDereferenceExpression{Operand: BoundAddressOfExpression address} {
                         receiver = address.Operand
                         continue

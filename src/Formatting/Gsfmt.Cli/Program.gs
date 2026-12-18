@@ -248,23 +248,32 @@ internal shared class Program {
         options.Err = stderr
         for var i = 0; i < args.Length; i++ {
             let argument = args[i]
-            switch argument {
-                case "-h", "--help" {
+            if !argument.StartsWith("-", StringComparison.Ordinal) {
+                options.Paths.Add(argument)
+                continue
+            }
+            let entry = FormatterOptions.Find(argument)
+            if entry == nil {
+                options.Err.WriteLine("gsfmt: unknown option '$argument'.")
+                return false
+            }
+            switch entry.Name {
+                case "help" {
                     options.Help = true
                 }
-                case "-w", "--write" {
+                case "write" {
                     options.Write = true
                 }
-                case "-l", "--list" {
+                case "list" {
                     options.List = true
                 }
-                case "--check" {
+                case "check" {
                     options.Check = true
                 }
-                case "-d", "--diff" {
+                case "diff" {
                     options.Diff = true
                 }
-                case "--stdin-name" {
+                case "stdin-name" {
                     if (i += 1) >= args.Length {
                         options.Err.WriteLine("gsfmt: --stdin-name requires a value.")
                         return false
@@ -272,11 +281,7 @@ internal shared class Program {
                     options.StdinName = args[i]
                 }
                 default {
-                    if argument.StartsWith("-", StringComparison.Ordinal) {
-                        options.Err.WriteLine("gsfmt: unknown option '$argument'.")
-                        return false
-                    }
-                    options.Paths.Add(argument)
+                    throw InvalidOperationException("The gsfmt option '${entry.Name}' has no handler in TryParse.")
                 }
             }
         }
@@ -288,11 +293,6 @@ internal shared class Program {
     }
 
     private func PrintUsage(options Options) {
-        options.Out.WriteLine("Usage: gsfmt [flags] [path ...]")
-        options.Out.WriteLine("  -w, --write        rewrite files in place")
-        options.Out.WriteLine("  -l, --list         list files whose formatting would change")
-        options.Out.WriteLine("      --check        list files that would change and exit 1")
-        options.Out.WriteLine("  -d, --diff         print a unified diff")
-        options.Out.WriteLine("      --stdin-name   diagnostic filename for standard input")
+        options.Out.WriteLine(FormatterOptions.UsageText())
     }
 }

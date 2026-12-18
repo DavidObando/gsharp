@@ -238,7 +238,9 @@ internal partial class MethodBodyEmitter {
                 outType
             }
             let loadForCompare() -> void = if compareType == TypeSymbol.Object &&
-                (MethodBodyHandleQueries.IsValueType(outType) || outType is TypeParameterSymbol) {
+                (
+                MethodBodyHandleQueries.IsValueType(outType) || outType.StripTopLevelPlatform() is TypeParameterSymbol
+            ) {
                 () -> {
                     this.il.LoadLocal(outSlot)
                     this.il.OpCode(ILOpCode.Box)
@@ -268,6 +270,14 @@ internal partial class MethodBodyEmitter {
         // Special-case `nil`: compare against null reference.
         if test == ConstantPatternTestKind.NullCheck {
             loadValue()
+            if valueType.StripTopLevelPlatform() is TypeParameterSymbol ||
+                (
+                valueType.TryGetStatedNullableUnderlying(out var nilTpUnderlying) &&
+                    nilTpUnderlying is TypeParameterSymbol
+            ) {
+                this.il.OpCode(ILOpCode.Box)
+                this.il.Token(this.ResolveElementTypeToken(valueType))
+            }
             this.il.Branch(ILOpCode.Brtrue, failLabel)
             return
         }
@@ -315,13 +325,13 @@ internal partial class MethodBodyEmitter {
                 return
             }
             loadValue()
-            if isValueNullable || valueType is TypeParameterSymbol {
+            if isValueNullable || valueType.StripTopLevelPlatform() is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(this.ResolveElementTypeToken(valueType))
             }
             this.EmitExpression(cp.Value)
             if isValueNullable || MethodBodyHandleQueries.IsValueType(cp.Value.Type) ||
-                cp.Value.Type is TypeParameterSymbol {
+                cp.Value.Type.StripTopLevelPlatform() is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(
                     this.ResolveElementTypeToken(
@@ -373,7 +383,7 @@ internal partial class MethodBodyEmitter {
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(outType, tp.TargetType) {
                 if !MethodBodyHandleQueries.IsValueType(outType) {
                     this.il.LoadLocal(outSlot)
-                    if outType is TypeParameterSymbol {
+                    if outType.StripTopLevelPlatform() is TypeParameterSymbol {
                         this.il.OpCode(ILOpCode.Box)
                         this.il.Token(this.ResolveElementTypeToken(outType))
                     }
@@ -453,8 +463,9 @@ internal partial class MethodBodyEmitter {
         var boxNeeded = MethodBodyHandleQueries.IsValueType(sourceType)
         var boxType = sourceType
         if !boxNeeded {
-            if sourceType is TypeParameterSymbol {
+            if sourceType.StripTopLevelPlatform() is TypeParameterSymbol sourceTp {
                 boxNeeded = true
+                boxType = sourceTp
             } else if sourceType.TryGetStatedNullableUnderlying(out var sourceUnderlying) &&
                 sourceUnderlying is TypeParameterSymbol underlyingTypeParameter {
                 boxNeeded = true
@@ -536,7 +547,7 @@ internal partial class MethodBodyEmitter {
             } else {
                 loadValue()
             }
-            if valueType is TypeParameterSymbol {
+            if valueType.StripTopLevelPlatform() is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(this.ResolveElementTypeToken(valueType))
             }

@@ -2014,8 +2014,17 @@ internal class ConversionClassifier {
             (
             type is TypeParameterSymbol ||
                 (
-                type != nil && type.TryGetStatedNullableUnderlying(out var nilTargetUnderlying) &&
-                    (type.IsValueTypeNullable || nilTargetUnderlying is TypeParameterSymbol)
+                type != nil &&
+                    (
+                    (
+                        type.TryGetStatedNullableUnderlying(out var nilTargetUnderlying) &&
+                            (type.IsValueTypeNullable || nilTargetUnderlying is TypeParameterSymbol)
+                    ) ||
+                        (
+                        type.TryGetPlatformUnderlying(out var nilPlatformUnderlying) &&
+                            nilPlatformUnderlying is TypeParameterSymbol
+                    )
+                )
             )
         ) {
             // A `nil` that an expression with effects produces (`if c { Log()\n nil } else { nil }`)
@@ -2224,7 +2233,18 @@ internal class ConversionClassifier {
                     // vector so the default lowers against the real type
                     // parameter and emits the verifiable `ldloca; initobj; ldloc`
                     // slot shape uniformly for ref and value instantiations.
-                    let defSubstituted TypeSymbol? = TrySubstituteParameterTypeFromReceiver(
+                    var overrideDefaultTarget TypeSymbol? = nil
+                    let defSubstituted TypeSymbol? = (
+                        if parameterTypeOverrides != nil && parameterTypeOverrides.TryGetValue(
+                            paramIndex,
+                            out overrideDefaultTarget
+                        ) {
+                            overrideDefaultTarget
+                        } else {
+                            nil
+                        }
+                    ) ??
+                        TrySubstituteParameterTypeFromReceiver(
                         method,
                         paramIndex,
                         receiverType,

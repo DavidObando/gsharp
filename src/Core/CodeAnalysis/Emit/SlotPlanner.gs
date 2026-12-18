@@ -1428,12 +1428,12 @@ internal class SlotPlanner {
                     needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
-                } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
-                    // Issue #831: smart-cast may narrow `self T?` to bare
-                    // `T` after a preceding `if self == nil { return }`
-                    // guard, but the runtime value still needs the
-                    // verifiable `box; brtrue` shape rather than the
-                    // direct `dup; brtrue` over an opaque `!!T` slot.
+                } else if node.Operand.Type.StripTopLevelPlatform() is TypeParameterSymbol bare &&
+                    !bare.HasValueTypeConstraint {
+                    // Issue #831 / #4385: smart-cast `T` or platform `T!`
+                    // over a non-struct-constrained type parameter still needs
+                    // the verifiable `box; brtrue` shape rather than direct
+                    // `dup; brtrue` over an opaque `!!T` slot.
                     needsSlot = true
                 }
                 if needsSlot {
@@ -1773,7 +1773,8 @@ internal class SlotPlanner {
                     needsSlot = EmitMetadataHelpers.IsImportedOrBuiltInValueType(nUnderlying) ||
                         (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
                         NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
-                } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
+                } else if node.Operand.Type.StripTopLevelPlatform() is TypeParameterSymbol bare &&
+                    !bare.HasValueTypeConstraint {
                     needsSlot = true
                 }
                 if needsSlot {
@@ -1858,7 +1859,7 @@ internal class SlotPlanner {
             @NotNullWhen(true) out typeParameter TypeParameterSymbol?
         ) bool {
             if node.Op.Kind == BoundBinaryOperatorKind.NullCoalesce &&
-                node.Left.Type is TypeParameterSymbol tp &&
+                node.Left.Type.StripTopLevelPlatform() is TypeParameterSymbol tp &&
                 !tp.HasValueTypeConstraint {
                 typeParameter = tp
                 return true
