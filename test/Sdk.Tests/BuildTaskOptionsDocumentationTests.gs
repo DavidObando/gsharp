@@ -28,6 +28,8 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         for expected in[]string{
             "out",
             "pdb",
+            "deterministic-source-paths+",
+            "pathmap",
             "workers",
             "worker-memory-mib",
             "targetingpack",
@@ -127,6 +129,9 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
             "SourceLink",
             "EmbedAllSources",
             "Deterministic",
+            "ContinuousIntegrationBuild",
+            "DeterministicSourcePaths",
+            "PathMap",
             "Version",
             "RefAssembly",
             "DocumentationFile",

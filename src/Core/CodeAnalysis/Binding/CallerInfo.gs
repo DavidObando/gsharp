@@ -4,12 +4,15 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
+import System.Threading
 
 /// Decoded caller-info attributes on a G# or imported CLR parameter.
 internal data struct CallerInfoAttributes(
@@ -38,6 +41,24 @@ internal data struct CallerInfoContext(
 /// Resolves C# caller-info attributes for omitted optional parameters on both
 /// G# declarations and imported CLR metadata (issue #6478).
 internal shared class CallerInfo {
+    // The compilation scopes both binding passes. Workers inherit the map, independently of body reuse.
+    private let currentPathMap AsyncLocal[ImmutableArray[KeyValuePair[string, string]]] = AsyncLocal[
+        ImmutableArray[KeyValuePair[string, string]]
+    ]()
+
+    internal struct PathMapScope : IDisposable {
+        private let previous ImmutableArray[KeyValuePair[string, string]]
+
+        internal init(pathMap ImmutableArray[KeyValuePair[string, string]]) {
+            previous = CallerInfo.currentPathMap.Value
+            CallerInfo.currentPathMap.Value = pathMap
+        }
+
+        func Dispose() {
+            CallerInfo.currentPathMap.Value = previous
+        }
+    }
+
     private const CallerLineNumberFullName string = "System.Runtime.CompilerServices.CallerLineNumberAttribute"
     private const CallerFilePathFullName string = "System.Runtime.CompilerServices.CallerFilePathAttribute"
     private const CallerMemberNameFullName string = "System.Runtime.CompilerServices.CallerMemberNameAttribute"
@@ -400,7 +421,10 @@ internal shared class CallerInfo {
         }
         if attributes.HasCallerFilePath &&
             callerInfo.Location.Text != nil &&
-            TryCreateStringArgument(callerInfo.Location.FileName ?? string.Empty, targetType) is {} filePathArgument {
+            TryCreateStringArgument(
+            SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, currentPathMap.Value),
+            targetType
+        ) is {} filePathArgument {
             return filePathArgument
         }
         if attributes.HasCallerMemberName &&

@@ -206,6 +206,8 @@ The SDK uses the standard .NET property names where possible.
 | `EmbedAllSources` | `/embed+` when true. |
 | `GenerateDocumentationFile` / `DocumentationFile` | `/doc:<path>` when documentation output is enabled. |
 | `Deterministic` | `/deterministic+` when true. |
+| `ContinuousIntegrationBuild` / `DeterministicSourcePaths` | `/deterministic-source-paths+` when enabled alongside `Deterministic` (and computes `PathMap` from `SourceRoot` or the project directory when unset). |
+| `PathMap` | `/pathmap:<K1=V1,K2=V2>` for Roslyn-compatible source path prefix remapping. |
 | `DefineConstants` | `/define:<names>` for `@If` / `@defined("NAME")` conditional compilation. |
 | `GSharpRuntimeAsync` / `Features` | `/runtime-async+` when enabled on `net11.0`+. |
 | `NoWarn` | `/nowarn:<ids>`. |

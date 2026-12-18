@@ -81,6 +81,9 @@
       <_GsharpCoreCompileInputsToHash Include="$(Version)" />
       <_GsharpCoreCompileInputsToHash Include="$(DebugType)" />
       <_GsharpCoreCompileInputsToHash Include="$(Deterministic)" />
+      <_GsharpCoreCompileInputsToHash Include="ContinuousIntegrationBuild=$(ContinuousIntegrationBuild)" />
+      <_GsharpCoreCompileInputsToHash Include="DeterministicSourcePaths=$(DeterministicSourcePaths)" />
+      <_GsharpCoreCompileInputsToHash Include="PathMap=$(PathMap)" />
       <_GsharpCoreCompileInputsToHash Include="$(NoWarn)" />
       <_GsharpCoreCompileInputsToHash Include="DefineConstants=$(DefineConstants)" />
       <_GsharpCoreCompileInputsToHash Include="$(TreatWarningsAsErrors)" />
@@ -147,6 +150,9 @@
         SourceLink="$(SourceLink)"
         EmbedAllSources="$(EmbedAllSources)"
         Deterministic="$(Deterministic)"
+        ContinuousIntegrationBuild="$(ContinuousIntegrationBuild)"
+        DeterministicSourcePaths="$(DeterministicSourcePaths)"
+        PathMap="$(PathMap)"
         Version="$(Version)"
         OutputType="$(OutputType)"
         RefAssembly="$(_GsharpRefAssemblyPath)"
