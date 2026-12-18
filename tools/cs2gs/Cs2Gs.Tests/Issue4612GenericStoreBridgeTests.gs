@@ -525,6 +525,13 @@ public static class C
 #nullable enable
 namespace Imports
 {
+    public class NonNullBase<T> : System.Collections.IEnumerable where T : class
+    {
+        public bool WasNull;
+        public void Add(T value) => WasNull = value is null;
+        public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
+    }
+    public sealed class NonNullDerived<T> : NonNullBase<T> where T : class { }
     public static class Api
     {
         public static Store<string> Fixed { get; } = new Store<string>();
@@ -558,6 +565,10 @@ public sealed class GenericDerivedHolder
 {
     public GenericDerived<string> Collection { get; } = new();
 }
+public sealed class AnnotatedDerivedHolder
+{
+    public NonNullDerived<string> Collection { get; } = new();
+}
 public static class P
 {
     private static string? Get() => null;
@@ -566,6 +577,7 @@ public static class P
     private static string? GetCollection() => null;
     private static string? GetTargetTyped() => null;
     private static string? GetNestedCollection() => null;
+    private static string? GetAnnotatedNested() => "nested";
     private static Node? GetNode() => null;
     private static string[]? GetArray() => null;
     private static List<string?>? GetList() => null;
@@ -585,6 +597,11 @@ public static class P
         GenericDerived<string> targetTyped = new() { GetTargetTyped() };
         var holder = new GenericDerivedHolder { Collection = { GetNestedCollection() } };
     }
+    public static bool NestedAnnotatedSlot()
+    {
+        var holder = new AnnotatedDerivedHolder { Collection = { GetAnnotatedNested() } };
+        return holder.Collection.WasNull;
+    }
     public static void SourceDefinedReceiver()
     {
         var nodeStore = new Store<Node>();
@@ -600,7 +617,7 @@ public static class P
         var inheritedStore = new Derived<string>();
         inheritedStore.Add(GetNode());
     }
-    public static void Main() => Console.WriteLine(Run());
+    public static void Main() => Console.WriteLine(Run() + " " + NestedAnnotatedSlot());
 }`
             let references = CSharpProjectLoader
                 .RuntimeReferences()
@@ -615,6 +632,9 @@ public static class P
             let add = importedStore.GetMembers("Add").OfType[IMethodSymbol]().Single()
             let slotType = Assert.IsAssignableFrom[ITypeParameterSymbol](add.Parameters[0].Type)
             Assert.Equal(NullableAnnotation.None, slotType.NullableAnnotation)
+            let annotatedBase = project.Compilation.GetTypeByMetadataName("Imports.NonNullBase`1")!!
+            let annotatedAdd = annotatedBase.GetMembers("Add").OfType[IMethodSymbol]().Single()
+            Assert.Equal(NullableAnnotation.NotAnnotated, annotatedAdd.Parameters[0].Type.NullableAnnotation)
             let diagnostics = project.Compilation.GetDiagnostics()
             Assert.True(
                 !diagnostics.Any((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error),
@@ -633,6 +653,7 @@ public static class P
             Assert.Contains("GetCollection()!!", printed)
             Assert.Contains("GetTargetTyped()!!", printed)
             Assert.Contains("GetNestedCollection()!!", printed)
+            Assert.Contains("GetAnnotatedNested()!!", printed)
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)
@@ -649,14 +670,34 @@ public static class P
                 Path.Combine(directory, "Native.runtimeconfig.json"),
                 `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
             )
-            let expected = Encoding.UTF8.GetBytes("True" + Environment.NewLine)
+            let expected = Encoding.UTF8.GetBytes("True False" + Environment.NewLine)
             Assert.Equal(expected, RunOutputBytes(nativePath))
-            let translated = EmittedOracle.Evaluate(
-                []string{printed},
+            let translatedSource = Path.Combine(directory, "Translated.gs")
+            let translatedPath = Path.Combine(directory, "Translated.dll")
+            File.WriteAllText(translatedSource, printed)
+            File.WriteAllText(
+                Path.Combine(directory, "Translated.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
+            )
+            let compiler = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
+            Assert.NotNull(compiler)
+            let compiled = GscInvoker(compiler!!).Compile(
+                []string{translatedSource},
+                translatedPath,
+                TargetKind.Exe,
+                []string{libraryPath}
+            )
+            Assert.True(compiled.ExitCode == 0, compiled.Output)
+            Assert.Equal(expected, RunOutputBytes(translatedPath))
+            let withoutBridge = EmittedOracle.Evaluate(
+                []string{printed.Replace("GetAnnotatedNested()!!", "GetAnnotatedNested()", StringComparison.Ordinal)},
                 EmittedOracleOptions{References: []string{libraryPath}}
             )
-            Assert.Equal(0, translated.ExitCode)
-            Assert.Equal(expected, Encoding.UTF8.GetBytes(translated.Output))
+            Assert.NotEqual(0, withoutBridge.ExitCode)
+            Assert.Contains(
+                withoutBridge.Diagnostics,
+                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0155"
+            )
         } finally {
             DeleteDirectory(directory)
         }
