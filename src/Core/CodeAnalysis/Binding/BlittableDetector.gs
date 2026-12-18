@@ -257,7 +257,9 @@ internal class BlittableDetector {
                 if callback && (field.IsStatic || field.IsConst) {
                     continue
                 }
-                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
+                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(
+                    KnownAttributes.GetFieldMarshallingAttributes(field)
+                ) != nil {
                     return false
                 }
                 if callback && MetadataStructLayout.ClassifyUnmanagedCallbackSourceField(

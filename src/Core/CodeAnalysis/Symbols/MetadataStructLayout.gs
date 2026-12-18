@@ -718,7 +718,7 @@ internal shared class MetadataStructLayout {
     }
 
     internal func ClassifyUnmanagedCallbackSourceField(field FieldSymbol, charSet CharSet) bool? {
-        let attr = KnownAttributes.FindMarshalAs(field.Attributes)
+        let attr = KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field))
         var nativeType = -1
         if attr != nil {
             nativeType = -2
@@ -2003,7 +2003,9 @@ internal shared class MetadataStructLayout {
                 if field.IsStatic || field.IsConst {
                     continue
                 }
-                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
+                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(
+                    KnownAttributes.GetFieldMarshallingAttributes(field)
+                ) != nil {
                     return false
                 }
                 if callback &&

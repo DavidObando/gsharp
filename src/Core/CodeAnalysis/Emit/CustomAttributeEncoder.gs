@@ -643,12 +643,17 @@ internal class CustomAttributeEncoder {
     /// @param symbol The symbol carrying the bound annotation list.
     /// @param filter Only attributes whose (cref:BoundAttribute.Target) equals this kind are emitted.
     func EmitUserAttributes(parent EntityHandle, symbol Symbol, filter AttributeTargetKind) {
-        if symbol?.Attributes.IsDefaultOrEmpty != false {
+        let attributes = if symbol is FieldSymbol sourceField {
+            KnownAttributes.GetFieldMarshallingAttributes(sourceField)
+        } else {
+            symbol.Attributes
+        }
+        if attributes.IsDefaultOrEmpty {
             return
         }
         var marshal MarshalAsMetadata? = nil
         if filter == AttributeTargetKind.Field && symbol is FieldSymbol field {
-            marshal = field.MarshalAsMetadata
+            marshal = (field.OriginalDefinition ?? field).MarshalAsMetadata
         } else if filter == AttributeTargetKind.Field && symbol is GlobalVariableSymbol global {
             marshal = global.MarshalAsMetadata
         } else if filter == AttributeTargetKind.Field && symbol is EnumMemberSymbol member {
@@ -663,7 +668,7 @@ internal class CustomAttributeEncoder {
         if marshal != nil {
             this.EmitMarshalDescriptor(parent, marshal)
         }
-        for attr in symbol.Attributes {
+        for attr in attributes {
             if attr.Target != filter {
                 continue
             }

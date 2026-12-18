@@ -242,6 +242,38 @@ struct Payload { ` + gsField + ` }
     }
 
     @Theory
+    @InlineData("int32", false)
+    @InlineData("float64", true)
+    func GenericCallbackFieldMarshal_UsesDefinitionAndSubstitutedType(type string, accepted bool) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `import System.Runtime.InteropServices
+struct Box[T] { @MarshalAs(UnmanagedType.R8) var Value T }
+@UnmanagedCallersOnly func Param(value Box[` + type + `]) int32 { return 7 }
+@UnmanagedCallersOnly func Return(value int32) Box[` + type + `] { return default(Box[` + type + `]) }
+`
+        let result = Compile(fixture.DirectoryPath, "GenericCallbackMarshal", source, fixture.AssemblyPath, false)
+        if accepted {
+            Assert.True(result.Code == 0, result.Diagnostics)
+        } else {
+            Assert.NotEqual(0, result.Code)
+            Assert.Equal(2, Regex.Matches(result.Diagnostics, "error GS0648:").Count)
+        }
+    }
+
+    @Fact
+    func GenericPInvokeFieldMarshal_IsNotBlittable() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `import System.Runtime.InteropServices
+struct Box[T] { @MarshalAs(UnmanagedType.R8) var Value T }
+struct Payload { var Field Box[int32] }
+@DllImport("native") func Param(value Payload) int32;
+`
+        let result = Compile(fixture.DirectoryPath, "GenericPInvokeMarshal", source, fixture.AssemblyPath, false)
+        Assert.NotEqual(0, result.Code)
+        Assert.True(Regex.Matches(result.Diagnostics, "error GS0349:").Count == 1, result.Diagnostics)
+    }
+
+    @Theory
     @InlineData("Pass")
     @InlineData("RefBridge.PassUnscoped")
     func FunctionPointer_OutRefReturn_CannotEscapeLocal(target string) {

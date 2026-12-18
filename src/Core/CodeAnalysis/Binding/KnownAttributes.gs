@@ -1517,6 +1517,9 @@ internal shared class KnownAttributes {
     /// @returns `true` when the attribute is `[MarshalAs]`.
     func IsMarshalAs(attribute BoundAttribute?) bool -> IsMarshalAsType(attribute?.AttributeType)
 
+    internal func GetFieldMarshallingAttributes(field FieldSymbol) ImmutableArray[BoundAttribute] ->
+    (field.OriginalDefinition ?? field).Attributes
+
     /// Finds the first `@MarshalAs(...)` attribute on
     /// [`attributes`](paramref), or `null` when none is present
     /// (ADR-0096 / issue #762).

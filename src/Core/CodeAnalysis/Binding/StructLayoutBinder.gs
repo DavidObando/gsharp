@@ -45,7 +45,7 @@ internal shared class StructLayoutBinder {
         let isExplicit = metadata?.Layout == LayoutKind.Explicit
         for field in structSymbol.Fields {
             BindFieldMarshalAs(field, diagnostics)
-            if field.Attributes.IsDefaultOrEmpty {
+            if KnownAttributes.GetFieldMarshallingAttributes(field).IsDefaultOrEmpty {
                 if isExplicit {
                     // Every field of an Explicit-layout struct or class must carry
                     // a @FieldOffset annotation; missing offsets are GS0347.
@@ -57,7 +57,9 @@ internal shared class StructLayoutBinder {
                 }
                 continue
             }
-            let fieldOffsetAttr BoundAttribute? = KnownAttributes.FindFieldOffset(field.Attributes)
+            let fieldOffsetAttr BoundAttribute? = KnownAttributes.FindFieldOffset(
+                KnownAttributes.GetFieldMarshallingAttributes(field)
+            )
             if fieldOffsetAttr == nil {
                 if isExplicit {
                     diagnostics.ReportFieldOffsetRequiredOnExplicitLayout(
@@ -92,7 +94,7 @@ internal shared class StructLayoutBinder {
     }
 
     internal func BindFieldMarshalAs(field FieldSymbol, diagnostics DiagnosticBag) {
-        let attr = KnownAttributes.FindMarshalAs(field.Attributes)
+        let attr = KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field))
         if attr != nil {
             field.MarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
                 attr,

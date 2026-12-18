@@ -68,6 +68,41 @@ public struct Payload {
     }
 
     @Fact
+    func GenericDefinitionFieldMarshal_MatchesRoslyn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let native = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+public struct Box<T> { [MarshalAs(UnmanagedType.R8)] public T Value; }`, "generic6597cs")
+        let emitted = fixture.Compile(`import System.Runtime.InteropServices
+public struct Box[T] { @MarshalAs(UnmanagedType.R8) public var Value T }
+public func Echo(value Box[int32]) Box[int32] -> value`, "generic6597gs", false)
+        IlVerifier.Verify(emitted)
+        using let nativeStream = File.OpenRead(native)
+        using let emittedStream = File.OpenRead(emitted)
+        using let nativePe = PEReader(nativeStream)
+        using let emittedPe = PEReader(emittedStream)
+        let nativeMd = nativePe.GetMetadataReader()
+        let emittedMd = emittedPe.GetMetadataReader()
+        let nativeField = nativeMd
+            .FieldDefinitions
+            .Select(nativeMd.GetFieldDefinition)
+            .Single((f FieldDefinition) -> nativeMd.GetString(f.Name) == "Value")
+        let emittedField = emittedMd
+            .FieldDefinitions
+            .Select(emittedMd.GetFieldDefinition)
+            .Single((f FieldDefinition) -> emittedMd.GetString(f.Name) == "Value")
+        Assert.True((emittedField.Attributes & FieldAttributes.HasFieldMarshal) != 0)
+        Assert.Equal(
+            nativeField.Attributes & FieldAttributes.HasFieldMarshal,
+            emittedField.Attributes & FieldAttributes.HasFieldMarshal
+        )
+        Assert.Equal(
+            nativeMd.GetBlobBytes(nativeField.GetMarshallingDescriptor()),
+            emittedMd.GetBlobBytes(emittedField.GetMarshallingDescriptor())
+        )
+        AssertNoMarshalAttribute(emittedMd, emittedField.GetCustomAttributes())
+    }
+
+    @Fact
     func BodyConstantMarshalAs_IsEmitted() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let emitted = fixture.Compile(`import System.Runtime.InteropServices

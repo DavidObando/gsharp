@@ -265,7 +265,7 @@ internal class TypeDefEmitter {
             if field.IsReadOnly {
                 attrs |= FieldAttributes.InitOnly
             }
-            if field.MarshalAsMetadata != nil {
+            if (field.OriginalDefinition ?? field).MarshalAsMetadata != nil {
                 attrs |= FieldAttributes.HasFieldMarshal
             }
             let handle = this
@@ -384,7 +384,7 @@ internal class TypeDefEmitter {
                 if staticField.IsReadOnly {
                     attrs |= FieldAttributes.InitOnly
                 }
-                if staticField.MarshalAsMetadata != nil {
+                if (staticField.OriginalDefinition ?? staticField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
                 let handle = this
@@ -419,7 +419,7 @@ internal class TypeDefEmitter {
                 var attrs = AccessibilityMap.MapFieldAccessibility(
                     constField.Accessibility
                 ) | FieldAttributes.Static | ConstantFieldMetadataEmitter.GetAttributes(constField.ConstantValue)
-                if constField.MarshalAsMetadata != nil {
+                if (constField.OriginalDefinition ?? constField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
                 let handle = this
@@ -703,7 +703,7 @@ internal class TypeDefEmitter {
             if field.IsReadOnly {
                 attrs |= FieldAttributes.InitOnly
             }
-            if field.MarshalAsMetadata != nil {
+            if (field.OriginalDefinition ?? field).MarshalAsMetadata != nil {
                 attrs |= FieldAttributes.HasFieldMarshal
             }
             let handle = this
@@ -972,7 +972,7 @@ internal class TypeDefEmitter {
                 if staticField.IsReadOnly {
                     attrs |= FieldAttributes.InitOnly
                 }
-                if staticField.MarshalAsMetadata != nil {
+                if (staticField.OriginalDefinition ?? staticField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
                 let fieldHandle = this
@@ -998,7 +998,7 @@ internal class TypeDefEmitter {
                 var attrs = AccessibilityMap.MapFieldAccessibility(
                     constField.Accessibility
                 ) | FieldAttributes.Static | ConstantFieldMetadataEmitter.GetAttributes(constField.ConstantValue)
-                if constField.MarshalAsMetadata != nil {
+                if (constField.OriginalDefinition ?? constField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
                 let fieldHandle = this
