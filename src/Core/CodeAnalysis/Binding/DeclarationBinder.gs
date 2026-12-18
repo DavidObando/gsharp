@@ -470,6 +470,18 @@ internal partial class DeclarationBinder {
         )
         delegateSymbol.SetSignature(parameters.ToImmutable(), returnType)
         delegateSymbol.SetAttributes(delegateAttributes)
+        let returnMarshal = KnownAttributes.FindMarshalAs(delegateAttributes)
+        if returnMarshal != nil && returnMarshal.Target == AttributeTargetKind.Return {
+            delegateSymbol.ReturnMarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
+                returnMarshal,
+                returnType,
+                "Invoke return",
+                returnMarshal.Syntax.Location,
+                false,
+                false,
+                Diagnostics
+            )
+        }
     }
 
     internal func BindEnumDeclaration(
@@ -563,6 +575,18 @@ internal partial class DeclarationBinder {
                                 AttributeTargets.Field
                             )
                         )
+                        let marshal = KnownAttributes.FindMarshalAs(memberSymbol.Attributes)
+                        if marshal != nil {
+                            memberSymbol.MarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
+                                marshal,
+                                enumSymbol,
+                                memberSymbol.Name,
+                                marshal.Syntax.Location,
+                                false,
+                                true,
+                                Diagnostics
+                            )
+                        }
                     }
                 )
             }

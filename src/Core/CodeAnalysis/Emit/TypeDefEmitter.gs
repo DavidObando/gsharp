@@ -265,6 +265,9 @@ internal class TypeDefEmitter {
             if field.IsReadOnly {
                 attrs |= FieldAttributes.InitOnly
             }
+            if field.MarshalAsMetadata != nil {
+                attrs |= FieldAttributes.HasFieldMarshal
+            }
             let handle = this
                 .emitCtx
                 .Metadata
@@ -381,6 +384,9 @@ internal class TypeDefEmitter {
                 if staticField.IsReadOnly {
                     attrs |= FieldAttributes.InitOnly
                 }
+                if staticField.MarshalAsMetadata != nil {
+                    attrs |= FieldAttributes.HasFieldMarshal
+                }
                 let handle = this
                     .emitCtx
                     .Metadata
@@ -410,9 +416,12 @@ internal class TypeDefEmitter {
             for constField in structSym.ConstFields {
                 let sigBlob = BlobBuilder()
                 this.encodeTypeSymbol(BlobEncoder(sigBlob).FieldSignature(), constField.Type)
-                let attrs = AccessibilityMap.MapFieldAccessibility(
+                var attrs = AccessibilityMap.MapFieldAccessibility(
                     constField.Accessibility
                 ) | FieldAttributes.Static | ConstantFieldMetadataEmitter.GetAttributes(constField.ConstantValue)
+                if constField.MarshalAsMetadata != nil {
+                    attrs |= FieldAttributes.HasFieldMarshal
+                }
                 let handle = this
                     .emitCtx
                     .Metadata
@@ -525,9 +534,9 @@ internal class TypeDefEmitter {
             // to load with `TypeLoadException: parent type is sealed`.
             // Base is either the user-declared base class (if any) or
             // System.Object.
-            var classAttrs = TypeAttributes.Class | ResolveClassLayoutFlag(
+            var classAttrs = TypeAttributes.Class | ResolveClassLayoutFlag(structSym) | ResolveCharSetFlag(
                 structSym
-            ) | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | typeAccessibility
+            ) | TypeAttributes.BeforeFieldInit | typeAccessibility
             if !structSym.IsOpen && !structSym.IsSealedHierarchy {
                 classAttrs |= TypeAttributes.Sealed
             }
@@ -585,9 +594,9 @@ internal class TypeDefEmitter {
                 baseType = this.wellKnown.ObjectTypeRef
             }
         } else {
-            typeAttrs = ResolveStructLayoutFlag(
+            typeAttrs = ResolveStructLayoutFlag(structSym) | TypeAttributes.Sealed | ResolveCharSetFlag(
                 structSym
-            ) | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | typeAccessibility
+            ) | TypeAttributes.BeforeFieldInit | typeAccessibility
             baseType = this.wellKnown.ValueTypeRef
         }
         return (typeAttrs, baseType)
@@ -693,6 +702,9 @@ internal class TypeDefEmitter {
             var attrs = AccessibilityMap.MapFieldAccessibility(field.Accessibility)
             if field.IsReadOnly {
                 attrs |= FieldAttributes.InitOnly
+            }
+            if field.MarshalAsMetadata != nil {
+                attrs |= FieldAttributes.HasFieldMarshal
             }
             let handle = this
                 .emitCtx
@@ -878,11 +890,15 @@ internal class TypeDefEmitter {
         for member in enumSym.Members {
             let memberSigBlob = BlobBuilder()
             this.encodeTypeSymbol(BlobEncoder(memberSigBlob).FieldSignature(), memberType)
+            var attributes = FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault
+            if member.MarshalAsMetadata != nil {
+                attributes |= FieldAttributes.HasFieldMarshal
+            }
             let memberFieldHandle = this
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                attributes: attributes,
                 name: this.emitCtx.Metadata.GetOrAddString(member.Name),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(memberSigBlob)
             )
@@ -956,6 +972,9 @@ internal class TypeDefEmitter {
                 if staticField.IsReadOnly {
                     attrs |= FieldAttributes.InitOnly
                 }
+                if staticField.MarshalAsMetadata != nil {
+                    attrs |= FieldAttributes.HasFieldMarshal
+                }
                 let fieldHandle = this
                     .emitCtx
                     .Metadata
@@ -976,9 +995,12 @@ internal class TypeDefEmitter {
             for constField in ifaceSym.ConstFields {
                 let sigBlob = BlobBuilder()
                 this.encodeTypeSymbol(BlobEncoder(sigBlob).FieldSignature(), constField.Type)
-                let attrs = AccessibilityMap.MapFieldAccessibility(
+                var attrs = AccessibilityMap.MapFieldAccessibility(
                     constField.Accessibility
                 ) | FieldAttributes.Static | ConstantFieldMetadataEmitter.GetAttributes(constField.ConstantValue)
+                if constField.MarshalAsMetadata != nil {
+                    attrs |= FieldAttributes.HasFieldMarshal
+                }
                 let fieldHandle = this
                     .emitCtx
                     .Metadata
@@ -1140,15 +1162,32 @@ internal class TypeDefEmitter {
         // returning `Task[Token?]` exported `Task[Token]`.
         let invokeReturnType = delegateSym.ReturnType ?? TypeSymbol.Void
         let invokeNullability = MethodNullabilityPlan.ForParameters(invokeReturnType, delegateSym.Parameters)
-        let invokeReturnRow = this.AddReturnRow(invokeNullability, invokeReturnType, RefKind.None, delegateSym)
+        let returnMarshal = delegateSym.ReturnMarshalAsMetadata
+        let returnAttrs = if returnMarshal == nil {
+            ParameterAttributes.None
+        } else {
+            ParameterAttributes.HasFieldMarshal
+        }
+        let invokeReturnRow = this.AddReturnRow(
+            invokeNullability,
+            invokeReturnType,
+            RefKind.None,
+            delegateSym,
+            returnAttrs
+        )
         let invokeParamHandles = ImmutableArray.CreateBuilder[ParameterHandle](delegateSym.Parameters.Length)
         for var i = 0; i < delegateSym.Parameters.Length; i++ {
             let p = delegateSym.Parameters[i]
-            let paramHandle = ParameterMetadataEmitter.AddParameter(
+            let paramHandle = ParameterMetadataEmitter.AddMarshalledParameter(
                 this.emitCtx,
                 this.getTypeReference,
                 p,
                 i + 1,
+                attributes: if p.MarshalAsMetadata == nil {
+                    ParameterAttributes.None
+                } else {
+                    ParameterAttributes.HasFieldMarshal
+                },
                 fallbackName: "arg${i + 1}"
             )
             invokeParamHandles.Add(paramHandle)
@@ -1285,12 +1324,17 @@ internal class TypeDefEmitter {
         plan MethodNullabilityPlan,
         returnType TypeSymbol,
         returnRefKind RefKind,
-        owner Symbol?
+        owner Symbol?,
+        attributes ParameterAttributes = ParameterAttributes.None
     ) ParameterHandle? {
         if !ParameterMetadataEmitter.NeedsReturnParameter(plan, returnType, returnRefKind, owner) {
             return nil
         }
-        let handle = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx)
+        var attributes = attributes
+        if owner is FunctionSymbol function && function.ReturnMarshalAsMetadata != nil {
+            attributes |= ParameterAttributes.HasFieldMarshal
+        }
+        let handle = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx, attributes)
         if returnRefKind == RefKind.RefReadOnly {
             this.emitIsReadOnlyAttributeOnParameter(handle)
         }
@@ -1431,7 +1475,12 @@ internal class TypeDefEmitter {
         let handles = ImmutableArray.CreateBuilder[ParameterHandle](parameters.Length)
         for var i = 0; i < parameters.Length; i++ {
             let p = parameters[i]
-            let paramHandle = ParameterMetadataEmitter.AddParameter(this.emitCtx, this.getTypeReference, p, i + 1)
+            let paramHandle = ParameterMetadataEmitter.AddMarshalledParameter(
+                this.emitCtx,
+                this.getTypeReference,
+                p,
+                i + 1
+            )
             handles.Add(paramHandle)
             if p.RefKind == RefKind.In {
                 this.emitIsReadOnlyAttributeOnParameter(paramHandle)
@@ -1834,7 +1883,12 @@ internal class TypeDefEmitter {
         let handles = ImmutableArray.CreateBuilder[ParameterHandle](parameters.Length)
         for var i = 0; i < parameters.Length; i++ {
             let p = parameters[i]
-            let paramHandle = ParameterMetadataEmitter.AddParameter(this.emitCtx, this.getTypeReference, p, i + 1)
+            let paramHandle = ParameterMetadataEmitter.AddMarshalledParameter(
+                this.emitCtx,
+                this.getTypeReference,
+                p,
+                i + 1
+            )
             handles.Add(paramHandle)
             if p.IsVariadic {
                 // ADR-0173: array carriers keep [ParamArray]; collection
@@ -2740,6 +2794,14 @@ internal class TypeDefEmitter {
         /// (cref:MetadataBuilder.AddFieldLayout) rows.
         /// @param structSym The struct symbol being emitted.
         /// @returns The chosen layout flag.
+        private func ResolveCharSetFlag(structSym StructSymbol) TypeAttributes {
+            return switch structSym.LayoutMetadata?.CharSet {
+                case CharSet.Unicode: TypeAttributes.UnicodeClass
+                case CharSet.Auto: TypeAttributes.AutoClass
+                default: TypeAttributes.AnsiClass
+            }
+        }
+
         internal func ResolveStructLayoutFlag(structSym StructSymbol) TypeAttributes {
             let meta StructLayoutMetadata? = structSym.LayoutMetadata
             if meta == nil {

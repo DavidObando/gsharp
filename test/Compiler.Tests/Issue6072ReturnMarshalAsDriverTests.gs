@@ -13,6 +13,297 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue6072ReturnMarshalAsDriverTests {
+    @Fact
+    func FieldMarshalAndCharSet_MatchRoslyn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let native = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 2, Size = 16)]
+public struct Payload {
+    [MarshalAs(UnmanagedType.U1)] public int Value;
+}`, "marshal6597cs")
+        let emitted = fixture.Compile(`import System.Runtime.InteropServices
+@StructLayout(LayoutKind.Sequential, CharSet: CharSet.Unicode, Pack: 2, Size: 16)
+public struct Payload {
+    @MarshalAs(UnmanagedType.U1)
+    public var Value int32
+}`, "marshal6597gs", false)
+        IlVerifier.Verify(emitted)
+        using let nativeStream = File.OpenRead(native)
+        using let emittedStream = File.OpenRead(emitted)
+        using let nativePe = PEReader(nativeStream)
+        using let emittedPe = PEReader(emittedStream)
+        let nativeMd = nativePe.GetMetadataReader()
+        let emittedMd = emittedPe.GetMetadataReader()
+        let nativeType = nativeMd
+            .TypeDefinitions
+            .Select(nativeMd.GetTypeDefinition)
+            .Single((t TypeDefinition) -> nativeMd.GetString(t.Name) == "Payload")
+        let emittedType = emittedMd
+            .TypeDefinitions
+            .Select(emittedMd.GetTypeDefinition)
+            .Single((t TypeDefinition) -> emittedMd.GetString(t.Name) == "Payload")
+        Assert.Equal(
+            nativeType.Attributes & TypeAttributes.StringFormatMask,
+            emittedType.Attributes & TypeAttributes.StringFormatMask
+        )
+        Assert.Equal(nativeType.GetLayout().PackingSize, emittedType.GetLayout().PackingSize)
+        Assert.Equal(nativeType.GetLayout().Size, emittedType.GetLayout().Size)
+        let nativeField = nativeMd.GetFieldDefinition(nativeType.GetFields().Single())
+        let emittedField = emittedMd.GetFieldDefinition(emittedType.GetFields().Single())
+        AssertNoMarshalAttribute(emittedMd, emittedField.GetCustomAttributes())
+        Assert.Equal(
+            nativeField.Attributes & FieldAttributes.HasFieldMarshal,
+            emittedField.Attributes & FieldAttributes.HasFieldMarshal
+        )
+        Assert.Equal(
+            nativeMd.GetBlobBytes(nativeField.GetMarshallingDescriptor()),
+            emittedMd.GetBlobBytes(emittedField.GetMarshallingDescriptor())
+        )
+        let reflected = EmittedFixture.Load(emitted).GetTypes().Single((t Type) -> t.Name == "Payload")
+        Assert.Equal(CharSet.Unicode, reflected.StructLayoutAttribute!!.CharSet)
+        Assert.Equal(UnmanagedType.U1, reflected.GetField("Value")!!.GetCustomAttribute[MarshalAsAttribute]().Value)
+        let nativeReflected = EmittedFixture.Load(native).GetType("Payload")!!
+        Assert.Throws[ArgumentException](() -> Marshal.SizeOf(nativeReflected))
+        Assert.Throws[ArgumentException](() -> Marshal.SizeOf(reflected))
+    }
+
+    @Theory
+    @InlineData("int[]", "[]int32", "LPArray", "LPArray")
+    @InlineData("int[]", "[]int32", "LPArray, SizeConst = 3", "LPArray, SizeConst: 3")
+    @InlineData("int[]", "[]int32", "LPArray, SizeParamIndex = 1", "LPArray, SizeParamIndex: 1")
+    @InlineData(
+        "int[]",
+        "[]int32",
+        "LPArray, SizeParamIndex = 1, SizeConst = 3",
+        "LPArray, SizeParamIndex: 1, SizeConst: 3"
+    )
+    @InlineData("int[]", "[]int32", "ByValArray", "ByValArray")
+    @InlineData(
+        "int[]",
+        "[]int32",
+        "ByValArray, SizeConst = 3, ArraySubType = UnmanagedType.I4",
+        "ByValArray, SizeConst: 3, ArraySubType: UnmanagedType.I4"
+    )
+    @InlineData("string", "string", "ByValTStr, SizeConst = 3", "ByValTStr, SizeConst: 3")
+    @InlineData(
+        "int[]",
+        "[]int32",
+        "SafeArray, SafeArraySubType = VarEnum.VT_RECORD, SafeArrayUserDefinedSubType = typeof(Marker)",
+        "SafeArray, SafeArraySubType: VarEnum.VT_RECORD, SafeArrayUserDefinedSubType: typeof(Marker)"
+    )
+    @InlineData("int[]", "[]int32", "SafeArray", "SafeArray")
+    @InlineData("object", "object?", "Interface, IidParameterIndex = 3", "Interface, IidParameterIndex: 3")
+    @InlineData("object", "object?", "IUnknown, IidParameterIndex = 3", "IUnknown, IidParameterIndex: 3")
+    @InlineData("object", "object?", "IDispatch, IidParameterIndex = 3", "IDispatch, IidParameterIndex: 3")
+    @InlineData(
+        "object",
+        "object?",
+        "CustomMarshaler, MarshalTypeRef = typeof(string)",
+        "CustomMarshaler, MarshalTypeRef: typeof(string)"
+    )
+    @InlineData(
+        "object",
+        "object?",
+        "CustomMarshaler, MarshalType = \"Example.Marshaller\", MarshalCookie = \"cookie\"",
+        "CustomMarshaler, MarshalType: \"Example.Marshaller\", MarshalCookie: \"cookie\""
+    )
+    @InlineData(
+        "object",
+        "object?",
+        "CustomMarshaler, MarshalTypeRef = typeof(Marker)",
+        "CustomMarshaler, MarshalTypeRef: typeof(Marker)"
+    )
+    func FieldDescriptors_MatchRoslyn(csharpType string, gsType string, csharpForm string, gsForm string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let native = fixture.CompileCSharp(
+            "using System.Runtime.InteropServices; namespace Default { public class Marker { } public struct Payload { [MarshalAs(UnmanagedType." +
+                csharpForm +
+                ")] public " +
+                csharpType +
+                " Value; } }",
+            "field6597cs"
+        )
+        let emitted = fixture.Compile(
+            "import System.Runtime.InteropServices\npublic class Marker {}\npublic struct Payload { @MarshalAs(UnmanagedType." +
+                gsForm +
+                ") public var Value " +
+                gsType +
+                " }",
+            "field6597gs",
+            false
+        )
+        IlVerifier.Verify(emitted)
+        using let nativeStream = File.OpenRead(native)
+        using let emittedStream = File.OpenRead(emitted)
+        using let nativePe = PEReader(nativeStream)
+        using let emittedPe = PEReader(emittedStream)
+        let nativeMd = nativePe.GetMetadataReader()
+        let emittedMd = emittedPe.GetMetadataReader()
+        let nativeType = nativeMd
+            .TypeDefinitions
+            .Select(nativeMd.GetTypeDefinition)
+            .Single((t TypeDefinition) -> nativeMd.GetString(t.Name) == "Payload")
+        let emittedType = emittedMd
+            .TypeDefinitions
+            .Select(emittedMd.GetTypeDefinition)
+            .Single((t TypeDefinition) -> emittedMd.GetString(t.Name) == "Payload")
+        let nativeField = nativeMd.GetFieldDefinition(nativeType.GetFields().Single())
+        let emittedField = emittedMd.GetFieldDefinition(emittedType.GetFields().Single())
+        AssertNoMarshalAttribute(emittedMd, emittedField.GetCustomAttributes())
+        Assert.Equal(
+            nativeField.Attributes & FieldAttributes.HasFieldMarshal,
+            emittedField.Attributes & FieldAttributes.HasFieldMarshal
+        )
+        Assert.Equal(
+            nativeMd.GetBlobBytes(nativeField.GetMarshallingDescriptor()),
+            emittedMd.GetBlobBytes(emittedField.GetMarshallingDescriptor())
+        )
+    }
+
+    @Fact
+    func ManagedMethodParameterAndReturn_MatchRoslyn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let native = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+public static class NativeControl {
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static bool Echo([MarshalAs(UnmanagedType.U1)] bool value) => value;
+}`, "managed6597cs")
+        let emitted = fixture.Compile(`import System.Runtime.InteropServices
+@return:MarshalAs(UnmanagedType.U1)
+public func Echo(@MarshalAs(UnmanagedType.U1) value bool) bool -> value`, "managed6597gs", false)
+        IlVerifier.Verify(emitted)
+        using let nativeStream = File.OpenRead(native)
+        using let emittedStream = File.OpenRead(emitted)
+        using let nativePe = PEReader(nativeStream)
+        using let emittedPe = PEReader(emittedStream)
+        let nativeMd = nativePe.GetMetadataReader()
+        let emittedMd = emittedPe.GetMetadataReader()
+        let nativeMethod = nativeMd
+            .MethodDefinitions
+            .Select(nativeMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> nativeMd.GetString(m.Name) == "Echo")
+        let emittedMethod = emittedMd
+            .MethodDefinitions
+            .Select(emittedMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> emittedMd.GetString(m.Name) == "Echo")
+        let nativeRows = nativeMethod.GetParameters().Select(nativeMd.GetParameter).ToArray()
+        let emittedRows = emittedMethod.GetParameters().Select(emittedMd.GetParameter).ToArray()
+        Assert.Equal([]int32{0, 1}, emittedRows.Select((p Parameter) -> p.SequenceNumber).ToArray())
+        for var i = 0; i < nativeRows.Length; i++ {
+            AssertNoMarshalAttribute(emittedMd, emittedRows[i].GetCustomAttributes())
+            Assert.Equal(
+                nativeRows[i].Attributes & ParameterAttributes.HasFieldMarshal,
+                emittedRows[i].Attributes & ParameterAttributes.HasFieldMarshal
+            )
+            Assert.Equal(
+                nativeMd.GetBlobBytes(nativeRows[i].GetMarshallingDescriptor()),
+                emittedMd.GetBlobBytes(emittedRows[i].GetMarshallingDescriptor())
+            )
+        }
+        let method = EmittedFixture
+            .Load(emitted)
+            .GetTypes()
+            .SelectMany((t Type) -> t.GetMethods())
+            .Single((m MethodInfo) -> m.Name == "Echo")
+        Assert.Equal(UnmanagedType.U1, method.ReturnParameter.GetCustomAttribute[MarshalAsAttribute]().Value)
+        Assert.Equal(UnmanagedType.U1, method.GetParameters()[0].GetCustomAttribute[MarshalAsAttribute]().Value)
+    }
+
+    @Fact
+    func EnumMemberAndSignature_MatchRoslyn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let native = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+public enum Color { [MarshalAs(UnmanagedType.U1)] Red = 1 }
+public static class Host {
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static Color Echo([MarshalAs(UnmanagedType.U1)] Color value) => value;
+}`, "enum6597cs")
+        let emitted = fixture.Compile(`import System.Runtime.InteropServices
+public enum Color { @MarshalAs(UnmanagedType.U1) Red = 1 }
+@return:MarshalAs(UnmanagedType.U1)
+public func Echo(@MarshalAs(UnmanagedType.U1) value Color) Color -> value`, "enum6597gs", false)
+        IlVerifier.Verify(emitted)
+        using let nativeStream = File.OpenRead(native)
+        using let emittedStream = File.OpenRead(emitted)
+        using let nativePe = PEReader(nativeStream)
+        using let emittedPe = PEReader(emittedStream)
+        let nativeMd = nativePe.GetMetadataReader()
+        let emittedMd = emittedPe.GetMetadataReader()
+        let nativeField = nativeMd
+            .FieldDefinitions
+            .Select(nativeMd.GetFieldDefinition)
+            .Single((f FieldDefinition) -> nativeMd.GetString(f.Name) == "Red")
+        let emittedField = emittedMd
+            .FieldDefinitions
+            .Select(emittedMd.GetFieldDefinition)
+            .Single((f FieldDefinition) -> emittedMd.GetString(f.Name) == "Red")
+        Assert.Equal(
+            nativeField.Attributes & FieldAttributes.HasFieldMarshal,
+            emittedField.Attributes & FieldAttributes.HasFieldMarshal
+        )
+        Assert.Equal(
+            nativeMd.GetBlobBytes(nativeField.GetMarshallingDescriptor()),
+            emittedMd.GetBlobBytes(emittedField.GetMarshallingDescriptor())
+        )
+        AssertNoMarshalAttribute(emittedMd, emittedField.GetCustomAttributes())
+        let method = emittedMd
+            .MethodDefinitions
+            .Select(emittedMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> emittedMd.GetString(m.Name) == "Echo")
+        let rows = method.GetParameters().Select(emittedMd.GetParameter).ToArray()
+        Assert.Equal([]int32{0, 1}, rows.Select((p Parameter) -> p.SequenceNumber).ToArray())
+        for row in rows {
+            AssertMarshal(emittedMd, row, []uint8{4})
+        }
+    }
+
+    @Fact
+    func GlobalFieldMarshal_HasDescriptorWithoutCustomAttribute() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let emitted = fixture.Compile(`package P
+import System.Runtime.InteropServices
+@MarshalAs(UnmanagedType.U1)
+public var Value int32 = 0`, "global6597", true)
+        IlVerifier.Verify(emitted)
+        using let stream = File.OpenRead(emitted)
+        using let pe = PEReader(stream)
+        let md = pe.GetMetadataReader()
+        let field = md
+            .FieldDefinitions
+            .Select(md.GetFieldDefinition)
+            .Single((f FieldDefinition) -> md.GetString(f.Name) == "Value")
+        Assert.True((field.Attributes & FieldAttributes.HasFieldMarshal) != 0)
+        Assert.Equal([]uint8{4}, md.GetBlobBytes(field.GetMarshallingDescriptor()))
+        Assert.Empty(field.GetCustomAttributes())
+    }
+
+    @Theory
+    @InlineData("Unicode")
+    @InlineData("Auto")
+    func ClassLayoutCharSet_MatchesRoslyn(charset string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let native = fixture.CompileCSharp(
+            "using System.Runtime.InteropServices; [StructLayout(LayoutKind.Sequential, CharSet = CharSet." +
+                charset +
+                ", Pack = 2, Size = 16)] public class Payload { public int Value; }",
+            "class6597cs"
+        )
+        let emitted = fixture.Compile(
+            "import System.Runtime.InteropServices\n@StructLayout(LayoutKind.Sequential, CharSet: CharSet." +
+                charset +
+                ", Pack: 2, Size: 16)\npublic class Payload { public var Value int32 }",
+            "class6597gs",
+            false
+        )
+        IlVerifier.Verify(emitted)
+        let expected = EmittedFixture.Load(native).GetType("Payload")!!
+        let actual = EmittedFixture.Load(emitted).GetTypes().Single((t Type) -> t.Name == "Payload")
+        Assert.Equal(expected.StructLayoutAttribute!!.CharSet, actual.StructLayoutAttribute!!.CharSet)
+        Assert.Equal(expected.StructLayoutAttribute!!.Pack, actual.StructLayoutAttribute!!.Pack)
+        Assert.Equal(expected.StructLayoutAttribute!!.Size, actual.StructLayoutAttribute!!.Size)
+        Assert.Equal(Marshal.SizeOf(expected), Marshal.SizeOf(actual))
+    }
+
     @Theory
     @InlineData("DllImport", "U1", 4)
     @InlineData("DllImport", "I1", 3)
@@ -104,7 +395,7 @@ Console.Write(type.GetMethod("Managed")!!.ReturnParameter.GetCustomAttribute[May
 
     @Theory
     @InlineData("DllImport", "LPWStr", "string", "15")
-    @InlineData("DllImport", "LPArray, ArraySubType: UnmanagedType.I4, SizeConst: 3", "[]int32", "2A070003")
+    @InlineData("DllImport", "LPArray, ArraySubType: UnmanagedType.I4, SizeConst: 3", "[]int32", "2A07000300")
     @InlineData("LibraryImport", "LPArray, SizeParamIndex: 1", "[]int32", "2A5001")
     @InlineData("DllImport", "SafeArray, SafeArraySubType: VarEnum.VT_I4", "[]int32", "1D03")
     @InlineData("LibraryImport", "SafeArray, SafeArraySubType: VarEnum.VT_I4", "[]int32", "1D03")
@@ -177,10 +468,8 @@ public static class NativeControl {
     @Theory
     @InlineData("DllImport", "U1", "string", "GS0358")
     @InlineData("LibraryImport", "LPWStr", "string", "GS0360")
-    @InlineData("DllImport", "CustomMarshaler", "bool", "GS0357")
     @InlineData("DllImport", "ByValArray, SizeConst: 4", "[]int32", "GS0360")
     @InlineData("DllImport", "ByValTStr, SizeConst: 4", "string", "GS0360")
-    @InlineData("DllImport", "LPArray", "[]int32", "GS0359")
     @InlineData("LibraryImport", "U1", "void", "GS0358")
     func InvalidReturnOverride_ReportsLocatedDiagnostic(importName string, form string, type string, id string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -221,8 +510,12 @@ public static class NativeControl {
             Assert.True((row.Attributes & ParameterAttributes.HasFieldMarshal) != 0)
             Assert.False(row.GetMarshallingDescriptor().IsNil)
             Assert.Equal(descriptor, md.GetBlobBytes(row.GetMarshallingDescriptor()))
+            AssertNoMarshalAttribute(md, row.GetCustomAttributes())
+        }
+
+        private func AssertNoMarshalAttribute(md MetadataReader, attributes CustomAttributeHandleCollection) {
             Assert.DoesNotContain(
-                row.GetCustomAttributes().Select(md.GetCustomAttribute),
+                attributes.Select(md.GetCustomAttribute),
                 (a CustomAttribute) -> {
                     if a.Constructor.Kind != HandleKind.MemberReference {
                         return false

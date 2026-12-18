@@ -8,6 +8,7 @@ import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
+import System.Runtime.InteropServices
 import System.Text
 import System.Text.RegularExpressions
 import Xunit
@@ -209,7 +210,7 @@ func Main() {
     @InlineData("MarshalAs")
     @InlineData("MarshalAsAttribute")
     @InlineData("System.Runtime.InteropServices.MarshalAsAttribute")
-    func UnsupportedDelegateReturnMarshalling_ReportsLocatedDiagnostic(attribute string) {
+    func DelegateReturnMarshalling_MatchesRoslyn(attribute string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         fixture.Compile(`import System.Runtime.InteropServices
 @return:MarshalAs(UnmanagedType.LPWStr)
@@ -229,33 +230,80 @@ delegate Ordinary() int32;`, "ordinary-marshal-name5967", false)
         )
         Assert.Equal(7, custom.ConstructorArguments[0].Value)
         let annotation = "@return:" + attribute + "(UnmanagedType.LPWStr)"
-        let (code, output) = fixture.TryCompile(
-            "import System.Runtime.InteropServices\n" + annotation + "\ndelegate Reader() string;",
+        let dll = fixture.Compile(
+            "import System.Runtime.InteropServices\n" +
+                annotation +
+                "\ndelegate Reader(@MarshalAs(UnmanagedType.U1) value bool) string;",
             "delegate-marshal5967",
             false
         )
-        let dll = Path.Combine(fixture.Directory, "delegate-marshal5967.dll")
-        if code == 0 {
-            using let stream = File.OpenRead(dll)
-            using let pe = PEReader(stream)
-            let metadata = pe.GetMetadataReader()
-            let invoke = metadata
-                .MethodDefinitions
-                .Select((h MethodDefinitionHandle) -> metadata.GetMethodDefinition(h))
-                .Single((m MethodDefinition) -> metadata.GetString(m.Name) == "Invoke")
-            let row = invoke
-                .GetParameters()
-                .Select((h ParameterHandle) -> metadata.GetParameter(h))
-                .Single((p Parameter) -> p.SequenceNumber == 0)
-            Assert.Fail(
-                "Accepted unsupported delegate return MarshalAs; marshalling blob: " + Convert.ToHexString(
-                    metadata.GetBlobBytes(row.GetMarshallingDescriptor())
-                )
+        let control = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+[return: MarshalAs(UnmanagedType.LPWStr)]
+public delegate string Reader([MarshalAs(UnmanagedType.U1)] bool value);`, "delegate-marshal-control5967")
+        IlVerifier.Verify(dll)
+        using let actualStream = File.OpenRead(dll)
+        using let expectedStream = File.OpenRead(control)
+        using let actualPe = PEReader(actualStream)
+        using let expectedPe = PEReader(expectedStream)
+        let actualMd = actualPe.GetMetadataReader()
+        let expectedMd = expectedPe.GetMetadataReader()
+        let actualMethod = actualMd
+            .MethodDefinitions
+            .Select(actualMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> actualMd.GetString(m.Name) == "Invoke")
+        let expectedMethod = expectedMd
+            .MethodDefinitions
+            .Select(expectedMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> expectedMd.GetString(m.Name) == "Invoke")
+        let actualRows = actualMethod.GetParameters().Select(actualMd.GetParameter).ToArray()
+        let expectedRows = expectedMethod.GetParameters().Select(expectedMd.GetParameter).ToArray()
+        Assert.Equal([]int32{0, 1}, actualRows.Select((p Parameter) -> p.SequenceNumber).ToArray())
+        for var i = 0; i < actualRows.Length; i++ {
+            Assert.Equal(
+                expectedRows[i].Attributes & ParameterAttributes.HasFieldMarshal,
+                actualRows[i].Attributes & ParameterAttributes.HasFieldMarshal
+            )
+            Assert.Equal(
+                expectedMd.GetBlobBytes(expectedRows[i].GetMarshallingDescriptor()),
+                actualMd.GetBlobBytes(actualRows[i].GetMarshallingDescriptor())
             )
         }
-        Assert.NotEqual(0, code)
-        Assert.Equal([]string{"GS0360@2,1,2," + (annotation.Length + 1).ToString()}, DiagnosticLocations(output))
-        Assert.False(File.Exists(dll))
+        let invoke = EmittedFixture.Load(dll).GetTypes().Single((t Type) -> t.Name == "Reader").GetMethod("Invoke")!!
+        Assert.Equal(UnmanagedType.LPWStr, invoke.ReturnParameter.GetCustomAttribute[MarshalAsAttribute]().Value)
+        Assert.Equal(UnmanagedType.U1, invoke.GetParameters()[0].GetCustomAttribute[MarshalAsAttribute]().Value)
+    }
+
+    @Fact
+    func DelegateMarshalling_ControlsNativeCallback() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let callbackHost = fixture.CompileCSharp(`using System;
+using System.Reflection.Emit;
+using System.Runtime.InteropServices;
+public static class CallbackHost {
+    public static bool Flip(bool value) => !value;
+    public static byte Invoke(IntPtr pointer, byte value) {
+        var method = new DynamicMethod("native", typeof(byte), new[] { typeof(IntPtr), typeof(byte) });
+        var il = method.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ldarg_0);
+        il.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, typeof(byte), new[] { typeof(byte) });
+        il.Emit(OpCodes.Ret);
+        return ((Func<IntPtr, byte, byte>)method.CreateDelegate(typeof(Func<IntPtr, byte, byte>)))(pointer, value);
+    }
+}`, "callbackhost6597")
+        let dll = fixture.Compile(`import System.Runtime.InteropServices
+@UnmanagedFunctionPointer(CallingConvention.Cdecl)
+@return:MarshalAs(UnmanagedType.U1)
+public delegate Callback(@MarshalAs(UnmanagedType.U1) value bool) bool;`, "callback6597", false)
+        IlVerifier.Verify(dll)
+        let delegateType = EmittedFixture.Load(dll).GetTypes().Single((t Type) -> t.Name == "Callback")
+        let host = EmittedFixture.Load(callbackHost).GetType("CallbackHost")!!
+        let callback = Delegate.CreateDelegate(delegateType, host.GetMethod("Flip")!!)
+        let pointer = Marshal.GetFunctionPointerForDelegate(callback)
+        let invoke = host.GetMethod("Invoke")!!
+        Assert.Equal(uint8(1), cast[uint8](invoke.Invoke(nil, []object? {pointer, uint8(0)})!!))
+        Assert.Equal(uint8(0), cast[uint8](invoke.Invoke(nil, []object? {pointer, uint8(1)})!!))
+        GC.KeepAlive(callback)
     }
 
     shared {

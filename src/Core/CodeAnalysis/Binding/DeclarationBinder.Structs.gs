@@ -1344,6 +1344,9 @@ internal partial class DeclarationBinder {
         // the right CLR TypeAttributes flag and emit the matching
         // ClassLayout / FieldLayout rows.
         StructLayoutBinder.ResolveLayoutAndFieldOffsets(structSymbol, Diagnostics)
+        for field in structSymbol.ConstFields {
+            StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+        }
         // Header completion includes nested bases. Validate constructor contracts against that resolved identity.
         if structSymbol.DerivesFromSystemAttribute() {
             ValidateAttributeConstructorParameterTypes(primaryCtorParameters, syntax.Identifier.Location)
@@ -2066,6 +2069,7 @@ internal partial class DeclarationBinder {
                     if !methodSyntax.Annotations.IsDefaultOrEmpty {
                         let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
+                        PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                     }
                     ValidateUnscopedRefPlacement(methodSymbol)
@@ -3332,6 +3336,12 @@ internal partial class DeclarationBinder {
                 }
                 staticFieldsBuilder.Add(fieldSymbol)
             }
+            for field in staticFieldsBuilder {
+                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+            }
+            for field in sharedConstFieldsBuilder {
+                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+            }
             structSymbol.SetStaticFields(staticFieldsBuilder.ToImmutable())
             // Issue #948: merge any const fields declared inside the shared block
             // with the body-level const fields already installed on the symbol.
@@ -3536,6 +3546,7 @@ internal partial class DeclarationBinder {
                     if !methodSyntax.Annotations.IsDefaultOrEmpty {
                         let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
+                        PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                         ValidateUnscopedRefPlacement(methodSymbol)
                     }
@@ -3566,9 +3577,6 @@ internal partial class DeclarationBinder {
                             methodSyntax.Identifier.Location,
                             methodSymbol.Name
                         )
-                    }
-                    if !isStaticPInvoke {
-                        PInvokeBinder.ReportMarshalAsOnNonPInvokeFunction(methodSyntax, Diagnostics)
                     }
                     // ADR-0063 §11: detect duplicate-signature within the static block.
                     var hasDupSig = false

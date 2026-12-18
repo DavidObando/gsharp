@@ -433,6 +433,7 @@ partial class DeclarationBinder {
                 if !methodSyntax.Annotations.IsDefaultOrEmpty {
                     let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                     methodSymbol.SetAttributes(methodAttributes)
+                    PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                     ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                 }
                 ValidateUnscopedRefPlacement(methodSymbol)
@@ -451,7 +452,6 @@ partial class DeclarationBinder {
                         )
                     }
                 }
-                PInvokeBinder.ReportMarshalAsOnNonPInvokeFunction(methodSyntax, Diagnostics)
                 for existingMethod in existingMethods {
                     if BoundScope.FunctionSignaturesEqual(existingMethod, methodSymbol) {
                         Diagnostics.ReportDuplicateOverloadSignature(

@@ -44,6 +44,7 @@ internal shared class StructLayoutBinder {
         // @FieldOffset placements.
         let isExplicit = metadata?.Layout == LayoutKind.Explicit
         for field in structSymbol.Fields {
+            BindFieldMarshalAs(field, diagnostics)
             if field.Attributes.IsDefaultOrEmpty {
                 if isExplicit {
                     // Every field of an Explicit-layout struct or class must carry
@@ -87,6 +88,21 @@ internal shared class StructLayoutBinder {
                 continue
             }
             field.SetExplicitOffset(offset)
+        }
+    }
+
+    internal func BindFieldMarshalAs(field FieldSymbol, diagnostics DiagnosticBag) {
+        let attr = KnownAttributes.FindMarshalAs(field.Attributes)
+        if attr != nil {
+            field.MarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
+                attr,
+                field.Type,
+                field.Name,
+                attr.Syntax.Location,
+                false,
+                true,
+                diagnostics
+            )
         }
     }
 
@@ -242,29 +258,57 @@ internal shared class StructLayoutBinder {
                 return nil
             }
         }
-        // 2) Optional named arguments. Pack and Size are typed as int32 on
-        //    the CLR attribute; only positive (or zero) packings are
-        //    meaningful but we accept whatever the user supplies so the
-        //    runtime gets the matching diagnostic if it is invalid.
+        // 2) Optional named arguments.
         var pack int32? = nil
         var size int32? = nil
+        var charSet = CharSet.Ansi
         for named in attribute.NamedArguments {
             switch named.Name {
                 case "Pack" {
-                    if TryConvertToInt32(named.Value, out var packValue) {
+                    if TryConvertToInt32(named.Value, out var packValue) &&
+                        (packValue is 0 or 1 or 2 or 4 or 8 or 16 or 32 or 64 or 128) {
                         pack = packValue
+                    } else {
+                        diagnostics.ReportStructLayoutInvalidNamedArgument(
+                            attribute.Syntax.Location,
+                            "Pack",
+                            named.Value?.ToString() ?? "<null>"
+                        )
+                        return nil
                     }
                 }
                 case "Size" {
-                    if TryConvertToInt32(named.Value, out var sizeValue) {
+                    if TryConvertToInt32(named.Value, out var sizeValue) && sizeValue >= 0 {
                         size = sizeValue
+                    } else {
+                        diagnostics.ReportStructLayoutInvalidNamedArgument(
+                            attribute.Syntax.Location,
+                            "Size",
+                            named.Value?.ToString() ?? "<null>"
+                        )
+                        return nil
                     }
                 }
-                case "CharSet" { }
+                case "CharSet" {
+                    if named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[CharSet](
+                        value,
+                        out var parsed
+                    ) &&
+                        Enum.IsDefined(typeof(CharSet), parsed) {
+                        charSet = parsed
+                    } else {
+                        diagnostics.ReportDllImportInvalidCharSet(
+                            attribute.Syntax.Location,
+                            named.Value?.ToString() ?? "<null>"
+                        )
+                    }
+                }
                 default { }
             }
         }
-        return StructLayoutMetadata(layout, pack, size)
+        let result = StructLayoutMetadata(layout, pack, size)
+        result.CharSet = charSet
+        return result
     }
 
     private func TryReadInt32(positional ImmutableArray[BoundAttributeArgument], out value int32) bool {

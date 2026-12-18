@@ -24,6 +24,11 @@ import System.Threading
 /// (cref:EquivalentFunctionType) shape exposed below, which projects the
 /// delegate onto an `Action<…>` / `Func<…>` instance.
 class DelegateTypeSymbol : TypeSymbol {
+    internal prop ReturnMarshalAsMetadata MarshalAsMetadata? {
+        get;
+        set;
+    }
+
     private var equivalentFunctionType FunctionTypeSymbol?
     private var parameters ImmutableArray[ParameterSymbol]
     private var returnType TypeSymbol

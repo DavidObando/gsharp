@@ -19,10 +19,8 @@ import Xunit
 /// P/Invoke declarations. Confirms the accepted UnmanagedType values
 /// flow into `ParameterSymbol.MarshalAsMetadata`, that the
 /// type-compatibility table (§3) fires GS0358 on mismatches, that the
-/// required-knob check fires GS0359 for ByValTStr / ByValArray /
-/// LPArray, that unsupported UnmanagedType values fire GS0357, and that
-/// GS0360 lights up for both LibraryImport-string and non-P/Invoke
-/// misuse.
+/// required-knob check fires GS0359 for ByValTStr and CustomMarshaler,
+/// and that GS0360 rejects unsupported combinations.
 open class Issue762MarshalAsBinderTests {
     @Fact
     func MarshalAs_LPWStr_OnStringParameter_IsAccepted() {
@@ -115,16 +113,15 @@ func native_sum_buf(
 package P
 import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "inline")
-func native_inline(@MarshalAs(UnmanagedType.ByValArray, SizeConst: 16) buf []uint8) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValArray, SizeConst: 16) var buf []uint8 }
 `
         let scope_ = BindSource(source)
         Assert.DoesNotContain(
             scope_.Diagnostics,
             (d Diagnostic) -> (d.Id is "GS0357" or "GS0358" or "GS0359" or "GS0360")
         )
-        let fn = scope_.Functions.Single((f FunctionSymbol) -> f.Name == "native_inline")
-        let meta MarshalAsMetadata? = fn.Parameters[0].MarshalAsMetadata
+        let field = scope_.Structs.Single((t StructSymbol) -> t.Name == "Payload").Fields.Single()
+        let meta MarshalAsMetadata? = field.MarshalAsMetadata
         Assert.Equal(UnmanagedType.ByValArray, meta!!.UnmanagedType)
         Assert.Equal(16, meta!!.SizeConst)
     }
@@ -135,16 +132,15 @@ func native_inline(@MarshalAs(UnmanagedType.ByValArray, SizeConst: 16) buf []uin
 package P
 import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "take_str")
-func native_take_str(@MarshalAs(UnmanagedType.ByValTStr, SizeConst: 8) s string) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValTStr, SizeConst: 8) var s string }
 `
         let scope_ = BindSource(source)
         Assert.DoesNotContain(
             scope_.Diagnostics,
             (d Diagnostic) -> (d.Id is "GS0357" or "GS0358" or "GS0359" or "GS0360")
         )
-        let fn = scope_.Functions.Single((f FunctionSymbol) -> f.Name == "native_take_str")
-        Assert.Equal(8, fn.Parameters[0].MarshalAsMetadata!!.SizeConst)
+        let field = scope_.Structs.Single((t StructSymbol) -> t.Name == "Payload").Fields.Single()
+        Assert.Equal(8, field.MarshalAsMetadata!!.SizeConst)
     }
 
     @Fact
@@ -166,7 +162,7 @@ func native_take_sa(@MarshalAs(UnmanagedType.SafeArray, SafeArraySubType: VarEnu
     }
 
     @Fact
-    func MarshalAs_UnsupportedUnmanagedType_ReportsGS0357() {
+    func MarshalAs_CustomMarshalerWithoutType_ReportsGS0359() {
         const source = `
 package P
 import System.Runtime.InteropServices
@@ -175,7 +171,7 @@ import System.Runtime.InteropServices
 func native_x(@MarshalAs(UnmanagedType.CustomMarshaler) p int32) void;
 `
         let scope_ = BindSource(source)
-        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0357")
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0359")
     }
 
     @Fact
@@ -210,28 +206,29 @@ func native_x(@MarshalAs(UnmanagedType.Bool) p int32) void;
 package P
 import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "x")
-func native_x(@MarshalAs(UnmanagedType.ByValTStr) s string) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValTStr) var s string }
 `
         let scope_ = BindSource(source)
         Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0359")
     }
 
     @Fact
-    func MarshalAs_ByValArray_WithoutSizeConst_ReportsGS0359() {
+    func MarshalAs_ByValArray_WithoutSizeConst_IsAccepted() {
         const source = `
 package P
 import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "x")
-func native_x(@MarshalAs(UnmanagedType.ByValArray) buf []uint8) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValArray) var buf []uint8 }
 `
         let scope_ = BindSource(source)
-        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0359")
+        Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0359")
+        let field = scope_.Structs.Single((t StructSymbol) -> t.Name == "Payload").Fields.Single()
+        Assert.NotNull(field.MarshalAsMetadata)
+        Assert.Null(field.MarshalAsMetadata!!.SizeConst)
     }
 
     @Fact
-    func MarshalAs_LPArray_WithoutSize_ReportsGS0359() {
+    func MarshalAs_LPArray_WithoutSize_IsAccepted() {
         const source = `
 package P
 import System.Runtime.InteropServices
@@ -240,7 +237,37 @@ import System.Runtime.InteropServices
 func native_x(@MarshalAs(UnmanagedType.LPArray) buf []int32) void;
 `
         let scope_ = BindSource(source)
-        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0359")
+        Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0359")
+    }
+
+    @Theory
+    @InlineData("ByValArray, SizeConst: 3", "[]int32")
+    @InlineData("ByValTStr, SizeConst: 3", "string")
+    func MarshalAs_InlineTypesOnParameters_AreRejected(form string, type string) {
+        let source = `
+package P
+import System.Runtime.InteropServices
+@DllImport("unused")
+func Native(@MarshalAs(UnmanagedType.` + form + `) value ` + type + `);
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0360")
+    }
+
+    @Theory
+    @InlineData("LPArray, SizeConst: -1", "[]int32")
+    @InlineData("LPArray, SizeConst: 536870912", "[]int32")
+    @InlineData("LPArray, SizeParamIndex: -1", "[]int32")
+    @InlineData("Interface, IidParameterIndex: -1", "object?")
+    @InlineData("Interface, IidParameterIndex: 536870912", "object?")
+    func MarshalAs_InvalidDescriptorOperand_IsRejected(form string, fieldType string) {
+        let source = `
+package P
+import System.Runtime.InteropServices
+struct Bad { @MarshalAs(UnmanagedType.` + form + `) var Value ` + fieldType + ` }
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0360")
     }
 
     @Fact
@@ -275,7 +302,7 @@ func native_sum(
     }
 
     @Fact
-    func MarshalAs_OnNonPInvokeFunction_ReportsGS0360() {
+    func MarshalAs_OnNonPInvokeFunction_IsAccepted() {
         const source = `
 package P
 import System.Runtime.InteropServices
@@ -284,11 +311,11 @@ func managed(@MarshalAs(UnmanagedType.LPWStr) s string) void {
 }
 `
         let scope_ = BindSource(source)
-        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0360")
+        Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0360")
     }
 
     @Fact
-    func MarshalAs_OnNonPInvoke_BlocksMetadataAttachment() {
+    func MarshalAs_OnNonPInvoke_AttachesMetadata() {
         const source = `
 package P
 import System.Runtime.InteropServices
@@ -298,7 +325,7 @@ func managed(@MarshalAs(UnmanagedType.LPWStr) s string) void {
 `
         let scope_ = BindSource(source)
         let fn = scope_.Functions.Single((f FunctionSymbol) -> f.Name == "managed")
-        Assert.Null(fn.Parameters[0].MarshalAsMetadata)
+        Assert.Equal(UnmanagedType.LPWStr, fn.Parameters[0].MarshalAsMetadata!!.UnmanagedType)
     }
 
     @Fact

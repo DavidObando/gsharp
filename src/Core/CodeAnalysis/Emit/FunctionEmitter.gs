@@ -166,6 +166,9 @@ internal class FunctionEmitter {
             if g.IsConst {
                 attrs |= ConstantFieldMetadataEmitter.GetAttributes(g.ConstantValue)
             }
+            if g.MarshalAsMetadata != nil {
+                attrs |= FieldAttributes.HasFieldMarshal
+            }
             let handle = this
                 .emitCtx
                 .Metadata
@@ -824,7 +827,12 @@ internal class FunctionEmitter {
         // `function.Type` is the right input in both cases.
         var returnParamHandle ParameterHandle? = nil
         if ParameterMetadataEmitter.NeedsReturnParameter(nullability, function.Type, function.ReturnRefKind, function) {
-            let returnRow = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx)
+            let returnAttrs = if function.ReturnMarshalAsMetadata == nil {
+                ParameterAttributes.None
+            } else {
+                ParameterAttributes.HasFieldMarshal
+            }
+            let returnRow = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx, returnAttrs)
             returnParamHandle = returnRow
             if function.ReturnRefKind == RefKind.RefReadOnly {
                 this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(returnRow)
@@ -837,7 +845,7 @@ internal class FunctionEmitter {
             // `out`, .In for `in`. `ref` carries neither (the CLR distinguishes ref from
             // out only via the .out flag); the `in` parameter also gets an
             // IsReadOnlyAttribute custom attribute below.
-            let paramHandle = ParameterMetadataEmitter.AddParameter(
+            let paramHandle = ParameterMetadataEmitter.AddMarshalledParameter(
                 this.emitCtx,
                 this.memberRefs.GetTypeReference,
                 p,
@@ -1082,7 +1090,7 @@ internal class FunctionEmitter {
             if p.MarshalAsMetadata != nil {
                 paramAttrs |= ParameterAttributes.HasFieldMarshal
             }
-            let paramHandle = ParameterMetadataEmitter.AddParameter(
+            let paramHandle = ParameterMetadataEmitter.AddMarshalledParameter(
                 this.emitCtx,
                 this.memberRefs.GetTypeReference,
                 p,
@@ -1091,9 +1099,6 @@ internal class FunctionEmitter {
             )
             paramHandles.Add((p, paramHandle))
             parameterRows.Add(paramHandle)
-            if p.MarshalAsMetadata != nil {
-                EmitFieldMarshalRow(paramHandle, p.MarshalAsMetadata!!)
-            }
         }
         let methodHandle = this
             .emitCtx
@@ -1157,24 +1162,7 @@ internal class FunctionEmitter {
             ParameterAttributes.HasFieldMarshal
         }
         let handle = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx, attributes)
-        if metadata != nil {
-            EmitFieldMarshalRow(handle, metadata)
-        }
         return handle
-    }
-
-    /// ADR-0096 / issue #762: writes a CLR `FieldMarshal` table
-    /// row keyed off [`paramHandle`](paramref) carrying the
-    /// per-parameter marshalling descriptor blob encoded per ECMA-335
-    /// II.23.4. The corresponding (cref:ParameterAttributes.HasFieldMarshal)
-    /// bit must be set on the Param row by the caller (the runtime uses
-    /// the bit to decide whether to read this table).
-    /// @param paramHandle The owning Parameter row handle.
-    /// @param metadata The resolved per-parameter `@MarshalAs` metadata.
-    private func EmitFieldMarshalRow(paramHandle ParameterHandle, metadata MarshalAsMetadata) {
-        let blobBuilder = BlobBuilder()
-        blobBuilder.WriteBytes(metadata.EncodeFieldMarshalBlob())
-        this.emitCtx.Metadata.AddMarshallingDescriptor(paramHandle, this.emitCtx.Metadata.GetOrAddBlob(blobBuilder))
     }
 
     /// ADR-0092 / issue #758: emits an `@LibraryImport` function as a
@@ -1259,7 +1247,7 @@ internal class FunctionEmitter {
             if p.MarshalAsMetadata != nil {
                 outerParamAttrs |= ParameterAttributes.HasFieldMarshal
             }
-            let paramHandle = ParameterMetadataEmitter.AddParameter(
+            let paramHandle = ParameterMetadataEmitter.AddMarshalledParameter(
                 this.emitCtx,
                 this.memberRefs.GetTypeReference,
                 p,
@@ -1268,9 +1256,6 @@ internal class FunctionEmitter {
             )
             outerParamHandles.Add((p, paramHandle))
             outerParameterRows.Add(paramHandle)
-            if p.MarshalAsMetadata != nil {
-                EmitFieldMarshalRow(paramHandle, p.MarshalAsMetadata!!)
-            }
         }
         // Build the IL body of the outer stub.
         let (outerBodyOffset, outerLocalsSig) = EmitLibraryImportOuterBody(function, stringParamIndices, innerMethodRef)
@@ -1348,7 +1333,10 @@ internal class FunctionEmitter {
         let innerMethodAttrs = MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.PinvokeImpl
         let innerImplAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes.PreserveSig
         let innerFirstParam = this.outer.customAttrEncoder.NextParameterHandle()
-        EmitPInvokeReturnParameter(function, false)
+        let innerReturnRow = EmitPInvokeReturnParameter(function, false)
+        if innerReturnRow is {} returnRow && function.ReturnMarshalAsMetadata is {} marshal {
+            this.outer.customAttrEncoder.EmitMarshalDescriptor(returnRow, marshal)
+        }
         var innerSeq = 1
         for p in function.Parameters {
             let innerParamAttrs = if p.MarshalAsMetadata == nil {
@@ -1365,7 +1353,7 @@ internal class FunctionEmitter {
                 sequenceNumber: innerSeq++
             )
             if p.MarshalAsMetadata != nil {
-                EmitFieldMarshalRow(innerParamHandle, p.MarshalAsMetadata!!)
+                this.outer.customAttrEncoder.EmitMarshalDescriptor(innerParamHandle, p.MarshalAsMetadata!!)
             }
         }
         let innerName = "<" + function.Name + ">g__PInvoke|0_0"

@@ -646,6 +646,23 @@ internal class CustomAttributeEncoder {
         if symbol?.Attributes.IsDefaultOrEmpty != false {
             return
         }
+        var marshal MarshalAsMetadata? = nil
+        if filter == AttributeTargetKind.Field && symbol is FieldSymbol field {
+            marshal = field.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Field && symbol is GlobalVariableSymbol global {
+            marshal = global.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Field && symbol is EnumMemberSymbol member {
+            marshal = member.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Param && symbol is ParameterSymbol parameter {
+            marshal = parameter.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Return && symbol is FunctionSymbol function {
+            marshal = function.ReturnMarshalAsMetadata
+        } else if filter == AttributeTargetKind.Return && symbol is DelegateTypeSymbol delegateType {
+            marshal = delegateType.ReturnMarshalAsMetadata
+        }
+        if marshal != nil {
+            this.EmitMarshalDescriptor(parent, marshal)
+        }
         for attr in symbol.Attributes {
             if attr.Target != filter {
                 continue
@@ -655,6 +672,17 @@ internal class CustomAttributeEncoder {
             }
             this.EmitBoundAttribute(parent, attr)
         }
+    }
+
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata) {
+        let blob = BlobBuilder()
+        blob.WriteBytes(
+            metadata.EncodeFieldMarshalBlob(
+                this.GetMarshallingTypeName(metadata.MarshalTypeRef),
+                this.GetMarshallingTypeName(metadata.SafeArrayUserDefinedSubType)
+            )
+        )
+        this.emitCtx.Metadata.AddMarshallingDescriptor(parent, this.emitCtx.Metadata.GetOrAddBlob(blob))
     }
 
     /// Variant of (cref:EmitUserAttributes) that skips any attribute
@@ -2265,6 +2293,23 @@ internal class CustomAttributeEncoder {
     internal func GetSerializedTypeName(type TypeSymbol) string {
         let (name, assembly) = this.GetSerializedTypeParts(type)
         return name + ", " + assembly
+    }
+
+    /// Resolves a marshalling descriptor type name.
+    /// @param value The attribute type value.
+    /// @returns The serialized type name, or null.
+    internal func GetMarshallingTypeName(value object?) string? {
+        if value is TypeSymbol symbol {
+            let (name, assembly) = this.GetSerializedTypeParts(symbol)
+            if assembly == this.CompilationAssemblyName() {
+                return name
+            }
+            return name + ", " + assembly
+        }
+        if value is Type clrType {
+            return GetSerializedTypeName(clrType)
+        }
+        return nil
     }
 
     /// Splits a symbolic type's serialised form into its name and its declaring

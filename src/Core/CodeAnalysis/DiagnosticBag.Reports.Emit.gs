@@ -651,6 +651,17 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         functionName
     )
 
+    /// Reports an invalid StructLayout packing size or class size.
+    /// @param location The attribute location.
+    /// @param name The named argument.
+    /// @param value The supplied value.
+    internal func ReportStructLayoutInvalidNamedArgument(location TextLocation, name string, value string) -> Report(
+        location,
+        DiagnosticDescriptors.StructLayoutInvalidNamedArgument,
+        name,
+        value
+    )
+
     /// ADR-0093 / issue #759: GS0346 — a `@StructLayout(...)`
     /// annotation supplies a (cref:System.Runtime.InteropServices.LayoutKind)
     /// value other than `Sequential` or `Explicit`. `Auto`

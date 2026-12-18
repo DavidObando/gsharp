@@ -134,7 +134,14 @@ internal shared class PInvokeBinder {
             // shape rules (`ref string` is still rejected by the byref
             // path), it only overrides how a supported parameter type
             // is marshalled at the unmanaged boundary.
-            TryAttachMarshalAsMetadata(parameter, i, function, isLibraryImport, parameterSyntaxes, diagnostics)
+            let marshalAttr = KnownAttributes.FindMarshalAs(parameter.Attributes)
+            if isLibraryImport && parameter.Type == TypeSymbol.String && marshalAttr != nil {
+                diagnostics.ReportMarshalAsRejected(
+                    marshalAttr.Syntax.Location,
+                    parameter.Name,
+                    "@LibraryImport string parameters take their encoding from StringMarshalling"
+                )
+            }
             // ADR-0094 / issue #760: a ref/out/in parameter passes the
             // declared type by managed pointer; the runtime marshals it as
             // `T*` for the unmanaged callee, so the pointee must be
@@ -200,18 +207,6 @@ internal shared class PInvokeBinder {
                 continue
             }
             diagnostics.ReportPInvokeUnsupportedMarshallingType(typeLocation, parameter.Type?.Name ?? "?")
-        }
-        let returnMarshalAs = KnownAttributes.FindMarshalAs(function.Attributes)
-        if returnMarshalAs != nil {
-            function.ReturnMarshalAsMetadata = BindMarshalAsMetadata(
-                returnMarshalAs,
-                function.Type,
-                "return",
-                returnMarshalAs.Syntax?.Location ?? identifierLocation,
-                isLibraryImport,
-                true,
-                diagnostics
-            )
         }
         let returnIsString = function.Type == TypeSymbol.String
         if function.Type != TypeSymbol.Void {
@@ -682,96 +677,47 @@ internal shared class PInvokeBinder {
         return nil
     }
 
-    /// ADR-0096 / issue #762: the v1 supported (cref:UnmanagedType)
-    /// values. Everything else (custom marshallers, `IUnknown`,
-    /// `FunctionPtr`, …) is rejected with GS0357 so users do not
-    /// accidentally encode an unsupported descriptor into the
-    /// `FieldMarshal` blob.
-    private let SupportedUnmanagedTypes HashSet[UnmanagedType] = HashSet[UnmanagedType]{
-        UnmanagedType.LPStr,
-        UnmanagedType.LPWStr,
-        UnmanagedType.LPUTF8Str,
-        UnmanagedType.BStr,
-        UnmanagedType.LPArray,
-        UnmanagedType.SafeArray,
-        UnmanagedType.I1,
-        UnmanagedType.U1,
-        UnmanagedType.I2,
-        UnmanagedType.U2,
-        UnmanagedType.I4,
-        UnmanagedType.U4,
-        UnmanagedType.I8,
-        UnmanagedType.U8,
-        UnmanagedType.Bool,
-        UnmanagedType.VariantBool,
-        UnmanagedType.SysInt,
-        UnmanagedType.SysUInt,
-        UnmanagedType.Struct,
-        UnmanagedType.ByValTStr,
-        UnmanagedType.ByValArray
-    }
-
-    /// ADR-0096 / issue #762: extracts a `@MarshalAs(UnmanagedType.…)`
-    /// annotation from [`parameter`](paramref), validates it
-    /// against the parameter's G# type, and attaches the resolved
-    /// (cref:MarshalAsMetadata) on success. Reports GS0357
-    /// (unsupported (cref:UnmanagedType)), GS0358 (type
-    /// incompatibility), GS0359 (missing required knob), and GS0360
-    /// (rejected on `@LibraryImport` string surface).
-    /// @param parameter The parameter symbol being validated.
-    /// @param parameterIndex Its zero-based ordinal in the function's parameter list.
-    /// @param function The enclosing function symbol.
-    /// @param isLibraryImport Whether the enclosing function is a `@LibraryImport` declaration.
-    /// @param parameterSyntaxes The parameter syntaxes; supplies the annotation location for diagnostics.
-    /// @param diagnostics The diagnostics bag for this binder.
-    private func TryAttachMarshalAsMetadata(
-        parameter ParameterSymbol,
-        parameterIndex int32,
-        function FunctionSymbol,
-        isLibraryImport bool,
-        parameterSyntaxes GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ParameterSyntax],
-        diagnostics DiagnosticBag
-    ) {
-        let attr BoundAttribute? = KnownAttributes.FindMarshalAs(parameter.Attributes)
-        if attr == nil {
-            return
-        }
-        let annotationLocation = attr.Syntax?.Location ??
-            (
-            if parameterIndex < parameterSyntaxes.Count {
-                parameterSyntaxes[parameterIndex].Location
-            } else {
-                Invariant
-                    .Required(
-                    function.Declaration,
-                    "a MarshalAs parameter must retain its declaration",
-                    expression: "function.Declaration"
-                )
-                    .Identifier
-                    .Location
+    internal func BindParameterMarshalAs(parameter ParameterSymbol, diagnostics DiagnosticBag) {
+        let attr = KnownAttributes.FindMarshalAs(parameter.Attributes)
+        if attr != nil {
+            let metadata = BindMarshalAsMetadata(
+                attr,
+                parameter.Type,
+                parameter.Name,
+                attr.Syntax.Location,
+                false,
+                false,
+                diagnostics
+            )
+            if metadata != nil {
+                parameter.SetMarshalAsMetadata(metadata)
             }
-        )
-        let metadata = BindMarshalAsMetadata(
-            attr,
-            parameter.Type,
-            parameter.Name,
-            annotationLocation,
-            isLibraryImport,
-            false,
-            diagnostics
-        )
-        if metadata != nil {
-            parameter.SetMarshalAsMetadata(metadata)
         }
     }
 
-    private func BindMarshalAsMetadata(
+    internal func BindFunctionReturnMarshalAs(function FunctionSymbol, diagnostics DiagnosticBag) {
+        let attr = KnownAttributes.FindMarshalAs(function.Attributes)
+        if attr != nil && attr.Target == AttributeTargetKind.Return {
+            let isLibraryImport = KnownAttributes.FindLibraryImport(function.Attributes) != nil
+            function.ReturnMarshalAsMetadata = BindMarshalAsMetadata(
+                attr,
+                function.Type,
+                "return",
+                attr.Syntax.Location,
+                isLibraryImport,
+                false,
+                diagnostics
+            )
+        }
+    }
+
+    internal func BindMarshalAsMetadata(
         attr BoundAttribute,
         effectiveType TypeSymbol?,
         positionName string,
         annotationLocation TextLocation,
         isLibraryImport bool,
-        isReturn bool,
+        isField bool,
         diagnostics DiagnosticBag
     ) MarshalAsMetadata? {
         // ADR-0096 §3 — @MarshalAs on a string parameter under
@@ -797,15 +743,15 @@ internal shared class PInvokeBinder {
             )
             return nil
         }
-        if !SupportedUnmanagedTypes.Contains(unmanagedType) {
+        if !Enum.IsDefined(typeof(UnmanagedType), unmanagedType) {
             diagnostics.ReportMarshalAsUnsupportedUnmanagedType(annotationLocation, unmanagedType.ToString())
             return nil
         }
-        if isReturn && (unmanagedType is UnmanagedType.ByValArray or UnmanagedType.ByValTStr) {
+        if !isField && (unmanagedType is UnmanagedType.ByValArray or UnmanagedType.ByValTStr) {
             diagnostics.ReportMarshalAsRejected(
                 annotationLocation,
                 positionName,
-                "ByValArray and ByValTStr describe inline fields, not return values"
+                "ByValArray and ByValTStr are valid only on fields"
             )
             return nil
         }
@@ -814,6 +760,12 @@ internal shared class PInvokeBinder {
         var safeArraySubType VarEnum? = nil
         var sizeConst int32? = nil
         var sizeParamIndex int32? = nil
+        var marshalType string? = nil
+        var marshalTypeRef object? = nil
+        var marshalCookie string? = nil
+        var iidParameterIndex int32? = nil
+        var safeArrayUserType object? = nil
+        var invalidArgument string? = nil
         for named in attr.NamedArguments {
             switch named.Name {
                 case "ArraySubType" {
@@ -821,7 +773,13 @@ internal shared class PInvokeBinder {
                         arraySubTypeValue,
                         out var ast
                     ) {
-                        arraySubType = ast
+                        if int32(ast) >= 0 && int32(ast) <= 255 {
+                            arraySubType = ast
+                        } else if unmanagedType is UnmanagedType.LPArray or UnmanagedType.ByValArray {
+                            invalidArgument = named.Name
+                        }
+                    } else if unmanagedType is UnmanagedType.LPArray or UnmanagedType.ByValArray {
+                        invalidArgument = named.Name
                     }
                 }
                 case "SafeArraySubType" {
@@ -829,21 +787,62 @@ internal shared class PInvokeBinder {
                         safeArraySubTypeValue,
                         out var sast
                     ) {
-                        safeArraySubType = sast
+                        if int32(sast) >= 0 && int32(sast) <= 0x1fffffff {
+                            safeArraySubType = sast
+                        } else if unmanagedType == UnmanagedType.SafeArray {
+                            invalidArgument = named.Name
+                        }
+                    } else if unmanagedType == UnmanagedType.SafeArray {
+                        invalidArgument = named.Name
                     }
                 }
                 case "SizeConst" {
-                    if TryReadInt32(named.Value, out var sc) && sc >= 0 {
+                    if TryReadInt32(named.Value, out var sc) && sc >= 0 && sc <= 0x1fffffff {
                         sizeConst = sc
+                    } else if unmanagedType is UnmanagedType.LPArray or
+                        UnmanagedType.ByValArray or
+                        UnmanagedType.ByValTStr {
+                        invalidArgument = named.Name
                     }
                 }
                 case "SizeParamIndex" {
-                    if TryReadInt32(named.Value, out var spi) && spi >= 0 {
+                    if TryReadInt32(named.Value, out var spi) && spi >= 0 && spi <= 0x1fffffff {
                         sizeParamIndex = spi
+                    } else if unmanagedType == UnmanagedType.LPArray {
+                        invalidArgument = named.Name
                     }
+                }
+                case "MarshalType" {
+                    marshalType = named.Value as string
+                }
+                case "MarshalTypeRef" {
+                    marshalTypeRef = named.Value
+                }
+                case "MarshalCookie" {
+                    marshalCookie = named.Value as string
+                }
+                case "IidParameterIndex" {
+                    if TryReadInt32(named.Value, out var iid) && iid >= 0 && iid <= 0x1fffffff {
+                        iidParameterIndex = iid
+                    } else if unmanagedType is UnmanagedType.Interface or
+                        UnmanagedType.IUnknown or
+                        UnmanagedType.IDispatch {
+                        invalidArgument = named.Name
+                    }
+                }
+                case "SafeArrayUserDefinedSubType" {
+                    safeArrayUserType = named.Value
                 }
                 default { }
             }
+        }
+        if invalidArgument != nil {
+            diagnostics.ReportMarshalAsRejected(
+                annotationLocation,
+                positionName,
+                "invalid " + invalidArgument + " value"
+            )
+            return nil
         }
         // 3) Per-UnmanagedType compatibility check against the
         // parameter's G# type. The byref case is handled by stripping
@@ -869,25 +868,22 @@ internal shared class PInvokeBinder {
             )
             return nil
         }
-        if unmanagedType == UnmanagedType.ByValArray && !(sizeConst != nil) {
+        if unmanagedType == UnmanagedType.CustomMarshaler && marshalType == nil && marshalTypeRef == nil {
             diagnostics.ReportMarshalAsMissingRequiredArgument(
                 annotationLocation,
                 positionName,
                 unmanagedType.ToString(),
-                "SizeConst"
+                "MarshalType or MarshalTypeRef"
             )
             return nil
         }
-        if unmanagedType == UnmanagedType.LPArray && !(sizeConst != nil) && !(sizeParamIndex != nil) {
-            diagnostics.ReportMarshalAsMissingRequiredArgument(
-                annotationLocation,
-                positionName,
-                unmanagedType.ToString(),
-                "SizeConst or SizeParamIndex"
-            )
-            return nil
-        }
-        return MarshalAsMetadata(unmanagedType, arraySubType, safeArraySubType, sizeConst, sizeParamIndex)
+        let result = MarshalAsMetadata(unmanagedType, arraySubType, safeArraySubType, sizeConst, sizeParamIndex)
+        result.MarshalType = marshalType
+        result.MarshalTypeRef = marshalTypeRef
+        result.MarshalCookie = marshalCookie
+        result.IidParameterIndex = iidParameterIndex
+        result.SafeArrayUserDefinedSubType = safeArrayUserType
+        return result
     }
 
     /// ADR-0096 / issue #762: the per-UnmanagedType compatibility
@@ -927,6 +923,7 @@ internal shared class PInvokeBinder {
                 // responsibility — the runtime will reinterpret.
                 return paramType == TypeSymbol.Bool ||
                     IsIntegerOrNativeInteger(paramType) ||
+                    paramType is EnumSymbol ||
                     paramType == TypeSymbol.Char
             }
             case UnmanagedType.SysInt, UnmanagedType.SysUInt {
@@ -939,7 +936,7 @@ internal shared class PInvokeBinder {
                 return paramType is SliceTypeSymbol
             }
             default {
-                return false
+                return paramType != TypeSymbol.Void
             }
         }
     }
@@ -1032,40 +1029,5 @@ internal shared class PInvokeBinder {
             function.Name,
             "members of generic types are not supported"
         )
-    }
-
-    /// ADR-0096 / issue #762: walks the parameter symbols of a
-    /// non-P/Invoke function and reports GS0360 for every parameter
-    /// that carries a `@MarshalAs(...)` annotation. Called from
-    /// (cref:DeclarationBinder) after a function declaration has
-    /// been confirmed to lack an `@DllImport` / `@LibraryImport`.
-    /// @param syntax The originating function declaration.
-    /// @param diagnostics The diagnostics bag for this binder.
-    internal func ReportMarshalAsOnNonPInvokeFunction(syntax FunctionDeclarationSyntax, diagnostics DiagnosticBag) {
-        if syntax?.Parameters == nil {
-            return
-        }
-        for ps in syntax.Parameters {
-            if ps.Annotations.IsDefaultOrEmpty {
-                continue
-            }
-            for ann in ps.Annotations {
-                if ann.NameSegments.IsDefaultOrEmpty {
-                    continue
-                }
-                let lastSegment = ann.NameSegments[ann.NameSegments.Length - 1].Text
-                if lastSegment == "MarshalAs" || lastSegment == "MarshalAsAttribute" {
-                    // ADR-0185: a P/Invoke declaration's parameters come from
-                    // Parser.Members.cs's ParseParameter, never from a
-                    // destructured arrow-lambda parameter — Identifier is
-                    // always set here.
-                    diagnostics.ReportMarshalAsRejected(
-                        ann.Location,
-                        ps.Identifier!!.ValueText,
-                        "the enclosing function is not a P/Invoke declaration (`@DllImport` or `@LibraryImport`)"
-                    )
-                }
-            }
-        }
     }
 }

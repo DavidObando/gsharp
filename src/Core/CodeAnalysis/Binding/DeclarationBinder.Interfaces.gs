@@ -445,6 +445,7 @@ internal partial class DeclarationBinder {
                             AttributeTargets.Method
                         )
                     )
+                    PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                     ValidateUnscopedRefPlacement(methodSymbol)
                 }
                 // ADR-0085: reject `open` / `override` modifiers on interface
@@ -990,6 +991,12 @@ internal partial class DeclarationBinder {
                 }
                 staticFieldsBuilder.Add(fieldSymbol)
             }
+            for field in staticFieldsBuilder {
+                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+            }
+            for field in constFieldsBuilder {
+                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+            }
             interfaceSymbol.SetStaticFields(staticFieldsBuilder.ToImmutable())
             if constFieldsBuilder.Count > 0 {
                 interfaceSymbol.SetConstFields(constFieldsBuilder.ToImmutable())
@@ -1214,6 +1221,7 @@ internal partial class DeclarationBinder {
         )
         if !paramAttrs.IsDefaultOrEmpty {
             parameterSymbol.SetAttributes(paramAttrs)
+            PInvokeBinder.BindParameterMarshalAs(parameterSymbol, Diagnostics)
             ValidateUnscopedRefParameter(parameterSymbol)
         }
     }

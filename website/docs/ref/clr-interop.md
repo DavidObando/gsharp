@@ -313,7 +313,7 @@ class Trace {
 
 Annotation names resolve either to the exact type name or to the conventional `Attribute` suffix form. Use-site targets include `field`, `param`, `return`, `type`, `method`, `property`, `event`, `module`, `assembly`, and `genericparam`. Arguments must be compile-time constants supported by CLR attribute metadata. `@Attribute` is declaration sugar for attribute classes and implies a `System.Attribute` base class.
 
-On a named delegate, annotations target the delegate type by default. Use `@return:` to annotate the return parameter of its CLR `Invoke` method. Parameter annotations remain on `Invoke` parameters. Attribute usage and constructor validation apply to each target. Delegate return `@MarshalAs` is rejected with `GS0360`: return marshalling metadata is not implemented.
+On a named delegate, annotations target the delegate type by default. Use `@return:` to annotate the return parameter of its CLR `Invoke` method. Parameter annotations remain on `Invoke` parameters. Attribute usage and constructor validation apply to each target. Delegate parameter and return `@MarshalAs` annotations are encoded on the corresponding `Invoke` parameter rows.
 
 Compiler-synthesized attributes such as `CompilerGenerated`, `Extension`, `AsyncStateMachine`, `Nullable`, and `NullableContext` are reserved. `@DllImport` opts a function into P/Invoke (see [Unmanaged interop (P/Invoke)](#unmanaged-interop-pinvoke) below); the historical blanket-rejection at `GS0211` no longer fires.
 
@@ -603,9 +603,9 @@ struct LargeInteger {
 func AcceptPoint(p Point) int32;
 ```
 
-Supported `LayoutKind` values: `Sequential` (default for blittable structs) and `Explicit`. `LayoutKind.Auto` is rejected (GS0346) because the CLR may reorder fields, which breaks the bit-for-bit ABI contract. `Pack` and `Size` are accepted as named arguments and forwarded to the `ClassLayout` row when present.
+Supported `LayoutKind` values: `Sequential` (default for blittable structs) and `Explicit`. `LayoutKind.Auto` is rejected (GS0346) because the CLR may reorder fields, which breaks the bit-for-bit ABI contract. `Pack` and `Size` are accepted as named arguments and forwarded to the `ClassLayout` row when present. `CharSet` selects the type's CLR string-format flags for both structs and classes. `Pack` must be 0, 1, 2, 4, 8, 16, 32, 64, or 128; `Size` must be non-negative (GS0648).
 
-A struct or class appearing in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder reports GS0349 with the offending type's name. Per-field `[MarshalAs]` for non-blittable fields is not supported.
+A struct or class appearing in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder reports GS0349 with the offending type's name. Field marshalling metadata does not make a non-blittable type blittable.
 
 Classes are special-cased: a `class` must carry an explicit `@StructLayout(LayoutKind.Sequential|Explicit)` annotation before it can appear in a P/Invoke signature (the default class layout is `Auto`), and even then it can only flow *by reference* — using a class as a P/Invoke return type is rejected with GS0351. Return a struct or `nint` instead.
 
@@ -710,9 +710,9 @@ func native_sum_buf(
 func native_set_flag(@MarshalAs(UnmanagedType.I4) on bool) int32;
 ```
 
-The v1 supported `UnmanagedType` values are `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr` (requires `SizeConst:`), and `ByValArray` (requires `SizeConst:`). `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. Anything else (`CustomMarshaler`, `IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is rejected with GS0357.
+The compiler encodes `UnmanagedType` values and their marshalling descriptors. `ByValArray` and `ByValTStr` are valid only on fields; `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. Array size, array subtype, safe-array subtype, and interface IID parameter index settings are preserved. Invalid type combinations report GS0358.
 
-The annotation is a CLR *pseudo-custom* attribute: the binder validates the combination, the emitter writes a `FieldMarshal` table row (ECMA-335 II.23.4) plus `ParameterAttributes.HasFieldMarshal` on the Param row, and no `CustomAttribute` row is added. This matches C#'s `[MarshalAs]` shape exactly and round-trips through `ildasm` / ILSpy.
+The annotation is a CLR *pseudo-custom* attribute: the binder validates the combination, the emitter writes a `FieldMarshal` table row (ECMA-335 II.23.4) plus `HasFieldMarshal` on the Field or Param row, and no `CustomAttribute` row is added. This matches C#'s `[MarshalAs]` shape exactly and round-trips through `ildasm` / ILSpy.
 
 **Interaction with `@LibraryImport`.** `@MarshalAs` on a non-string `@LibraryImport` parameter is honoured by writing FieldMarshal rows on both the outer wrapper and the inner P/Invoke parameters. `@MarshalAs` on a `@LibraryImport` *string* parameter is rejected with GS0360 — the function-wide `StringMarshalling:` knob is the canonical per-call lever for string encoding under the source-generator-shaped P/Invoke.
 
@@ -735,12 +735,12 @@ Non-string overrides use the inner P/Invoke's runtime marshaller.
 Other return attributes remain on the public method.
 
 Return overrides use the parameter compatibility rules and diagnostics GS0357–GS0360.
-`ByValArray` and `ByValTStr` return forms are rejected with GS0360 because inline representations require fields.
+`ByValArray` and `ByValTStr` parameter and return forms are rejected with GS0360 because inline representations require fields.
 `@LibraryImport` string returns also reject `@MarshalAs`; use the function-wide `StringMarshalling:` setting and its non-owning return policy.
-Delegate return `@MarshalAs` remains unsupported (GS0360).
+Delegate parameters and returns also carry the declared marshalling descriptors.
 
 The diagnostics introduced by this feature are GS0357 (unsupported `UnmanagedType`), GS0358 (type mismatch), GS0359 (missing required knob), and GS0360 (rejected combination).
 
 ## Unsupported interop surface
 
-The following are not yet implemented as source features: user-supplied custom marshallers (`StringMarshalling.Custom` and per-field `[MarshalAs]`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are supported with a non-owning return policy.)
+The following are not yet implemented as source features: source-generated custom string marshallers (`StringMarshalling.Custom`), fixed-size buffers inside marshalled structs, and C#-style `null` literals. Use `nil` for nullable values, import .NET APIs for library functionality, and wrap unsupported marshalling shapes behind a thin C# shim for now. (`string` return types under `@LibraryImport` are supported with a non-owning return policy.)

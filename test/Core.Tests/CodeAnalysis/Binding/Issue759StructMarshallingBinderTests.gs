@@ -82,6 +82,22 @@ struct Bad {
         Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0346")
     }
 
+    @Theory
+    @InlineData("Pack: -1")
+    @InlineData("Pack: 3")
+    @InlineData("Pack: 256")
+    @InlineData("Size: -1")
+    func InvalidLayoutOperand_ReportsGS0648(argument string) {
+        let source = `
+package P
+import System.Runtime.InteropServices
+@StructLayout(LayoutKind.Sequential, ` + argument + `)
+struct Bad { var X int32 }
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0648")
+    }
+
     @Fact
     func FieldOffset_Without_Explicit_Layout_Reports_GS0348() {
         const source = `
@@ -147,6 +163,21 @@ func Foo(ts TimeSpec) int32;
         let scope_ = BindSource(source)
         Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0349")
         Assert.DoesNotContain(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0323")
+    }
+
+    @Fact
+    func MarshalAs_Field_IsNotBlittable() {
+        const source = `
+package P
+import System.Runtime.InteropServices
+struct Narrowed {
+    @MarshalAs(UnmanagedType.U1) var Value int32
+}
+@DllImport("libc")
+func Native(value Narrowed);
+`
+        let scope_ = BindSource(source)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0349")
     }
 
     @Fact

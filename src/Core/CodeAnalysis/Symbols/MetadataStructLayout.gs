@@ -1864,6 +1864,9 @@ internal shared class MetadataStructLayout {
                 if field.IsStatic || field.IsConst {
                     continue
                 }
+                if !unmanaged && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
+                    return false
+                }
                 if field.Type is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(field.Type, visiting, memo, unmanaged, context, depth + 1, &hitDepthLimit) {
                     return false
@@ -1963,6 +1966,9 @@ internal shared class MetadataStructLayout {
             for field in definition.Fields {
                 if (field.Flags & FieldAttributes.Static) != 0 {
                     continue
+                }
+                if !unmanaged && (field.Flags & FieldAttributes.HasFieldMarshal) != 0 {
+                    return false
                 }
                 let rawFieldType = field.FieldType
                 if MetadataTypeKeys.ContainsMissing(rawFieldType) {

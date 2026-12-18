@@ -202,6 +202,9 @@ internal class BlittableDetector {
         }
         try {
             for field in structSym.Fields {
+                if !unmanaged && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
+                    return false
+                }
                 if field.Type is StructSymbol{IsClass: true} || !IsBlittableImpl(field.Type, visiting, unmanaged) {
                     return false
                 }
@@ -255,6 +258,9 @@ internal class BlittableDetector {
             }
             let fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             for field in fields {
+                if !unmanaged && (field.Attributes & FieldAttributes.HasFieldMarshal) != 0 {
+                    return false
+                }
                 let fieldType = MemberLookup.GetClrFieldTypeSymbol(symbol, field)
                 if fieldType is StructSymbol{IsClass: true} || !IsBlittableImpl(fieldType, visiting, unmanaged) {
                     return false
