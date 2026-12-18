@@ -21,6 +21,119 @@ import Xunit
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
     @Fact
+    func ImportedMethodPointer_ByRefSignatures_PreserveAndInvoke() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+import System
+
+unsafe func Main() {
+    Console.Write("${RefBridge.InvokeManagedRef(&RefBridge.ManagedRef)},")
+    Console.Write("${RefBridge.InvokeManagedIn(&RefBridge.ManagedIn)},")
+    Console.Write("${RefBridge.InvokeManagedOut(&RefBridge.ManagedOut)},")
+    Console.Write("${RefBridge.InvokeManagedReturn(&RefBridge.ManagedReturn)},")
+    Console.Write("${RefBridge.InvokeManagedReadOnly(&RefBridge.ManagedReadOnly)},")
+    Console.Write("${RefBridge.InvokeManagedRef(&GenericRef[int32].ManagedRef)},")
+    Console.Write("${RefBridge.InvokeManagedIn(&GenericRef[int32].ManagedIn)},")
+    Console.Write("${RefBridge.InvokeManagedOut(&GenericRef[int32].ManagedOut)},")
+    Console.Write("${RefBridge.InvokeManagedReturn(&GenericRef[int32].ManagedReturn)},")
+    Console.Write("${RefBridge.InvokeManagedReadOnly(&GenericRef[int32].ManagedReadOnly)},")
+    var value = 5
+    let direct = &RefBridge.ManagedRef
+    Console.Write("${direct(ref value)},")
+    let directIn = &RefBridge.ManagedIn
+    let directOut = &RefBridge.ManagedOut
+    var outValue = 0
+    let inResult = directIn(in value)
+    let outResult = directOut(out outValue)
+    Console.Write("${inResult},${outResult},${outValue},${value}")
+}
+`
+        let compiled = Compile(fixture.DirectoryPath, "ByRefConsumer", source, fixture.AssemblyPath)
+        Assert.True(compiled.Code == 0, compiled.Diagnostics)
+        try {
+            IlVerifier.Verify(compiled.Path, []string{fixture.AssemblyPath}, UnsafeIlVerifyIgnored)
+        } catch (ex Exception) when ex.Message.Contains("ImportCalli not implemented", StringComparison.Ordinal) { }
+        Assert.Equal("6,8,9,10,5,6,8,9,10,5,6,9,9,9,6", Run(compiled.Path))
+    }
+
+    @Fact
+    func ImportedUnmanagedMethodPointer_ByRefSignatures_PreserveMetadata() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        // The CLR rejects these callbacks at runtime; #6590 tracks the missing declaration diagnostic.
+        // This synthetic library tests imported signature handling only.
+        const callbacks = `package Callbacks
+import System
+import System.Runtime.CompilerServices
+import System.Runtime.InteropServices
+
+public class NativeRefHost {
+    shared {
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeRef(ref x int32) int32 {
+            x++
+            return x
+        }
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeIn(in x int32) int32 { return x + 3 }
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeOut(out x int32) int32 {
+            x = 9
+            return x
+        }
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeReturn(ref x int32) ref int32 { return ref x }
+    }
+}
+public class GenericNativeRef[T] {
+    shared {
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeRef(ref x int32) int32 {
+            x++
+            return x
+        }
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeIn(in x int32) int32 { return x + 3 }
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeOut(out x int32) int32 {
+            x = 9
+            return x
+        }
+        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
+        public func NativeReturn(ref x int32) ref int32 { return ref x }
+    }
+}
+`
+        let library = Compile(fixture.DirectoryPath, "Callbacks", callbacks, fixture.AssemblyPath, executable: false)
+        Assert.True(library.Code == 0, library.Diagnostics)
+        const source = `package Probe
+import Callbacks
+import Contracts
+import System
+
+unsafe func Main() {
+    Console.Write("${RefBridge.InvokeNativeRef(&NativeRefHost.NativeRef)},")
+    Console.Write("${RefBridge.InvokeNativeIn(&NativeRefHost.NativeIn)},")
+    Console.Write("${RefBridge.InvokeNativeOut(&NativeRefHost.NativeOut)},")
+    Console.Write("${RefBridge.InvokeNativeReturn(&NativeRefHost.NativeReturn)},")
+    Console.Write("${RefBridge.InvokeNativeRef(&GenericNativeRef[int32].NativeRef)},")
+    Console.Write("${RefBridge.InvokeNativeIn(&GenericNativeRef[int32].NativeIn)},")
+    Console.Write("${RefBridge.InvokeNativeOut(&GenericNativeRef[int32].NativeOut)},")
+    Console.Write("${RefBridge.InvokeNativeReturn(&GenericNativeRef[int32].NativeReturn)}")
+}
+`
+        let compiled = Compile(
+            fixture.DirectoryPath,
+            "NativeByRefConsumer",
+            source,
+            fixture.AssemblyPath,
+            extraReference: library.Path
+        )
+        Assert.True(compiled.Code == 0, compiled.Diagnostics)
+        IlVerifier.Verify(compiled.Path, []string{fixture.AssemblyPath, library.Path}, UnsafeIlVerifyIgnored)
+    }
+
+    @Fact
     func UnmanagedCallersOnly_DirectAndImportedInvocation_CompilesVerifiesAndRuns() {
         using let fixture = CSharpFixture(Contract, allowUnsafe: true)
         const source = `package Probe
@@ -296,6 +409,34 @@ unsafe func Main() {
             "StackUnexpectedArrayType"
         }
 
+        private const ByRefContract string = `using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+namespace Contracts {
+    public static unsafe class RefBridge {
+        public static int ManagedRef(ref int x) => ++x;
+        public static int ManagedIn(in int x) => x + 3;
+        public static int ManagedOut(out int x) { x = 9; return x; }
+        public static ref int ManagedReturn(ref int x) => ref x;
+        public static ref readonly int ManagedReadOnly(in int x) => ref x;
+        public static int InvokeManagedRef(delegate*<ref int, int> p) { int x = 5; return p(ref x); }
+        public static int InvokeManagedIn(delegate*<in int, int> p) { int x = 5; return p(in x); }
+        public static int InvokeManagedOut(delegate*<out int, int> p) { int x; return p(out x); }
+        public static int InvokeManagedReturn(delegate*<ref int, ref int> p) { int x = 5; p(ref x) = 10; return x; }
+        public static int InvokeManagedReadOnly(delegate*<in int, ref readonly int> p) { int x = 5; return p(in x); }
+        public static int InvokeNativeRef(delegate* unmanaged[Cdecl]<ref int, int> p) { int x = 5; return p(ref x); }
+        public static int InvokeNativeIn(delegate* unmanaged[Cdecl]<in int, int> p) { int x = 5; return p(in x); }
+        public static int InvokeNativeOut(delegate* unmanaged[Cdecl]<out int, int> p) { int x; return p(out x); }
+        public static int InvokeNativeReturn(delegate* unmanaged[Cdecl]<ref int, ref int> p) { int x = 5; p(ref x) = 10; return x; }
+    }
+    public static class GenericRef<T> {
+        public static int ManagedRef(ref int x) => ++x;
+        public static int ManagedIn(in int x) => x + 3;
+        public static int ManagedOut(out int x) { x = 9; return x; }
+        public static ref int ManagedReturn(ref int x) => ref x;
+        public static ref readonly int ManagedReadOnly(in int x) => ref x;
+    }
+}`
+
         private const Contract string = `using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -320,11 +461,14 @@ namespace Contracts {
     }
 }`
 
-        private func Compile(directory string, name string, source string, reference string, executable bool = true)(
-            Code int32,
-            Diagnostics string,
-            Path string
-        ) {
+        private func Compile(
+            directory string,
+            name string,
+            source string,
+            reference string,
+            executable bool = true,
+            extraReference string? = nil
+        )(Code int32, Diagnostics string, Path string) {
             let sourcePath = Path.Combine(directory, name + ".gs")
             let outputPath = Path.Combine(directory, name + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -340,6 +484,9 @@ namespace Contracts {
                 "/out:" + outputPath,
                 "/reference:" + reference,
                 sourcePath
+            }
+            if extraReference != nil {
+                arguments.Add("/reference:" + extraReference)
             }
             using let stdout = StringWriter()
             using let stderr = StringWriter()

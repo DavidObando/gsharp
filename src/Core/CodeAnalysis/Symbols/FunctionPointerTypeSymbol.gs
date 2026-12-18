@@ -193,10 +193,10 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         internal func FromClrSignature(type Type, project(Type) -> TypeSymbol) FunctionPointerTypeSymbol {
             let parameters = ImmutableArray.CreateBuilder[TypeSymbol]()
             for parameter in type.GetFunctionPointerParameterTypes() {
-                parameters.Add(project(parameter))
+                parameters.Add(ProjectSignaturePosition(parameter, project))
             }
             let returnType = type.GetFunctionPointerReturnType()
-            let result = project(returnType)
+            let result = ProjectSignaturePosition(returnType, project)
             if !type.IsUnmanagedFunctionPointer {
                 return GetManaged(parameters.ToImmutable(), result)
             }
@@ -244,6 +244,13 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                 parameters.ToImmutable(),
                 result
             )
+        }
+
+        private func ProjectSignaturePosition(type Type, project(Type) -> TypeSymbol) TypeSymbol {
+            if type.IsByRef {
+                return ByRefTypeSymbol.Get(project(type.GetElementType()!!))
+            }
+            return project(type)
         }
 
         private let Cache WeakTypeInternTable[FunctionPointerTypeSymbol] = WeakTypeInternTable[

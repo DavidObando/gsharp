@@ -250,21 +250,23 @@ internal partial class ExpressionBinder {
             let method = clrGroup.Candidates[0]
             let parameters = method.GetParameters()
             let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](parameters.Length)
-            let owner = clrGroup.DeclaringTypeSymbol
-            for var i = 0; i < parameters.Length; i++ {
-                parameterTypes.Add(
-                    if owner == nil {
-                        ClrNullability.GetParameterTypeSymbol(parameters[i])
-                    } else {
-                        MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, i)
-                    }
-                )
-            }
-            let returnType = if owner == nil {
-                ClrNullability.GetReturnTypeSymbol(method)
+            let declaringType = method.DeclaringType
+            let owner = clrGroup.DeclaringTypeSymbol ?? if declaringType != nil {
+                ImportedTypeSymbol.GetWithoutNullability(declaringType, NullabilityFreeReason.TypeStructure)
             } else {
-                MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
+                default(ImportedTypeSymbol?)
             }
+            if owner == nil {
+                Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                    syntax.OperatorToken.Location,
+                    "the imported method has no declaring type"
+                )
+                return BoundErrorExpression.WithFailedOperands(clrGroup)
+            }
+            for var i = 0; i < parameters.Length; i++ {
+                parameterTypes.Add(MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, i))
+            }
+            let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
             let conventions = ImmutableArray.CreateBuilder[string]()
             let seen = HashSet[string](StringComparer.Ordinal)
             var isUnmanaged = false
