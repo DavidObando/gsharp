@@ -3432,6 +3432,123 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.False(Conversion.Classify(listSrcNullable, listRetNonNull).Exists)
     }
 
+    @Fact
+    func FunctionPointerRefKinds_AreComparedAcrossRepresentations() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.Default()
+        let set = resolver.ImageSet!!
+        let inAttribute = RequireWellKnown(set, "System.Runtime.InteropServices.InAttribute")
+        let outAttribute = RequireWellKnown(set, "System.Runtime.InteropServices.OutAttribute")
+        let unknownAttribute = RequireWellKnown(set, "System.Runtime.CompilerServices.IsReadOnlyAttribute")
+        let byRef = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        let inRef = MetadataModifiedTypeSymbol(
+            byRef,
+            ImmutableArray.Create(MetadataCustomModifier(inAttribute, isRequired: true)),
+            ownerImageSet: set
+        )
+        let outRef = MetadataModifiedTypeSymbol(
+            byRef,
+            ImmutableArray.Create(MetadataCustomModifier(outAttribute, isRequired: true)),
+            ownerImageSet: set
+        )
+        let unknownRef = MetadataModifiedTypeSymbol(
+            byRef,
+            ImmutableArray.Create(MetadataCustomModifier(unknownAttribute, isRequired: true)),
+            ownerImageSet: set
+        )
+        let header = SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None)
+        let makeMetadata(TypeSymbol, TypeSymbol) -> MetadataFunctionPointerTypeSymbol = (
+            parameter TypeSymbol,
+            result TypeSymbol
+        ) -> MetadataFunctionPointerTypeSymbol(
+            header,
+            requiredParameterCount: 1,
+            returnType: result,
+            parameterTypes: ImmutableArray.Create[TypeSymbol](parameter),
+            ownerImageSet: set
+        )
+        let metadataRef = makeMetadata(byRef, byRef)
+        let metadataIn = makeMetadata(inRef, inRef)
+        let metadataOut = makeMetadata(outRef, byRef)
+        let metadataUnknown = makeMetadata(unknownRef, byRef)
+        let plain = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](byRef), byRef)
+        let input = plain.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.RefReadOnly)
+        let output = plain.WithRefKinds(ImmutableArray.Create(RefKind.Out), RefKind.Ref)
+
+        Assert.Same(input, plain.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.RefReadOnly))
+        Assert.True(Conversion.HaveIdenticalTypeArgumentContracts(plain, metadataRef))
+        Assert.True(Conversion.HaveIdenticalTypeArgumentContracts(input, metadataIn))
+        Assert.True(Conversion.HaveIdenticalTypeArgumentContracts(output, metadataOut))
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(plain, input))
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(metadataRef, metadataIn))
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(metadataIn, metadataOut))
+        Assert.False(Conversion.HaveIdenticalTypeArgumentContracts(metadataUnknown, metadataRef))
+        Assert.False(Conversion.Classify(input, metadataRef).IsImplicit)
+        Assert.False(Conversion.Classify(metadataRef, input).IsImplicit)
+
+        let changedRef = ByRefTypeSymbol.Get(TypeSymbol.Int64)
+        let substituted = input.Substitute(
+            (type TypeSymbol) -> if object.ReferenceEquals(type, byRef) {
+                changedRef
+            } else {
+                type
+            }
+        )
+        Assert.Equal(RefKind.In, substituted.GetParameterRefKind(0))
+        Assert.Equal(RefKind.RefReadOnly, substituted.ReturnRefKind)
+        Assert.Same(changedRef, substituted.ParameterTypes[0])
+        Assert.Same(changedRef, substituted.ReturnType)
+
+        let annotated = ByRefTypeSymbol.Get(
+            NullabilityAnnotatedTypeSymbol(TypeSymbol.String, ImmutableArray.Create[uint8](uint8(1)))
+        )
+        let positions = ImmutableArray.Create[TypeSymbol](annotated)
+        let managed = FunctionPointerTypeSymbol.GetManaged(positions, TypeSymbol.Void)
+        let unmanaged = FunctionPointerTypeSymbol.Get(
+            System.Runtime.InteropServices.CallingConvention.Cdecl,
+            positions,
+            TypeSymbol.Void
+        )
+        let managedIn = managed.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.None)
+        let unmanagedIn = unmanaged.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.None)
+        Assert.NotSame(managedIn, unmanagedIn)
+        Assert.True(managedIn.IsManaged)
+        Assert.False(unmanagedIn.IsManaged)
+
+        let cdecl = RequireWellKnown(set, "System.Runtime.CompilerServices.CallConvCdecl")
+        let suppress = RequireWellKnown(set, "System.Runtime.CompilerServices.CallConvSuppressGCTransition")
+        let conventions = ImmutableArray.Create(
+            MetadataCustomModifier(cdecl, isRequired: false),
+            MetadataCustomModifier(suppress, isRequired: false)
+        )
+        let unmanagedHeader = SignatureHeader(
+            SignatureKind.Method,
+            SignatureCallingConvention.Unmanaged,
+            SignatureAttributes.None
+        )
+        let metaUnmanaged = MetadataFunctionPointerTypeSymbol(
+            unmanagedHeader,
+            requiredParameterCount: 1,
+            returnType: MetadataModifiedTypeSymbol(TypeSymbol.Void, conventions, ownerImageSet: set),
+            parameterTypes: ImmutableArray.Create[TypeSymbol](inRef),
+            ownerImageSet: set
+        )
+        let reordered = FunctionPointerTypeSymbol.GetUnmanagedExtended(
+            ImmutableArray.Create("SuppressGCTransition", "Cdecl"),
+            ImmutableArray[Type].Empty,
+            ImmutableArray.Create[TypeSymbol](byRef),
+            TypeSymbol.Void
+        )
+        Assert.True(
+            Conversion.Classify(reordered.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.None), metaUnmanaged)
+                .IsImplicit
+        )
+        Assert.False(
+            Conversion.Classify(reordered.WithRefKinds(ImmutableArray.Create(RefKind.Out), RefKind.None), metaUnmanaged)
+                .IsImplicit
+        )
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

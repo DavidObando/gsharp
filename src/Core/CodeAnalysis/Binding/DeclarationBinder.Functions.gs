@@ -770,6 +770,59 @@ internal partial class DeclarationBinder {
         return FunctionReturnBindingResult(type, typeIsValueTask, returnRefKind, isAsyncVoid)
     }
 
+    internal func ValidateUnmanagedCallersOnly(function FunctionSymbol, detector BlittableDetector) {
+        let syntax = function.Declaration
+        if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) == nil || syntax == nil {
+            return
+        }
+        let location = syntax.Identifier.Location
+        if (function.ReceiverType != nil && !function.IsExtension && !function.IsStatic) ||
+            function.IsOpen ||
+            function.IsOverride ||
+            function.IsAbstract ||
+            function.IsNonPrivateInterfaceSlot {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                location,
+                "the method must be static and non-virtual"
+            )
+        }
+        let owner = function.StaticOwnerType ?? if function.IsExtension {
+            default(TypeSymbol?)
+        } else {
+            function.ReceiverType
+        }
+        if !function.TypeParameters.IsDefaultOrEmpty || (owner != nil && TypeSymbol.IsUnboundGenericDefinition(owner)) {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                location,
+                "the method and its containing type must not be generic"
+            )
+        }
+        ValidateUnmanagedCallersOnlyEmittedShape(function, Diagnostics)
+        if detector.GetUnmanagedCallbackPositionError(
+            function.Type,
+            function.ReturnRefKind,
+            true,
+            nil
+        ) is {} returnError {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(location, returnError)
+        }
+        for parameter in function.Parameters {
+            let parameterLocation = if parameter.DeclaringSyntaxNodes.IsEmpty {
+                location
+            } else {
+                parameter.DeclaringSyntaxNodes[0].Location
+            }
+            if detector.GetUnmanagedCallbackPositionError(
+                parameter.Type,
+                parameter.RefKind,
+                false,
+                parameter.Name
+            ) is {} parameterError {
+                Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(parameterLocation, parameterError)
+            }
+        }
+    }
+
     private func BindFunctionAttributes(
         syntax FunctionDeclarationSyntax,
         type TypeSymbol,
@@ -2086,6 +2139,17 @@ internal partial class DeclarationBinder {
     }
 
     shared {
+        internal func ValidateUnmanagedCallersOnlyEmittedShape(function FunctionSymbol, diagnostics DiagnosticBag) {
+            if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) != nil &&
+                function.Declaration is {} syntax &&
+                function.HasTransformedPointerSignature {
+                diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                    syntax.Identifier.Location,
+                    "async task-returning and suspending methods are not permitted"
+                )
+            }
+        }
+
         private func BuildTypeParameterSubstitution(
             originals ImmutableArray[TypeParameterSymbol],
             replacements ImmutableArray[TypeParameterSymbol]

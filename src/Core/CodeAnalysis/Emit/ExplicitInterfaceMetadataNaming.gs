@@ -260,17 +260,21 @@ internal shared class ExplicitInterfaceMetadataNaming {
             case fnPtr is FunctionPointerTypeSymbol {
                 let paramParts = [fnPtr.ParameterTypes.Length]string
                 for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-                    paramParts[i] = FormatTypeArgument(fnPtr.ParameterTypes[i], ownerSet, hasSymbolicSourceProvenance)
+                    paramParts[i] = FormatMetadataFunctionPointerSlot(
+                        fnPtr.ParameterTypes[i],
+                        ownerSet,
+                        hasSymbolicSourceProvenance
+                    )
                 }
                 if fnPtr.IsManaged {
                     return if !object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) {
-                        "*func(${string.Join(", ", paramParts)}) ${FormatTypeArgument(fnPtr.ReturnType, ownerSet, hasSymbolicSourceProvenance)}"
+                        "*func(${string.Join(", ", paramParts)}) ${FormatMetadataFunctionPointerSlot(fnPtr.ReturnType, ownerSet, hasSymbolicSourceProvenance)}"
                     } else {
                         "*func(${string.Join(", ", paramParts)})"
                     }
                 }
                 let retPart = if !object.ReferenceEquals(fnPtr.ReturnType, TypeSymbol.Void) {
-                    FormatTypeArgument(fnPtr.ReturnType, ownerSet, hasSymbolicSourceProvenance)
+                    FormatMetadataFunctionPointerSlot(fnPtr.ReturnType, ownerSet, hasSymbolicSourceProvenance)
                 } else {
                     "void"
                 }
@@ -866,8 +870,7 @@ internal shared class ExplicitInterfaceMetadataNaming {
             current = mod.Unmodified
         }
         if current is ByRefTypeSymbol byRef {
-            // Legacy TypeSymbol.FromClrType wraps CLR IsByRef types as ImportedTypeSymbol(clrType),
-            // whose ExplicitInterfaceMetadataNaming spelling is ClrType.FullName (e.g. `System.Int32&`).
+            // CLR explicit-interface slot names spell byref positions with full CLR type names.
             let effectiveSet = ownerSet ?? TryFindOwnerImageSet(byRef)
             return FormatClrArrayFullName(byRef, effectiveSet)
         }

@@ -43,7 +43,7 @@ run()`
     }
 
     @Fact
-    func FunctionPointer_NamedArguments_UseTargetMethodParameterNames() {
+    func FunctionPointer_PositionalArguments_UseSignatureOrder() {
         const source = `package Probe
 import System
 
@@ -53,7 +53,7 @@ unsafe func subtract(x int32, y int32) int32 {
 
 unsafe func run() {
     let fp *func(int32, int32) int32 = &subtract
-    Console.WriteLine(fp(y: 3, x: 10))
+    Console.WriteLine(fp(10, 3))
 }
 
 run()`

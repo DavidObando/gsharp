@@ -384,6 +384,19 @@ internal class WellKnownReferences {
         return this.getTypeReference(attrType)
     }
 
+    func GetOutAttributeTypeRef() EntityHandle {
+        let attrType = if this.emitCtx.TryResolveType(
+            "System.Runtime.InteropServices.OutAttribute",
+            requireExternalVisibility: false,
+            out var resolved
+        ) {
+            resolved
+        } else {
+            typeof(OutAttribute)
+        }
+        return this.getTypeReference(attrType)
+    }
+
     /// Issue #946 / #4993: returns the TypeRef (or embedded TypeDef) handle for
     /// `System.Runtime.CompilerServices.IsExternalInit`, used as the
     /// `modreq` on the void return of an `init`-only property setter

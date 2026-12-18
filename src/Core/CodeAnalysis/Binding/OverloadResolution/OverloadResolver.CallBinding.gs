@@ -2212,7 +2212,7 @@ internal partial class OverloadResolver {
                 return if invocation is BoundErrorExpression {
                     invocation
                 } else {
-                    BuildNullConditionalDelegateResult(syntax, pointer, capture, invocation, fpSym.ReturnType)
+                    BuildNullConditionalDelegateResult(syntax, pointer, capture, invocation, invocation.Type)
                 }
             }
             return BindFunctionPointerInvocation(

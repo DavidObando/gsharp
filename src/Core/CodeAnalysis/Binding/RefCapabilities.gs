@@ -42,6 +42,7 @@ internal shared class RefCapabilities {
     // CLR getters can retain ref-returning storage even when their bound type is the element type.
     internal func IsRefReturningAccess(expression BoundExpression) bool -> IsNativeRefReturningCall(expression) ||
         switch expression {
+        case call is BoundFunctionPointerInvocationExpression: call.FunctionPointerType.ReturnRefKind != RefKind.None
         case call is BoundImportedCallExpression: GetReturnRefKind(call.Function.Method) != RefKind.None
         case call is BoundImportedInstanceCallExpression: GetReturnRefKind(call.Method) != RefKind.None
         case call is BoundClrStaticCallExpression: GetReturnRefKind(call.Method) != RefKind.None
@@ -226,6 +227,21 @@ internal shared class RefCapabilities {
         hasUnsafePointerArgument = false
         let trustParameterScopedContract = HasVerifiedParameterScopedContract(expression)
         switch expression {
+            case call is BoundFunctionPointerInvocationExpression when requireRefReturn &&
+                call.FunctionPointerType.ReturnRefKind != RefKind.None {
+                hasUnsafePointerArgument = HasPointerArgument(call.Arguments)
+                SelectEscapeArguments(
+                    call.FunctionPointerType.GetParameters(),
+                    call.Arguments,
+                    requireRefReturn,
+                    call.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: false,
+                    widenUnverifiedOut: true
+                )
+                return true
+            }
             // Native G# members decompose for `ref`-returning signatures and for
             // verified non-virtual by-value `ref struct` callables (#5242, #6393).
             case BoundCallExpression{IsConditionalElided: false} call when(
@@ -1657,6 +1673,22 @@ internal shared class RefCapabilities {
         )
     }
 
+    internal func GetFunctionPointerParameterRefKind(parameter ParameterInfo) RefKind {
+        if parameter.ParameterType.IsByRef &&
+            (
+            parameter.GetOptionalCustomModifiers().Any(
+                (modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute"
+            ) ||
+                SafeGetCustomAttributesData(parameter).Any(
+                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                "System.Runtime.CompilerServices.RequiresLocationAttribute"
+            )
+        ) {
+            return RefKind.RefReadOnly
+        }
+        return GetParameterRefKind(parameter)
+    }
+
     /// Returns whether an imported parameter carries `[ScopedRef]`.
     /// @param parameter The imported parameter.
     /// @returns `true` when the parameter is explicitly scoped.
@@ -1953,6 +1985,8 @@ internal shared class RefCapabilities {
                 (property.Receiver == nil || ReceiverContributesRefScope(property, property.Receiver))
         )
         case call is BoundCallExpression: call.Function.ReturnRefKind == RefKind.RefReadOnly
+        case call is BoundFunctionPointerInvocationExpression: call.FunctionPointerType.ReturnRefKind ==
+        RefKind.RefReadOnly
         case call is BoundUserInstanceCallExpression: call.Method.ReturnRefKind == RefKind.RefReadOnly ||
             (
             call.Method.ReturnRefKind == RefKind.Ref &&

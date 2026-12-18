@@ -644,6 +644,9 @@ class FunctionTypeSymbol : TypeSymbol {
                     builder.Append(')')
                 }
                 case functionPointer is FunctionPointerTypeSymbol {
+                    if functionPointer.HasUnsupportedModifiers {
+                        builder.Append("!unsupported:").Append(functionPointer.UnsupportedModifierKey)
+                    }
                     if functionPointer.IsManaged {
                         builder.Append("!fnptr:m(")
                     } else if functionPointer.IsUnmanagedExtended {
@@ -660,9 +663,10 @@ class FunctionTypeSymbol : TypeSymbol {
                         if i > 0 {
                             builder.Append(',')
                         }
+                        builder.Append(int32(functionPointer.GetParameterRefKind(i))).Append(':')
                         appendComponent(builder, functionPointer.ParameterTypes[i])
                     }
-                    builder.Append(")->")
+                    builder.Append(")->").Append(int32(functionPointer.ReturnRefKind)).Append(':')
                     appendComponent(builder, functionPointer.ReturnType)
                     builder.Append(')')
                 }
@@ -865,7 +869,7 @@ class FunctionTypeSymbol : TypeSymbol {
             let paramClr = [parameterTypes.Length]Type
             for var i = 0; i < parameterTypes.Length; i++ {
                 let pt Type? = NullableLifting.GetEffectiveClrType(parameterTypes[i])
-                if pt == nil {
+                if pt == nil || pt.IsPointer || pt.IsByRef || pt.IsFunctionPointer {
                     return nil
                 }
                 paramClr[i] = pt
@@ -934,7 +938,7 @@ class FunctionTypeSymbol : TypeSymbol {
                 }
             }
             let retClr Type? = NullableLifting.GetEffectiveClrType(returnType)
-            if retClr == nil {
+            if retClr == nil || retClr.IsPointer || retClr.IsByRef || retClr.IsFunctionPointer {
                 return nil
             }
             let args = [paramClr.Length + 1]Type

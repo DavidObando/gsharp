@@ -282,6 +282,13 @@ internal partial class OverloadResolver {
         argumentNames ImmutableArray[string],
         parameterNames ImmutableArray[string] = default(ImmutableArray[string])
     ) BoundExpression {
+        if functionPointerType.HasUnsupportedModifiers {
+            Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                calleeLocation,
+                "the function pointer signature contains unsupported modifiers"
+            )
+            return BoundErrorExpression(nil)
+        }
         if functionPointerType.IsManaged && !binderCtx.InUnsafeContext {
             Diagnostics.ReportUnmanagedPointerOutsideUnsafe(calleeLocation)
             return BoundErrorExpression(nil)
@@ -295,62 +302,83 @@ internal partial class OverloadResolver {
             )
             return BoundErrorExpression(nil)
         }
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameterNames[parameterIndex]
-        var parameterSyntax[]ExpressionSyntax?
-        var arguments = boundArguments
         if !argumentNames.IsDefault {
-            if parameterNames.IsDefaultOrEmpty || parameterNames.Length != functionPointerType.Arity {
-                Diagnostics.ReportNamedArgumentParameterNotFound(
-                    calleeLocation,
-                    calleeName,
-                    FirstNamedArgumentName(argumentNames)
-                )
-                return BoundErrorExpression(nil)
-            }
-            if !TryReorderUserCallArguments(
-                syntax.Arguments,
-                arguments,
-                functionPointerType.Arity,
-                parameterNameAt,
+            Diagnostics.ReportNamedArgumentParameterNotFound(
+                calleeLocation,
                 calleeName,
-                out parameterSyntax,
-                out arguments
-            ) {
-                return BoundErrorExpression(nil)
-            }
-        } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
-            for var i = 0; i < syntax.Arguments.Count; i++ {
-                parameterSyntax[i] = syntax.Arguments[i]
-            }
+                FirstNamedArgumentName(argumentNames)
+            )
+            return BoundErrorExpression(nil)
         }
         let convertedArguments = ImmutableArray.CreateBuilder[BoundExpression](functionPointerType.Arity)
+        let parameters = functionPointerType.GetParameters()
+        var hasRefKindErrors = false
         for var i = 0; i < functionPointerType.Arity; i++ {
-            let argumentLocation = if i < parameterSyntax.Length {
-                parameterSyntax[i]?.Location ?? calleeLocation
+            let argumentSyntax = syntax.Arguments[i]
+            let argumentLocation = argumentSyntax.Location
+            let parameter = parameters[i]
+            let parameterKind = parameter.RefKind
+            var argument = boundArguments[i]
+            var argumentKind = if argumentSyntax is RefArgumentExpressionSyntax refArgument {
+                getRefKindFromModifier(refArgument.RefKindModifier)
             } else {
-                calleeLocation
+                RefKind.None
+            }
+            if argumentKind == RefKind.None &&
+                parameterKind != RefKind.None &&
+                (argument is BoundAddressOfExpression or BoundConditionalAddressExpression) {
+                argumentKind = parameterKind
+            }
+            if argumentKind != parameterKind &&
+                !(parameterKind == RefKind.In && argumentKind == RefKind.None) &&
+                !(parameterKind == RefKind.RefReadOnly && argumentKind is RefKind.None or RefKind.In or RefKind.Ref) {
+                Diagnostics.ReportRefKindMismatch(
+                    argumentLocation,
+                    i + 1,
+                    "arg${i + 1}",
+                    refKindToString(parameterKind),
+                    refKindToString(argumentKind)
+                )
+                hasRefKindErrors = true
+                convertedArguments.Add(argument)
+                continue
+            }
+            if parameterKind != RefKind.None {
+                if tryRebindInlineOutVarPlaceholder(argument, argumentSyntax, parameter, parameter.Type) is {} rebound {
+                    argument = rebound
+                }
             }
             let finalizedArg = FinalizeBranchyArgument(
-                arguments[i],
-                if i < parameterSyntax.Length {
-                    parameterSyntax[i]
-                } else {
-                    default(ExpressionSyntax?)
-                },
-                functionPointerType.ParameterTypes[i],
+                argument,
+                argumentSyntax,
+                parameter.Type,
                 requireConvertibleUnifiedRebind: true
             )
-            convertedArguments.Add(
-                conversions.BindConversion(argumentLocation, finalizedArg, functionPointerType.ParameterTypes[i])
+            let converted = conversions.BindCallArgumentWithRefKind(
+                argumentLocation,
+                finalizedArg,
+                parameter.Type,
+                if parameterKind == RefKind.None {
+                    nil
+                } else {
+                    parameter
+                },
+                i + 1
             )
+            hasRefKindErrors |= converted is BoundErrorExpression
+            convertedArguments.Add(converted)
         }
-        let finalArguments = PreserveNamedArgumentEvaluationOrder(
-            syntax.Arguments,
-            convertedArguments.MoveToImmutable(),
-            parameterNameAt
+        if hasRefKindErrors {
+            return BoundErrorExpression(nil)
+        }
+        return ConversionClassifier.AutoDereferenceRefReturn(
+            BoundFunctionPointerInvocationExpression(
+                syntax,
+                pointer,
+                convertedArguments.MoveToImmutable(),
+                functionPointerType
+            )
         )
-        return BoundFunctionPointerInvocationExpression(syntax, pointer, finalArguments, functionPointerType)
     }
 
     internal func TryBindFunctionTypeArguments(
