@@ -2680,7 +2680,7 @@ internal shared class DefiniteAssignmentAnalyzer {
         // Issue #4400: an `in` argument — written `in x` or passed implicitly —
         // only lets the callee READ the storage, so it is analyzed exactly as a
         // value read of the operand (the same checks `f(x)` gets).
-        if refKind == RefKind.In && argument is BoundAddressOfExpression inAddress {
+        if (refKind is RefKind.In or RefKind.RefReadOnly) && argument is BoundAddressOfExpression inAddress {
             ProcessExpression(inAddress.Operand, assigned, diagnostics, pointerAliases, tracked, flowContext)
             return
         }

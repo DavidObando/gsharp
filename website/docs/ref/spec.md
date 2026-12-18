@@ -2754,6 +2754,8 @@ P/Invoke supports function-typed and delegate-typed parameters and returns in tw
 
 In an `unsafe` context, `&Method` produces an unmanaged function pointer when the static method has `@UnmanagedCallersOnly`. Such a method and its containing type must be non-generic; task-returning async and suspending methods, by-reference parameters and returns, and values requiring marshalling are rejected (GS0648). Imported methods with invalid callback signatures cannot be addressed (GS0405). Its calling convention comes from `CallConvs`, or is the platform default if omitted. A pointer converts implicitly only to a compatible signature and convention. A method without that attribute produces a managed function pointer, except that task-returning async and suspending methods cannot be addressed (GS0405). Function-pointer calls use positional arguments only and require the exact argument count; optional arguments and variadic expansion do not apply.
 
+Managed function-pointer signatures preserve `ref`, `in`, `out`, and `ref readonly` parameter kinds; implicit pointer conversions require the same kinds. A function-pointer call returning `ref` or `ref readonly` auto-dereferences to the referent and observes the same readonly and escape rules as a ref-returning method call.
+
 ```gs
 // hide-next-line
 import System.Runtime.InteropServices

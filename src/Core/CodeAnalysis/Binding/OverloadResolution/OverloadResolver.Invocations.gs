@@ -302,9 +302,6 @@ internal partial class OverloadResolver {
             )
             return BoundErrorExpression(nil)
         }
-        let parameterNameAt(int32) -> string = (parameterIndex int32) -> parameterNames[parameterIndex]
-        var parameterSyntax[]ExpressionSyntax?
-        var arguments = boundArguments
         if !argumentNames.IsDefault {
             Diagnostics.ReportNamedArgumentParameterNotFound(
                 calleeLocation,
@@ -312,27 +309,16 @@ internal partial class OverloadResolver {
                 FirstNamedArgumentName(argumentNames)
             )
             return BoundErrorExpression(nil)
-        } else {
-            parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
-            for var i = 0; i < syntax.Arguments.Count; i++ {
-                parameterSyntax[i] = syntax.Arguments[i]
-            }
         }
         let convertedArguments = ImmutableArray.CreateBuilder[BoundExpression](functionPointerType.Arity)
         let parameters = functionPointerType.GetParameters()
         var hasRefKindErrors = false
         for var i = 0; i < functionPointerType.Arity; i++ {
-            let argumentLocation = if i < parameterSyntax.Length {
-                parameterSyntax[i]?.Location ?? calleeLocation
-            } else {
-                calleeLocation
-            }
-            let argumentSyntax = if i < parameterSyntax.Length && parameterSyntax[i] is {} parameterExpression {
-                UnwrapNamedArgumentValue(parameterExpression)
-            } else {
-                default(ExpressionSyntax?)
-            }
-            let parameterKind = functionPointerType.GetParameterRefKind(i)
+            let argumentSyntax = syntax.Arguments[i]
+            let argumentLocation = argumentSyntax.Location
+            let parameter = parameters[i]
+            let parameterKind = parameter.RefKind
+            var argument = boundArguments[i]
             var argumentKind = if argumentSyntax is RefArgumentExpressionSyntax refArgument {
                 getRefKindFromModifier(refArgument.RefKindModifier)
             } else {
@@ -340,18 +326,12 @@ internal partial class OverloadResolver {
             }
             if argumentKind == RefKind.None &&
                 parameterKind != RefKind.None &&
-                (arguments[i] is BoundAddressOfExpression or BoundConditionalAddressExpression) {
+                (argument is BoundAddressOfExpression or BoundConditionalAddressExpression) {
                 argumentKind = parameterKind
             }
-            if argumentKind != parameterKind {
-                if parameterKind == RefKind.In &&
-                    argumentKind == RefKind.None &&
-                    functionPointerType.ParameterTypes[i] is ByRefTypeSymbol inType {
-                    convertedArguments.Add(
-                        conversions.BindImplicitInArgument(argumentLocation, arguments[i], inType.PointeeType, nil)
-                    )
-                    continue
-                }
+            if argumentKind != parameterKind &&
+                !(parameterKind == RefKind.In && argumentKind == RefKind.None) &&
+                !(parameterKind == RefKind.RefReadOnly && argumentKind is RefKind.None or RefKind.In or RefKind.Ref) {
                 Diagnostics.ReportRefKindMismatch(
                     argumentLocation,
                     i + 1,
@@ -360,81 +340,45 @@ internal partial class OverloadResolver {
                     refKindToString(argumentKind)
                 )
                 hasRefKindErrors = true
-                convertedArguments.Add(arguments[i])
+                convertedArguments.Add(argument)
                 continue
             }
-            if parameterKind != RefKind.None && argumentSyntax != nil {
-                let parameter = parameters[i]
-                if tryRebindInlineOutVarPlaceholder(
-                    arguments[i],
-                    argumentSyntax,
-                    parameter,
-                    parameter.Type
-                ) is {} rebound {
-                    convertedArguments.Add(rebound)
-                    continue
-                }
-                if arguments[i] is BoundAddressOfExpression address &&
-                    address.Operand.Type != TypeSymbol.Error &&
-                    !conversions.CheckByRefArgumentStorage(
-                    argumentLocation,
-                    parameter,
-                    address.Operand.Type,
-                    parameter.Type,
-                    address
-                ) {
-                    conversions.ReportByRefStorageMismatch(
-                        argumentLocation,
-                        parameter.Name,
-                        parameter.Type,
-                        ByRefStorageMatching.TryGetStorageType(address, parameter.RefKind) ?? address.Operand.Type
-                    )
-                    hasRefKindErrors = true
-                } else if arguments[i] is BoundConditionalAddressExpression address &&
-                    address.PointeeType != TypeSymbol.Error &&
-                    !conversions.CheckByRefArgumentStorage(
-                    argumentLocation,
-                    parameter,
-                    address.PointeeType,
-                    parameter.Type,
-                    address
-                ) {
-                    conversions.ReportByRefStorageMismatch(
-                        argumentLocation,
-                        parameter.Name,
-                        parameter.Type,
-                        address.PointeeType
-                    )
-                    hasRefKindErrors = true
-                }
-                if arguments[i] is BoundAddressOfExpression or BoundConditionalAddressExpression {
-                    convertedArguments.Add(arguments[i])
-                    continue
+            if parameterKind != RefKind.None {
+                if tryRebindInlineOutVarPlaceholder(argument, argumentSyntax, parameter, parameter.Type) is {} rebound {
+                    argument = rebound
                 }
             }
             let finalizedArg = FinalizeBranchyArgument(
-                arguments[i],
-                if i < parameterSyntax.Length {
-                    parameterSyntax[i]
-                } else {
-                    default(ExpressionSyntax?)
-                },
-                functionPointerType.ParameterTypes[i],
+                argument,
+                argumentSyntax,
+                parameter.Type,
                 requireConvertibleUnifiedRebind: true
             )
-            convertedArguments.Add(
-                conversions.BindConversion(argumentLocation, finalizedArg, functionPointerType.ParameterTypes[i])
+            let converted = conversions.BindCallArgumentWithRefKind(
+                argumentLocation,
+                finalizedArg,
+                parameter.Type,
+                if parameterKind == RefKind.None {
+                    nil
+                } else {
+                    parameter
+                },
+                i + 1
             )
+            hasRefKindErrors |= converted is BoundErrorExpression
+            convertedArguments.Add(converted)
         }
         if hasRefKindErrors {
             return BoundErrorExpression(nil)
         }
-        let finalArguments = PreserveNamedArgumentEvaluationOrder(
-            syntax.Arguments,
-            convertedArguments.MoveToImmutable(),
-            parameterNameAt
+        return ConversionClassifier.AutoDereferenceRefReturn(
+            BoundFunctionPointerInvocationExpression(
+                syntax,
+                pointer,
+                convertedArguments.MoveToImmutable(),
+                functionPointerType
+            )
         )
-        return BoundFunctionPointerInvocationExpression(syntax, pointer, finalArguments, functionPointerType)
     }
 
     internal func TryBindFunctionTypeArguments(

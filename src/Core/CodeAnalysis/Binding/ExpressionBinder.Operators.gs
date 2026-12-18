@@ -265,7 +265,7 @@ internal partial class ExpressionBinder {
             }
             for var i = 0; i < parameters.Length; i++ {
                 parameterTypes.Add(MemberLookup.GetClrMethodParameterTypeSymbol(owner, method, i))
-                parameterKinds.Add(RefCapabilities.GetParameterRefKind(parameters[i]))
+                parameterKinds.Add(RefCapabilities.GetFunctionPointerParameterRefKind(parameters[i]))
             }
             let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
             let returnKind = RefCapabilities.GetReturnRefKind(method)
@@ -483,24 +483,26 @@ internal partial class ExpressionBinder {
             let kind = if isReturn {
                 RefCapabilities.GetReturnRefKind(method)
             } else {
-                RefCapabilities.GetParameterRefKind(parameter)
+                RefCapabilities.GetFunctionPointerParameterRefKind(parameter)
             }
             for modifier in parameter.GetRequiredCustomModifiers() {
                 let name = modifier.FullName
                 let isReadOnlyModifier = name == "System.Runtime.InteropServices.InAttribute" ||
                     name == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-                if !(isReadOnlyModifier && (kind == RefKind.In || kind == RefKind.RefReadOnly)) &&
+                if !(isReadOnlyModifier && (kind == RefKind.In || (isReturn && kind == RefKind.RefReadOnly))) &&
                     !(name == "System.Runtime.InteropServices.OutAttribute" && kind == RefKind.Out) {
                     return false
                 }
             }
             for modifier in parameter.GetOptionalCustomModifiers() {
-                if modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
+                if modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" &&
+                    (isReturn || kind != RefKind.RefReadOnly) {
                     return false
                 }
             }
             for attribute in parameter.GetCustomAttributesData() {
-                if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
+                if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" &&
+                    (isReturn || kind != RefKind.RefReadOnly) {
                     return false
                 }
             }

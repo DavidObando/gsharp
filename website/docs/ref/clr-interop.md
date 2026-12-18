@@ -669,6 +669,8 @@ Supported calling conventions are `Cdecl`, `Stdcall`, `Thiscall`, `Fastcall`, pl
 
 In an `unsafe` context, `&Method` obtains an unmanaged pointer to a static `@UnmanagedCallersOnly` method. The method and its containing type must be non-generic; `ref`, `in`, `out`, reference-type and non-blittable signature values are rejected (GS0648). Use raw pointers for reference-like arguments. The method's `CallConvs` specifies its convention; an omitted list uses the platform default. The pointer can be passed directly to a parameter with a matching signature and convention. A method without the attribute instead produces a managed function pointer. Do not call a managed callback through a pointer with `SuppressGCTransition`: the runtime must transition back to managed code.
 
+Managed function pointers preserve imported `ref`, `in`, `out`, and `ref readonly` parameter contracts. These contracts must match when converting between pointer types. A call through a pointer with a `ref` or `ref readonly` return auto-dereferences the result, just like a ref-returning method; readonly and lifetime restrictions still apply.
+
 Callback values are checked against the CLR's no-marshalling boundary, not the C# `unmanaged` constraint: for example, `bool`, `char`, and nullable values are rejected even though C# may accept them in a callback declaration. `decimal` and reference-free sequential value types are supported.
 
 To call through an address you obtain at run time (`NativeLibrary.GetExport`, `GetProcAddress`, `vkGetInstanceProcAddr`), convert it with `cast[T]` and call the result directly (the call emits `calli`):

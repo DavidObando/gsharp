@@ -4451,7 +4451,10 @@ internal class ConversionClassifier {
         if parameter != nil && parameter.RefKind != RefKind.None {
             if argument is BoundAddressOfExpression addr {
                 // An in-pointer parameter can instead consume the raw pointer value through an implicit readonly temporary.
-                if addr.IsUnmanaged && parameter.RefKind == RefKind.In && Conversion.Classify(addr.Type, expectedType)
+                if addr.IsUnmanaged && (parameter.RefKind is RefKind.In or RefKind.RefReadOnly) && Conversion.Classify(
+                    addr.Type,
+                    expectedType
+                )
                     .IsImplicit {
                     return BindImplicitInArgument(location, argument, expectedType, parameter)
                 }
@@ -4510,7 +4513,7 @@ internal class ConversionClassifier {
                 // Issue #377: a by-ref interpolated-string handler argument is
                 // lowered to the handler local's address later.
                 return BindConversion(location, argument, expectedType, callParameter: parameter)
-            } else if parameter.RefKind == RefKind.In {
+            } else if parameter.RefKind is RefKind.In or RefKind.RefReadOnly {
                 // Issue #4400: an `in` parameter given a plain argument (no
                 // call-site modifier) is passed by readonly reference.
                 return BindImplicitInArgument(location, argument, expectedType, parameter)
@@ -4596,6 +4599,7 @@ internal class ConversionClassifier {
                 }
                 if branchParameterNullable &&
                     parameter.RefKind != RefKind.In &&
+                    parameter.RefKind != RefKind.RefReadOnly &&
                     !nestedMismatch &&
                     !storageNullable &&
                     !parameterNullable {
@@ -4627,7 +4631,7 @@ internal class ConversionClassifier {
             reason = "a nested type argument or element differs in nullability, and both views share one object"
         } else if storageNullable && refKind != RefKind.Out {
             reason = "a nil in the storage reaches the callee as a non-null value"
-        } else if parameterNullable && refKind != RefKind.In {
+        } else if parameterNullable && refKind != RefKind.In && refKind != RefKind.RefReadOnly {
             reason = "the callee may store nil into storage declared non-null"
         }
         if reason != nil {
@@ -4635,7 +4639,7 @@ internal class ConversionClassifier {
                 "out"
             } else {
                 (
-                    if refKind == RefKind.In {
+                    if refKind is RefKind.In or RefKind.RefReadOnly {
                         "in"
                     } else {
                         "ref"
@@ -4834,7 +4838,7 @@ internal class ConversionClassifier {
         if !IsPlainValueArgument(argument) {
             return argument
         }
-        if parameter.RefKind == RefKind.In {
+        if parameter.RefKind is RefKind.In or RefKind.RefReadOnly {
             let value = if argument is BoundDefaultExpression{Type: var defaultType} &&
                 defaultType == TypeSymbol.Error {
                 cast[BoundExpression](BoundDefaultExpression(argument.Syntax, expectedType))

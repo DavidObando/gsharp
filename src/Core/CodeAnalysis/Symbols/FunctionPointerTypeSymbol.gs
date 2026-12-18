@@ -408,7 +408,11 @@ class FunctionPointerTypeSymbol : TypeSymbol {
             }
             for modifier in type.GetOptionalCustomModifiers() {
                 if modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
-                    AppendUnsupportedModifier(unsupported, position, modifier)
+                    if !isReturn && kind == RefKind.Ref {
+                        kind = RefKind.RefReadOnly
+                    } else {
+                        AppendUnsupportedModifier(unsupported, position, modifier)
+                    }
                 }
             }
             return kind

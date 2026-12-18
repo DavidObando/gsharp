@@ -869,7 +869,7 @@ class FunctionTypeSymbol : TypeSymbol {
             let paramClr = [parameterTypes.Length]Type
             for var i = 0; i < parameterTypes.Length; i++ {
                 let pt Type? = NullableLifting.GetEffectiveClrType(parameterTypes[i])
-                if pt == nil {
+                if pt == nil || pt.IsPointer || pt.IsByRef || pt.IsFunctionPointer {
                     return nil
                 }
                 paramClr[i] = pt
@@ -938,7 +938,7 @@ class FunctionTypeSymbol : TypeSymbol {
                 }
             }
             let retClr Type? = NullableLifting.GetEffectiveClrType(returnType)
-            if retClr == nil {
+            if retClr == nil || retClr.IsPointer || retClr.IsByRef || retClr.IsFunctionPointer {
                 return nil
             }
             let args = [paramClr.Length + 1]Type

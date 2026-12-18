@@ -696,6 +696,17 @@ internal class SignatureEncoder {
             encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetInAttributeTypeRef(), isOptional: false)
         } else if refKind == RefKind.Out {
             encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetOutAttributeTypeRef(), isOptional: false)
+        } else if refKind == RefKind.RefReadOnly {
+            let modifier = if this.emitCtx.TryResolveType(
+                "System.Runtime.CompilerServices.RequiresLocationAttribute",
+                requireExternalVisibility: false,
+                out var resolved
+            ) {
+                resolved
+            } else {
+                typeof(System.Runtime.CompilerServices.RequiresLocationAttribute)
+            }
+            encoder.CustomModifiers().AddModifier(this.outer.memberRefs.GetTypeReference(modifier), isOptional: true)
         }
         if type is ByRefTypeSymbol byRef {
             this.EncodeTypeSymbol(encoder.Type(isByRef: true), byRef.PointeeType)

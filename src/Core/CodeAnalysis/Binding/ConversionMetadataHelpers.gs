@@ -1277,6 +1277,7 @@ internal shared class ConversionMetadataHelpers {
         } else {
             RefKind.None
         }
+        var requiresLocation = false
         for modifier in MetadataModifiers.Of(position) {
             let key = MetadataTypeKeys.Of(modifier.Type)
             let separator = key.IndexOf('!')
@@ -1287,7 +1288,7 @@ internal shared class ConversionMetadataHelpers {
             }
             if !modifier.IsRequired {
                 if name == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
-                    return false
+                    requiresLocation = true
                 }
                 continue
             }
@@ -1305,6 +1306,12 @@ internal shared class ConversionMetadataHelpers {
             } else {
                 return false
             }
+        }
+        if requiresLocation {
+            if isReturn || kind != RefKind.Ref {
+                return false
+            }
+            kind = RefKind.RefReadOnly
         }
         return true
     }

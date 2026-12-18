@@ -20,6 +20,160 @@ import Xunit
 /// coverage for passing `&Method` on `@UnmanagedCallersOnly` static methods
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
+    @Fact
+    func FunctionPointer_ImplicitInUnmanagedAddress_Runs() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import System
+unsafe func Read(in p *int32) int32 { return *p }
+unsafe func Main() {
+    var cell = 42
+    let fp = &Read
+    Console.Write(fp(&cell))
+}
+`
+        let result = Compile(fixture.DirectoryPath, "ImplicitInAddress", source, fixture.AssemblyPath)
+        Assert.True(result.Code == 0, result.Diagnostics)
+        Assert.Equal("42", Run(result.Path))
+    }
+
+    @Fact
+    func FunctionPointer_RefReturn_InitializesRefLocal() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+import System
+unsafe func Main() {
+    var value = 5
+    var ref alias = Forward(ref value)
+    alias = 12
+    Console.Write(value)
+}
+unsafe func Forward(ref value int32) ref int32 {
+    let p = &RefBridge.ManagedReturn
+    return ref p(ref value)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "PointerRefLocal", source, fixture.AssemblyPath)
+        Assert.True(result.Code == 0, result.Diagnostics)
+        Assert.Equal("12", Run(result.Path))
+    }
+
+    @Theory
+    @InlineData("&RefBridge.ManagedRefReadonly")
+    @InlineData("RefBridge.RefReadonlyPointer()")
+    func FunctionPointer_RefReadonlyParameter_Runs(expression string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `package Probe
+import Contracts
+import System
+unsafe func Main() {
+    var value = 42
+    let p = ` + expression + `
+    Console.Write("${p(in value)},${p(ref value)},${p(value)},${RefBridge.InvokeManagedRefReadonly(p)}")
+}
+`
+        let result = Compile(fixture.DirectoryPath, "RefReadonlyPointer", source, fixture.AssemblyPath)
+        Assert.True(result.Code == 0, result.Diagnostics)
+        Assert.Equal("42,42,42,5", Run(result.Path))
+    }
+
+    @Fact
+    func FunctionPointer_RefReturn_CannotEscapeLocal() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+unsafe func Bad() ref int32 {
+    var value = 5
+    let p = &RefBridge.ManagedReturn
+    return ref p(ref value)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "PointerRefEscape", source, fixture.AssemblyPath, executable: false)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0254", result.Diagnostics)
+    }
+
+    @Fact
+    func FunctionPointer_ReadonlyReturn_CanInitializeReadonlyAlias() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+import System
+unsafe func Main() {
+    var value = 42
+    let p = &RefBridge.ManagedReadOnlyRef
+    let ref readonly alias = p(ref value)
+    Console.Write(alias)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "PointerReadonlyAlias", source, fixture.AssemblyPath)
+        Assert.True(result.Code == 0, result.Diagnostics)
+        Assert.Equal("42", Run(result.Path))
+    }
+
+    @Theory
+    @InlineData("RefBridge.InvokeManagedRef(&RefBridge.ManagedRefReadonly)")
+    @InlineData("RefBridge.InvokeManagedIn(&RefBridge.ManagedRefReadonly)")
+    @InlineData("RefBridge.InvokeManagedRef(RefBridge.RefReadonlyPointer())")
+    @InlineData("RefBridge.InvokeManagedIn(RefBridge.RefReadonlyPointer())")
+    func FunctionPointer_RefReadonlyContract_DoesNotConvert(expression string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\nunsafe func Bad() { let _ = " + expression + " }\n"
+        let result = Compile(
+            fixture.DirectoryPath,
+            "PointerRefReadonlyMismatch",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.NotEqual(0, result.Code)
+    }
+
+    @Fact
+    func FunctionPointer_RefReadonly_UnassignedRead_IsRejected() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+unsafe func Bad(out value int32) {
+    let p = &RefBridge.ManagedRefReadonly
+    let _ = p(in value)
+    value = 1
+}
+`
+        let result = Compile(
+            fixture.DirectoryPath,
+            "PointerReadonlyUnassigned",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0239", result.Diagnostics)
+    }
+
+    @Fact
+    func FunctionPointer_RefReadonly_OutArgument_IsRejected() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+unsafe func Bad() {
+    var value = 0
+    let p = &RefBridge.ManagedRefReadonly
+    let _ = p(out value)
+}
+`
+        let result = Compile(
+            fixture.DirectoryPath,
+            "PointerReadonlyOut",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0235", result.Diagnostics)
+    }
+
     @Theory
     @InlineData("async func Bad() int32 { return 1 }")
     @InlineData("suspend func Bad() int32 { return 1 }")
@@ -240,7 +394,6 @@ unsafe func Use(value string?) int32 {
     @InlineData("RefBridge.ManagedVarargs")
     @InlineData("IAbstract.Static")
     @InlineData("IAbstract.Virtual")
-    @InlineData("RefBridge.ManagedRefReadonly")
     func ImportedMethodPointer_AbstractOrVarargs_AreRejected(method string) {
         using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
         let source = "package Probe\nimport Contracts\nunsafe func Main() { let _ = &" + method + " }\n"
@@ -249,31 +402,17 @@ unsafe func Use(value string?) int32 {
         Assert.Contains("GS0405", result.Diagnostics)
     }
 
-    @Fact
-    func ImportedMethodPointer_UnsupportedRefReadonlyParameter_IsRejected() {
+    @Theory
+    @InlineData("p(ref x) = 2")
+    @InlineData("var ref alias = p(ref x)")
+    func ImportedMethodPointer_ReadonlyReturn_CannotBeWritten(write string) {
         using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
-        const source = `package Probe
-import Contracts
-unsafe func Main() {
-    var x = 1
-    let p = RefBridge.RefReadonlyPointer()
-    let _ = p(in x)
-}
-`
-        let result = Compile(fixture.DirectoryPath, "UnsupportedPointer", source, fixture.AssemblyPath)
-        Assert.True(result.Code != 0, result.Diagnostics)
-        Assert.Contains("GS0405", result.Diagnostics)
-    }
-
-    @Fact
-    func ImportedMethodPointer_ReadonlyReturn_CannotBeWritten() {
-        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
-        const source = `package Probe
+        let source = `package Probe
 import Contracts
 unsafe func Main() {
     var x = 1
     let p = &RefBridge.ManagedReadOnlyRef
-    *p(ref x) = 2
+    ` + write + `
 }
 `
         let result = Compile(fixture.DirectoryPath, "ReadonlyResult", source, fixture.AssemblyPath)
@@ -652,6 +791,7 @@ namespace Contracts {
         public static int ManagedVarargs(int x, __arglist) => x;
         public static int InvokeManagedRef(delegate*<ref int, int> p) { int x = 5; return p(ref x); }
         public static int InvokeManagedIn(delegate*<in int, int> p) { int x = 5; return p(in x); }
+        public static int InvokeManagedRefReadonly(delegate*<ref readonly int, int> p) { int x = 5; return p(in x); }
         public static int InvokeManagedOut(delegate*<out int, int> p) { int x; return p(out x); }
         public static int InvokeManagedReturn(delegate*<ref int, ref int> p) { int x = 5; p(ref x) = 10; return x; }
         public static int InvokeManagedReadOnly(delegate*<in int, ref readonly int> p) { int x = 5; return p(in x); }
