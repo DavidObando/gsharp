@@ -1560,14 +1560,14 @@ internal class StateMachineEmitter {
             // IValueTaskSource<bool>.GetStatus(short token): return promise.GetStatus(token);
             this.lambdaBodies[getStatus] = this.BuildVtsGetStatusBody(getStatus, smClass, promiseField)
             // IValueTaskSource<bool>.GetResult(short token): return promise.GetResult(token);
-            this.lambdaBodies[getResult] = this.BuildVtsGetResultBody(getResult, smClass, promiseField)
+            this.lambdaBodies[getResult] = this.BuildVtsGetResultBody(getResult, smClass, stateField, promiseField)
             // IValueTaskSource<bool>.OnCompleted(...): promise.OnCompleted(continuation, state, token, flags);
             this.lambdaBodies[onCompleted] = this.BuildVtsOnCompletedBody(onCompleted, smClass, promiseField)
             // IAsyncStateMachine.SetStateMachine: no-op (just return)
             this.lambdaBodies[setStateMachine] = Lowerer.Lower(
                 BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, nil)))
             )
-            // Kickoff body: new SM { state = -3, params..., <>4__this = this }.
+            // Enumerables start at -2; enumerators start idle at -3.
             // Issue #1489: when the SM is generic, the kickoff literal target
             // must be the CONSTRUCTED instance `<gen>d__1<MVar(0),…>` (over the
             // type parameters still in scope at the kickoff method) so the
@@ -1766,8 +1766,8 @@ internal class StateMachineEmitter {
             )
         )
         stmts.Add(BoundIfStatement(nil, finishedCheck, earlyReturn, nil))
-        // Reject disposal during an await before it can reset the pending MoveNextAsync promise.
-        let awaiting = BoundBinaryExpression(
+        // Reject running and awaiting moves before disposal can reset their pending promise.
+        let runningOrAwaiting = BoundBinaryExpression(
             nil,
             BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, stateField),
             Invariant.Required(
@@ -1775,7 +1775,7 @@ internal class StateMachineEmitter {
                 "int32 comparison exists for async iterator disposal",
                 expression: "BoundBinaryOperator.Bind(SyntaxKind.GreaterOrEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32)"
             ),
-            BoundLiteralExpression(nil, StateMachineStates.FirstResumableAsyncState)
+            BoundLiteralExpression(nil, StateMachineStates.NotStartedOrRunningState)
         )
         let notSupportedType = TypeSymbol.FromClrTypeWithoutNullability(
             typeof(NotSupportedException),
@@ -1784,7 +1784,7 @@ internal class StateMachineEmitter {
         stmts.Add(
             BoundIfStatement(
                 nil,
-                awaiting,
+                runningOrAwaiting,
                 BoundThrowStatement(
                     nil,
                     BoundClrConstructorCallExpression(
@@ -1941,7 +1941,7 @@ internal class StateMachineEmitter {
             nil,
             Read(stateField),
             intEqual,
-            BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState)
+            BoundLiteralExpression(nil, StateMachineStates.FinishedState)
         )
         let sameThread = BoundBinaryExpression(nil, Read(initialThreadField), intEqual, this.IteratorThreadId())
         let eligible = BoundBinaryExpression(
@@ -1960,8 +1960,9 @@ internal class StateMachineEmitter {
                 WriteTo(
                     thisParam,
                     stateField,
-                    BoundLiteralExpression(nil, StateMachineStates.NotStartedOrRunningState)
+                    BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState)
                 ),
+                WriteTo(thisParam, initialThreadField, BoundLiteralExpression(nil, 0)),
                 BoundExpressionStatement(
                     nil,
                     BoundAssignmentExpression(nil, enumeratorLocal, BoundVariableExpression(nil, thisParam))
@@ -1970,7 +1971,7 @@ internal class StateMachineEmitter {
         )
         let cloneInits = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
         cloneInits.Add(
-            BoundFieldInitializer(stateField, BoundLiteralExpression(nil, StateMachineStates.NotStartedOrRunningState))
+            BoundFieldInitializer(stateField, BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState))
         )
         let createMethod = BclMember.Method(typeof(AsyncIteratorMethodBuilder), "Create", Type.EmptyTypes)
         cloneInits.Add(
@@ -2144,9 +2145,9 @@ internal class StateMachineEmitter {
     private func BuildVtsGetResultBody(
         $func FunctionSymbol,
         smClass StructSymbol,
+        stateField FieldSymbol,
         promiseField FieldSymbol
     ) BoundBlockStatement {
-        // return promise.GetResult(token);
         let thisParam = Invariant.Required(
             $func.ThisParameter,
             "a state-machine method has an instance receiver",
@@ -2154,20 +2155,80 @@ internal class StateMachineEmitter {
         )
         let tokenParam = $func.Parameters[0]
         let promiseType = typeof(ManualResetValueTaskSourceCore[bool])
-        let method = BclMember.Method(promiseType, "GetResult", typeof(int16))
         let promiseAddr = BoundAddressOfExpression(
             nil,
             BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, promiseField)
         )
+        let statusType = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(ValueTaskSourceStatus),
+            NullabilityFreeReason.TypeLiteral
+        )
+        let status = LocalVariableSymbol("<>resultStatus", isReadOnly: false, statusType)
+        let statusCall = BoundImportedInstanceCallExpression(
+            nil,
+            promiseAddr,
+            BclMember.Method(promiseType, "GetStatus", typeof(int16)),
+            statusType,
+            ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, tokenParam))
+        )
         let call = BoundImportedInstanceCallExpression(
             nil,
             promiseAddr,
-            method,
+            BclMember.Method(promiseType, "GetResult", typeof(int16)),
             TypeSymbol.Bool,
             ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, tokenParam))
         )
+        let finished = BoundBinaryExpression(
+            nil,
+            BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, stateField),
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32),
+                "int32 equality exists for terminal promise consumption"
+            ),
+            BoundLiteralExpression(nil, StateMachineStates.FinishedState)
+        )
+        let completed = BoundBinaryExpression(
+            nil,
+            BoundVariableExpression(nil, status),
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.BangEqualsToken, statusType, statusType),
+                "value-task source statuses support inequality"
+            ),
+            BoundLiteralExpression(nil, int32(ValueTaskSourceStatus.Pending), statusType)
+        )
+        let consumedTerminalResult = BoundBinaryExpression(
+            nil,
+            finished,
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.AmpersandAmpersandToken, TypeSymbol.Bool, TypeSymbol.Bool),
+                "boolean conjunction exists for terminal promise consumption"
+            ),
+            completed
+        )
+        let reset = BoundExpressionStatement(
+            nil,
+            BoundImportedInstanceCallExpression(
+                nil,
+                promiseAddr,
+                BclMember.Method(promiseType, "Reset", Type.EmptyTypes),
+                TypeSymbol.Void,
+                ImmutableArray[BoundExpression].Empty
+            )
+        )
+        // Validate the token before cleanup; invalid or pending reads must not reset a live result.
+        let cleanup = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundIfStatement(nil, consumedTerminalResult, reset, nil))
+        )
+        let body = BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, call)))
         return Lowerer.Lower(
-            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, call)))
+            BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](
+                    BoundVariableDeclaration(nil, status, statusCall),
+                    BoundTryStatement(nil, body, ImmutableArray[BoundCatchClause].Empty, cleanup)
+                )
+            )
         )
     }
 
@@ -2253,9 +2314,12 @@ internal class StateMachineEmitter {
         kickoffFunction FunctionSymbol
     ) BoundStructLiteralExpression {
         let initializers = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
-        initializers.Add(
-            BoundFieldInitializer(stateField, BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState))
-        )
+        let initialState = if initialThreadField != nil {
+            StateMachineStates.FinishedState
+        } else {
+            StateMachineStates.InitialAsyncIteratorState
+        }
+        initializers.Add(BoundFieldInitializer(stateField, BoundLiteralExpression(nil, initialState)))
         if initialThreadField != nil {
             initializers.Add(BoundFieldInitializer(initialThreadField, this.IteratorThreadId()))
         }

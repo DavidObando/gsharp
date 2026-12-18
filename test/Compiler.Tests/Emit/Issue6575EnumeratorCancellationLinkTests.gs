@@ -4,12 +4,10 @@
 
 package GSharp.Compiler.Tests.Emit
 
-import GSharp.Compiler
 import GSharp.Compiler.Tests
 import GSharp.Tests
 import System
 import System.Collections.Generic
-import System.IO
 import System.Linq
 import System.Reflection
 import System.Threading
@@ -784,7 +782,62 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         Assert.Equal(expected, actual)
     }
 
+    @Fact
+    func DisposeAfterAwaitResumes_RejectsRunningMove_LikeRoslyn() {
+        AssertLifetimeOracle("RunWhileResumed", "ProbeRunningDispose", "")
+    }
+
+    @Fact
+    func ConsumedFault_DoesNotStayOnKickoffAfterLaterEnumeration() {
+        AssertLifetimeOracle("FailOnce", "ProbeConsumedFault", "")
+    }
+
+    @Theory
+    @InlineData("KeepLocal", "complete")
+    @InlineData("KeepLocal", "fault")
+    @InlineData("KeepLocal", "dispose")
+    @InlineData("KeepTuple", "complete")
+    @InlineData("KeepTuple", "fault")
+    @InlineData("KeepTuple", "dispose")
+    @InlineData("KeepCapture", "complete")
+    @InlineData("KeepCapture", "fault")
+    @InlineData("KeepCapture", "dispose")
+    func TerminalPaths_ReleaseHoistedReferences_AndPreserveReplay(methodName string, scenario string) {
+        AssertLifetimeOracle(
+            methodName,
+            if methodName == "KeepCapture" {
+                "ProbeCapturedLocal"
+            } else {
+                "ProbeHoistedLocal"
+            },
+            scenario
+        )
+    }
+
     shared {
+        private func AssertLifetimeOracle(methodName string, probeName string, scenario string) {
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let native = EmittedFixture.Load(fixture.CompileCSharp(LifetimeOracle, "RetentionOracle6575")).GetType(
+                "LifetimeOracle6575"
+            )!!
+            let emittedPath = fixture.Compile(LifetimeStream, "RetentionStream6575", executable: false)
+            IlVerifier.Verify(emittedPath)
+            let emitted = EmittedFixture
+                .Load(emittedPath)
+                .GetTypes()
+                .Single((t Type) -> t.Name == "<Program>")
+                .GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+            let probe = native.GetMethod(probeName)!!
+            var expected string
+            try {
+                expected = cast[string](probe.Invoke(nil, []object? {native.GetMethod(methodName)!!, scenario})!!)
+            } catch (error Exception) {
+                throw InvalidOperationException("Roslyn oracle failed.", error)
+            }
+            let actual = cast[string](probe.Invoke(nil, []object? {emitted, scenario})!!)
+            Assert.Equal(expected, actual)
+        }
+
         private let LifetimeStream string = `import System
 import System.Collections.Generic
 import System.Runtime.CompilerServices
@@ -808,6 +861,53 @@ async func Stream(@EnumeratorCancellation ct CancellationToken, gate Task, mode 
             throw InvalidOperationException("finally")
         }
     }
+}
+
+async func RunWhileResumed(@EnumeratorCancellation ct CancellationToken, gate Task, onResume Action) IAsyncEnumerable[int32] {
+    yield 1
+    await gate
+    onResume.Invoke()
+    yield 2
+}
+
+async func FailOnce(factory Func[Exception?]) IAsyncEnumerable[int32] {
+    yield 1
+    let error = factory.Invoke()
+    if error != nil {
+        throw error
+    }
+}
+
+async func KeepLocal(make Func[object], cleaned Action, mode int32) IAsyncEnumerable[int32] {
+    let held = make.Invoke()
+    try {
+        yield 1
+        await Task.CompletedTask
+        if mode == 1 { throw InvalidOperationException("body") }
+    } finally {
+        GC.KeepAlive(held)
+        cleaned.Invoke()
+    }
+}
+
+async func KeepTuple(make Func[object], cleaned Action, mode int32) IAsyncEnumerable[int32] {
+    let held = (make.Invoke(), 1)
+    try {
+        yield 1
+        await Task.CompletedTask
+        if mode == 1 { throw InvalidOperationException("body") }
+    } finally {
+        GC.KeepAlive(held)
+        cleaned.Invoke()
+    }
+}
+
+async func KeepCapture(make Func[object], mode int32) IAsyncEnumerable[Func[object]] {
+    let held = make.Invoke()
+    let read Func[object] = func() object { return held }
+    yield read
+    await Task.CompletedTask
+    if mode == 1 { throw InvalidOperationException("body") }
 }`
 
         private let LifetimeOracle string = `using System;
@@ -833,6 +933,195 @@ public static class LifetimeOracle6575 {
             yield return 2;
         } finally {
             if (mode == 2) throw new InvalidOperationException("finally");
+        }
+    }
+
+    public static async IAsyncEnumerable<int> RunWhileResumed(
+        [EnumeratorCancellation] CancellationToken ct, Task gate, Action onResume) {
+        yield return 1;
+        await gate;
+        onResume();
+        yield return 2;
+    }
+
+    public static async IAsyncEnumerable<int> FailOnce(Func<Exception?> factory) {
+        yield return 1;
+        var error = factory();
+        if (error != null) throw error;
+    }
+
+    public static async IAsyncEnumerable<int> KeepLocal(Func<object> make, Action cleaned, int mode) {
+        var held = make();
+        try {
+            yield return 1;
+            await Task.CompletedTask;
+            if (mode == 1) throw new InvalidOperationException("body");
+        } finally { GC.KeepAlive(held); cleaned(); }
+    }
+
+    public static async IAsyncEnumerable<int> KeepTuple(Func<object> make, Action cleaned, int mode) {
+        var held = (make(), 1);
+        try {
+            yield return 1;
+            await Task.CompletedTask;
+            if (mode == 1) throw new InvalidOperationException("body");
+        } finally { GC.KeepAlive(held); cleaned(); }
+    }
+
+    public static string ProbeRunningDispose(MethodInfo method, string unused) {
+        using var direct = new CancellationTokenSource();
+        using var caller = new CancellationTokenSource();
+        var gate = new TaskCompletionSource();
+        IAsyncEnumerator<int>? enumerator = null;
+        string result = "not resumed";
+        Action onResume = () => {
+            Check((int)Field(enumerator!, "<>1__state")! == -1, "Expected the running state after await");
+            try { Dispose(enumerator!); result = "accepted"; }
+            catch (NotSupportedException) { result = "rejected"; }
+        };
+        var sequence = (IAsyncEnumerable<int>)method.Invoke(null, new object[] { direct.Token, gate.Task, onResume })!;
+        enumerator = sequence.GetAsyncEnumerator(caller.Token);
+        Check((int)Field(enumerator, "<>1__state")! < -2, "New enumerator must be idle");
+        Check(Move(enumerator), "First yield");
+        var sync = new ControlledContext();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(sync);
+        ValueTask<bool> pending;
+        try { pending = enumerator.MoveNextAsync(); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        Check(!pending.IsCompleted, "Expected pending move");
+        gate.SetResult();
+        sync.RunOne();
+        Check(pending.GetAwaiter().GetResult(), "Second yield");
+        Dispose(enumerator);
+        Check(Registrations(direct) == 0 && Registrations(caller) == 0, "Terminal registrations");
+        return result;
+    }
+
+    sealed class Retention {
+        public WeakReference Error = new(null);
+        public WeakReference First = new(null);
+        public int Allocations;
+        public int Cleaned;
+    }
+
+    sealed class PayloadException : Exception {
+        public readonly object Payload = new();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Exception? MakeError(Retention state) {
+        if (state.Allocations++ != 0) return null;
+        var error = new PayloadException();
+        state.Error = new(error);
+        state.First = new(error.Payload);
+        return error;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ConsumeFault(IAsyncEnumerable<int> sequence) {
+        var enumerator = sequence.GetAsyncEnumerator();
+        Check(Move(enumerator), "First yield");
+        var pending = enumerator.MoveNextAsync();
+        short token = (short)Field(pending, "_token")!;
+        try {
+            ((System.Threading.Tasks.Sources.IValueTaskSource<bool>)enumerator).GetResult(unchecked((short)(token + 1)));
+            throw new Exception("A stale token must be rejected");
+        } catch (Exception error) when (error is InvalidOperationException || error is PayloadException) { }
+        try {
+            pending.GetAwaiter().GetResult();
+            throw new Exception("Expected the iterator fault");
+        } catch (PayloadException) { }
+        Dispose(enumerator);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Consume(IAsyncEnumerable<int> sequence, string scenario) {
+        var enumerator = sequence.GetAsyncEnumerator();
+        Check(Move(enumerator), "First yield");
+        if (scenario != "dispose") {
+            try {
+                Check(!Move(enumerator), "Expected terminal move");
+                Check(scenario != "fault", "Expected body exception");
+            } catch (InvalidOperationException ex) when (scenario == "fault" && ex.Message == "body") { }
+        }
+        Dispose(enumerator);
+    }
+
+    public static string ProbeConsumedFault(MethodInfo method, string unused) {
+        var state = new Retention();
+        Func<Exception?> make = () => MakeError(state);
+        var sequence = (IAsyncEnumerable<int>)method.Invoke(null, new object[] { make })!;
+        ConsumeFault(sequence);
+        Consume(sequence, "complete");
+        Collect();
+        Check(!Alive(state.Error) && !Alive(state.First), "Kickoff retained the consumed fault after later enumeration");
+        GC.KeepAlive(sequence);
+        return "fault and payload collected; stale token rejected";
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object MakeLocal(Retention state) {
+        var held = new object();
+        if (state.Allocations++ == 0) state.First = new(held);
+        return held;
+    }
+
+    public static string ProbeHoistedLocal(MethodInfo method, string scenario) {
+        var state = new Retention();
+        Func<object> make = () => MakeLocal(state);
+        Action cleaned = () => state.Cleaned++;
+        var sequence = (IAsyncEnumerable<int>)method.Invoke(null, new object[] { make, cleaned, scenario == "fault" ? 1 : 0 })!;
+        Consume(sequence, scenario);
+        Consume(sequence, scenario);
+        Check(state.Allocations == 2 && state.Cleaned == 2, "Replay parameters and user cleanup must survive");
+        Collect();
+        Check(!Alive(state.First), "Kickoff retained a hoisted reference after terminal cleanup");
+        GC.KeepAlive(sequence);
+        return "hoisted reference collected; replay and cleanup preserved";
+    }
+
+    public static async IAsyncEnumerable<Func<object>> KeepCapture(Func<object> make, int mode) {
+        var held = make();
+        Func<object> read = () => held;
+        yield return read;
+        await Task.CompletedTask;
+        if (mode == 1) throw new InvalidOperationException("body");
+    }
+
+    public static string ProbeCapturedLocal(MethodInfo method, string scenario) {
+        var expected = new object();
+        Func<object> make = () => expected;
+        var sequence = (IAsyncEnumerable<Func<object>>)method.Invoke(null, new object[] { make, scenario == "fault" ? 1 : 0 })!;
+        var enumerator = sequence.GetAsyncEnumerator();
+        Check(enumerator.MoveNextAsync().GetAwaiter().GetResult(), "Expected captured delegate");
+        var read = enumerator.Current;
+        if (scenario != "dispose") {
+            try {
+                Check(!enumerator.MoveNextAsync().GetAwaiter().GetResult(), "Expected terminal move");
+                Check(scenario != "fault", "Expected body exception");
+            } catch (InvalidOperationException ex) when (scenario == "fault" && ex.Message == "body") { }
+        }
+        enumerator.DisposeAsync().GetAwaiter().GetResult();
+        Check(ReferenceEquals(expected, read()), "Terminal cleanup changed an escaped capture");
+        GC.KeepAlive(sequence);
+        return "escaped capture preserved";
+    }
+
+    sealed class ControlledContext : SynchronizationContext {
+        readonly Queue<(SendOrPostCallback Callback, object? State)> callbacks = new();
+        public override void Post(SendOrPostCallback callback, object? state) {
+            callbacks.Enqueue((callback, state));
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void RunOne() {
+            Check(callbacks.Count == 1, "Expected one queued gate continuation");
+            var work = callbacks.Dequeue();
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try { work.Callback(work.State); }
+            finally { SetSynchronizationContext(previous); }
+            Check(callbacks.Count == 0, "Gate continuation did not finish");
         }
     }
 
@@ -882,7 +1171,7 @@ public static class LifetimeOracle6575 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void CrossAwait(State state, TaskCompletionSource gate, string scenario, CancellationTokenSource direct) {
         object payload = new();
-        var sync = new SynchronizationContext();
+        var sync = new ControlledContext();
         state.Context = new(payload);
         state.Sync = new(sync);
         var previous = SynchronizationContext.Current;
@@ -900,7 +1189,7 @@ public static class LifetimeOracle6575 {
             if (scenario == "cancel") direct.Cancel();
             if (scenario.StartsWith("dispose-during")) {
                 try {
-                    Task.Run(() => Dispose(state.Enumerator!)).WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                    Dispose(state.Enumerator!);
                     state.PendingDispose = "accepted";
                 } catch (Exception ex) {
                     state.PendingDispose = ex.GetType().Name;
@@ -908,6 +1197,7 @@ public static class LifetimeOracle6575 {
             }
         } finally {
             gate.SetResult();
+            sync.RunOne();
         }
         try {
             Check(pending.AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Yield after await");
@@ -918,7 +1208,7 @@ public static class LifetimeOracle6575 {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static State Exercise(MethodInfo method, string scenario, CancellationTokenSource direct, CancellationTokenSource caller) {
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource();
         int mode = scenario == "fault" ? 1 : scenario == "dispose-finally-fault" ? 2 : scenario == "dispose-during-first-await" ? 3 : 0;
         var sequence = (IAsyncEnumerable<int>)method.Invoke(null, new object[] { direct.Token, gate.Task, mode })!;
         var enumerator = sequence.GetAsyncEnumerator(caller.Token);
@@ -1024,7 +1314,9 @@ public static class LifetimeOracle6575 {
         }
 
         private func CompileAndRun(source string) Assembly {
-            let outPath = CompileToFile(source, target: "exe")
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let outPath = fixture.Compile(source, "Issue6575Executable", executable: true)
+            IlVerifier.Verify(outPath)
             let assembly = EmittedFixture.Load(outPath)
             let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
             let entry MethodInfo? = program.GetMethod(
@@ -1067,37 +1359,10 @@ public static class LifetimeOracle6575 {
         }
 
         private func CompileLibrary(source string) Assembly {
-            let outPath = CompileToFile(source, target: "library")
-            return EmittedFixture.Load(outPath)
-        }
-
-        private func CompileToFile(source string, target string) string {
-            let tempDir = Directory.CreateTempSubdirectory("gs_6575_").FullName
-            let srcPath = Path.Combine(tempDir, "test.gs")
-            let outPath = Path.Combine(tempDir, "test.dll")
-            File.WriteAllText(srcPath, source)
-            using let compileOut = StringWriter()
-            using let compileErr = StringWriter()
-            let prevOut = Console.Out
-            let prevErr = Console.Error
-            Console.SetOut(compileOut)
-            Console.SetError(compileErr)
-            var compileExit int32
-            try {
-                compileExit = Program.Main(
-                    []string{"/out:" + outPath, "/target:" + target, "/targetframework:net10.0", srcPath}
-                )
-            } finally {
-                Console.SetOut(prevOut)
-                Console.SetError(prevErr)
-            }
-            Assert.True(compileExit == 0, (`gsc failed:
-stdout:
-` + "$compileOut" + `
-stderr:
-` + "$compileErr"))
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let outPath = fixture.Compile(source, "Issue6575Library", executable: false)
             IlVerifier.Verify(outPath)
-            return outPath
+            return EmittedFixture.Load(outPath)
         }
 
         private func GetIntField(assembly Assembly, name string) int32 {

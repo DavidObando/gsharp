@@ -164,6 +164,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
             // State dispatch: check state and jump to resume labels.
             EmitStateDispatch(stmts)
+            stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.NotStartedOrRunningState))))
             stmts.Add(BoundConditionalGotoStatement(nil, endOfBodyLabel, ReadField(disposeModeField), jumpIfTrue: true))
             // Rewritten user body.
             let rewriter = AsyncIteratorMoveNextBodyBuilder.BuildContext.InnerRewriter(this)
@@ -286,6 +287,15 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
             stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
             EmitDisposeCombinedTokens(stmts, localSuffix)
+            // Value types and type parameters can also contain references. Preserve parameter replay fields.
+            for local in plan.HoistedLocals {
+                if local is ParameterSymbol {
+                    continue
+                }
+                if fieldMap.TryGetValue(local, out var field) {
+                    stmts.Add(Stmt(WriteField(field, BoundDefaultExpression(nil, field.Type))))
+                }
+            }
             // Complete releases the builder's captured execution context before the consumer resumes.
             stmts.Add(
                 Stmt(
