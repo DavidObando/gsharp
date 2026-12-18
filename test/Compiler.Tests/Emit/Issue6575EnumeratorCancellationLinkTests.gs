@@ -817,6 +817,16 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         Assert.Equal("working fields cleared; replay and escaped captures preserved", cast[string](result!!))
     }
 
+    @Fact
+    func DirectEnumerator_DisposeBeforeFirstMove_ClearsArgument() {
+        let method = LifetimeEmitted.Value.GetMethod(
+            "DirectEnumerator",
+            BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static
+        )!!
+        let result = LifetimeNative.Value.GetMethod("ProbeDirectEnumerator")!!.Invoke(nil, []object? {method})
+        Assert.Equal("direct enumerator working argument cleared", cast[string](result!!))
+    }
+
     shared {
         private let LifetimeNative Lazy[Type] = Lazy[Type](() -> CompileLifetimeNative())
         private let LifetimeEmitted Lazy[Type] = Lazy[Type](
@@ -911,10 +921,14 @@ async func KeepTuple(make Func[object], cleaned Action, mode int32) IAsyncEnumer
     }
 }
 
+async func DirectEnumerator(payload object) IAsyncEnumerator[object] {
+    yield payload
+}
+
 struct WorkingReceiver {
     var Value object?
 
-    async func Iterate(make Func[object], verify Action[object?], gate Task, @EnumeratorCancellation ct CancellationToken, mode int32) IAsyncEnumerable[Func[object]] {
+    async func Iterate(make Func[object], verify Action[object?], @EnumeratorCancellation ct CancellationToken, mode int32) IAsyncEnumerable[Func[object]] {
         Value = make.Invoke()
         let held = make.Invoke()
         let captured = make.Invoke()
@@ -925,7 +939,7 @@ struct WorkingReceiver {
         }
         try {
             yield read
-            await gate
+            await Task.Yield()
             ct.ThrowIfCancellationRequested()
             if mode == 1 { throw InvalidOperationException("body") }
             yield read
@@ -937,9 +951,9 @@ struct WorkingReceiver {
     }
 }
 
-func WorkingFields(make Func[object], verify Action[object?], gate Task, ct CancellationToken, mode int32, seed object) IAsyncEnumerable[Func[object]] {
+func WorkingFields(make Func[object], verify Action[object?], ct CancellationToken, mode int32, seed object) IAsyncEnumerable[Func[object]] {
     var receiver = WorkingReceiver{Value: seed}
-    return receiver.Iterate(make, verify, gate, ct, mode)
+    return receiver.Iterate(make, verify, ct, mode)
 }
 
 async func KeepCapture(make Func[object], mode int32) IAsyncEnumerable[Func[object]] {
@@ -1162,17 +1176,29 @@ public static class LifetimeOracle6575 {
                 yield return reference;
     }
 
-    static void CheckWorkingFields(object enumerator) {
+    static void CheckWorkingFields(object enumerator, bool preserveReplay = true) {
         var fields = enumerator.GetType().GetFields(Fields);
         Check(fields.Length > 0, "Expected state-machine fields");
-        var remaining = fields.Where(field => !field.Name.StartsWith("<>3__", StringComparison.Ordinal))
+        var remaining = fields.Where(field => !preserveReplay || !field.Name.StartsWith("<>3__", StringComparison.Ordinal))
             .SelectMany(field => ReferenceFields(field.FieldType, field.GetValue(enumerator), field.Name)).ToArray();
         Check(remaining.Length == 0, "Retained working references: " + string.Join(", ", remaining));
     }
 
+    public static string ProbeDirectEnumerator(MethodInfo method) {
+        var payload = new object();
+        var enumerator = (IAsyncEnumerator<object>)method.Invoke(null, new object[] { payload })!;
+        Check(enumerator is not IAsyncEnumerable<object>, "Expected a directly returned enumerator");
+        var argument = enumerator.GetType().GetField("<>3__payload", Fields);
+        Check(argument != null && ReferenceEquals(payload, argument.GetValue(enumerator)), "Expected a populated working argument field");
+        enumerator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        Check(argument!.GetValue(enumerator) == null, "Direct enumerator retained its working argument");
+        CheckWorkingFields(enumerator, preserveReplay: false);
+        Check(!enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Disposed enumerator moved");
+        return "direct enumerator working argument cleared";
+    }
+
     public static string ProbeWorkingFields(MethodInfo method, string scenario) {
         using var direct = new CancellationTokenSource();
-        var gate = new TaskCompletionSource();
         int cleaned = 0;
         Func<object> make = () => new object();
         Action<object?> verify = value => {
@@ -1180,7 +1206,7 @@ public static class LifetimeOracle6575 {
             cleaned++;
         };
         int mode = scenario == "fault" ? 1 : scenario == "dispose-finally-fault" ? 2 : 0;
-        var sequence = (IAsyncEnumerable<Func<object>>)method.Invoke(null, new object[] { make, verify, gate.Task, direct.Token, mode, new object() })!;
+        var sequence = (IAsyncEnumerable<Func<object>>)method.Invoke(null, new object[] { make, verify, direct.Token, mode, new object() })!;
         var replay = sequence.GetType().GetFields(Fields)
             .Where(field => field.Name.StartsWith("<>3__", StringComparison.Ordinal))
             .ToDictionary(field => field, field => field.GetValue(sequence));
@@ -1204,7 +1230,8 @@ public static class LifetimeOracle6575 {
                         ValueTask<bool> pending;
                         try { pending = enumerator.MoveNextAsync(); }
                         finally { SynchronizationContext.SetSynchronizationContext(previous); }
-                        if (!pending.IsCompleted) { gate.SetResult(); sync.RunOne(); }
+                        Check(!pending.IsCompleted, "Second move must suspend for iteration " + iteration);
+                        sync.RunOne();
                         Check(pending.AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Second yield");
                         if (scenario == "complete")
                             Check(!enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Completion");
