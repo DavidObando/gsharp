@@ -59,7 +59,7 @@ internal partial class ExpressionBinder {
     private let lookupType(string) -> TypeSymbol?
     private let lookupTypeToken(SyntaxToken) -> TypeSymbol?
     private let resolveClrTypeForGenericArg(TypeSymbol) -> Type?
-    private let reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void
+    private let reportObsoleteUseIfApplicable(TextLocation, object, string) -> void
     private let isAsyncIteratorReturnType(TypeSymbol) -> bool
     private let getCurrentFunction() -> FunctionSymbol?
     private let bindStatementList(
@@ -314,7 +314,7 @@ internal partial class ExpressionBinder {
         lookupType(string) -> TypeSymbol?,
         lookupTypeToken(SyntaxToken) -> TypeSymbol?,
         resolveClrTypeForGenericArg(TypeSymbol) -> Type?,
-        reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void,
+        reportObsoleteUseIfApplicable(TextLocation, object, string) -> void,
         isAsyncIteratorReturnType(TypeSymbol) -> bool,
         getCurrentFunction() -> FunctionSymbol?,
         bindStatementList(

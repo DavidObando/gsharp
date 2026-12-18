@@ -1098,6 +1098,7 @@ internal partial class ExpressionBinder {
             staticFn.Declaration,
             returnTypeOverride: symbolicReturn
         )
+        reportObsoleteUseIfApplicable(ce.Identifier.Location, staticFn.Method, staticFn.Name)
         let refKinds = ComputeArgumentRefKinds(staticFn.Method.GetParameters())
         // ADR-0056 §1 / issue #4350: a ref-returning static CLR method
         // (`Unsafe.As[TFrom, TTo](&x)`) is observed through its pointee, exactly
@@ -4420,6 +4421,7 @@ internal partial class ExpressionBinder {
                 // only the parent token.
                 // ADR-0056 §1 / issue #4350: ref-returning static CLR calls
                 // auto-dereference like instance members and indexers.
+                reportObsoleteUseIfApplicable(ce.Identifier.Location, staticFn.Method, staticFn.Name)
                 var staticCall = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundImportedCallExpression(
                         ce,

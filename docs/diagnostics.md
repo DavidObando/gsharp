@@ -4,7 +4,7 @@ Every diagnostic emitted by `gsc` carries a stable `GS####` identifier, a severi
 
 ## Imported attribute support gaps
 
-Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. For example, source `@Obsolete` can produce GS0204, but an imported `[Obsolete]` does not. Imported symbols do not populate the source-bound `Symbol.Attributes` collection; separate metadata readers provide selected attribute support.
+Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. Imported symbols do not populate the source-bound `Symbol.Attributes` collection, so separate metadata readers provide selected attribute support. G# now enforces source and imported `Obsolete`, `Experimental`, `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles` use sites through that shared query path.
 
 The following inventory accounts for the twelve families in [#5177](https://github.com/DavidObando/gsharp/issues/5177). These are acknowledged gaps, intentionally deferred during imported-metadata parity work, not new compatibility decisions. [ADR-0209 §15 and §20 decision Q4](adr/0209-handle-backed-imported-symbols.md#15-pre-existing-gaps-the-parity-stages-must-not-change-silently) defer behavior changes until after stage 7, in separate PRs. This documentation does not enable them.
 
@@ -12,14 +12,14 @@ Attribute names below omit the `Attribute` suffix.
 
 | Imported attribute | Current support and gap |
 | --- | --- |
-| `Obsolete` | No imported obsolete-use warning or error, including the attribute's error form. Source obsolete-use diagnostics remain supported. |
+| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. |
 | `RequiredMember` | Imported required fields and properties do not cause missing-initialization diagnostics when constructing their type. |
 | `SetsRequiredMembers` | Imported constructor annotations do not participate in required-member validation; that imported validation is itself missing. |
 | `CompilerFeatureRequired` | Enforced across imported CLR types, constructors, and members: non-optional features outside `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` (such as C# 15 `ClosedClasses` or `RequiredMembers`) report GS0644; attributes with `IsOptional = true` are ignored. |
 | `Dynamic` | The imported marker does not enable C# dynamic binding; the underlying CLR signature remains available. |
 | `ParamCollection` | Partial: an overload-check guard recognizes the imported marker, but CLR variadic expansion still requires a one-dimensional array marked `ParamArray`. Imported non-array params collections do not gain element expansion. |
 | `InlineArray` | The imported marker does not supply C# inline-array indexing or conversions. Ordinary CLR member access is separate. |
-| `Experimental` | No imported experimental-use diagnostics are produced from this marker. |
+| `Experimental` | Source and imported use sites report the attribute `DiagnosticId`. A matching declaration annotation suppresses the use site. |
 | `OverloadResolutionPriority` | The imported priority does not affect overload selection. Other overload rules still apply. |
 | `CallerMemberName`, `CallerFilePath`, `CallerLineNumber`, `CallerArgumentExpression` | Omitting an optional imported argument uses its declared default, not the caller's member, path, line, or argument expression. |
 | `CollectionBuilder` | The imported marker does not select a custom collection builder. Other collection construction paths are separate. |
@@ -28,6 +28,17 @@ Attribute names below omit the `Attribute` suffix.
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
 Implementation boundaries: [`KnownAttributes.TryGetObsolete`](../src/Core/CodeAnalysis/Binding/KnownAttributes.gs) reads bound attributes; [`ClrOverloadResolution.IsParamsArrayParameter`](../src/Core/CodeAnalysis/Binding/OverloadResolution/ClrOverloadResolution.gs) handles imported array params; [`StatementBinder`](../src/Core/CodeAnalysis/Binding/StatementBinder.NarrowingLoops.gs) contains the `ParamCollection` overload guard; [`NativeProtocolMetadata`](../src/Core/CodeAnalysis/Symbols/NativeProtocolMetadata.gs) reads G# feature markers; [`MemberLookup`](../src/Core/CodeAnalysis/Binding/MemberLookup.gs) discovers indexed properties.
+
+## Attribute-driven use-site diagnostics
+
+| ID | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| Attribute `DiagnosticId` | Error | Use of a source or imported declaration marked `ExperimentalAttribute`. | Replace the experimental API, or use it only from a declaration with the same experimental `DiagnosticId`; `NoWarn`, editorconfig, and scoped suppression also apply. |
+| IL2026 | Warning | A `RequiresUnreferencedCodeAttribute` member was used while trim analysis is enabled. | Avoid the member or place the call in a similarly annotated or `UnconditionalSuppressMessage`-suppressed scope. |
+| IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
+| IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
+
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`.
 
 ## Fixed-array ABI imports (ADR-0210 F1)
 
@@ -95,7 +106,7 @@ value lowering of ordinary source `[N]T`.
 
 | Flag | MSBuild property | Effect |
 |------|-----------------|--------|
-| `/nowarn:<ids>` | `<NoWarn>` | Suppress the listed warning IDs. Errors cannot be suppressed. |
+| `/nowarn:<ids>` | `<NoWarn>` | Suppress the listed IDs. Ordinary compiler errors cannot be suppressed; attribute-driven error IDs such as Experimental diagnostics can be disabled. |
 | `/warnaserror` | `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` | Promote every warning to an error. |
 | `/warnaserror+:<ids>` | `<WarningsAsErrors>` | Promote only the listed IDs to errors. |
 | `/warnaserror-:<ids>` | — | Exempt the listed IDs from a global `/warnaserror`. |

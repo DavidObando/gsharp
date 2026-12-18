@@ -73,6 +73,9 @@ internal shared class CompilerOptions {
             "runtime-async",
             "Enable/disable opt-in .NET 11 Runtime Async emission (default: disabled)."
         ).WithAliases("runtimeasync"),
+        BooleanOption("trim-analyzer", "Enable/disable trimming use-site diagnostics."),
+        BooleanOption("aot-analyzer", "Enable/disable Native AOT use-site diagnostics."),
+        BooleanOption("single-file-analyzer", "Enable/disable single-file use-site diagnostics."),
         ChoiceOption(
             "debug",
             "Emit debug info (default with no value: portable).",

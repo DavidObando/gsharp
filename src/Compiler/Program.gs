@@ -266,6 +266,15 @@ open class Program {
         /// command line so test-harness defaults never override explicit switches (ADR-0232, #6400).
         internal prop RuntimeAsyncFlagSeen bool
 
+        /// Gets or sets whether trimming use-site diagnostics are enabled.
+        prop EnableTrimAnalyzer bool
+
+        /// Gets or sets whether Native AOT use-site diagnostics are enabled.
+        prop EnableAotAnalyzer bool
+
+        /// Gets or sets whether single-file use-site diagnostics are enabled.
+        prop EnableSingleFileAnalyzer bool
+
         /// Gets or sets a value indicating whether a /debug, /debug+, or /debug- switch was observed on the
         /// command line. Used so that a bare /pdb:<path> can default the format to Portable without overriding
         /// a later /debug-.
@@ -621,6 +630,10 @@ open class Program {
                         IsLibrary = parsed.Target == OutputTarget.Library,
                         Optimize = parsed.Optimize,
                         RuntimeAsync = runtimeAsync,
+                        EnableTrimAnalyzer = parsed.EnableTrimAnalyzer,
+                        EnableAotAnalyzer = parsed.EnableAotAnalyzer,
+                        EnableSingleFileAnalyzer = parsed.EnableSingleFileAnalyzer,
+                        SeverityOptions = parsed.ToSeverityOptions(),
                         Logger = logger,
                         AssemblyName = parsed.AssemblyName,
                         EmbeddedResources = parsed
@@ -1672,6 +1685,15 @@ open class Program {
                 case "runtime-async" {
                     result.RuntimeAsync = BooleanValue(use.Toggle, value)
                     result.RuntimeAsyncFlagSeen = true
+                }
+                case "trim-analyzer" {
+                    result.EnableTrimAnalyzer = BooleanValue(use.Toggle, value)
+                }
+                case "aot-analyzer" {
+                    result.EnableAotAnalyzer = BooleanValue(use.Toggle, value)
+                }
+                case "single-file-analyzer" {
+                    result.EnableSingleFileAnalyzer = BooleanValue(use.Toggle, value)
                 }
                 case "debug" {
                     // /debug+ is /debug with no value: portable. /debug- disables debug emit,

@@ -11,6 +11,12 @@ G# has a code-analyzer system modeled closely on Roslyn analyzers in C#: small, 
 
 If you have written a Roslyn analyzer before, everything here will feel familiar: the G# analyzer API deliberately mirrors Roslyn's shape, down to the type and method names.
 
+## Roslyn analyzer packages
+
+A normal Roslyn `DiagnosticAnalyzer` cannot inspect G# syntax because it runs against the Roslyn C# semantic model. The SDK still resolves those packages so their source generators can run, but it does not execute analyzer rules against `.gs` source. A build reports this limitation once with an informational message. Set `<GsharpSuppressRoslynAnalyzerNotice>true</GsharpSuppressRoslynAnalyzerNotice>` to hide it.
+
+G# natively enforces `ExperimentalAttribute` use sites and the build-time trim/AOT attributes `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles`. These diagnostics use the normal `<NoWarn>`, `.editorconfig`, and scoped-suppression controls.
+
 ## Using analyzers in a project
 
 Analyzers ship as ordinary .NET assemblies. Wire one into a `.gsproj` with the `GsharpCodeAnalyzer` item:

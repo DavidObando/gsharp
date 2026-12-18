@@ -942,6 +942,7 @@ internal partial class ExpressionBinder {
                         !TryRequireVisibleStaticGetter(classSymbol, readProperty, ne.IdentifierToken.Location) {
                         return BoundErrorExpression(nil)
                     }
+                    reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, staticMember, staticMember.Name)
                     var staticType = switch staticMember {
                         case sp is PropertyInfo: ClrNullability.GetPropertyTypeSymbol(sp)
                         case sf is FieldInfo: ClrNullability.GetFieldTypeSymbol(sf)
@@ -1158,6 +1159,7 @@ internal partial class ExpressionBinder {
                                 )
                                 return BoundErrorExpression(nil)
                             }
+                            reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, clrProp, clrProp.Name)
                             return ConversionClassifier.AutoDereferenceRefReturn(
                                 ApplyMemberNarrowing(
                                     BoundClrPropertyAccessExpression(
@@ -1190,6 +1192,7 @@ internal partial class ExpressionBinder {
                                 )
                                 return BoundErrorExpression(nil)
                             }
+                            reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, clrFld, clrFld.Name)
                             return ApplyMemberNarrowing(
                                 BoundClrPropertyAccessExpression(
                                     nil,
@@ -1303,6 +1306,7 @@ internal partial class ExpressionBinder {
                         requireReadable: true
                     )
                     if clrProp != nil {
+                        reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, clrProp, clrProp.Name)
                         let propertyReceiver = conversions.BindConversion(
                             ne.Location,
                             receiver,
@@ -1337,6 +1341,7 @@ internal partial class ExpressionBinder {
                             BindingFlags.Public | BindingFlags.Instance
                         )
                         if clrFld != nil {
+                            reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, clrFld, clrFld.Name)
                             return ApplyMemberNarrowing(
                                 BoundClrPropertyAccessExpression(
                                     nil,
@@ -1448,6 +1453,7 @@ internal partial class ExpressionBinder {
                         // surfaces as `ICollection[K]` (a generic shape
                         // containing the in-scope `K`) instead of the
                         // type-erased `ICollection<object>`.
+                        reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, prop, prop.Name)
                         var propType = if prop.PropertyType.IsByRef {
                             ClrNullability.GetPropertyTypeSymbol(prop)
                         } else {
@@ -1463,6 +1469,7 @@ internal partial class ExpressionBinder {
                         )
                     }
                     if fld != nil {
+                        reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, fld, fld.Name)
                         let fieldType = NormalizeImportedSemanticAggregate(
                             MemberLookup.GetClrFieldTypeSymbol(clrInstanceReceiverType, fld),
                             fld
@@ -12513,6 +12520,7 @@ internal partial class ExpressionBinder {
                     Diagnostics.ReportCannotAssign(ne.Location, memberName)
                     return BoundErrorExpression(nil)
                 }
+                reportObsoleteUseIfApplicable(ne.IdentifierToken.Location, clrProperty, clrProperty.Name)
                 let propertyType = MemberLookup.GetClrPropertyTypeSymbol(importedClassConstraint, clrProperty)
                 let declaringConstraint = MemberLookup.GetClrMemberDeclaringTypeSymbol(
                     importedClassConstraint,

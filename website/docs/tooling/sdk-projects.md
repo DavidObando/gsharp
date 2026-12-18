@@ -389,3 +389,8 @@ The examples above pin the SDK directly in `Sdk="Gsharp.NET.Sdk/0.6.85"`, so the
   }
 }
 ```
+
+
+## Trim and AOT build-time diagnostics
+
+The SDK enables `IL2026`, `IL3050`, and `IL3002` attribute-use diagnostics with the same controls as C# builds: `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer`. Their defaults follow `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`. Roslyn `DiagnosticAnalyzer` rules do not execute on G# source; the SDK reports that distinction and continues to run native G# analyzers and Roslyn source generators. Set `GsharpSuppressRoslynAnalyzerNotice=true` to silence the notice.

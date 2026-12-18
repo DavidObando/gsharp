@@ -110,6 +110,46 @@ class Hello {
         Assert.Equal("b", attribute.GetConstructorArgument(1, "params_")?.Value)
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func Imported_UseSiteAttributes_Report_InBothMetadataModes(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let resolver = FixtureResolver()
+        let source = `import GSharp.Core.Tests.Fixtures
+func Main() {
+    ImportedUseSiteFixture.Old()
+    ImportedUseSiteFixture.Experimental()
+    ImportedUseSiteFixture.Trimmed()
+    ImportedUseSiteFixture.Dynamic()
+    ImportedUseSiteFixture.SingleFile()
+}`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let globalScope = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+        let program = Binder.BindProgram(
+            globalScope,
+            resolver,
+            BodyBindingOptions(
+                nil,
+                nil,
+                EnableTrimAnalyzer: true,
+                EnableAotAnalyzer: true,
+                EnableSingleFileAnalyzer: true
+            )
+        )
+        Assert.Contains(
+            program.Diagnostics,
+            (d Diagnostic) -> d.Id == "GS0204" && d.Severity == DiagnosticSeverity.Warning
+        )
+        Assert.Contains(
+            program.Diagnostics,
+            (d Diagnostic) -> d.Id == "FIXTUREEXP1" && d.Severity == DiagnosticSeverity.Error
+        )
+        Assert.Contains(program.Diagnostics, (d Diagnostic) -> d.Id == "IL2026")
+        Assert.Contains(program.Diagnostics, (d Diagnostic) -> d.Id == "IL3050")
+        Assert.Contains(program.Diagnostics, (d Diagnostic) -> d.Id == "IL3002")
+    }
+
     shared {
         private func FixtureResolver() ReferenceResolver {
             // Supplying a real reference path forces the compiler to load attribute

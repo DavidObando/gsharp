@@ -1,0 +1,49 @@
+# ADR-0234: Attribute-driven use-site analysis
+
+- **Status**: Accepted
+- **Date**: 2026-12-18
+- **Phase**: Tooling parity
+- **Related**: ADR-0027, ADR-0169, ADR-0175, ADR-0209, #6576, #6579
+
+## Context
+
+Roslyn `DiagnosticAnalyzer` implementations receive Roslyn syntax, symbols, and semantic models. G# has a distinct compiler model, so those analyzers cannot execute directly on G# source. A Roslyn shim would either lose language-specific facts or duplicate most of the compiler.
+
+The high-value Roslyn rules reported by trim, AOT, and API-preview scenarios are driven by stable CLR attributes. G# already has a binder use-site path for `ObsoleteAttribute` and normal severity suppression infrastructure.
+
+## Decision
+
+Generalize the binder's attribute use-site path. G# reports the following from source-bound and imported symbols:
+
+- `ExperimentalAttribute` uses its `DiagnosticId` as an error. A caller in a matching experimental scope, including assembly and module scope, receives no diagnostic. `UrlFormat`, `NoWarn`, editorconfig severity, and scoped suppression use existing diagnostic paths.
+- `RequiresUnreferencedCodeAttribute` reports IL2026 when `EnableTrimAnalyzer` is enabled.
+- `RequiresDynamicCodeAttribute` reports IL3050 when `EnableAotAnalyzer` is enabled.
+- `RequiresAssemblyFilesAttribute` reports IL3002 when `EnableSingleFileAnalyzer` is enabled.
+
+The SDK infers these switches from the same publish properties as the C# SDK. A caller marked with the same `Requires*` attribute does not warn. `UnconditionalSuppressMessageAttribute` suppresses the corresponding use site.
+
+Imported metadata uses direct metadata readers in handle mode and `CustomAttributeData` in reflection mode. This includes type, member, and assembly attributes.
+
+The SDK still forwards Roslyn analyzer packages to gsgen for source generators. It does not execute their `DiagnosticAnalyzer` rules against G# source. When such analyzer references exist, the SDK emits one high-importance informational message. `GsharpSuppressRoslynAnalyzerNotice=true` opts out.
+
+## Consequences
+
+This covers the trim/AOT diagnostics requested by #6576 and the complete `ExperimentalAttribute` use-site behavior requested by #6579 without a second analyzer model.
+
+General Roslyn rules such as NetAnalyzers policy and xUnit analyzer rules remain out of scope. Follow-up issue #6609 owns a faithful G# execution or porting bridge.
+
+The diagnostics reference, SDK guide, and tooling analyzer guide describe the boundary and controls.
+
+## Alternatives considered
+
+### Run Roslyn analyzers on a C# projection
+
+Rejected. A syntax projection cannot represent G# semantics faithfully and would produce missing or incorrect diagnostics.
+
+### Link Roslyn into gsc
+
+Rejected by ADR-0027. It would couple the compiler to one Roslyn version and still require a semantic-model bridge.
+
+### Implement a second trim/AOT analyzer pass
+
+Rejected. Attribute use sites already pass through the binder's obsolete-use callback, which provides one deterministic suppression and location funnel.

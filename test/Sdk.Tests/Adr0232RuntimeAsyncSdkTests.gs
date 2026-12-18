@@ -52,6 +52,32 @@ class Adr0232RuntimeAsyncSdkTests : IDisposable {
         Assert.DoesNotContain(off, (a string) -> a.Contains("runtime-async", StringComparison.OrdinalIgnoreCase))
     }
 
+    @Fact
+    func BuildTask_ForwardsAttributeAnalyzerGates() {
+        let task = BuildTask{
+            GsharpCompilerFullPath: "missing-gsc.dll",
+            OutputPath: ".",
+            OutputName: "AnalyzerProbe",
+            TempOutputPath: ".",
+            TargetFramework: "net11.0",
+            BasePath: this.root.FullName,
+            OutputType: "Library",
+            EnableTrimAnalyzer: "true",
+            EnableAotAnalyzer: "true",
+            EnableSingleFileAnalyzer: "true",
+            Compile: cast[[]ITaskItem]([]TaskItem{TaskItem("Program.gs")}),
+            References: cast[[]ITaskItem](Array.Empty[TaskItem]()),
+            ResponseFilePath: Path.Combine(this.root.FullName, "analyzers.rsp"),
+            SkipCompilerExecution: "true",
+            ProvideCommandLineArgs: "true"
+        }
+        Assert.True(task.Execute())
+        let arguments = task.CommandLineArgs.Select((item ITaskItem) -> item.ItemSpec).ToArray()
+        Assert.Contains("/trim-analyzer+", arguments)
+        Assert.Contains("/aot-analyzer+", arguments)
+        Assert.Contains("/single-file-analyzer+", arguments)
+    }
+
     @Theory
     @InlineData("src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Core.Sdk.targets")
     @InlineData("src/Sdk/Gsharp.NET.Sdk.Bootstrap/build/Gsharp.NET.Sdk.Bootstrap.targets")
@@ -62,7 +88,10 @@ class Adr0232RuntimeAsyncSdkTests : IDisposable {
         Assert.Contains(
             buildTasks,
             (task XElement) -> string(task.Attribute(XName?("RuntimeAsync")!!)) == "$$(GSharpRuntimeAsync)" &&
-                string(task.Attribute(XName?("Features")!!)) == "$$(Features)"
+                string(task.Attribute(XName?("Features")!!)) == "$$(Features)" &&
+                string(task.Attribute(XName?("EnableTrimAnalyzer")!!)) == "$$(EnableTrimAnalyzer)" &&
+                string(task.Attribute(XName?("EnableAotAnalyzer")!!)) == "$$(EnableAotAnalyzer)" &&
+                string(task.Attribute(XName?("EnableSingleFileAnalyzer")!!)) == "$$(EnableSingleFileAnalyzer)"
         )
         let hashItems = targets
             .Descendants()
@@ -71,6 +100,50 @@ class Adr0232RuntimeAsyncSdkTests : IDisposable {
             .ToList()
         Assert.Contains("GSharpRuntimeAsync=$$(GSharpRuntimeAsync)", hashItems)
         Assert.Contains("Features=$$(Features)", hashItems)
+        Assert.Contains("EnableTrimAnalyzer=$$(EnableTrimAnalyzer)", hashItems)
+        Assert.Contains("EnableAotAnalyzer=$$(EnableAotAnalyzer)", hashItems)
+        Assert.Contains("EnableSingleFileAnalyzer=$$(EnableSingleFileAnalyzer)", hashItems)
+    }
+
+    @Fact
+    func Targets_Explain_UnexecutedRoslynAnalyzers_WithOptOut() {
+        let targets = XDocument.Load(
+            Path.Combine(RepoRoot(), "src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Core.Sdk.targets")
+        )
+        let notice = targets.Descendants().Single(
+            (e XElement) -> e.Name.LocalName == "Target" &&
+                string(e.Attribute(XName?("Name"))) == "_GsharpReportUnsupportedRoslynAnalyzers"
+        )
+        Assert.Contains("GsharpSuppressRoslynAnalyzerNotice", string(notice.Attribute(XName?("Condition"))))
+        Assert.Contains("Roslyn DiagnosticAnalyzer", string(notice.Descendants().Single().Attribute(XName?("Text"))))
+    }
+
+    @Fact
+    func Props_InferAnalyzerGatesLikeCSharpSdk() {
+        let props = XDocument.Load(Path.Combine(RepoRoot(), "src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Sdk.props"))
+        let elements = props.Descendants().ToList()
+        Assert.Contains(
+            elements,
+            (e XElement) -> e.Name.LocalName == "EnableTrimAnalyzer" && e.Attribute(
+                XName?("Condition")
+            ) is {} trimCondition &&
+                trimCondition.Value.Contains("PublishTrimmed", StringComparison.Ordinal) &&
+                trimCondition.Value.Contains("IsTrimmable", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            elements,
+            (e XElement) -> e.Name.LocalName == "EnableAotAnalyzer" && e.Attribute(
+                XName?("Condition")
+            ) is {} aotCondition &&
+                aotCondition.Value.Contains("PublishAot", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            elements,
+            (e XElement) -> e.Name.LocalName == "EnableSingleFileAnalyzer" && e.Attribute(
+                XName?("Condition")
+            ) is {} singleCondition &&
+                singleCondition.Value.Contains("PublishSingleFile", StringComparison.Ordinal)
+        )
     }
 
     func Dispose() {

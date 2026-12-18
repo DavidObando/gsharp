@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -1032,7 +1033,14 @@ internal data struct BodyBindingOptions(
     DirtyMembersOnly bool = false,
     RelocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics] = default(
         ImmutableArray[RelocatedMemberDiagnostics]
-    )
+    ),
+    EnableTrimAnalyzer bool = false,
+    EnableAotAnalyzer bool = false,
+    EnableSingleFileAnalyzer bool = false,
+    SeverityOptions DiagnosticSeverityOptions? = nil,
+    DiagnosticSuppressions DiagnosticSuppressionMap? = nil,
+    AssemblyAttributes ImmutableArray[BoundAttribute] = default(ImmutableArray[BoundAttribute]),
+    ModuleAttributes ImmutableArray[BoundAttribute] = default(ImmutableArray[BoundAttribute])
 ) {
     func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly && DirtyTrees != nil && tree != nil && DirtyTrees.Contains(
         tree

@@ -7118,26 +7118,225 @@ partial class Binder {
         }
     }
 
-    private func ReportObsoleteUseIfApplicable(location TextLocation, symbol Symbol?, displayName string) {
-        if symbol == nil {
+    private func ReportObsoleteUseIfApplicable(location TextLocation, candidate object?, displayName string) {
+        if candidate == nil {
             return
         }
-        let target Symbol = switch symbol {
-            case structSym is StructSymbol: structSym.Definition ?? structSym
-            case ifaceSym is InterfaceSymbol: ifaceSym.Definition ?? ifaceSym
-            case delegateSym is DelegateTypeSymbol: delegateSym.Definition ?? delegateSym
-            case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
-            default: symbol
+        let target object = if candidate is {} symbolCandidate {
+            switch symbolCandidate {
+                case structSym is StructSymbol: structSym.Definition ?? structSym
+                case ifaceSym is InterfaceSymbol: ifaceSym.Definition ?? ifaceSym
+                case delegateSym is DelegateTypeSymbol: delegateSym.Definition ?? delegateSym
+                case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
+                default: symbolCandidate
+            }
+        } else {
+            return
         }
         if deferObsoleteUseChecks && target is TypeSymbol ts && !MemberLookupHandleQueries.HasImportedClrMemberSurface(
             ts
         ) {
-            pendingObsoleteUseChecks.Add((location, target, displayName))
+            pendingObsoleteUseChecks.Add((location, ts, displayName))
             return
         }
-        if KnownAttributes.TryGetObsolete(target.Attributes, out var message, out var isError) {
-            Diagnostics.ReportObsoleteUse(location, displayName, message, isError)
+
+        if TryGetObsolete(target, out var obsoleteMessage, out var isError) {
+            Diagnostics.ReportObsoleteUse(location, displayName, obsoleteMessage, isError)
         }
+
+        if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out var experimental) {
+            let experimentalId = experimental.DiagnosticId ?? string.Empty
+            if !string.IsNullOrWhiteSpace(experimentalId) &&
+                !CallerHasUseSiteAttribute(UseSiteAttributeKind.Experimental, experimentalId) &&
+                !CallerSuppresses(experimentalId) &&
+                !AttributeUseSiteIsSuppressed(location, experimentalId) {
+                ReportAttributeUse(
+                    location,
+                    experimentalId,
+                    AttributeUseSiteSeverity(location, experimentalId, DiagnosticSeverity.Error),
+                    "'{0}' is for evaluation purposes and is subject to change or removal.",
+                    displayName,
+                    nil,
+                    FormatAttributeHelpLink(experimental.UrlFormat, experimentalId)
+                )
+            }
+        }
+
+        let options = binderCtx.Services.BodyBindingOptions
+        ReportRequiresUseIfApplicable(
+            location,
+            target,
+            displayName,
+            UseSiteAttributeKind.RequiresUnreferencedCode,
+            "IL2026",
+            options.EnableTrimAnalyzer,
+            "Using member '{0}' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming."
+        )
+        ReportRequiresUseIfApplicable(
+            location,
+            target,
+            displayName,
+            UseSiteAttributeKind.RequiresDynamicCode,
+            "IL3050",
+            options.EnableAotAnalyzer,
+            "Using member '{0}' which has 'RequiresDynamicCodeAttribute' can break functionality when AOT compiling."
+        )
+        ReportRequiresUseIfApplicable(
+            location,
+            target,
+            displayName,
+            UseSiteAttributeKind.RequiresAssemblyFiles,
+            "IL3002",
+            options.EnableSingleFileAnalyzer,
+            "Avoid calling '{0}', which has 'RequiresAssemblyFilesAttribute', when publishing as a single file."
+        )
+    }
+
+    private func ReportAttributeUse(
+        location TextLocation,
+        id string,
+        severity DiagnosticSeverity,
+        messageFormat string,
+        displayName string,
+        detail string?,
+        helpLink string?
+    ) {
+        let descriptor = DiagnosticDescriptor(
+            id,
+            id,
+            if string.IsNullOrEmpty(detail) {
+                messageFormat
+            } else {
+                messageFormat + " " + detail
+            },
+            "AttributeUseSite",
+            severity,
+            true,
+            helpLinkUri: helpLink
+        )
+        Diagnostics.Report(Diagnostic.CreateReported(descriptor, location, severity, []object? {displayName}))
+    }
+
+    private func ReportRequiresUseIfApplicable(
+        location TextLocation,
+        target object,
+        displayName string,
+        kind UseSiteAttributeKind,
+        diagnosticId string,
+        enabled bool,
+        messageFormat string
+    ) {
+        if !enabled ||
+            CallerHasUseSiteAttribute(kind, nil) ||
+            CallerSuppresses(diagnosticId) ||
+            AttributeUseSiteIsSuppressed(location, diagnosticId) ||
+            !TryGetUseSiteAttribute(target, kind, out var info) {
+            return
+        }
+        ReportAttributeUse(
+            location,
+            diagnosticId,
+            AttributeUseSiteSeverity(location, diagnosticId, DiagnosticSeverity.Warning),
+            messageFormat,
+            displayName,
+            info.Message,
+            FormatAttributeHelpLink(info.UrlFormat, diagnosticId)
+        )
+    }
+
+    private func AttributeUseSiteSeverity(
+        location TextLocation,
+        diagnosticId string,
+        defaultSeverity DiagnosticSeverity
+    ) DiagnosticSeverity {
+        if binderCtx.Services.BodyBindingOptions.SeverityOptions is {} options {
+            return options.GetEffectiveSeverity(Diagnostic(location, diagnosticId, defaultSeverity, string.Empty)) ??
+                defaultSeverity
+        }
+        return defaultSeverity
+    }
+
+    private func AttributeUseSiteIsSuppressed(location TextLocation, diagnosticId string) bool {
+        let options = binderCtx.Services.BodyBindingOptions
+        if options.SeverityOptions is {} severity && severity.SuppressesAttributeUseSite(diagnosticId) {
+            return true
+        }
+        return options.DiagnosticSuppressions is {} suppressions && suppressions.IsSuppressed(
+            Diagnostic(location, diagnosticId, DiagnosticSeverity.Error, string.Empty)
+        )
+    }
+
+    private func TryGetObsolete(target object, out message string?, out isError bool) bool {
+        if target is Symbol symbol {
+            return KnownAttributes.TryGetObsolete(symbol, out message, out isError)
+        }
+        if target is MemberInfo member {
+            return KnownAttributes.TryGetObsolete(member, out message, out isError)
+        }
+        message = nil
+        isError = false
+        return false
+    }
+
+    private func TryGetUseSiteAttribute(
+        target object,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        if target is Symbol symbol {
+            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
+        }
+        if target is MemberInfo member {
+            return KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+        }
+        info = nil
+        return false
+    }
+
+    private func CallerHasUseSiteAttribute(kind UseSiteAttributeKind, diagnosticId string?) bool {
+        if function is {} currentFunction && KnownAttributes.HasUseSiteAttribute(
+            currentFunction.Attributes,
+            kind,
+            diagnosticId
+        ) {
+            return true
+        }
+        var containing = function?.ContainingType
+        while containing != nil {
+            if KnownAttributes.HasUseSiteAttribute(containing.Attributes, kind, diagnosticId) {
+                return true
+            }
+            containing = containing.ContainingType
+        }
+        let options = binderCtx.Services.BodyBindingOptions
+        return KnownAttributes.HasUseSiteAttribute(options.AssemblyAttributes, kind, diagnosticId) ||
+            KnownAttributes.HasUseSiteAttribute(options.ModuleAttributes, kind, diagnosticId)
+    }
+
+    private func CallerSuppresses(diagnosticId string) bool {
+        if function is {} currentFunction && KnownAttributes.HasUnconditionalSuppression(
+            currentFunction.Attributes,
+            diagnosticId
+        ) {
+            return true
+        }
+        var containing = function?.ContainingType
+        while containing != nil {
+            if KnownAttributes.HasUnconditionalSuppression(containing.Attributes, diagnosticId) {
+                return true
+            }
+            containing = containing.ContainingType
+        }
+        let options = binderCtx.Services.BodyBindingOptions
+        return KnownAttributes.HasUnconditionalSuppression(options.AssemblyAttributes, diagnosticId) ||
+            KnownAttributes.HasUnconditionalSuppression(options.ModuleAttributes, diagnosticId)
+    }
+
+    private func FormatAttributeHelpLink(format string?, diagnosticId string) string? {
+        if string.IsNullOrWhiteSpace(format) {
+            return nil
+        }
+        return format.Replace("{0}", diagnosticId, StringComparison.Ordinal)
     }
 
     private func FlushPendingObsoleteUseChecks() {

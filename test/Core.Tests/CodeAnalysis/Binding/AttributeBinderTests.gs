@@ -285,6 +285,71 @@ class Trace : Other {
     }
 
     @Fact
+    func Experimental_UsesAttributeDiagnosticId_AndSameScopeSuppresses() {
+        let source = `import System.Diagnostics.CodeAnalysis
+
+@Experimental("TEST0001")
+func Trial() { }
+
+@Experimental("TEST0001")
+func Allowed() { Trial() }
+
+func Main() { Trial() }
+`
+        let program = BindProgramFromSource(source)
+        let diagnostic = Assert.Single(program.Diagnostics, (d Diagnostic) -> d.Id == "TEST0001")
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity)
+        Assert.Contains("Trial", diagnostic.Message)
+    }
+
+    @Fact
+    func RequiresAttributes_RespectCallerMarkersAndUnconditionalSuppressions() {
+        let source = `import System.Diagnostics.CodeAnalysis
+
+@RequiresUnreferencedCode("reflection")
+func Trimmed() { }
+
+@RequiresDynamicCode("dynamic")
+func Dynamic() { }
+
+@RequiresUnreferencedCode("annotated")
+func AnnotatedCaller() { Trimmed() }
+
+@UnconditionalSuppressMessage("Trimming", "IL3050")
+func SuppressedCaller() { Dynamic() }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let globalScope = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        let program = Binder.BindProgram(
+            globalScope,
+            references: nil,
+            BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true, EnableAotAnalyzer: true)
+        )
+        Assert.DoesNotContain(program.Diagnostics, (d Diagnostic) -> d.Id == "IL2026")
+        Assert.DoesNotContain(program.Diagnostics, (d Diagnostic) -> d.Id == "IL3050")
+    }
+
+    @Fact
+    func Experimental_AssemblyAttribute_SuppressesMatchingUseSites() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@assembly:Experimental("TEST0002")
+
+@Experimental("TEST0002")
+func Trial() { }
+
+func Main() { Trial() }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let globalScope = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        let program = Binder.BindProgram(
+            globalScope,
+            references: nil,
+            BodyBindingOptions(nil, nil, AssemblyAttributes: globalScope.AssemblyAttributes)
+        )
+        Assert.DoesNotContain(program.Diagnostics, (d Diagnostic) -> d.Id == "TEST0002")
+    }
+
+    @Fact
     func Obsolete_Warning_Is_Reported_At_Call_Site() {
         let source = `@Obsolete("use Bar")
 func Old() {

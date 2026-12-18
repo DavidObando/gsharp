@@ -14,6 +14,7 @@ import System.Collections.Immutable
 import System.Diagnostics
 import System.Diagnostics.CodeAnalysis
 import System.Reflection
+import System.Reflection.Metadata
 import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
 
@@ -30,6 +31,27 @@ import System.Runtime.InteropServices
 /// never reference-equal to the gsc host process's `typeof()` instances.
 /// Safety-sensitive runtime attributes additionally require the runtime
 /// assembly's simple name and public key token.
+internal enum UseSiteAttributeKind {
+    Experimental,
+    RequiresUnreferencedCode,
+    RequiresDynamicCode,
+    RequiresAssemblyFiles
+}
+
+internal class UseSiteAttributeInfo {
+    internal init(diagnosticId string?, message string?, urlFormat string?) {
+        DiagnosticId = diagnosticId
+        Message = message
+        UrlFormat = urlFormat
+    }
+
+    internal prop DiagnosticId string?
+
+    internal prop Message string?
+
+    internal prop UrlFormat string?
+}
+
 internal shared class KnownAttributes {
     // FullName strings instead of typeof(...) so MetadataLoadContext-loaded
     // attribute types match against the reserved set just like host-process
@@ -67,6 +89,301 @@ internal shared class KnownAttributes {
         attributeType,
         typeof(ObsoleteAttribute)
     )
+
+    /// Reads one compiler-recognised attribute from a source, CLR, or handle-backed symbol.
+    func TryGetUseSiteAttribute(
+        symbol Symbol?,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        if symbol == nil {
+            return false
+        }
+        if TryGetBoundUseSiteAttribute(symbol.Attributes, kind, out info) {
+            return true
+        }
+        if TryGetMetadataUseSiteAttribute(symbol, kind, out info) {
+            return true
+        }
+        return TryGetClrUseSiteAttribute(symbol, kind, out info)
+    }
+
+    /// Returns true when an unconditional suppression names a diagnostic ID.
+    func HasUnconditionalSuppression(attributes ImmutableArray[BoundAttribute], diagnosticId string) bool {
+        if attributes.IsDefaultOrEmpty {
+            return false
+        }
+        for attr in attributes {
+            if attr == nil || !MetadataTypeSymbolQueries.TryGetFullName(attr.AttributeType, out var fullName) ||
+                fullName != "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute" {
+                continue
+            }
+            if attr.GetConstructorArgument(1, "checkId")?.Value is string checkId && string.Equals(
+                checkId,
+                diagnosticId,
+                StringComparison.OrdinalIgnoreCase
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Reads one compiler-recognised attribute directly from a reflected CLR member.
+    func TryGetUseSiteAttribute(
+        member MemberInfo?,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        if member == nil {
+            return false
+        }
+        if TryGetClrUseSiteAttribute(member.GetCustomAttributesData(), kind, out info) {
+            return true
+        }
+        return kind == UseSiteAttributeKind.Experimental &&
+            (
+            TryGetClrUseSiteAttribute(member.Module.Assembly.GetCustomAttributesData(), kind, out info) ||
+                TryGetClrUseSiteAttribute(member.Module.GetCustomAttributesData(), kind, out info)
+        )
+    }
+
+    /// Tests a set of bound source attributes for the same diagnostic use-site marker.
+    func HasUseSiteAttribute(attributes ImmutableArray[BoundAttribute], kind UseSiteAttributeKind, id string?) bool {
+        if attributes.IsDefaultOrEmpty {
+            return false
+        }
+        for attr in attributes {
+            if TryGetBoundUseSiteAttribute(attr, kind, out var info) &&
+                (
+                kind != UseSiteAttributeKind.Experimental || string.Equals(
+                    info.DiagnosticId,
+                    id,
+                    StringComparison.Ordinal
+                )
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryGetBoundUseSiteAttribute(
+        attributes ImmutableArray[BoundAttribute],
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        for attr in attributes {
+            if TryGetBoundUseSiteAttribute(attr, kind, out info) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryGetBoundUseSiteAttribute(
+        attr BoundAttribute,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        let name = attr.AttributeType
+        if !MetadataTypeSymbolQueries.TryGetFullName(name, out var fullName) || fullName != FullName(kind) {
+            return false
+        }
+        var id string? = nil
+        var message string? = nil
+        var url string? = nil
+        let first = attr.GetConstructorArgument(
+            0,
+            if kind == UseSiteAttributeKind.Experimental {
+                "diagnosticId"
+            } else {
+                "message"
+            }
+        )
+            ?.Value as string
+        if kind == UseSiteAttributeKind.Experimental {
+            id = first
+        } else {
+            message = first
+        }
+        for named in attr.NamedArguments {
+            if named.Value is not string text {
+                continue
+            }
+            if named.Name == "DiagnosticId" {
+                id = text
+            } else if named.Name == "Message" {
+                message = text
+            } else if named.Name == "UrlFormat" || named.Name == "Url" {
+                url = text
+            }
+        }
+        info = UseSiteAttributeInfo(id, message, url)
+        return true
+    }
+
+    private func TryGetMetadataUseSiteAttribute(
+        symbol Symbol,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        let memberFound = switch symbol {
+            case type is MetadataTypeSymbol:
+            TryGetMetadataUseSiteAttribute(type.Module, type.Handle, kind, out info)
+            case type is ConstructedMetadataTypeSymbol:
+            TryGetMetadataUseSiteAttribute(type.Definition.Module, type.Definition.Handle, kind, out info)
+            case method is MetadataMethodSymbol:
+            TryGetMetadataUseSiteAttribute(method.Owner.Module, method.Handle, kind, out info)
+            case method is ConstructedMetadataMethodSymbol:
+            TryGetMetadataUseSiteAttribute(method.Definition.Owner.Module, method.Definition.Handle, kind, out info)
+            case field is MetadataFieldSymbol:
+            TryGetMetadataUseSiteAttribute(field.Owner.Module, field.Handle, kind, out info)
+            case property is MetadataPropertySymbol:
+            TryGetMetadataUseSiteAttribute(property.Owner.Module, property.Handle, kind, out info)
+            case event is MetadataEventSymbol:
+            TryGetMetadataUseSiteAttribute(event.Owner.Module, event.Handle, kind, out info)
+            default: false
+        }
+        if memberFound || kind != UseSiteAttributeKind.Experimental {
+            return memberFound
+        }
+        let module MetadataModule? = switch symbol {
+            case type is MetadataTypeSymbol: type.Module
+            case type is ConstructedMetadataTypeSymbol: type.Definition.Module
+            case method is MetadataMethodSymbol: method.Owner.Module
+            case method is ConstructedMetadataMethodSymbol: method.Definition.Owner.Module
+            case field is MetadataFieldSymbol: field.Owner.Module
+            case property is MetadataPropertySymbol: property.Owner.Module
+            case event is MetadataEventSymbol: event.Owner.Module
+            default: nil
+        }
+        if module == nil {
+            return false
+        }
+        return TryGetMetadataUseSiteAttribute(module, EntityHandle.AssemblyDefinition, kind, out info) ||
+            TryGetMetadataUseSiteAttribute(module, EntityHandle.ModuleDefinition, kind, out info)
+    }
+
+    private func TryGetMetadataUseSiteAttribute(
+        module MetadataModule,
+        entity EntityHandle,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        if !MetadataAttributes.TryReadUseSiteAttribute(
+            module.Reader,
+            entity,
+            "System.Diagnostics.CodeAnalysis",
+            AttributeName(kind),
+            ParameterCount(kind),
+            out var raw
+        ) {
+            return false
+        }
+        info = UseSiteAttributeInfo(raw.DiagnosticId, raw.Message, raw.UrlFormat)
+        return true
+    }
+
+    private func TryGetClrUseSiteAttribute(
+        symbol Symbol,
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        var attributes IList[CustomAttributeData]? = nil
+        if symbol is ImportedFunctionSymbol importedFunction {
+            attributes = importedFunction.Method.GetCustomAttributesData()
+        } else if symbol is ImportedConstructorSymbol importedConstructor {
+            attributes = importedConstructor.Constructor.GetCustomAttributesData()
+        } else if symbol is ImportedClassSymbol importedClass {
+            attributes = importedClass.ClassType.GetCustomAttributesData()
+        } else if symbol is ImportedTypeSymbol importedType {
+            attributes = importedType.Type.GetCustomAttributesData()
+        } else if symbol is TypeSymbol type && type.ClrType != nil {
+            attributes = type.ClrType.GetCustomAttributesData()
+        }
+        if attributes != nil && TryGetClrUseSiteAttribute(attributes, kind, out info) {
+            return true
+        }
+        if kind != UseSiteAttributeKind.Experimental {
+            return false
+        }
+        var assembly Assembly? = nil
+        if symbol is ImportedFunctionSymbol importedFunction {
+            assembly = importedFunction.Method.Module.Assembly
+        } else if symbol is ImportedConstructorSymbol importedConstructor {
+            assembly = importedConstructor.Constructor.Module.Assembly
+        } else if symbol is ImportedClassSymbol importedClass {
+            assembly = importedClass.ClassType.Assembly
+        } else if symbol is ImportedTypeSymbol importedType {
+            assembly = importedType.Type.Assembly
+        } else if symbol is TypeSymbol type && type.ClrType != nil {
+            assembly = type.ClrType.Assembly
+        }
+        return assembly != nil && TryGetClrUseSiteAttribute(assembly.GetCustomAttributesData(), kind, out info)
+    }
+
+    private func TryGetClrUseSiteAttribute(
+        attributes IList[CustomAttributeData],
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?
+    ) bool {
+        info = nil
+        for attribute in attributes {
+            if attribute.AttributeType.FullName != FullName(kind) {
+                continue
+            }
+            var id string? = nil
+            var message string? = nil
+            var url string? = nil
+            if attribute.ConstructorArguments.Count > 0 && attribute.ConstructorArguments[0].Value is string first {
+                if kind == UseSiteAttributeKind.Experimental {
+                    id = first
+                } else {
+                    message = first
+                }
+            }
+            for named in attribute.NamedArguments {
+                if named.TypedValue.Value is not string text {
+                    continue
+                }
+                if named.MemberName == "DiagnosticId" {
+                    id = text
+                } else if named.MemberName == "Message" {
+                    message = text
+                } else if named.MemberName == "UrlFormat" || named.MemberName == "Url" {
+                    url = text
+                }
+            }
+            info = UseSiteAttributeInfo(id, message, url)
+            return true
+        }
+        return false
+    }
+
+    private func FullName(kind UseSiteAttributeKind) string -> "System.Diagnostics.CodeAnalysis." + AttributeName(kind)
+
+    private func AttributeName(kind UseSiteAttributeKind) string -> switch kind {
+        case UseSiteAttributeKind.Experimental: MetadataAttributes.ExperimentalName
+        case UseSiteAttributeKind.RequiresUnreferencedCode: MetadataAttributes.RequiresUnreferencedCodeName
+        case UseSiteAttributeKind.RequiresDynamicCode: MetadataAttributes.RequiresDynamicCodeName
+        default: MetadataAttributes.RequiresAssemblyFilesName
+    }
+
+    private func ParameterCount(
+        kind UseSiteAttributeKind
+    ) int32 -> if kind == UseSiteAttributeKind.RequiresAssemblyFiles {
+        0
+    } else {
+        1
+    }
 
     /// Returns `true` when [`attribute`](paramref) is
     /// (cref:System.ObsoleteAttribute).
@@ -765,6 +1082,80 @@ internal shared class KnownAttributes {
             }
         }
         return sawConditional
+    }
+
+    /// Reads `[Obsolete]` from source-bound or imported symbols.
+    func TryGetObsolete(symbol Symbol, out message string?, out isError bool) bool {
+        if TryGetObsolete(symbol.Attributes, out message, out isError) {
+            return true
+        }
+        let metadata MetadataObsoleteInfo? = switch symbol {
+            case type is MetadataTypeSymbol: type.Obsolete
+            case type is ConstructedMetadataTypeSymbol: type.Definition.Obsolete
+            case method is MetadataMethodSymbol: method.Obsolete
+            case method is ConstructedMetadataMethodSymbol: method.Definition.Obsolete
+            case field is MetadataFieldSymbol: field.Obsolete
+            case property is MetadataPropertySymbol: property.Obsolete
+            case event is MetadataEventSymbol: event.Obsolete
+            default: nil
+        }
+        if metadata != nil {
+            message = metadata.Message
+            isError = metadata.IsError
+            return true
+        }
+        var data IList[CustomAttributeData]? = nil
+        if symbol is ImportedFunctionSymbol importedFunction {
+            data = importedFunction.Method.GetCustomAttributesData()
+        } else if symbol is ImportedConstructorSymbol importedConstructor {
+            data = importedConstructor.Constructor.GetCustomAttributesData()
+        } else if symbol is ImportedClassSymbol importedClass {
+            data = importedClass.ClassType.GetCustomAttributesData()
+        } else if symbol is ImportedTypeSymbol importedType {
+            data = importedType.Type.GetCustomAttributesData()
+        } else if symbol is TypeSymbol type && type.ClrType != nil {
+            data = type.ClrType.GetCustomAttributesData()
+        }
+        if data != nil {
+            for attribute in data {
+                if attribute.AttributeType.FullName != "System.ObsoleteAttribute" {
+                    continue
+                }
+                message = if attribute.ConstructorArguments.Count > 0 {
+                    attribute.ConstructorArguments[0].Value as string
+                } else {
+                    nil
+                }
+                isError = attribute.ConstructorArguments.Count > 1 &&
+                    attribute.ConstructorArguments[1].Value is bool error &&
+                    error
+                return true
+            }
+        }
+        message = nil
+        isError = false
+        return false
+    }
+
+    /// Reads `[Obsolete]` directly from a reflected CLR member.
+    func TryGetObsolete(member MemberInfo, out message string?, out isError bool) bool {
+        for attribute in member.GetCustomAttributesData() {
+            if attribute.AttributeType.FullName != "System.ObsoleteAttribute" {
+                continue
+            }
+            message = if attribute.ConstructorArguments.Count > 0 {
+                attribute.ConstructorArguments[0].Value as string
+            } else {
+                nil
+            }
+            isError = attribute.ConstructorArguments.Count > 1 &&
+                attribute.ConstructorArguments[1].Value is bool error &&
+                error
+            return true
+        }
+        message = nil
+        isError = false
+        return false
     }
 
     /// Looks for an `[Obsolete]` attribute in [`attributes`](paramref)
