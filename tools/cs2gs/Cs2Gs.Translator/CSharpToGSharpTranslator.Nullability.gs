@@ -3981,26 +3981,29 @@ partial class CSharpToGSharpTranslator {
             writtenValue ExpressionSyntax?
         ) bool {
             if parameter.ContainingSymbol is not IMethodSymbol method ||
-                method.ContainingType is not INamedTypeSymbol{IsGenericType: true} declaringType {
+                method.ContainingType is not INamedTypeSymbol declaringType {
                 return false
             }
             let receiver = this.GetReceiverType(method, writtenValue)
-            if receiver is not INamedTypeSymbol{IsGenericType: true} namedReceiver {
-                return false
-            }
-            return this.HasPlatformCompatibleTypeArguments(namedReceiver) && this.HasPlatformCompatibleTypeArguments(
-                declaringType
-            )
+            return receiver is INamedTypeSymbol{IsGenericType: true} namedReceiver &&
+                SymbolEqualityComparer.Default.Equals(
+                namedReceiver.OriginalDefinition,
+                declaringType.OriginalDefinition
+            ) &&
+                this.HasPlatformCompatibleTypeArguments(namedReceiver)
         }
 
         private func HasPlatformCompatibleTypeArguments(receiver INamedTypeSymbol) bool ->
         ObliviousNullabilityAnalyzer.EffectiveTypeArguments(receiver).All(
-            (argument ITypeSymbol) -> argument is INamedTypeSymbol named &&
-                !named.IsGenericType &&
-                named.IsReferenceType &&
-                named.DeclaringSyntaxReferences.Length == 0 &&
-                NullabilityImportAdapter.IsDeclaredOblivious(named)
+            (argument ITypeSymbol) -> this.IsPlatformCompatibleObliviousReference(argument)
         )
+
+        private func IsPlatformCompatibleObliviousReference(type ITypeSymbol?) bool ->
+        type is INamedTypeSymbol named &&
+            !named.IsGenericType &&
+            named.IsReferenceType &&
+            named.DeclaringSyntaxReferences.Length == 0 &&
+            NullabilityImportAdapter.IsDeclaredOblivious(named)
 
         private func GetReceiverType(method IMethodSymbol, writtenValue ExpressionSyntax?) ITypeSymbol? {
             if method.ReducedFrom != nil {
@@ -4011,6 +4014,13 @@ partial class CSharpToGSharpTranslator {
                     if invocation.Expression is MemberAccessExpressionSyntax memberAccess {
                         return this.context.GetRawCSharpExpressionType(
                             memberAccess.Expression,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    }
+                    if invocation.Expression is MemberBindingExpressionSyntax &&
+                        invocation.Parent is ConditionalAccessExpressionSyntax conditionalAccess {
+                        return this.context.GetRawCSharpExpressionType(
+                            conditionalAccess.Expression,
                             RawRoslynTypeReason.PrePassAnalysis
                         )
                     }
