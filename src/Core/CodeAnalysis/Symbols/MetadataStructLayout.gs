@@ -717,6 +717,82 @@ internal shared class MetadataStructLayout {
         return SpecialType.None
     }
 
+    /// Classifies a callback struct field, or returns nil when its value type needs recursive classification.
+    internal func ClassifyUnmanagedCallbackField(type TypeSymbol, nativeType int32, charSet CharSet) bool? {
+        let unwrapped = MetadataModifiers.Strip(type.StripTopLevelPlatform())
+        var special = GetBuiltInSpecialType(unwrapped)
+        if unwrapped is EnumSymbol sourceEnum {
+            special = GetBuiltInSpecialType(sourceEnum.UnderlyingType)
+        } else if unwrapped is MetadataTypeSymbol metadataEnum && metadataEnum.Kinds.IsEnum {
+            if !LayoutHostTypes.TryGetEnumUnderlyingType(metadataEnum, out var underlying) || underlying == nil {
+                return false
+            }
+            special = GetBuiltInSpecialType(underlying)
+        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var clr) && clr.IsEnum {
+            special = switch clr.GetEnumUnderlyingType().FullName {
+                case "System.SByte": SpecialType.SByte
+                case "System.Byte": SpecialType.Byte
+                case "System.Int16": SpecialType.Int16
+                case "System.UInt16": SpecialType.UInt16
+                case "System.Int32": SpecialType.Int32
+                case "System.UInt32": SpecialType.UInt32
+                case "System.Int64": SpecialType.Int64
+                case "System.UInt64": SpecialType.UInt64
+                default: SpecialType.None
+            }
+        }
+        let unspecified = nativeType == -1
+        switch special {
+            case SpecialType.Char {
+                // Auto depends on the runtime OS, which may differ from the build host (#6598).
+                return nativeType == int32(UnmanagedType.I2) ||
+                    nativeType == int32(UnmanagedType.U2) ||
+                    (unspecified && charSet == CharSet.Unicode)
+            }
+            case SpecialType.SByte, SpecialType.Byte {
+                return unspecified || nativeType == int32(UnmanagedType.I1) || nativeType == int32(UnmanagedType.U1)
+            }
+            case SpecialType.Int16, SpecialType.UInt16 {
+                return unspecified || nativeType == int32(UnmanagedType.I2) || nativeType == int32(UnmanagedType.U2)
+            }
+            case SpecialType.Int32, SpecialType.UInt32 {
+                return unspecified ||
+                    nativeType == int32(UnmanagedType.I4) ||
+                    nativeType == int32(UnmanagedType.U4) ||
+                    nativeType == int32(UnmanagedType.Error)
+            }
+            case SpecialType.Int64, SpecialType.UInt64 {
+                return unspecified || nativeType == int32(UnmanagedType.I8) || nativeType == int32(UnmanagedType.U8)
+            }
+            case SpecialType.IntPtr, SpecialType.UIntPtr {
+                return unspecified ||
+                    nativeType == int32(UnmanagedType.SysInt) ||
+                    nativeType == int32(UnmanagedType.SysUInt)
+            }
+            case SpecialType.Single {
+                return unspecified || nativeType == int32(UnmanagedType.R4)
+            }
+            case SpecialType.Double {
+                return unspecified || nativeType == int32(UnmanagedType.R8)
+            }
+            case SpecialType.None { }
+            default {
+                return false
+            }
+        }
+        if unwrapped is PointerTypeSymbol {
+            return unspecified
+        }
+        if unwrapped is FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
+            return unspecified || nativeType == int32(UnmanagedType.FunctionPtr)
+        }
+        return if unspecified || nativeType == int32(UnmanagedType.Struct) {
+            nil
+        } else {
+            false
+        }
+    }
+
     /// Returns `true` when [`type`](paramref) is blittable per ADR-0093 §2 without reflection.
     internal func IsBlittable(type TypeSymbol?, context CompilationImportContext? = nil) bool {
         if type == nil {
@@ -1910,6 +1986,12 @@ internal shared class MetadataStructLayout {
                 if field.IsStatic || field.IsConst {
                     continue
                 }
+                if callback && ClassifyUnmanagedCallbackField(field.Type, -1, CharSet.Ansi) is {} fieldResult {
+                    if !fieldResult {
+                        return false
+                    }
+                    continue
+                }
                 if field.Type is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(
                     field.Type,
@@ -1929,6 +2011,13 @@ internal shared class MetadataStructLayout {
                     if !property.IsStatic &&
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
+                        if callback &&
+                            ClassifyUnmanagedCallbackField(property.Type, -1, CharSet.Ansi) is {} fieldResult {
+                            if !fieldResult {
+                                return false
+                            }
+                            continue
+                        }
                         if property.Type is StructSymbol{IsClass: true} ||
                             !ClassifyBlittableCore(
                             property.Type,
@@ -2029,6 +2118,23 @@ internal shared class MetadataStructLayout {
                     rawFieldType
                 } else {
                     MetadataTypeSubstitution.Substitute(set, rawFieldType, typeMap, effectiveContext)
+                }
+                if callback {
+                    let reader = definition.Module.Reader
+                    let descriptor = reader.GetFieldDefinition(field.Handle).GetMarshallingDescriptor()
+                    var nativeType = -1
+                    if !descriptor.IsNil {
+                        var blob = reader.GetBlobReader(descriptor)
+                        if blob.RemainingBytes > 0 {
+                            nativeType = int32(blob.ReadByte())
+                        }
+                    }
+                    if ClassifyUnmanagedCallbackField(fieldType, nativeType, definition.Layout!!.CharSet) is {} result {
+                        if !result {
+                            return false
+                        }
+                        continue
+                    }
                 }
                 if fieldType is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(

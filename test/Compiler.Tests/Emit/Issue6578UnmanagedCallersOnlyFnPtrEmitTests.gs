@@ -12,6 +12,7 @@ import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
+import System.Runtime.InteropServices
 import System.Text
 import System.Text.RegularExpressions
 import Xunit
@@ -20,6 +21,172 @@ import Xunit
 /// coverage for passing `&Method` on `@UnmanagedCallersOnly` static methods
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
+    @Theory
+    @InlineData("public int Value;", "LayoutKind.Sequential", true)
+    @InlineData("public int Value; public static bool Flag;", "LayoutKind.Sequential", true)
+    @InlineData("[MarshalAs(UnmanagedType.I4)] public int Value;", "LayoutKind.Sequential", true)
+    @InlineData("[MarshalAs(UnmanagedType.U1)] public int Value;", "LayoutKind.Sequential", false)
+    @InlineData("[MarshalAs(UnmanagedType.U4)] public int Value;", "LayoutKind.Sequential", true)
+    @InlineData("[MarshalAs(UnmanagedType.R4)] public int Value;", "LayoutKind.Sequential", false)
+    @InlineData("public bool Value;", "LayoutKind.Sequential", false)
+    @InlineData("[MarshalAs(UnmanagedType.U1)] public bool Value;", "LayoutKind.Sequential", false)
+    @InlineData("public char Value;", "LayoutKind.Sequential, CharSet = CharSet.Ansi", false)
+    @InlineData("public char Value;", "LayoutKind.Sequential, CharSet = CharSet.Unicode", true)
+    @InlineData("public char Value;", "LayoutKind.Sequential, CharSet = CharSet.Auto", false)
+    @InlineData("[MarshalAs(UnmanagedType.U2)] public char Value;", "LayoutKind.Sequential", true)
+    @InlineData(
+        "[MarshalAs(UnmanagedType.U2)] public char Value;",
+        "LayoutKind.Sequential, CharSet = CharSet.Auto",
+        true
+    )
+    @InlineData("[MarshalAs(UnmanagedType.I1)] public char Value;", "LayoutKind.Sequential", false)
+    @InlineData("public NestedBool Value;", "LayoutKind.Sequential", false)
+    @InlineData("public NestedBadMarshal Value;", "LayoutKind.Sequential", false)
+    @InlineData("public NestedGoodMarshal Value;", "LayoutKind.Sequential", true)
+    @InlineData("public decimal Value;", "LayoutKind.Sequential", false)
+    @InlineData("public Guid Value;", "LayoutKind.Sequential", true)
+    @InlineData("public NestedDecimal Value;", "LayoutKind.Sequential", false)
+    @InlineData("public NestedAuto Value;", "LayoutKind.Sequential", false)
+    @InlineData("public int* Value;", "LayoutKind.Sequential", true)
+    @InlineData("[MarshalAs(UnmanagedType.I8)] public int* Value;", "LayoutKind.Sequential", false)
+    @InlineData("public NestedEnum Value;", "LayoutKind.Sequential", true)
+    @InlineData("[MarshalAs(UnmanagedType.U1)] public NestedEnum Value;", "LayoutKind.Sequential", false)
+    @InlineData("[MarshalAs(UnmanagedType.Struct)] public NestedInt Value;", "LayoutKind.Sequential", true)
+    @InlineData("[MarshalAs(UnmanagedType.I4)] public NestedInt Value;", "LayoutKind.Sequential", false)
+    @InlineData("public fixed int Value[4];", "LayoutKind.Sequential", true)
+    @InlineData("public fixed bool Value[4];", "LayoutKind.Sequential", false)
+    @InlineData("public fixed char Value[4];", "LayoutKind.Sequential, CharSet = CharSet.Ansi", false)
+    @InlineData("public fixed char Value[4];", "LayoutKind.Sequential, CharSet = CharSet.Unicode", true)
+    @InlineData("public int Value;", "LayoutKind.Auto", false)
+    func CallbackStructFields_MatchCoreClr(fields string, layout string, accepted bool) {
+        let contract = `using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+namespace Contracts {
+    public struct NestedBool { public bool Value; }
+    public struct NestedBadMarshal { [MarshalAs(UnmanagedType.U1)] public int Value; }
+    public struct NestedGoodMarshal { [MarshalAs(UnmanagedType.I4)] public int Value; }
+    public struct NestedDecimal { public decimal Value; }
+    [StructLayout(LayoutKind.Auto)] public struct NestedAuto { public int Value; }
+    public struct NestedInt { public int Value; }
+    public enum NestedEnum : int { Zero }
+    [StructLayout(` + layout + `)] public unsafe struct Payload { ` + fields + ` }
+    public static unsafe class Callbacks {
+        private static int seen;
+        [UnmanagedCallersOnly] public static int Param(Payload value) => 7;
+        [UnmanagedCallersOnly] public static Payload Return(int value) { seen = value; return default; }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ProbeParamCore() { delegate* unmanaged<Payload, int> p = &Param; return p(default); }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int ProbeReturnCore() { delegate* unmanaged<int, Payload> p = &Return; _ = p(7); return seen; }
+        public static string ProbeParam() { try { return ProbeParamCore() == 7 ? "ok" : "wrong"; } catch (Exception e) { return e.GetType().Name; } }
+        public static string ProbeReturn() { try { return ProbeReturnCore() == 7 ? "ok" : "wrong"; } catch (Exception e) { return e.GetType().Name; } }
+        public static void SetSeen(int value) => seen = value;
+        public static int Seen() => seen;
+        public static int Invoke(delegate* unmanaged<Payload, int> p, delegate* unmanaged<int, Payload> r) {
+            seen = 0;
+            _ = r(7);
+            return p(default) + seen;
+        }
+    }
+}`
+        using let fixture = CSharpFixture(contract, allowUnsafe: true)
+        let callbacks = fixture.Load().GetType("Contracts.Callbacks")!!
+        let expected = if accepted ||
+            (
+            layout == "LayoutKind.Sequential, CharSet = CharSet.Auto" && RuntimeInformation.IsOSPlatform(
+                OSPlatform.Windows
+            )
+        ) {
+            "ok"
+        } else if layout == "LayoutKind.Auto" {
+            "MarshalDirectiveException"
+        } else if fields.Contains("NestedBadMarshal") || fields.Contains("UnmanagedType.U1)] public int") ||
+            fields.Contains("NestedAuto") || fields.Contains("UnmanagedType.U1)] public int") || fields.Contains(
+            "UnmanagedType.R4)] public int"
+        ) ||
+            fields.Contains("UnmanagedType.I8)] public int*") || fields.Contains(
+            "UnmanagedType.U1)] public NestedEnum"
+        ) ||
+            fields.Contains("UnmanagedType.I4)] public NestedInt") {
+            "TypeLoadException"
+        } else {
+            "InvalidProgramException"
+        }
+        Assert.Equal(expected, callbacks.GetMethod("ProbeParam")!!.Invoke(nil, nil))
+        Assert.Equal(expected, callbacks.GetMethod("ProbeReturn")!!.Invoke(nil, nil))
+        let imported = `package Probe
+import Contracts
+unsafe func Probe() {
+    let _ = &Callbacks.Param
+    let _ = &Callbacks.Return
+}
+`
+        let importedResult = Compile(fixture.DirectoryPath, "ImportedLayout", imported, fixture.AssemblyPath, false)
+        if accepted {
+            Assert.True(importedResult.Code == 0, importedResult.Diagnostics)
+        } else {
+            Assert.NotEqual(0, importedResult.Code)
+            Assert.Equal(2, Regex.Matches(importedResult.Diagnostics, "error GS0405:").Count)
+        }
+        let source = `package Probe
+import Contracts
+import System
+import System.Runtime.InteropServices
+@UnmanagedCallersOnly func Param(value Payload) int32 { return 7 }
+@UnmanagedCallersOnly func Return(value int32) Payload {
+    Callbacks.SetSeen(value)
+    return default(Payload)
+}
+unsafe func Main() {
+    let importedParam = &Callbacks.Param
+    let importedReturn = &Callbacks.Return
+    let _ = importedReturn(7)
+    Console.Write("${importedParam(default(Payload))},${Callbacks.Seen()},${Callbacks.Invoke(&Param, &Return)}")
+}
+`
+        let sourceResult = Compile(fixture.DirectoryPath, "SourceLayout", source, fixture.AssemblyPath)
+        if accepted {
+            Assert.True(sourceResult.Code == 0, sourceResult.Diagnostics)
+            Assert.Equal("7,7,14", Run(sourceResult.Path))
+        } else {
+            Assert.NotEqual(0, sourceResult.Code)
+            Assert.Equal(2, Regex.Matches(sourceResult.Diagnostics, "error GS0648:").Count)
+        }
+    }
+
+    @Theory
+    @InlineData("var value int32", true)
+    @InlineData("fixed value [4]int32", true)
+    @InlineData("var value bool", false)
+    @InlineData("var value char", false)
+    @InlineData("var value System.Decimal", false)
+    @InlineData("fixed value [4]char", false)
+    func SourceCallbackStructFields_MatchCoreClr(field string, accepted bool) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `package Probe
+import System
+import System.Runtime.InteropServices
+unsafe struct Payload { ` + field + ` }
+@UnmanagedCallersOnly func Param(value Payload) int32 { return 7 }
+@UnmanagedCallersOnly func Return(value int32) Payload { return Payload{} }
+unsafe func Main() {
+    let param = &Param
+    let result = &Return
+    let _ = result(7)
+    Console.Write(param(Payload{}))
+}
+`
+        let result = Compile(fixture.DirectoryPath, "SourceStructLayout", source, fixture.AssemblyPath)
+        if accepted {
+            Assert.True(result.Code == 0, result.Diagnostics)
+            Assert.Equal("7", Run(result.Path))
+        } else {
+            Assert.NotEqual(0, result.Code)
+            Assert.Equal(2, Regex.Matches(result.Diagnostics, "error GS0648:").Count)
+        }
+    }
+
     @Theory
     @InlineData("Pass")
     @InlineData("RefBridge.PassUnscoped")

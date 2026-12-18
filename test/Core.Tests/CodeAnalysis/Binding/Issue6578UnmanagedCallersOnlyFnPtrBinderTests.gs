@@ -43,6 +43,7 @@ open class Issue6578UnmanagedCallersOnlyFnPtrBinderTests {
     @InlineData("sealed interface I { shared { @UnmanagedCallersOnly func Bad() void {} } }")
     @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var text string }")
     @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var flag bool }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var amount System.Decimal }")
     @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} class Payload {}")
     func UnmanagedCallersOnly_InvalidDeclaration_ReportsDiagnostic(declaration string) {
         let errors = GetErrors("package P\nimport System.Runtime.InteropServices\n" + declaration)
@@ -67,7 +68,6 @@ func RefStructCallback(x Plain) void {}
 ref struct Plain { var value int32 }
 struct Payload {
     var value int32
-    var amount System.Decimal
 }
 `
         Assert.Empty(GetErrors(source))

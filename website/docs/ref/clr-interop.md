@@ -671,7 +671,7 @@ In an `unsafe` context, `&Method` obtains an unmanaged pointer to a static `@Unm
 
 Managed function pointers preserve imported `ref`, `in`, `out`, and `ref readonly` parameter contracts. These contracts must match when converting between pointer types. A call through a pointer with a `ref` or `ref readonly` return auto-dereferences the result, just like a ref-returning method; readonly and lifetime restrictions still apply.
 
-Callback values are checked against the CLR's no-marshalling boundary, not the C# `unmanaged` constraint: for example, `bool`, `char`, and nullable values are rejected even though C# may accept them in a callback declaration. `decimal` and reference-free sequential value types are supported.
+Callback values are checked against the CLR's no-marshalling boundary, not the C# `unmanaged` constraint: for example, `bool`, `char`, and nullable values are rejected even though C# may accept them in a callback declaration. A `decimal` value is supported directly, but not as a field of a callback struct. Imported struct fields must have compatible marshalling metadata; a `char` field is supported when its layout or field metadata selects Unicode. A `char` field with `CharSet.Auto` and no explicit Unicode override is rejected because its behavior depends on the runtime platform.
 
 To call through an address you obtain at run time (`NativeLibrary.GetExport`, `GetProcAddress`, `vkGetInstanceProcAddr`), convert it with `cast[T]` and call the result directly (the call emits `calli`):
 

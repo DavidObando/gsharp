@@ -257,6 +257,16 @@ internal class BlittableDetector {
                 if callback && (field.IsStatic || field.IsConst) {
                     continue
                 }
+                if callback && MetadataStructLayout.ClassifyUnmanagedCallbackField(
+                    field.Type,
+                    -1,
+                    CharSet.Ansi
+                ) is {} result {
+                    if !result {
+                        return false
+                    }
+                    continue
+                }
                 if field.Type is StructSymbol{IsClass: true} ||
                     !IsBlittableImpl(field.Type, visiting, unmanaged, callback) {
                     return false
@@ -267,6 +277,16 @@ internal class BlittableDetector {
                     if !property.IsStatic &&
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
+                        if callback && MetadataStructLayout.ClassifyUnmanagedCallbackField(
+                            property.Type,
+                            -1,
+                            CharSet.Ansi
+                        ) is {} result {
+                            if !result {
+                                return false
+                            }
+                            continue
+                        }
                         if property.Type is StructSymbol{IsClass: true} ||
                             !IsBlittableImpl(property.Type, visiting, unmanaged, callback) {
                             return false
@@ -321,6 +341,32 @@ internal class BlittableDetector {
                     return false
                 }
                 let fieldType = MemberLookup.GetClrFieldTypeSymbol(symbol, field)
+                if callback {
+                    var nativeType = -1
+                    if (field.Attributes & FieldAttributes.HasFieldMarshal) != 0 {
+                        nativeType = -2
+                        for attribute in field.GetCustomAttributesData() {
+                            if attribute
+                                .AttributeType
+                                .FullName == "System.Runtime.InteropServices.MarshalAsAttribute" &&
+                                attribute.ConstructorArguments.Count > 0 {
+                                nativeType = Convert.ToInt32(attribute.ConstructorArguments[0].Value)
+                                break
+                            }
+                        }
+                    }
+                    let charSet = type.StructLayoutAttribute?.CharSet ?? CharSet.Ansi
+                    if MetadataStructLayout.ClassifyUnmanagedCallbackField(
+                        fieldType,
+                        nativeType,
+                        charSet
+                    ) is {} result {
+                        if !result {
+                            return false
+                        }
+                        continue
+                    }
+                }
                 if fieldType is StructSymbol{IsClass: true} ||
                     !IsBlittableImpl(fieldType, visiting, unmanaged, callback) {
                     return false
