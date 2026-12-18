@@ -3980,23 +3980,32 @@ partial class CSharpToGSharpTranslator {
             parameter IParameterSymbol,
             writtenValue ExpressionSyntax?
         ) bool {
-            if parameter.ContainingSymbol is not IMethodSymbol method {
+            if parameter.ContainingSymbol is not IMethodSymbol method ||
+                method.ContainingType is not INamedTypeSymbol{IsGenericType: true} declaringType {
                 return false
             }
             let receiver = this.GetReceiverType(method, writtenValue)
             if receiver is not INamedTypeSymbol{IsGenericType: true} namedReceiver {
                 return false
             }
-            return ObliviousNullabilityAnalyzer.EffectiveTypeArguments(namedReceiver).All(
-                (argument ITypeSymbol) -> argument is INamedTypeSymbol named &&
-                    !named.IsGenericType &&
-                    named.IsReferenceType &&
-                    named.DeclaringSyntaxReferences.Length == 0 &&
-                    NullabilityImportAdapter.IsDeclaredOblivious(named)
+            return this.HasPlatformCompatibleTypeArguments(namedReceiver) && this.HasPlatformCompatibleTypeArguments(
+                declaringType
             )
         }
 
+        private func HasPlatformCompatibleTypeArguments(receiver INamedTypeSymbol) bool ->
+        ObliviousNullabilityAnalyzer.EffectiveTypeArguments(receiver).All(
+            (argument ITypeSymbol) -> argument is INamedTypeSymbol named &&
+                !named.IsGenericType &&
+                named.IsReferenceType &&
+                named.DeclaringSyntaxReferences.Length == 0 &&
+                NullabilityImportAdapter.IsDeclaredOblivious(named)
+        )
+
         private func GetReceiverType(method IMethodSymbol, writtenValue ExpressionSyntax?) ITypeSymbol? {
+            if method.ReducedFrom != nil {
+                return method.ContainingType
+            }
             if writtenValue?.Parent is ArgumentSyntax argument {
                 if argument.Parent?.Parent is InvocationExpressionSyntax invocation {
                     if invocation.Expression is MemberAccessExpressionSyntax memberAccess {

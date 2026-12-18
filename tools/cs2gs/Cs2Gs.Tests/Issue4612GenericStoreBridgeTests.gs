@@ -505,6 +505,10 @@ public static class C
         public bool WasNull;
         public void Add(T value) => WasNull = value is null;
     }
+    public class Base<T>
+    {
+        public void Add(T value) { }
+    }
     public sealed class PairStore<TNode, TValue>
     {
         public void Add(TValue value) { }
@@ -547,6 +551,7 @@ using System.Collections.Generic;
 using Imports;
 namespace Demo;
 public sealed class Node { }
+public sealed class Derived<U> : Base<Node> { }
 public static class P
 {
     private static string? Get() => null;
@@ -573,6 +578,8 @@ public static class P
         pairStore.Add(Get());
         var nestedStore = new Outer<Node>.Store<string>();
         nestedStore.Add(GetNode());
+        var inheritedStore = new Derived<string>();
+        inheritedStore.Add(GetNode());
     }
     public static void Main() => Console.WriteLine(Run());
 }`
@@ -607,6 +614,7 @@ public static class P
             Assert.Contains("listStore.Add(GetList()!!)", printed)
             Assert.Contains("pairStore.Add(Get()!!)", printed)
             Assert.Contains("nestedStore.Add(GetNode()!!)", printed)
+            Assert.Contains("inheritedStore.Add(GetNode()!!)", printed)
             let nativePath = Path.Combine(directory, "Native.dll")
             {
                 using let stream = File.Create(nativePath)
