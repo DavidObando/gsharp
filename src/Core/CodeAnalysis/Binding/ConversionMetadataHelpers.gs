@@ -15,6 +15,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Runtime.InteropServices
+import System.Text
 
 /// Result of resolving a handle-backed user-defined conversion operator (`op_Implicit` / `op_Explicit`).
 internal class MetadataConversionOperatorResolution {
@@ -1271,49 +1272,9 @@ internal shared class ConversionMetadataHelpers {
     }
 
     private func TryGetMetadataPositionRefKind(position TypeSymbol, isReturn bool, out kind RefKind) bool {
-        let stripped = StripModifiers(position) ?? position
-        kind = if stripped is ByRefTypeSymbol {
-            RefKind.Ref
-        } else {
-            RefKind.None
-        }
-        var requiresLocation = false
-        for modifier in MetadataModifiers.Of(position) {
-            let key = MetadataTypeKeys.Of(modifier.Type)
-            let separator = key.IndexOf('!')
-            let name = if separator >= 0 {
-                key.Substring(separator + 1)
-            } else {
-                key
-            }
-            if !modifier.IsRequired {
-                if name == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
-                    requiresLocation = true
-                }
-                continue
-            }
-            if kind != RefKind.Ref {
-                return false
-            }
-            if name == "System.Runtime.InteropServices.InAttribute" {
-                kind = if isReturn {
-                    RefKind.RefReadOnly
-                } else {
-                    RefKind.In
-                }
-            } else if !isReturn && name == "System.Runtime.InteropServices.OutAttribute" {
-                kind = RefKind.Out
-            } else {
-                return false
-            }
-        }
-        if requiresLocation {
-            if isReturn || kind != RefKind.Ref {
-                return false
-            }
-            kind = RefKind.RefReadOnly
-        }
-        return true
+        let unsupported = StringBuilder()
+        kind = FunctionPointerTypeSymbol.GetMetadataPositionRefKind(position, isReturn, unsupported, 0)
+        return unsupported.Length == 0
     }
 
     private func TryGetUnmanagedExtendedShape(

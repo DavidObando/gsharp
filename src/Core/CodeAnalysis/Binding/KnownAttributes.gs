@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
@@ -1164,30 +1165,37 @@ internal shared class KnownAttributes {
         out conventions ImmutableArray[string],
         out errorReason string?
     ) bool {
-        conventions = ImmutableArray[string].Empty
-        errorReason = nil
         var callConvsArg BoundAttributeArgument? = nil
         for namedArg in attribute.NamedArguments {
             if string.Equals(namedArg.Name, "CallConvs", StringComparison.Ordinal) {
                 callConvsArg = namedArg
             }
         }
-        if callConvsArg == nil || callConvsArg.Value == nil {
+        return TryReadUnmanagedCallConvs(callConvsArg?.Value, out conventions, out errorReason)
+    }
+
+    internal func TryReadUnmanagedCallConvs(
+        value object?,
+        out conventions ImmutableArray[string],
+        out errorReason string?
+    ) bool {
+        conventions = ImmutableArray[string].Empty
+        errorReason = nil
+        if value == nil {
             return true
         }
-        if callConvsArg.Value is not Array rawArray {
+        if value is not Array && value is not IList[CustomAttributeTypedArgument] {
             errorReason = "'@UnmanagedCallersOnly' CallConvs must be an array of 'System.Runtime.CompilerServices.CallConv*' types"
             return false
         }
-        if rawArray.Length == 0 {
-            return true
-        }
-        let names = ImmutableArray.CreateBuilder[string](rawArray.Length)
+        let names = ImmutableArray.CreateBuilder[string]()
         let seen = HashSet[string](StringComparer.Ordinal)
-        for var i = 0; i < rawArray.Length; i++ {
-            var element = rawArray.GetValue(i)
+        for item in cast[IEnumerable](value) {
+            var element object? = item
             if element is BoundAttributeArgument wrapped {
                 element = wrapped.Value
+            } else if element is CustomAttributeTypedArgument typed {
+                element = typed.Value
             }
             if element == nil {
                 errorReason = "'@UnmanagedCallersOnly' CallConvs cannot contain a nil entry"
@@ -1196,6 +1204,14 @@ internal shared class KnownAttributes {
             if !TryExtractCallConvShortNameFromAttributeElement(element, out var shortName, out var displayName) {
                 errorReason = "'@UnmanagedCallersOnly' CallConvs entry '${displayName}' is not a valid 'System.Runtime.CompilerServices.CallConv*' type"
                 return false
+            }
+            if shortName is "Cdecl" or "Stdcall" or "Thiscall" or "Fastcall" {
+                if seen.Contains("Cdecl") || seen.Contains("Stdcall") || seen.Contains("Thiscall") || seen.Contains(
+                    "Fastcall"
+                ) {
+                    errorReason = "'@UnmanagedCallersOnly' CallConvs may specify only one base calling convention"
+                    return false
+                }
             }
             if seen.Add(shortName) {
                 names.Add(shortName)

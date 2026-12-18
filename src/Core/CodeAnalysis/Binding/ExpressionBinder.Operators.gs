@@ -269,8 +269,7 @@ internal partial class ExpressionBinder {
             }
             let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(owner, method)
             let returnKind = RefCapabilities.GetReturnRefKind(method)
-            let conventions = ImmutableArray.CreateBuilder[string]()
-            let seen = HashSet[string](StringComparer.Ordinal)
+            var rawConventions object? = nil
             var isUnmanaged = false
             for attribute in method.GetCustomAttributesData() {
                 if attribute.AttributeType.FullName != "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute" {
@@ -278,39 +277,22 @@ internal partial class ExpressionBinder {
                 }
                 isUnmanaged = true
                 for named in attribute.NamedArguments {
-                    if named.MemberName == "CallConvs" && named.TypedValue.Value != nil {
-                        if named
-                            .TypedValue
-                            .Value is not System
-                            .Collections
-                            .Generic
-                            .IList[CustomAttributeTypedArgument]values {
-                            Diagnostics.ReportFunctionPointerAddressOfMismatch(
-                                syntax.OperatorToken.Location,
-                                "invalid '@UnmanagedCallersOnly' calling conventions"
-                            )
-                            return BoundErrorExpression.WithFailedOperands(clrGroup)
-                        }
-                        for item in values {
-                            let value = item.Value
-                            if value == nil || !KnownAttributes.TryExtractCallConvShortNameFromAttributeElement(
-                                value,
-                                out var name,
-                                out _
-                            ) {
-                                Diagnostics.ReportFunctionPointerAddressOfMismatch(
-                                    syntax.OperatorToken.Location,
-                                    "invalid '@UnmanagedCallersOnly' calling convention"
-                                )
-                                return BoundErrorExpression.WithFailedOperands(clrGroup)
-                            }
-                            if seen.Add(name) {
-                                conventions.Add(name)
-                            }
-                        }
+                    if named.MemberName == "CallConvs" {
+                        rawConventions = named.TypedValue.Value
                     }
                 }
                 break
+            }
+            if !KnownAttributes.TryReadUnmanagedCallConvs(
+                rawConventions,
+                out var conventions,
+                out var conventionError
+            ) {
+                Diagnostics.ReportFunctionPointerAddressOfMismatch(
+                    syntax.OperatorToken.Location,
+                    conventionError ?? "invalid '@UnmanagedCallersOnly' calling conventions"
+                )
+                return BoundErrorExpression.WithFailedOperands(clrGroup)
             }
             if isUnmanaged {
                 let detector = BlittableDetector()
@@ -333,12 +315,7 @@ internal partial class ExpressionBinder {
                 }
             }
             let fpType = if isUnmanaged {
-                BindUnmanagedFunctionPointerType(
-                    syntax,
-                    conventions.ToImmutable(),
-                    parameterTypes.MoveToImmutable(),
-                    returnType
-                )
+                BindUnmanagedFunctionPointerType(syntax, conventions, parameterTypes.MoveToImmutable(), returnType)
             } else {
                 FunctionPointerTypeSymbol.GetManaged(parameterTypes.MoveToImmutable(), returnType)
             }
@@ -540,19 +517,6 @@ internal partial class ExpressionBinder {
         parameterTypes ImmutableArray[TypeSymbol],
         returnType TypeSymbol
     ) FunctionPointerTypeSymbol? {
-        var primaryConventions = 0
-        for name in conventionNames {
-            if name == "Cdecl" || name == "Stdcall" || name == "Thiscall" || name == "Fastcall" {
-                primaryConventions++
-            }
-        }
-        if primaryConventions > 1 {
-            Diagnostics.ReportFunctionPointerAddressOfMismatch(
-                syntax.OperatorToken.Location,
-                "'@UnmanagedCallersOnly' cannot specify multiple base calling conventions"
-            )
-            return nil
-        }
         if conventionNames.Length == 1 {
             let legacy CallingConvention? = switch conventionNames[0] {
                 case "Cdecl": CallingConvention.Cdecl

@@ -21,6 +21,37 @@ import Xunit
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
     @Fact
+    func FunctionPointer_NullConditionalRefReturn_LiftsValue() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+import System
+unsafe func Main() {
+    var value = 42
+    let pointer = &RefBridge.ManagedReturn
+    var empty = &RefBridge.ManagedReturn
+    empty = nil
+    Console.Write("${pointer?(ref value) ?? 0},${empty?(ref value) ?? 0}")
+}
+`
+        let result = Compile(fixture.DirectoryPath, "NullablePointerRefReturn", source, fixture.AssemblyPath)
+        Assert.True(result.Code == 0, result.Diagnostics)
+        Assert.Equal("42,0", Run(result.Path))
+    }
+
+    @Fact
+    func ImportedMethodPointer_DuplicateBaseConvention_IsRejected() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+unsafe func Main() { let _ = &RefBridge.DuplicateConvention }
+`
+        let result = Compile(fixture.DirectoryPath, "DuplicateConvention", source, fixture.AssemblyPath)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0405", result.Diagnostics)
+    }
+
+    @Fact
     func FunctionPointer_ImplicitInUnmanagedAddress_Runs() {
         using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
         const source = `package Probe
@@ -779,6 +810,8 @@ using System.Runtime.InteropServices;
 namespace Contracts {
     public struct GenericHolder<T> where T : unmanaged { public T Value; }
     public static unsafe class RefBridge {
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl), typeof(CallConvCdecl) })]
+        public static int DuplicateConvention(int value) => value;
         [UnmanagedCallersOnly] public static bool BoolCallback(bool value) => value;
         public static int ManagedRef(ref int x) => ++x;
         public static int ManagedIn(in int x) => x + 3;

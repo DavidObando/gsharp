@@ -179,11 +179,6 @@ unsafe func SuppressOnly(x int32) int32 {
     return x + 3
 }
 
-@UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl), typeof(CallConvCdecl)})
-unsafe func DuplicateLegacy(x int32) int32 {
-    return x + 4
-}
-
 unsafe func TakeForward(cb unmanaged[Cdecl, SuppressGCTransition] (int32) -> int32) int32 {
     return cb(10)
 }
@@ -196,17 +191,12 @@ unsafe func TakeSuppress(cb unmanaged[SuppressGCTransition] (int32) -> int32) in
     return cb(10)
 }
 
-unsafe func TakeCdecl(cb unmanaged[Cdecl] (int32) -> int32) int32 {
-    return cb(10)
-}
-
 unsafe func Run() {
     let _ = TakeForward(&ForwardOrder)
     let _ = TakeForward(&ReverseOrder)
     let _ = TakeReverse(&ForwardOrder)
     let _ = TakeReverse(&ReverseOrder)
     let _ = TakeSuppress(&SuppressOnly)
-    let _ = TakeCdecl(&DuplicateLegacy)
 }
 `
         let diagnostics = GetErrors(source)
@@ -339,15 +329,20 @@ unsafe func Run() {
         Assert.Equal("&", diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
     }
 
-    @Fact
-    func UnmanagedCallersOnly_ConflictingCallConvs_ReportsGS0405() {
-        const source = `
+    @Theory
+    @InlineData("CallConvCdecl", "CallConvStdcall")
+    @InlineData("CallConvCdecl", "CallConvCdecl")
+    @InlineData("CallConvStdcall", "CallConvStdcall")
+    @InlineData("CallConvThiscall", "CallConvThiscall")
+    @InlineData("CallConvFastcall", "CallConvFastcall")
+    func UnmanagedCallersOnly_ConflictingCallConvs_ReportsGS0405(first string, second string) {
+        let source = `
 package P
 import System
 import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
 
-@UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl), typeof(CallConvStdcall)})
+@UnmanagedCallersOnly(CallConvs = []Type{typeof(` + first + `), typeof(` + second + `)})
 unsafe func Callback(x int32) int32 {
     return x
 }

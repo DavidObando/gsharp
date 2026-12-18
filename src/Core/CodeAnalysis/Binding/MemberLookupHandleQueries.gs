@@ -4382,19 +4382,34 @@ internal shared class MemberLookupHandleQueries {
         let paramArray = normalizedParams.MoveToImmutable()
         let cc = fp.Header.CallingConvention
         if cc == SignatureCallingConvention.Default {
-            return FunctionPointerTypeSymbol.GetManaged(paramArray, normalizedReturn)
+            return FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(
+                FunctionPointerTypeSymbol.GetManaged(paramArray, normalizedReturn),
+                fp
+            )
         }
         if cc == SignatureCallingConvention.CDecl {
-            return FunctionPointerTypeSymbol.Get(CallingConvention.Cdecl, paramArray, normalizedReturn)
+            return FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(
+                FunctionPointerTypeSymbol.Get(CallingConvention.Cdecl, paramArray, normalizedReturn),
+                fp
+            )
         }
         if cc == SignatureCallingConvention.StdCall {
-            return FunctionPointerTypeSymbol.Get(CallingConvention.StdCall, paramArray, normalizedReturn)
+            return FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(
+                FunctionPointerTypeSymbol.Get(CallingConvention.StdCall, paramArray, normalizedReturn),
+                fp
+            )
         }
         if cc == SignatureCallingConvention.ThisCall {
-            return FunctionPointerTypeSymbol.Get(CallingConvention.ThisCall, paramArray, normalizedReturn)
+            return FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(
+                FunctionPointerTypeSymbol.Get(CallingConvention.ThisCall, paramArray, normalizedReturn),
+                fp
+            )
         }
         if cc == SignatureCallingConvention.FastCall {
-            return FunctionPointerTypeSymbol.Get(CallingConvention.FastCall, paramArray, normalizedReturn)
+            return FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(
+                FunctionPointerTypeSymbol.Get(CallingConvention.FastCall, paramArray, normalizedReturn),
+                fp
+            )
         }
         let convMods = fp.UnmanagedConventions
         let shortNames = ImmutableArray.CreateBuilder[string](convMods.Length)
@@ -4416,11 +4431,14 @@ internal shared class MemberLookupHandleQueries {
                 }
             }
         }
-        return FunctionPointerTypeSymbol.GetUnmanagedExtended(
-            shortNames.ToImmutable(),
-            convClrTypes.ToImmutable(),
-            paramArray,
-            normalizedReturn
+        return FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(
+            FunctionPointerTypeSymbol.GetUnmanagedExtended(
+                shortNames.ToImmutable(),
+                convClrTypes.ToImmutable(),
+                paramArray,
+                normalizedReturn
+            ),
+            fp
         )
     }
 
