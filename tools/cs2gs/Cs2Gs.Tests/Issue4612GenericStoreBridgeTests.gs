@@ -509,6 +509,13 @@ public static class C
     {
         public void Add(TValue value) { }
     }
+    public class Outer<TNode>
+    {
+        public sealed class Store<TValue>
+        {
+            public void Add(TNode value) { }
+        }
+    }
 }
 #nullable enable
 namespace Imports
@@ -564,6 +571,8 @@ public static class P
         listStore.Add(GetList());
         var pairStore = new PairStore<Node, string>();
         pairStore.Add(Get());
+        var nestedStore = new Outer<Node>.Store<string>();
+        nestedStore.Add(GetNode());
     }
     public static void Main() => Console.WriteLine(Run());
 }`
@@ -597,6 +606,7 @@ public static class P
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)
             Assert.Contains("pairStore.Add(Get()!!)", printed)
+            Assert.Contains("nestedStore.Add(GetNode()!!)", printed)
             let nativePath = Path.Combine(directory, "Native.dll")
             {
                 using let stream = File.Create(nativePath)

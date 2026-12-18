@@ -3968,25 +3968,49 @@ partial class CSharpToGSharpTranslator {
             return declared is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Type} typeParameter &&
                 NullabilityImportAdapter.IsPlatformImportedTypeParameter(declared) &&
                 NullabilityImportAdapter.IsDeclaredOblivious(targetType) && this.ReceiverSubstitutionsRemainPlatform(
-                parameter
+                parameter,
+                writtenValue
             ) &&
                 !typeParameter.HasValueTypeConstraint &&
                 !typeParameter.HasUnmanagedTypeConstraint &&
                 this.TargetContractIsFrozenInMetadata(parameter)
         }
 
-        private func ReceiverSubstitutionsRemainPlatform(parameter IParameterSymbol) bool {
-            if parameter.ContainingSymbol is not IMethodSymbol method ||
-                method.ContainingType is not INamedTypeSymbol{IsGenericType: true} receiver {
+        private func ReceiverSubstitutionsRemainPlatform(
+            parameter IParameterSymbol,
+            writtenValue ExpressionSyntax?
+        ) bool {
+            if parameter.ContainingSymbol is not IMethodSymbol method {
                 return false
             }
-            return receiver.TypeArguments.All(
+            let receiver = this.GetReceiverType(method, writtenValue)
+            if receiver is not INamedTypeSymbol{IsGenericType: true} namedReceiver {
+                return false
+            }
+            return ObliviousNullabilityAnalyzer.EffectiveTypeArguments(namedReceiver).All(
                 (argument ITypeSymbol) -> argument is INamedTypeSymbol named &&
                     !named.IsGenericType &&
                     named.IsReferenceType &&
                     named.DeclaringSyntaxReferences.Length == 0 &&
                     NullabilityImportAdapter.IsDeclaredOblivious(named)
             )
+        }
+
+        private func GetReceiverType(method IMethodSymbol, writtenValue ExpressionSyntax?) ITypeSymbol? {
+            if writtenValue?.Parent is ArgumentSyntax argument {
+                if argument.Parent?.Parent is InvocationExpressionSyntax invocation {
+                    if invocation.Expression is MemberAccessExpressionSyntax memberAccess {
+                        return this.context.GetRawCSharpExpressionType(
+                            memberAccess.Expression,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    }
+                }
+                if argument.Parent?.Parent is ObjectCreationExpressionSyntax objectCreation {
+                    return this.context.GetRawCSharpExpressionType(objectCreation, RawRoslynTypeReason.PrePassAnalysis)
+                }
+            }
+            return method.ContainingType
         }
 
         // Issue #3865: true when <paramref name="targetSymbol"/> is a WRITE sink
