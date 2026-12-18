@@ -460,8 +460,7 @@ internal partial class ExpressionBinder {
                         default(ExpressionSyntax?)
                     }
                 ),
-                argumentCount,
-                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                argumentCount
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
                 let parameter = indexer.Parameters[i]
@@ -886,8 +885,7 @@ internal partial class ExpressionBinder {
                 } else {
                     default(ExpressionSyntax?)
                 },
-                indexSyntaxes.Count,
-                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                indexSyntaxes.Count
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
                 let parameter = indexer.Parameters[i]
@@ -984,8 +982,7 @@ internal partial class ExpressionBinder {
                                 } else {
                                     default(ExpressionSyntax?)
                                 },
-                                indexSyntaxes.Count,
-                                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                                indexSyntaxes.Count
                             )
                             for var k = 0; k < reselected.Parameters.Length; k++ {
                                 let param = reselected.Parameters[k]
@@ -1601,8 +1598,7 @@ internal partial class ExpressionBinder {
             getCurrentFunction(),
             indexer.Parameters,
             indexSyntaxAt,
-            writtenCount,
-            pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+            writtenCount
         )
         let defaults = ImmutableArray.CreateBuilder[BoundExpression]()
         for var i = writtenCount; i < indexer.Parameters.Length; i++ {

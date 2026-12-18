@@ -4398,8 +4398,7 @@ internal partial class ExpressionBinder {
                             getCurrentFunction(),
                             staticParameters,
                             ce.Arguments,
-                            staticDownstreamMapping,
-                            pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                            staticDownstreamMapping
                         )
                     )
                 }
@@ -6139,8 +6138,7 @@ internal partial class ExpressionBinder {
                                     getCurrentFunction(),
                                     instParameters,
                                     ce.Arguments,
-                                    instDownstreamMapping,
-                                    pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                                    instDownstreamMapping
                                 )
                             )
                         }

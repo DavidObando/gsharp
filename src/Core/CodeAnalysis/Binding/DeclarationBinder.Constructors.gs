@@ -579,8 +579,7 @@ internal partial class DeclarationBinder {
                     getCurrentFunction(),
                     ctorParams,
                     argSyntax,
-                    boundArguments.Count,
-                    pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                    boundArguments.Count
                 )
             } else {
                 default(CallerInfoContext)
@@ -618,8 +617,7 @@ internal partial class DeclarationBinder {
                         getCurrentFunction(),
                         ctorParams,
                         argSyntax,
-                        boundArguments.Count,
-                        pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                        boundArguments.Count
                     )
                 } else {
                     default(CallerInfoContext)
@@ -632,8 +630,7 @@ internal partial class DeclarationBinder {
                 getCurrentFunction(),
                 ctorParams,
                 argSyntax,
-                suppliedArgumentCount,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                suppliedArgumentCount
             )
         } else {
             default(CallerInfoContext)
@@ -1045,8 +1042,7 @@ internal partial class DeclarationBinder {
                         default(ExpressionSyntax?)
                     }
                 ),
-                boundArguments.Count,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                boundArguments.Count
             )
         } else {
             default(CallerInfoContext)
@@ -1243,8 +1239,7 @@ internal partial class DeclarationBinder {
                         default(ExpressionSyntax?)
                     }
                 ),
-                boundArguments.Count,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                boundArguments.Count
             )
         } else {
             default(CallerInfoContext)

@@ -19,8 +19,24 @@ import Xunit
 /// `/deterministic-source-paths`, verifying PE CodeView entries, Portable PDB
 /// document names, and cross-directory byte-for-byte reproducibility.
 open class Issue6577DeterministicPdbPathTests {
-    @Fact
-    func Gsc_CrossDirectory_WithDeterministicAndPathMap_ProducesByteIdenticalPeAndPdb() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Gsc_CrossDirectory_WithDeterministicAndPathMap_ProducesByteIdenticalPeAndPdb(topLevel bool) {
+        let source = if topLevel {
+            `import System
+import System.Runtime.CompilerServices
+func Caller(@CallerFilePath file string? = nil) string -> file ?? "missing"
+Console.Write(Caller())
+`
+        } else {
+            SampleSource
+        }
+        let target = if topLevel {
+            "/target:exe"
+        } else {
+            "/target:library"
+        }
         let root = Directory.CreateTempSubdirectory("gsc-6577-").FullName
         try {
             let dirA = Path.Combine(root, "alpha")
@@ -29,8 +45,8 @@ open class Issue6577DeterministicPdbPathTests {
             let srcB = Path.Combine(dirB, "src", "Lib.gs")
             Directory.CreateDirectory(Path.GetDirectoryName(srcA)!!)
             Directory.CreateDirectory(Path.GetDirectoryName(srcB)!!)
-            File.WriteAllText(srcA, SampleSource)
-            File.WriteAllText(srcB, SampleSource)
+            File.WriteAllText(srcA, source)
+            File.WriteAllText(srcB, source)
 
             let outA = Path.Combine(dirA, "out", "DetLib.dll")
             let outB = Path.Combine(dirB, "out", "DetLib.dll")
@@ -43,7 +59,7 @@ open class Issue6577DeterministicPdbPathTests {
                 "/out:" + outA,
                 "/refout:" + refA,
                 "/pdb:" + pdbA,
-                "/target:library",
+                target,
                 "/assemblyname:DetLib",
                 "/version:1.0.0.0",
                 "/debug:portable",
@@ -57,7 +73,7 @@ open class Issue6577DeterministicPdbPathTests {
                 "/out:" + outB,
                 "/refout:" + refB,
                 "/pdb:" + pdbB,
-                "/target:library",
+                target,
                 "/assemblyname:DetLib",
                 "/version:1.0.0.0",
                 "/debug:portable",

@@ -171,6 +171,7 @@ class Generated {
         }
     }
 
+    @Fact
     func CleanReleaseBuilds_AcrossDifferentGitClones_WithContinuousIntegrationBuild_AreByteIdenticalWithSourceLink() {
         let originDir = Path.Combine(this.root, "origin-repo")
         let cloneA = Path.Combine(this.root, "git-a")
@@ -273,6 +274,31 @@ class Generated {
         Assert.Equal("ReproLib.pdb", ReadPeDebugInfo(File.ReadAllBytes(dllPath)).CodeViewPath)
         let ciDocs = ReadDocumentNames(File.ReadAllBytes(pdbPath))
         Assert.Contains("/_src/Lib.gs", ciDocs)
+    }
+
+    @Theory
+    @InlineData("/_custom/,", "/_custom/Lib.gs")
+    @InlineData("/_custom,,", "/_custom,/Lib.gs")
+    @InlineData("/_custom,,,", "/_custom,/Lib.gs")
+    func IntermediateFallback_PreservesPathMapEscapes(mapping string, expected string) {
+        let dir = Path.Combine(this.root, "custom-map")
+        let project = WriteStandaloneProject(dir, enableSourceControl: false)
+        let xml = XDocument.Load(project)
+        xml.Root!!.Element("PropertyGroup")!!.SetElementValue("PathMap", dir + "/=" + mapping)
+        xml.Save(project)
+        let result = RunDotnet(
+            dir,
+            "build",
+            project,
+            "-c",
+            "Release",
+            "-nr:false",
+            "-v:q",
+            "-p:ContinuousIntegrationBuild=true"
+        )
+        Assert.True(result.ExitCode == 0, result.Output)
+        let pdb = File.ReadAllBytes(Path.Combine(dir, "bin", "Release", TargetFrameworkName(), "ReproLib.pdb"))
+        Assert.Contains(expected, ReadDocumentNames(pdb))
     }
 
     @Fact
@@ -468,11 +494,31 @@ class Generated {
                 }
             ))
         File.WriteAllText(Path.Combine(directory, "Lib.gs"), `package ReproLib
+import System
+import System.Runtime.CompilerServices
 
-class Calculator {
-    func Sum(a int32, b int32) int32 {
-        let total = a + b
-        return total
+protocol Marker { }
+class Probe {
+    shared {
+        func Path(@CallerFilePath file string? = nil) string -> file ?? "missing"
+    }
+}
+open class Parent {
+    var File string
+    init(@CallerFilePath file string? = nil) { File = file ?? "missing" }
+}
+class LocationAttribute : Attribute {
+    init(@CallerFilePath file string? = nil) { }
+}
+@Location()
+class Calculator : Parent {
+    var Field string = Probe.Path()
+    prop Value string { get { return Probe.Path() } }
+    init() : base() { }
+    func Read() string {
+        let local = func() string { return Probe.Path() }
+        let lambda () -> string = () -> Probe.Path()
+        return local() + lambda() + Probe.Path()
     }
 }
 `)

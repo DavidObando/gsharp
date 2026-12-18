@@ -18,7 +18,6 @@ import System.Linq
 import System.Text
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
-import System.Runtime.CompilerServices
 import Xunit
 
 /// Issue #6577: deterministic CodeView PDB paths and `/pathmap:` Portable PDB
@@ -125,17 +124,28 @@ open class Issue6577DeterministicPdbPathTests {
         Assert.Equal([]string{"/_/src/Main.gs"}, ReadDocumentNames(buildA.Pdb))
     }
 
-    @Fact
-    func Compilation_RebindsCallerFilePathWhenPathMapChanges() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Compilation_RebindsCallerFilePathWhenPathMapChanges(fork bool) {
         let source = `package App
 import System.Runtime.CompilerServices
 
 func CallerFile(@CallerFilePath path string? = nil) string -> path ?? ""
-func ReadCallerFile() string -> CallerFile()
+class Reader {
+    var File string = CallerFile()
+    func ReadCallerFile() string -> CallerFile()
+}
 `
         using let references = ReferenceResolver.Default()
-        let compilation = Compilation(references, SyntaxTree.Parse(SourceText.From(source, "/dirA/Main.gs"))){
+        let original = SyntaxTree.Parse(SourceText.From(SampleProgram, "/dirA/Other.gs"))
+        using let compilation = Compilation(
+            references,
+            SyntaxTree.Parse(SourceText.From(source, "/dirA/Main.gs")),
+            original
+        ){
             IsLibrary = true,
+            IncrementalBodyReuse = true,
             DebugInformation = DebugInformationOptions{
                 Format: DebugInformationFormat.Portable,
                 Deterministic: true,
@@ -154,12 +164,22 @@ func ReadCallerFile() string -> CallerFile()
             assemblyVersion: "1.0.0.0"
         )
         Assert.True(firstResult.Success, string.Join("\n", firstResult.Diagnostics.Select((d Diagnostic) -> d.Message)))
-        Assert.Contains("/_a/Main.gs", Encoding.Unicode.GetString(firstPe.ToArray()), StringComparison.Ordinal)
+        Assert.Contains(
+            Encoding.Latin1.GetString(Encoding.Unicode.GetBytes("/_a/Main.gs")),
+            Encoding.Latin1.GetString(firstPe.ToArray()),
+            StringComparison.Ordinal
+        )
 
-        compilation.DebugInformation!!.PathMap = ImmutableArray.Create(KeyValuePair[string, string]("/dirA", "/_b/"))
+        let updated = SyntaxTree.Parse(SourceText.From(SampleProgram.Replace("a + b", "a - b"), "/dirA/Other.gs"))
+        using let successor = if fork {
+            compilation.Fork(original, updated)
+        } else {
+            compilation
+        }
+        successor.DebugInformation!!.PathMap = ImmutableArray.Create(KeyValuePair[string, string]("/dirA", "/_b/"))
         using let secondPe = MemoryStream()
         using let secondPdb = MemoryStream()
-        let secondResult = compilation.Emit(
+        let secondResult = successor.Emit(
             peStream: secondPe,
             pdbStream: secondPdb,
             refStream: nil,
@@ -170,7 +190,17 @@ func ReadCallerFile() string -> CallerFile()
             secondResult.Success,
             string.Join("\n", secondResult.Diagnostics.Select((d Diagnostic) -> d.Message))
         )
-        Assert.Contains("/_b/Main.gs", Encoding.Unicode.GetString(secondPe.ToArray()), StringComparison.Ordinal)
+        let image = Encoding.Latin1.GetString(secondPe.ToArray())
+        Assert.Contains(
+            Encoding.Latin1.GetString(Encoding.Unicode.GetBytes("/_b/Main.gs")),
+            image,
+            StringComparison.Ordinal
+        )
+        Assert.DoesNotContain(
+            Encoding.Latin1.GetString(Encoding.Unicode.GetBytes("/_a/Main.gs")),
+            image,
+            StringComparison.Ordinal
+        )
     }
 
     @Fact

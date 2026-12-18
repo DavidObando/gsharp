@@ -484,13 +484,7 @@ internal partial class OverloadResolver {
         if !parameters.IsDefaultOrEmpty {
             let localCallerInfo = if !localFunctionCallerInfo.IsDefaultOrEmpty &&
                 localFunctionCallerInfo.Length == parameters.Length {
-                CallerInfo.ForUserCall(
-                    syntax.Location,
-                    getCurrentFunction(),
-                    parameters,
-                    parameterSyntax,
-                    pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
-                )
+                CallerInfo.ForUserCall(syntax.Location, getCurrentFunction(), parameters, parameterSyntax)
             } else {
                 default(CallerInfoContext)
             }
@@ -696,8 +690,7 @@ internal partial class OverloadResolver {
                 syntax.Location,
                 getCurrentFunction(),
                 parameters,
-                parameterSyntax,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                parameterSyntax
             )
             for var i = 0; i < filled.Count; i++ {
                 filled[i] ??= CreateOptionalUserDefaultArgument(parameters[i], callerInfo: namedDelegateCallerInfo)
@@ -747,8 +740,7 @@ internal partial class OverloadResolver {
                 syntax.Location,
                 getCurrentFunction(),
                 parameters,
-                parameterSyntax,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                parameterSyntax
             )
             let padded = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
             padded.AddRange(arguments)
@@ -1666,8 +1658,7 @@ internal partial class OverloadResolver {
                 permutedSyntax,
                 parameterOffset: 1,
                 receiverCallSyntax: ce,
-                receiverExpression: receiver,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                receiverExpression: receiver
             )
             for var i = 0; i < filledArguments.Count; i++ {
                 filledArguments[i] ??= CreateOptionalUserDefaultArgument(
@@ -1690,8 +1681,7 @@ internal partial class OverloadResolver {
             permutedSyntax,
             parameterOffset: 1,
             receiverCallSyntax: ce,
-            receiverExpression: receiver,
-            pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+            receiverExpression: receiver
         )
         // Pad only fixed optional parameters; the carrier is synthesized below.
         if (argumentNames.IsDefault || isVariadic) && permutedArguments.Length < fixedUserParamCount {
@@ -2190,8 +2180,7 @@ internal partial class OverloadResolver {
                 permutedSyntax,
                 parameterOffset,
                 receiverCallSyntax: ce,
-                receiverExpression: receiver,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                receiverExpression: receiver
             )
             for var i = 0; i < filledArguments.Count; i++ {
                 filledArguments[i] ??= CreateOptionalUserDefaultArgument(
@@ -2214,8 +2203,7 @@ internal partial class OverloadResolver {
             permutedSyntax,
             parameterOffset,
             receiverCallSyntax: ce,
-            receiverExpression: receiver,
-            pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+            receiverExpression: receiver
         )
         // ADR-0063 / issue #1319: pad any omitted trailing optional parameters
         // with their captured default values so the per-position conversion loop

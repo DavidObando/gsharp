@@ -2724,8 +2724,7 @@ internal partial class OverloadResolver {
                 syntax.Location,
                 getCurrentFunction(),
                 function.Parameters,
-                parameterSyntax,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                parameterSyntax
             )
             boundArguments = ImmutableArray.CreateBuilder[BoundExpression](permutedBound.Length)
             for var i = 0; i < permutedBound.Length; i++ {
@@ -2748,8 +2747,7 @@ internal partial class OverloadResolver {
             syntax.Location,
             getCurrentFunction(),
             function.Parameters,
-            parameterSyntax,
-            pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+            parameterSyntax
         )
         if isVariadic && boundArguments.Count < fixedParamCount {
             let paddedSyntax = [fixedParamCount]ExpressionSyntax?

@@ -2496,8 +2496,7 @@ internal partial class ExpressionBinder {
                     getCurrentFunction(),
                     ctorParameters,
                     syntax.Arguments,
-                    ctorDownstreamMapping,
-                    pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                    ctorDownstreamMapping
                 )
             )
         }

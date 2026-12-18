@@ -70,7 +70,7 @@ class DebugInformationOptions {
     ].Empty
 
     /// Gets or sets source path prefix remappings (Roslyn `/pathmap:`
-    /// semantics) applied to Portable PDB document names. When non-empty,
+    /// semantics) applied to Portable PDB documents and synthesized CallerFilePath arguments. When non-empty,
     /// sidecar CodeView entries also emit only the bare PDB file name.
     prop PathMap ImmutableArray[KeyValuePair[string, string]] {
         get {

@@ -2634,8 +2634,7 @@ internal partial class OverloadResolver {
             diagnosticLocation,
             getCurrentFunction(),
             parameters,
-            parameterSyntax,
-            pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+            parameterSyntax
         )
         for var i = 0; i < parameters.Length; i++ {
             if (filled[i]) {

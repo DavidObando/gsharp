@@ -68,8 +68,7 @@ internal partial class OverloadResolver {
                 parameters,
                 callSyntax.Arguments,
                 parameterMapping,
-                receiverArgCount,
-                pathMap: binderCtx.RootScope.GetBindingServices().BodyBindingOptions.PathMap
+                receiverArgCount
             )
         }
         let paramsIndex = parameters.Length - 1

@@ -2615,8 +2615,7 @@ internal partial class ExpressionBinder {
                             getCurrentFunction(),
                             inheritedParameters,
                             ce.Arguments,
-                            inheritedDownstreamMapping,
-                            pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                            inheritedDownstreamMapping
                         )
                     )
                 }
@@ -3424,8 +3423,7 @@ internal partial class ExpressionBinder {
                     downstreamMapping,
                     receiverArgCount: 1,
                     receiverCallSyntax: ce,
-                    receiverExpression: receiver,
-                    pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                    receiverExpression: receiver
                 )
             )
         }
@@ -3620,8 +3618,7 @@ internal partial class ExpressionBinder {
                     parameterMapping,
                     receiverArgCount,
                     receiverCallSyntax: call,
-                    receiverExpression: receiver,
-                    pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                    receiverExpression: receiver
                 )
             )
             parameterMapping = default(ImmutableArray[int32])
@@ -5813,8 +5810,7 @@ internal partial class ExpressionBinder {
                 getCurrentFunction(),
                 parameters,
                 ce.Arguments,
-                downstreamMapping,
-                pathMap: $scope.GetBindingServices().BodyBindingOptions.PathMap
+                downstreamMapping
             )
         )
         if resolution.IsExpanded {

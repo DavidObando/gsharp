@@ -1032,8 +1032,7 @@ internal data struct BodyBindingOptions(
     DirtyMembersOnly bool = false,
     RelocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics] = default(
         ImmutableArray[RelocatedMemberDiagnostics]
-    ),
-    PathMap ImmutableArray[KeyValuePair[string, string]] = default(ImmutableArray[KeyValuePair[string, string]])
+    )
 ) {
     func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly && DirtyTrees != nil && tree != nil && DirtyTrees.Contains(
         tree

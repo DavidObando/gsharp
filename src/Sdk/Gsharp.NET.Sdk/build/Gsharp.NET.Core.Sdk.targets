@@ -268,7 +268,9 @@
       <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' != '' and '$(_GsharpIntermediateFallbackPathMap)' != ''">$(_GsharpProjectFallbackPathMap),$(_GsharpIntermediateFallbackPathMap)</_GsharpFallbackPathMap>
       <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' != '' and '$(_GsharpIntermediateFallbackPathMap)' == ''">$(_GsharpProjectFallbackPathMap)</_GsharpFallbackPathMap>
       <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' == '' and '$(_GsharpIntermediateFallbackPathMap)' != ''">$(_GsharpIntermediateFallbackPathMap)</_GsharpFallbackPathMap>
-      <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' != ''">$(PathMap),$(_GsharpFallbackPathMap)</PathMap>
+      <!-- Only an odd run of trailing commas already contains an entry separator. -->
+      <_GsharpMapSeparator Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(PathMap)', '(^|[^,])(,,)*,\z'))">,</_GsharpMapSeparator>
+      <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' != ''">$(PathMap)$(_GsharpMapSeparator)$(_GsharpFallbackPathMap)</PathMap>
       <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' == ''">$(_GsharpFallbackPathMap)</PathMap>
     </PropertyGroup>
   </Target>

@@ -12,6 +12,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
+import System.Threading
 
 /// Decoded caller-info attributes on a G# or imported CLR parameter.
 internal data struct CallerInfoAttributes(
@@ -31,8 +32,7 @@ internal data struct CallerInfoAttributes(
 internal data struct CallerInfoContext(
     Location TextLocation,
     EnclosingFunction FunctionSymbol?,
-    ResolveArgumentText((string) -> string?)?,
-    PathMap ImmutableArray[KeyValuePair[string, string]] = default(ImmutableArray[KeyValuePair[string, string]])
+    ResolveArgumentText((string) -> string?)?
 ) : IEquatable[CallerInfoContext] {
     /// Gets whether this context carries a real call site.
     internal prop HasCallSite bool -> Location.Text != nil || EnclosingFunction != nil || ResolveArgumentText != nil
@@ -41,6 +41,24 @@ internal data struct CallerInfoContext(
 /// Resolves C# caller-info attributes for omitted optional parameters on both
 /// G# declarations and imported CLR metadata (issue #6478).
 internal shared class CallerInfo {
+    // The compilation scopes both binding passes. Workers inherit the map, independently of body reuse.
+    private let currentPathMap AsyncLocal[ImmutableArray[KeyValuePair[string, string]]] = AsyncLocal[
+        ImmutableArray[KeyValuePair[string, string]]
+    ]()
+
+    internal struct PathMapScope : IDisposable {
+        private let previous ImmutableArray[KeyValuePair[string, string]]
+
+        internal init(pathMap ImmutableArray[KeyValuePair[string, string]]) {
+            previous = CallerInfo.currentPathMap.Value
+            CallerInfo.currentPathMap.Value = pathMap
+        }
+
+        func Dispose() {
+            CallerInfo.currentPathMap.Value = previous
+        }
+    }
+
     private const CallerLineNumberFullName string = "System.Runtime.CompilerServices.CallerLineNumberAttribute"
     private const CallerFilePathFullName string = "System.Runtime.CompilerServices.CallerFilePathAttribute"
     private const CallerMemberNameFullName string = "System.Runtime.CompilerServices.CallerMemberNameAttribute"
@@ -189,8 +207,7 @@ internal shared class CallerInfo {
         parameterOffset int32 = 0,
         receiverText string? = nil,
         receiverCallSyntax CallExpressionSyntax? = nil,
-        receiverExpression BoundExpression? = nil,
-        pathMap ImmutableArray[KeyValuePair[string, string]] = default(ImmutableArray[KeyValuePair[string, string]])
+        receiverExpression BoundExpression? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -216,8 +233,7 @@ internal shared class CallerInfo {
                 }
             }
             return default(string?)
-        },
-        pathMap
+        }
     )
 
     /// Builds caller-info context for a G# call with positional argument syntax.
@@ -226,8 +242,7 @@ internal shared class CallerInfo {
         enclosingFunction FunctionSymbol?,
         parameters ImmutableArray[ParameterSymbol],
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
-        suppliedCount int32,
-        pathMap ImmutableArray[KeyValuePair[string, string]] = default(ImmutableArray[KeyValuePair[string, string]])
+        suppliedCount int32
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -247,8 +262,7 @@ internal shared class CallerInfo {
                 }
                 return default(string?)
             }
-        },
-        pathMap
+        }
     )
 
     /// Builds caller-info context for an imported CLR call.
@@ -261,8 +275,7 @@ internal shared class CallerInfo {
         receiverArgCount int32 = 0,
         receiverText string? = nil,
         receiverCallSyntax CallExpressionSyntax? = nil,
-        receiverExpression BoundExpression? = nil,
-        pathMap ImmutableArray[KeyValuePair[string, string]] = default(ImmutableArray[KeyValuePair[string, string]])
+        receiverExpression BoundExpression? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -303,8 +316,7 @@ internal shared class CallerInfo {
                 }
             }
             return default(string?)
-        },
-        pathMap
+        }
     )
 
     /// Builds caller-info context for an imported CLR call with positional argument syntax.
@@ -315,8 +327,7 @@ internal shared class CallerInfo {
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
         suppliedCount int32,
         receiverText string? = nil,
-        resolveReceiverText(() -> string?)? = nil,
-        pathMap ImmutableArray[KeyValuePair[string, string]] = default(ImmutableArray[KeyValuePair[string, string]])
+        resolveReceiverText(() -> string?)? = nil
     ) CallerInfoContext -> CallerInfoContext(
         location,
         enclosingFunction,
@@ -348,8 +359,7 @@ internal shared class CallerInfo {
                 }
                 return default(string?)
             }
-        },
-        pathMap
+        }
     )
 
     /// Computes the C# caller member name for the active enclosing function.
@@ -412,7 +422,7 @@ internal shared class CallerInfo {
         if attributes.HasCallerFilePath &&
             callerInfo.Location.Text != nil &&
             TryCreateStringArgument(
-            SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, callerInfo.PathMap),
+            SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, currentPathMap.Value),
             targetType
         ) is {} filePathArgument {
             return filePathArgument

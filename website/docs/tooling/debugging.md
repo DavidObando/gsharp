@@ -39,7 +39,7 @@ Use `gsc` debug flags directly or set the matching MSBuild properties in a `.gsp
 | `/deterministic-` | Disable deterministic emit. |
 | `/deterministic-source-paths`, `/deterministic-source-paths+` | Emit directory-independent CodeView PDB paths (bare file name) for sidecar PDBs. |
 | `/deterministic-source-paths-` | Preserve absolute local sidecar PDB paths in CodeView entries. |
-| `/pathmap:<K1=V1,K2=V2>` | Remap source path prefixes in Portable PDB document names and emit a bare CodeView PDB file name. |
+| `/pathmap:<K1=V1,K2=V2>` | Remap source path prefixes in Portable PDB document names and omitted `CallerFilePath` arguments and emit a bare CodeView PDB file name. |
 
 ```bash
 gsc Program.gs /out:bin/App.dll /debug:portable /pdb:bin/App.pdb
