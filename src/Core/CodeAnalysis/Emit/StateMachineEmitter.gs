@@ -1163,6 +1163,28 @@ internal class StateMachineEmitter {
                 NullabilityFreeReason.TypeLiteral
             )
             let builderField = FieldSymbol("<>t__builder", builderFieldType, Accessibility.Public)
+            let initialThreadField FieldSymbol? = if plan.IsEnumerable {
+                FieldSymbol("<>l__initialThreadId", TypeSymbol.Int32, Accessibility.Public)
+            } else {
+                nil
+            }
+            let ecParam ParameterSymbol? = if plan.IsEnumerable {
+                this.FindEnumeratorCancellationParameter(plan.Function.Parameters)
+            } else {
+                nil
+            }
+            let combinedTokensField FieldSymbol? = if ecParam != nil {
+                FieldSymbol(
+                    "<>x__combinedTokens",
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        typeof(CancellationTokenSource),
+                        NullabilityFreeReason.TypeLiteral
+                    ),
+                    Accessibility.Public
+                )
+            } else {
+                nil
+            }
             let fields = ImmutableArray.CreateBuilder[FieldSymbol]()
             fields.Add(stateField)
             fields.Add(currentField)
@@ -1170,23 +1192,48 @@ internal class StateMachineEmitter {
             fields.Add(disposeModeField)
             fields.Add(disposeExceptionField)
             fields.Add(builderField)
+            if initialThreadField != nil {
+                fields.Add(initialThreadField)
+            }
+            if combinedTokensField != nil {
+                fields.Add(combinedTokensField)
+            }
             let fieldMap = Dictionary[VariableSymbol, FieldSymbol]()
             let parameterFields = Dictionary[ParameterSymbol, FieldSymbol]()
+            let replayFields = Dictionary[ParameterSymbol, FieldSymbol]()
             for parameter in plan.Function.Parameters {
-                let field = FieldSymbol("<>3__" + parameter.Name, parameter.Type, Accessibility.Public)
-                fields.Add(field)
-                fieldMap[parameter] = field
-                parameterFields[parameter] = field
+                if plan.IsEnumerable {
+                    // Use `<>p__` for active slots so parameter names such as
+                    // `disposeMode` never collide with `<>w__disposeMode`.
+                    let field = FieldSymbol("<>p__" + parameter.Name, parameter.Type, Accessibility.Public)
+                    let replayField = FieldSymbol("<>3__" + parameter.Name, parameter.Type, Accessibility.Public)
+                    fields.Add(field)
+                    fields.Add(replayField)
+                    fieldMap[parameter] = field
+                    parameterFields[parameter] = field
+                    replayFields[parameter] = replayField
+                } else {
+                    let field = FieldSymbol("<>3__" + parameter.Name, parameter.Type, Accessibility.Public)
+                    fields.Add(field)
+                    fieldMap[parameter] = field
+                    parameterFields[parameter] = field
+                }
             }
             // Issue #641: hoist `this` (the user-class receiver) into a field
             // so the MoveNext body can access instance members of the enclosing
             // class across yield/await suspension points.
             var thisProxyField FieldSymbol? = nil
+            var replayThisField FieldSymbol? = nil
             if plan.Function.ThisParameter is {} thisParam && plan.Function.ReceiverType is {} receiverType {
                 let proxy = FieldSymbol("<>4__this", receiverType, Accessibility.Public)
                 thisProxyField = proxy
                 fields.Add(proxy)
                 fieldMap[thisParam] = proxy
+                if plan.IsEnumerable {
+                    let replay = FieldSymbol("<>3__<>4__this", receiverType, Accessibility.Public)
+                    replayThisField = replay
+                    fields.Add(replay)
+                }
             }
             var hoistedOrdinal = 1
             for local in plan.HoistedLocals {
@@ -1431,7 +1478,8 @@ internal class StateMachineEmitter {
                 disposeExceptionField,
                 builderField,
                 fieldMap,
-                awaiterPoolFields
+                awaiterPoolFields,
+                combinedTokensField
             )
             this.lambdaBodies[moveNext] = Lowerer.Lower(moveNextBody)
             // get_Current: return this.<>2__current;
@@ -1492,28 +1540,34 @@ internal class StateMachineEmitter {
                 builderField,
                 moveNext
             )
-            // GetAsyncEnumerator: return this (with state set to -1)
-            if getAsyncEnumerator != nil {
+            // GetAsyncEnumerator: reuse initial instance or clone fresh state machine and bind tokens.
+            if getAsyncEnumerator != nil && initialThreadField != nil {
                 this.lambdaBodies[getAsyncEnumerator] = this.BuildGetAsyncEnumeratorBody(
                     getAsyncEnumerator,
                     smClass,
                     stateField,
-                    disposeModeField,
+                    initialThreadField,
+                    builderField,
+                    combinedTokensField,
+                    ecParam,
                     plan.Function.Parameters,
-                    parameterFields
+                    parameterFields,
+                    replayFields,
+                    thisProxyField,
+                    replayThisField
                 )
             }
             // IValueTaskSource<bool>.GetStatus(short token): return promise.GetStatus(token);
             this.lambdaBodies[getStatus] = this.BuildVtsGetStatusBody(getStatus, smClass, promiseField)
             // IValueTaskSource<bool>.GetResult(short token): return promise.GetResult(token);
-            this.lambdaBodies[getResult] = this.BuildVtsGetResultBody(getResult, smClass, promiseField)
+            this.lambdaBodies[getResult] = this.BuildVtsGetResultBody(getResult, smClass, stateField, promiseField)
             // IValueTaskSource<bool>.OnCompleted(...): promise.OnCompleted(continuation, state, token, flags);
             this.lambdaBodies[onCompleted] = this.BuildVtsOnCompletedBody(onCompleted, smClass, promiseField)
             // IAsyncStateMachine.SetStateMachine: no-op (just return)
             this.lambdaBodies[setStateMachine] = Lowerer.Lower(
                 BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, nil)))
             )
-            // Kickoff body: new SM { state = -3, params..., <>4__this = this }.
+            // Enumerables start at -2; enumerators start idle at -3.
             // Issue #1489: when the SM is generic, the kickoff literal target
             // must be the CONSTRUCTED instance `<gen>d__1<MVar(0),…>` (over the
             // type parameters still in scope at the kickoff method) so the
@@ -1528,6 +1582,16 @@ internal class StateMachineEmitter {
                     this.emitCtx.References.MapClrTypeToReferences
                 )!!
             }
+            let kickoffParamFields = if plan.IsEnumerable {
+                replayFields
+            } else {
+                parameterFields
+            }
+            let kickoffThisField = if plan.IsEnumerable {
+                replayThisField
+            } else {
+                thisProxyField
+            }
             this.IteratorKickoffBodies[plan.Function] = Lowerer.Lower(
                 BoundBlockStatement(
                     nil,
@@ -1537,10 +1601,11 @@ internal class StateMachineEmitter {
                             this.CreateAsyncIteratorKickoffLiteral(
                                 kickoffSmType,
                                 stateField,
+                                initialThreadField,
                                 builderField,
-                                parameterFields,
+                                kickoffParamFields,
                                 plan.Function.Parameters,
-                                thisProxyField,
+                                kickoffThisField,
                                 plan.Function
                             )
                         )
@@ -1701,6 +1766,38 @@ internal class StateMachineEmitter {
             )
         )
         stmts.Add(BoundIfStatement(nil, finishedCheck, earlyReturn, nil))
+        // Reject running and awaiting moves before disposal can reset their pending promise.
+        let runningOrAwaiting = BoundBinaryExpression(
+            nil,
+            BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, stateField),
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.GreaterOrEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32),
+                "int32 comparison exists for async iterator disposal",
+                expression: "BoundBinaryOperator.Bind(SyntaxKind.GreaterOrEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32)"
+            ),
+            BoundLiteralExpression(nil, StateMachineStates.NotStartedOrRunningState)
+        )
+        let notSupportedType = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(NotSupportedException),
+            NullabilityFreeReason.TypeLiteral
+        )
+        stmts.Add(
+            BoundIfStatement(
+                nil,
+                runningOrAwaiting,
+                BoundThrowStatement(
+                    nil,
+                    BoundClrConstructorCallExpression(
+                        nil,
+                        typeof(NotSupportedException),
+                        BclMember.Ctor(typeof(NotSupportedException)),
+                        ImmutableArray[BoundExpression].Empty,
+                        notSupportedType
+                    )
+                ),
+                nil
+            )
+        )
         // this.<>w__disposeMode = true;
         stmts.Add(
             BoundExpressionStatement(
@@ -1788,13 +1885,36 @@ internal class StateMachineEmitter {
         return Lowerer.Lower(BoundBlockStatement(nil, stmts.ToImmutable()))
     }
 
+    private func FindEnumeratorCancellationParameter(parameters ImmutableArray[ParameterSymbol]) ParameterSymbol? {
+        if parameters.IsDefaultOrEmpty {
+            return nil
+        }
+        for userParam in parameters {
+            if KnownAttributes.FindEnumeratorCancellation(userParam.Attributes) == nil {
+                continue
+            }
+            if !EmitMetadataHelpers.IsAuthenticatedBclType(userParam.Type, "System.Threading.CancellationToken") {
+                // Binder already reported GS0207; skip emit-time threading.
+                continue
+            }
+            return userParam
+        }
+        return nil
+    }
+
     private func BuildGetAsyncEnumeratorBody(
         getAsyncEnumerator FunctionSymbol,
         smClass StructSymbol,
         stateField FieldSymbol,
-        disposeModeField FieldSymbol,
+        initialThreadField FieldSymbol,
+        builderField FieldSymbol,
+        combinedTokensField FieldSymbol?,
+        ecParam ParameterSymbol?,
         userParameters ImmutableArray[ParameterSymbol],
-        parameterFields Dictionary[ParameterSymbol, FieldSymbol]
+        parameterFields Dictionary[ParameterSymbol, FieldSymbol],
+        replayFields Dictionary[ParameterSymbol, FieldSymbol],
+        thisProxyField FieldSymbol?,
+        replayThisField FieldSymbol?
     ) BoundBlockStatement {
         let thisParam = Invariant.Required(
             getAsyncEnumerator.ThisParameter,
@@ -1802,94 +1922,193 @@ internal class StateMachineEmitter {
             expression: "getAsyncEnumerator.ThisParameter"
         )
         let ctParam = getAsyncEnumerator.Parameters[0]
+        let Read = func (field FieldSymbol) BoundExpression {
+            return BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, field)
+        }
+        let WriteTo = func (target VariableSymbol, field FieldSymbol, value BoundExpression) BoundStatement {
+            return BoundExpressionStatement(nil, BoundFieldAssignmentExpression(nil, target, smClass, field, value))
+        }
         let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
-        // this.<>1__state = -1; (running state)
-        stmts.Add(
-            BoundExpressionStatement(
-                nil,
-                BoundFieldAssignmentExpression(
-                    nil,
+        let enumeratorLocal = LocalVariableSymbol("<>enumerator", isReadOnly: false, smClass)
+        stmts.Add(BoundVariableDeclaration(nil, enumeratorLocal, BoundDefaultExpression(nil, smClass)))
+        // Reuse this instance only on the first enumeration from the kickoff thread.
+        let intEqual = Invariant.Required(
+            BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32),
+            "int32 equality exists for async iterator reuse",
+            expression: "BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32)"
+        )
+        let unused = BoundBinaryExpression(
+            nil,
+            Read(stateField),
+            intEqual,
+            BoundLiteralExpression(nil, StateMachineStates.FinishedState)
+        )
+        let sameThread = BoundBinaryExpression(nil, Read(initialThreadField), intEqual, this.IteratorThreadId())
+        let eligible = BoundBinaryExpression(
+            nil,
+            unused,
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.AmpersandAmpersandToken, TypeSymbol.Bool, TypeSymbol.Bool),
+                "boolean conjunction exists for async iterator reuse",
+                expression: "BoundBinaryOperator.Bind(SyntaxKind.AmpersandAmpersandToken, TypeSymbol.Bool, TypeSymbol.Bool)"
+            ),
+            sameThread
+        )
+        let reuseBlock = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                WriteTo(
                     thisParam,
-                    smClass,
                     stateField,
-                    BoundLiteralExpression(nil, StateMachineStates.NotStartedOrRunningState)
+                    BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState)
+                ),
+                WriteTo(thisParam, initialThreadField, BoundLiteralExpression(nil, 0)),
+                BoundExpressionStatement(
+                    nil,
+                    BoundAssignmentExpression(nil, enumeratorLocal, BoundVariableExpression(nil, thisParam))
                 )
             )
         )
-        // this.<>w__disposeMode = false; (reset dispose flag for re-enumeration)
-        stmts.Add(
-            BoundExpressionStatement(
-                nil,
-                BoundFieldAssignmentExpression(
-                    nil,
-                    thisParam,
-                    smClass,
-                    disposeModeField,
-                    BoundLiteralExpression(nil, false)
-                )
-            )
+        let cloneInits = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
+        cloneInits.Add(
+            BoundFieldInitializer(stateField, BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState))
         )
-        // Issue #180 / ADR-0040: thread the runtime-supplied cancellation
-        // token into the user's @EnumeratorCancellation parameter. The C#
-        // semantics combine the original kickoff token with the per-enumerator
-        // token via CancellationTokenSource.CreateLinkedTokenSource; for this
-        // slice we adopt the conservative "override when meaningful" rule:
-        // if the caller passed a real (cancellable) token via WithCancellation,
-        // assign it to the parameter field; otherwise keep the kickoff value.
-        //     if (cancellationToken.CanBeCanceled) {
-        //         this.<param> = cancellationToken;
-        //     }
-        if !userParameters.IsDefaultOrEmpty {
-            for userParam in userParameters {
-                let ecAttr BoundAttribute? = KnownAttributes.FindEnumeratorCancellation(userParam.Attributes)
-                if ecAttr == nil {
-                    continue
-                }
-                let isCancellationToken = EmitMetadataHelpers.IsAuthenticatedBclType(
-                    userParam.Type,
-                    "System.Threading.CancellationToken"
-                )
-                if !isCancellationToken {
-                    // Binder already reported GS0207; skip emit-time threading.
-                    continue
-                }
-                if !parameterFields.TryGetValue(userParam, out var paramField) {
-                    continue
-                }
-                let canBeCanceledGetter = BclMember.Getter(typeof(CancellationToken), "CanBeCanceled")
-                let canBeCanceledCall = BoundImportedInstanceCallExpression(
+        let createMethod = BclMember.Method(typeof(AsyncIteratorMethodBuilder), "Create", Type.EmptyTypes)
+        cloneInits.Add(
+            BoundFieldInitializer(
+                builderField,
+                BoundClrStaticCallExpression(
                     nil,
-                    BoundAddressOfExpression(nil, BoundVariableExpression(nil, ctParam)),
-                    canBeCanceledGetter,
-                    TypeSymbol.Bool,
+                    createMethod,
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        typeof(AsyncIteratorMethodBuilder),
+                        NullabilityFreeReason.TypeLiteral
+                    ),
                     ImmutableArray[BoundExpression].Empty
                 )
-                let assign = BoundExpressionStatement(
-                    nil,
-                    BoundFieldAssignmentExpression(
-                        nil,
-                        thisParam,
-                        smClass,
-                        paramField,
-                        BoundVariableExpression(nil, ctParam)
-                    )
-                )
-                stmts.Add(
-                    BoundIfStatement(
-                        nil,
-                        canBeCanceledCall,
-                        BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](assign)),
-                        elseStatement: nil
-                    )
-                )
-                // Only one parameter may carry the marker; if a user wrote
-                // multiple, the binder accepts the first and downstream emit
-                // honours that same parameter.
-                break
-            }
+            )
+        )
+        for parameter in userParameters {
+            let replayField = replayFields[parameter]
+            cloneInits.Add(BoundFieldInitializer(replayField, Read(replayField)))
         }
-        // return this;
-        stmts.Add(BoundReturnStatement(nil, BoundVariableExpression(nil, thisParam)))
+        if replayThisField != nil {
+            cloneInits.Add(BoundFieldInitializer(replayThisField, Read(replayThisField)))
+        }
+        let cloneBlock = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](
+                BoundExpressionStatement(
+                    nil,
+                    BoundAssignmentExpression(
+                        nil,
+                        enumeratorLocal,
+                        BoundStructLiteralExpression(nil, smClass, cloneInits.ToImmutable())
+                    )
+                )
+            )
+        )
+        stmts.Add(BoundIfStatement(nil, eligible, reuseBlock, cloneBlock))
+        // Copy kickoff replay fields into active working fields on the enumerator.
+        for parameter in userParameters {
+            if ecParam != nil && object.ReferenceEquals(parameter, ecParam) {
+                continue
+            }
+            stmts.Add(WriteTo(enumeratorLocal, parameterFields[parameter], Read(replayFields[parameter])))
+        }
+        if thisProxyField != nil && replayThisField != nil {
+            stmts.Add(WriteTo(enumeratorLocal, thisProxyField, Read(replayThisField)))
+        }
+        // Issue #6575 / ADR-0040: link kickoff and GetAsyncEnumerator tokens when both
+        // can be canceled and differ; avoid allocating a CancellationTokenSource otherwise.
+        if ecParam != nil && combinedTokensField != nil && parameterFields.TryGetValue(
+            ecParam,
+            out var activeEcField
+        ) &&
+            replayFields.TryGetValue(ecParam, out var replayEcField) {
+            let ctType = TypeSymbol.FromClrTypeWithoutNullability(
+                typeof(CancellationToken),
+                NullabilityFreeReason.TypeLiteral
+            )
+            let ctsType = TypeSymbol.FromClrTypeWithoutNullability(
+                typeof(CancellationTokenSource),
+                NullabilityFreeReason.TypeLiteral
+            )
+            let directLocal = LocalVariableSymbol("<>directCt", isReadOnly: false, ctType)
+            stmts.Add(BoundVariableDeclaration(nil, directLocal, Read(replayEcField)))
+            let canBeCanceledGetter = BclMember.Getter(typeof(CancellationToken), "CanBeCanceled")
+            let passedCanCancel = BoundImportedInstanceCallExpression(
+                nil,
+                BoundAddressOfExpression(nil, BoundVariableExpression(nil, ctParam)),
+                canBeCanceledGetter,
+                TypeSymbol.Bool,
+                ImmutableArray[BoundExpression].Empty
+            )
+            let directCanCancel = BoundImportedInstanceCallExpression(
+                nil,
+                BoundAddressOfExpression(nil, BoundVariableExpression(nil, directLocal)),
+                canBeCanceledGetter,
+                TypeSymbol.Bool,
+                ImmutableArray[BoundExpression].Empty
+            )
+            let equalsMethod = BclMember.Method(typeof(CancellationToken), "Equals", typeof(CancellationToken))
+            let tokensEqual = BoundImportedInstanceCallExpression(
+                nil,
+                BoundAddressOfExpression(nil, BoundVariableExpression(nil, directLocal)),
+                equalsMethod,
+                TypeSymbol.Bool,
+                ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, ctParam))
+            )
+            let createLinkedMethod = BclMember.Method(
+                typeof(CancellationTokenSource),
+                "CreateLinkedTokenSource",
+                typeof(CancellationToken),
+                typeof(CancellationToken)
+            )
+            let linkedCtsLocal = LocalVariableSymbol("<>linkedCts", isReadOnly: false, ctsType)
+            let linkedCtsCall = BoundClrStaticCallExpression(
+                nil,
+                createLinkedMethod,
+                ctsType,
+                ImmutableArray.Create[BoundExpression](
+                    BoundVariableExpression(nil, directLocal),
+                    BoundVariableExpression(nil, ctParam)
+                )
+            )
+            let tokenGetter = BclMember.Getter(typeof(CancellationTokenSource), "Token")
+            let linkedTokenCall = BoundImportedInstanceCallExpression(
+                nil,
+                BoundVariableExpression(nil, linkedCtsLocal),
+                tokenGetter,
+                ctType,
+                ImmutableArray[BoundExpression].Empty
+            )
+            let assignDirect = BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](
+                    WriteTo(enumeratorLocal, activeEcField, BoundVariableExpression(nil, directLocal))
+                )
+            )
+            let assignPassed = BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](
+                    WriteTo(enumeratorLocal, activeEcField, BoundVariableExpression(nil, ctParam))
+                )
+            )
+            let linkBoth = BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](
+                    BoundVariableDeclaration(nil, linkedCtsLocal, linkedCtsCall),
+                    WriteTo(enumeratorLocal, combinedTokensField, BoundVariableExpression(nil, linkedCtsLocal)),
+                    WriteTo(enumeratorLocal, activeEcField, linkedTokenCall)
+                )
+            )
+            let bothCancellableBranch = BoundIfStatement(nil, tokensEqual, assignDirect, linkBoth)
+            let passedCancellableBranch = BoundIfStatement(nil, directCanCancel, bothCancellableBranch, assignPassed)
+            stmts.Add(BoundIfStatement(nil, passedCanCancel, passedCancellableBranch, assignDirect))
+        }
+        // return <>enumerator;
+        stmts.Add(BoundReturnStatement(nil, BoundVariableExpression(nil, enumeratorLocal)))
         return Lowerer.Lower(BoundBlockStatement(nil, stmts.ToImmutable()))
     }
 
@@ -1926,9 +2145,9 @@ internal class StateMachineEmitter {
     private func BuildVtsGetResultBody(
         $func FunctionSymbol,
         smClass StructSymbol,
+        stateField FieldSymbol,
         promiseField FieldSymbol
     ) BoundBlockStatement {
-        // return promise.GetResult(token);
         let thisParam = Invariant.Required(
             $func.ThisParameter,
             "a state-machine method has an instance receiver",
@@ -1936,20 +2155,80 @@ internal class StateMachineEmitter {
         )
         let tokenParam = $func.Parameters[0]
         let promiseType = typeof(ManualResetValueTaskSourceCore[bool])
-        let method = BclMember.Method(promiseType, "GetResult", typeof(int16))
         let promiseAddr = BoundAddressOfExpression(
             nil,
             BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, promiseField)
         )
+        let statusType = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(ValueTaskSourceStatus),
+            NullabilityFreeReason.TypeLiteral
+        )
+        let status = LocalVariableSymbol("<>resultStatus", isReadOnly: false, statusType)
+        let statusCall = BoundImportedInstanceCallExpression(
+            nil,
+            promiseAddr,
+            BclMember.Method(promiseType, "GetStatus", typeof(int16)),
+            statusType,
+            ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, tokenParam))
+        )
         let call = BoundImportedInstanceCallExpression(
             nil,
             promiseAddr,
-            method,
+            BclMember.Method(promiseType, "GetResult", typeof(int16)),
             TypeSymbol.Bool,
             ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, tokenParam))
         )
+        let finished = BoundBinaryExpression(
+            nil,
+            BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, stateField),
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32),
+                "int32 equality exists for terminal promise consumption"
+            ),
+            BoundLiteralExpression(nil, StateMachineStates.FinishedState)
+        )
+        let completed = BoundBinaryExpression(
+            nil,
+            BoundVariableExpression(nil, status),
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.BangEqualsToken, statusType, statusType),
+                "value-task source statuses support inequality"
+            ),
+            BoundLiteralExpression(nil, int32(ValueTaskSourceStatus.Pending), statusType)
+        )
+        let consumedTerminalResult = BoundBinaryExpression(
+            nil,
+            finished,
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.AmpersandAmpersandToken, TypeSymbol.Bool, TypeSymbol.Bool),
+                "boolean conjunction exists for terminal promise consumption"
+            ),
+            completed
+        )
+        let reset = BoundExpressionStatement(
+            nil,
+            BoundImportedInstanceCallExpression(
+                nil,
+                promiseAddr,
+                BclMember.Method(promiseType, "Reset", Type.EmptyTypes),
+                TypeSymbol.Void,
+                ImmutableArray[BoundExpression].Empty
+            )
+        )
+        // Validate the token before cleanup; invalid or pending reads must not reset a live result.
+        let cleanup = BoundBlockStatement(
+            nil,
+            ImmutableArray.Create[BoundStatement](BoundIfStatement(nil, consumedTerminalResult, reset, nil))
+        )
+        let body = BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, call)))
         return Lowerer.Lower(
-            BoundBlockStatement(nil, ImmutableArray.Create[BoundStatement](BoundReturnStatement(nil, call)))
+            BoundBlockStatement(
+                nil,
+                ImmutableArray.Create[BoundStatement](
+                    BoundVariableDeclaration(nil, status, statusCall),
+                    BoundTryStatement(nil, body, ImmutableArray[BoundCatchClause].Empty, cleanup)
+                )
+            )
         )
     }
 
@@ -2027,6 +2306,7 @@ internal class StateMachineEmitter {
     private func CreateAsyncIteratorKickoffLiteral(
         smClass StructSymbol,
         stateField FieldSymbol,
+        initialThreadField FieldSymbol?,
         builderField FieldSymbol,
         parameterFields Dictionary[ParameterSymbol, FieldSymbol],
         parameters ImmutableArray[ParameterSymbol],
@@ -2034,9 +2314,15 @@ internal class StateMachineEmitter {
         kickoffFunction FunctionSymbol
     ) BoundStructLiteralExpression {
         let initializers = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
-        initializers.Add(
-            BoundFieldInitializer(stateField, BoundLiteralExpression(nil, StateMachineStates.InitialAsyncIteratorState))
-        )
+        let initialState = if initialThreadField != nil {
+            StateMachineStates.FinishedState
+        } else {
+            StateMachineStates.InitialAsyncIteratorState
+        }
+        initializers.Add(BoundFieldInitializer(stateField, BoundLiteralExpression(nil, initialState)))
+        if initialThreadField != nil {
+            initializers.Add(BoundFieldInitializer(initialThreadField, this.IteratorThreadId()))
+        }
         // Builder: AsyncIteratorMethodBuilder.Create()
         let createMethod = BclMember.Method(typeof(AsyncIteratorMethodBuilder), "Create", Type.EmptyTypes)
         initializers.Add(

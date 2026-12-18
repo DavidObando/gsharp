@@ -22,7 +22,8 @@ shared class StateMachineStates {
     /// `SetException` (spec §6.2, §12 corner case 7).
     const FinishedState int32 = -2
 
-    /// Initial state for async-iterators (`async IAsyncEnumerable<T>`).
+    /// Idle state for async enumerators before their first move.
+    /// Enumerable kickoff objects use (cref:FinishedState) until `GetAsyncEnumerator` selects this state.
     /// Yield states decrease from this value; await states still increase
     /// from (cref:FirstResumableAsyncState) (spec §10).
     const InitialAsyncIteratorState int32 = -3
