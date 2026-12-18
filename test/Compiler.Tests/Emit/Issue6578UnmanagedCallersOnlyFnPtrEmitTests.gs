@@ -20,6 +20,30 @@ import Xunit
 /// coverage for passing `&Method` on `@UnmanagedCallersOnly` static methods
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
+    @Theory
+    @InlineData("Pass")
+    @InlineData("RefBridge.PassUnscoped")
+    func FunctionPointer_OutRefReturn_CannotEscapeLocal(target string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `package Probe
+import Contracts
+import System.Diagnostics.CodeAnalysis
+func Pass(@UnscopedRef out value int32) ref int32 {
+    value = 42
+    return ref value
+}
+unsafe func Bad() ref int32 {
+    var value = 0
+    let pointer = &` + target + `
+    return ref pointer(out value)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "PointerOutEscape", source, fixture.AssemblyPath, executable: false)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0254", result.Diagnostics)
+        Assert.Contains("PointerOutEscape.gs(11,", result.Diagnostics)
+    }
+
     @Fact
     func FunctionPointer_NullConditionalRefReturn_LiftsValue() {
         using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
@@ -805,11 +829,13 @@ unsafe func Main() {
             "StackUnexpectedArrayType"
         }
 
-        private const ByRefContract string = `using System.Runtime.CompilerServices;
+        private const ByRefContract string = `using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 namespace Contracts {
     public struct GenericHolder<T> where T : unmanaged { public T Value; }
     public static unsafe class RefBridge {
+        public static ref int PassUnscoped([UnscopedRef] out int value) { value = 42; return ref value; }
         [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl), typeof(CallConvCdecl) })]
         public static int DuplicateConvention(int value) => value;
         [UnmanagedCallersOnly] public static bool BoolCallback(bool value) => value;

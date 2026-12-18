@@ -237,8 +237,8 @@ internal shared class RefCapabilities {
                     call.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments,
-                    trustParameterScopedContract: trustParameterScopedContract,
-                    widenUnverifiedOut: widenUnverifiedOut
+                    trustParameterScopedContract: false,
+                    widenUnverifiedOut: true
                 )
                 return true
             }
