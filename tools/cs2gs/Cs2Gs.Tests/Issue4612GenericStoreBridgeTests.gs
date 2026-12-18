@@ -505,6 +505,10 @@ public static class C
         public bool WasNull;
         public void Add(T value) => WasNull = value is null;
     }
+    public sealed class PairStore<TNode, TValue>
+    {
+        public void Add(TValue value) { }
+    }
 }
 #nullable enable
 namespace Imports
@@ -532,6 +536,7 @@ namespace Imports
             }
             let source = `#nullable enable
 using System;
+using System.Collections.Generic;
 using Imports;
 namespace Demo;
 public sealed class Node { }
@@ -539,6 +544,8 @@ public static class P
 {
     private static string? Get() => null;
     private static Node? GetNode() => null;
+    private static string[]? GetArray() => null;
+    private static List<string?>? GetList() => null;
 #nullable disable
     public static bool Run()
     {
@@ -551,6 +558,12 @@ public static class P
     {
         var nodeStore = new Store<Node>();
         nodeStore.Add(GetNode());
+        var arrayStore = new Store<string[]>();
+        arrayStore.Add(GetArray());
+        var listStore = new Store<List<string?>>();
+        listStore.Add(GetList());
+        var pairStore = new PairStore<Node, string>();
+        pairStore.Add(Get());
     }
     public static void Main() => Console.WriteLine(Run());
 }`
@@ -581,6 +594,9 @@ public static class P
             Assert.Contains("store.Add(Get())", printed)
             Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
+            Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
+            Assert.Contains("listStore.Add(GetList()!!)", printed)
+            Assert.Contains("pairStore.Add(Get()!!)", printed)
             let nativePath = Path.Combine(directory, "Native.dll")
             {
                 using let stream = File.Create(nativePath)

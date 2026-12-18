@@ -3967,27 +3967,26 @@ partial class CSharpToGSharpTranslator {
             }
             return declared is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Type} typeParameter &&
                 NullabilityImportAdapter.IsPlatformImportedTypeParameter(declared) &&
-                NullabilityImportAdapter.IsDeclaredOblivious(targetType) && !this.ContainsSourceDeclaredType(
-                targetType
+                NullabilityImportAdapter.IsDeclaredOblivious(targetType) && this.ReceiverSubstitutionsRemainPlatform(
+                parameter
             ) &&
                 !typeParameter.HasValueTypeConstraint &&
                 !typeParameter.HasUnmanagedTypeConstraint &&
                 this.TargetContractIsFrozenInMetadata(parameter)
         }
 
-        private func ContainsSourceDeclaredType(type ITypeSymbol?) bool {
-            if type == nil {
+        private func ReceiverSubstitutionsRemainPlatform(parameter IParameterSymbol) bool {
+            if parameter.ContainingSymbol is not IMethodSymbol method ||
+                method.ContainingType is not INamedTypeSymbol{IsGenericType: true} receiver {
                 return false
             }
-            return switch type {
-                case IArrayTypeSymbol array: this.ContainsSourceDeclaredType(array.ElementType)
-                case INamedTypeSymbol named: named.DeclaringSyntaxReferences.Length > 0 || named.TypeArguments.Any(
-                    (argument ITypeSymbol) -> this.ContainsSourceDeclaredType(argument)
-                )
-                case ITypeParameterSymbol typeParameter: typeParameter.DeclaringSyntaxReferences.Length > 0
-                case IPointerTypeSymbol pointer: this.ContainsSourceDeclaredType(pointer.PointedAtType)
-                default: false
-            }
+            return receiver.TypeArguments.All(
+                (argument ITypeSymbol) -> argument is INamedTypeSymbol named &&
+                    !named.IsGenericType &&
+                    named.IsReferenceType &&
+                    named.DeclaringSyntaxReferences.Length == 0 &&
+                    NullabilityImportAdapter.IsDeclaredOblivious(named)
+            )
         }
 
         // Issue #3865: true when <paramref name="targetSymbol"/> is a WRITE sink
