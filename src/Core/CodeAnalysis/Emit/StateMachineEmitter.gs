@@ -1766,6 +1766,38 @@ internal class StateMachineEmitter {
             )
         )
         stmts.Add(BoundIfStatement(nil, finishedCheck, earlyReturn, nil))
+        // Reject disposal during an await before it can reset the pending MoveNextAsync promise.
+        let awaiting = BoundBinaryExpression(
+            nil,
+            BoundFieldAccessExpression(nil, BoundVariableExpression(nil, thisParam), smClass, stateField),
+            Invariant.Required(
+                BoundBinaryOperator.Bind(SyntaxKind.GreaterOrEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32),
+                "int32 comparison exists for async iterator disposal",
+                expression: "BoundBinaryOperator.Bind(SyntaxKind.GreaterOrEqualsToken, TypeSymbol.Int32, TypeSymbol.Int32)"
+            ),
+            BoundLiteralExpression(nil, StateMachineStates.FirstResumableAsyncState)
+        )
+        let notSupportedType = TypeSymbol.FromClrTypeWithoutNullability(
+            typeof(NotSupportedException),
+            NullabilityFreeReason.TypeLiteral
+        )
+        stmts.Add(
+            BoundIfStatement(
+                nil,
+                awaiting,
+                BoundThrowStatement(
+                    nil,
+                    BoundClrConstructorCallExpression(
+                        nil,
+                        typeof(NotSupportedException),
+                        BclMember.Ctor(typeof(NotSupportedException)),
+                        ImmutableArray[BoundExpression].Empty,
+                        notSupportedType
+                    )
+                ),
+                nil
+            )
+        )
         // this.<>w__disposeMode = true;
         stmts.Add(
             BoundExpressionStatement(

@@ -13,6 +13,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Runtime.CompilerServices
 import System.Threading
 import System.Threading.Tasks.Sources
 
@@ -172,11 +173,8 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             } else {
                 stmts.Add(rewrittenBody)
             }
-            // End of body: state = -2; clear Current; dispose linked tokens; promise.SetResult(false);
             stmts.Add(BoundLabelStatement(nil, endOfBodyLabel))
-            stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
-            stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
-            EmitDisposeCombinedTokens(stmts, "end")
+            EmitCompletion(stmts, "end")
             stmts.Add(Stmt(EmitPromiseSetResult(false)))
             // Exit label for await suspension.
             stmts.Add(BoundLabelStatement(nil, exitLabel))
@@ -239,10 +237,7 @@ shared class AsyncIteratorMoveNextBodyBuilder {
 
         private func BuildCatchBody(exLocal LocalVariableSymbol) BoundBlockStatement {
             let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
-            // state = -2; clear Current; dispose linked tokens after user finally blocks unwind;
-            stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
-            stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
-            EmitDisposeCombinedTokens(stmts, "catch")
+            EmitCompletion(stmts, "catch")
             let exceptionType = TypeSymbol.FromClrTypeWithoutNullability(
                 typeof(Exception),
                 NullabilityFreeReason.TypeLiteral
@@ -285,6 +280,24 @@ shared class AsyncIteratorMoveNextBodyBuilder {
             )
             stmts.Add(BoundIfStatement(nil, completingDispose, Stmt(EmitPromiseSetResult(false)), Stmt(call)))
             return BoundBlockStatement(nil, stmts.ToImmutable())
+        }
+
+        private func EmitCompletion(stmts ImmutableArray[BoundStatement].Builder, localSuffix string) {
+            stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
+            stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
+            EmitDisposeCombinedTokens(stmts, localSuffix)
+            // Complete releases the builder's captured execution context before the consumer resumes.
+            stmts.Add(
+                Stmt(
+                    BoundImportedInstanceCallExpression(
+                        nil,
+                        BoundAddressOfExpression(nil, ReadField(builderField)),
+                        BclMember.Method(typeof(AsyncIteratorMethodBuilder), "Complete", Type.EmptyTypes),
+                        TypeSymbol.Void,
+                        ImmutableArray[BoundExpression].Empty
+                    )
+                )
+            )
         }
 
         private func EmitDisposeCombinedTokens(stmts ImmutableArray[BoundStatement].Builder, localSuffix string) {

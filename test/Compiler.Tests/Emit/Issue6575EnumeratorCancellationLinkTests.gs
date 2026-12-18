@@ -754,7 +754,249 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         await e3.DisposeAsync()
     }
 
+    @Theory
+    @InlineData("complete")
+    @InlineData("fault")
+    @InlineData("cancel")
+    @InlineData("dispose-before-first")
+    @InlineData("dispose-at-yield")
+    @InlineData("dispose-after-await")
+    @InlineData("dispose-finally-fault")
+    @InlineData("dispose-during-await")
+    @InlineData("dispose-during-first-await")
+    @InlineData("abandon-before-first")
+    @InlineData("abandon-after-await")
+    func LifetimeAndCallerRegistrations_MatchRoslyn(scenario string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let nativePath = fixture.CompileCSharp(LifetimeOracle, "LifetimeOracle6575")
+        let native = EmittedFixture.Load(nativePath).GetType("LifetimeOracle6575")!!
+        let probe = native.GetMethod("Probe")!!
+        let oracle = native.GetMethod("Stream")!!
+        let emittedPath = fixture.Compile(LifetimeStream, "LifetimeStream6575", executable: false)
+        IlVerifier.Verify(emittedPath)
+        let emitted = EmittedFixture
+            .Load(emittedPath)
+            .GetTypes()
+            .Single((t Type) -> t.Name == "<Program>")
+            .GetMethod("Stream", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+        let expected = cast[string](probe.Invoke(nil, []object? {oracle, scenario})!!)
+        let actual = cast[string](probe.Invoke(nil, []object? {emitted, scenario})!!)
+        Assert.Equal(expected, actual)
+    }
+
     shared {
+        private let LifetimeStream string = `import System
+import System.Collections.Generic
+import System.Runtime.CompilerServices
+import System.Threading
+import System.Threading.Tasks
+
+async func Stream(@EnumeratorCancellation ct CancellationToken, gate Task, mode int32) IAsyncEnumerable[int32] {
+    try {
+        if mode == 3 {
+            await gate
+        }
+        yield 1
+        await gate
+        ct.ThrowIfCancellationRequested()
+        if mode == 1 {
+            throw InvalidOperationException("body")
+        }
+        yield 2
+    } finally {
+        if mode == 2 {
+            throw InvalidOperationException("finally")
+        }
+    }
+}`
+
+        private let LifetimeOracle string = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class LifetimeOracle6575 {
+    const BindingFlags Fields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    static readonly AsyncLocal<object?> Marker = new();
+
+    public static async IAsyncEnumerable<int> Stream(
+        [EnumeratorCancellation] CancellationToken ct, Task gate, int mode) {
+        try {
+            if (mode == 3) await gate;
+            yield return 1;
+            await gate;
+            ct.ThrowIfCancellationRequested();
+            if (mode == 1) throw new InvalidOperationException("body");
+            yield return 2;
+        } finally {
+            if (mode == 2) throw new InvalidOperationException("finally");
+        }
+    }
+
+    sealed class State {
+        public IAsyncEnumerator<int>? Enumerator;
+        public CancellationTokenSource? Linked;
+        public WeakReference Context = new(null);
+        public WeakReference Sync = new(null);
+        public string PendingDispose = "none";
+    }
+
+    static void Check(bool value, string message) {
+        if (!value) throw new Exception(message);
+    }
+
+    static object? Field(object value, string name) {
+        var field = value.GetType().GetField(name, Fields);
+        Check(field != null, "Missing runtime field: " + name);
+        return field!.GetValue(value);
+    }
+
+    static int Registrations(CancellationTokenSource source) {
+        var registrations = Field(source, "_registrations");
+        if (registrations == null) return 0;
+        int count = 0;
+        for (var node = Field(registrations, "Callbacks"); node != null; node = Field(node, "Next"))
+            count++;
+        return count;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool Alive(WeakReference weak) => weak.IsAlive;
+
+    static void Collect() {
+        for (int i = 0; i < 3; i++) {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+    }
+
+    static bool Move(IAsyncEnumerator<int> enumerator) =>
+        enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+
+    static void Dispose(IAsyncEnumerator<int> enumerator) =>
+        enumerator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void CrossAwait(State state, TaskCompletionSource gate, string scenario, CancellationTokenSource direct) {
+        object payload = new();
+        var sync = new SynchronizationContext();
+        state.Context = new(payload);
+        state.Sync = new(sync);
+        var previous = SynchronizationContext.Current;
+        Marker.Value = payload;
+        SynchronizationContext.SetSynchronizationContext(sync);
+        ValueTask<bool> pending;
+        try {
+            pending = state.Enumerator!.MoveNextAsync();
+        } finally {
+            Marker.Value = null;
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+        Check(!pending.IsCompleted, "Expected a suspended await");
+        try {
+            if (scenario == "cancel") direct.Cancel();
+            if (scenario.StartsWith("dispose-during")) {
+                try {
+                    Task.Run(() => Dispose(state.Enumerator!)).WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                    state.PendingDispose = "accepted";
+                } catch (Exception ex) {
+                    state.PendingDispose = ex.GetType().Name;
+                }
+            }
+        } finally {
+            gate.SetResult();
+        }
+        try {
+            Check(pending.AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Yield after await");
+            Check(scenario != "fault" && scenario != "cancel", "Expected terminal exception");
+        } catch (OperationCanceledException) when (scenario == "cancel") { }
+          catch (InvalidOperationException ex) when (scenario == "fault" && ex.Message == "body") { }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static State Exercise(MethodInfo method, string scenario, CancellationTokenSource direct, CancellationTokenSource caller) {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int mode = scenario == "fault" ? 1 : scenario == "dispose-finally-fault" ? 2 : scenario == "dispose-during-first-await" ? 3 : 0;
+        var sequence = (IAsyncEnumerable<int>)method.Invoke(null, new object[] { direct.Token, gate.Task, mode })!;
+        var enumerator = sequence.GetAsyncEnumerator(caller.Token);
+        var state = new State { Enumerator = enumerator, Linked = (CancellationTokenSource)Field(enumerator, "<>x__combinedTokens")! };
+        Check(state.Linked != null, "Linked token source");
+        Check(Registrations(direct) == 1 && Registrations(caller) == 1, "Both callers must have one registration");
+        if (scenario.EndsWith("before-first")) {
+            if (scenario.StartsWith("dispose")) Dispose(enumerator);
+            return state;
+        }
+        if (mode != 3) Check(Move(enumerator), "First yield");
+        if (scenario == "dispose-at-yield" || scenario == "dispose-finally-fault") {
+            try {
+                Dispose(enumerator);
+                Check(mode != 2, "Expected finally exception");
+            } catch (InvalidOperationException ex) when (mode == 2 && ex.Message == "finally") { }
+        } else {
+            CrossAwait(state, gate, scenario, direct);
+            if (scenario == "complete") Check(!Move(enumerator), "Completion");
+            else if (!scenario.StartsWith("abandon") && scenario != "fault" && scenario != "cancel") Dispose(enumerator);
+        }
+        return state;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static (WeakReference Enumerator, WeakReference Linked) Release(State state) {
+        var result = (new WeakReference(state.Enumerator), new WeakReference(state.Linked));
+        state.Enumerator = null;
+        state.Linked = null;
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool IsDisposed(State state) {
+        try { _ = state.Linked!.Token; return false; }
+        catch (ObjectDisposedException) { return true; }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static string Inspect(State state, string scenario, CancellationTokenSource direct, CancellationTokenSource caller) {
+        bool abandoned = scenario.StartsWith("abandon");
+        bool nulled = Field(state.Enumerator!, "<>x__combinedTokens") == null;
+        bool disposed = IsDisposed(state);
+        bool tokenReference = state.Enumerator!.GetType().GetFields(Fields)
+            .Where(field => field.FieldType == typeof(CancellationToken))
+            .Any(field => ReferenceEquals(Field(field.GetValue(state.Enumerator!)!, "_source"), state.Linked));
+        Check(nulled == !abandoned && disposed == !abandoned, "Terminal linked CTS cleanup");
+        Check(Registrations(caller) == (abandoned ? 1 : 0), "Caller registration cleanup");
+        if (scenario != "cancel") Check(Registrations(direct) == (abandoned ? 1 : 0), "Direct registration cleanup");
+        Collect();
+        bool contextAlive = Alive(state.Context);
+        bool syncAlive = Alive(state.Sync);
+        return $"null={nulled};disposed={disposed};tokenReference={tokenReference};context={contextAlive};sync={syncAlive};pendingDispose={state.PendingDispose}";
+    }
+
+    public static string Probe(MethodInfo method, string scenario) {
+        using var direct = new CancellationTokenSource();
+        using var caller = new CancellationTokenSource();
+        var state = Exercise(method, scenario, direct, caller);
+        bool abandoned = scenario.StartsWith("abandon");
+        var summary = Inspect(state, scenario, direct, caller);
+        var weak = Release(state);
+        Collect();
+        Check(!Alive(weak.Enumerator), "Enumerator retained after caller drops it");
+        Check(!Alive(state.Context) && !Alive(state.Sync), "Captured contexts retained after caller drops the enumerator");
+        Check(Alive(weak.Linked) == abandoned, "Linked CTS collectability with callers alive");
+        if (abandoned) {
+            direct.Dispose();
+            caller.Dispose();
+            Collect();
+            Check(!Alive(weak.Linked), "Linked CTS retained after callers are disposed");
+        }
+        GC.KeepAlive(direct);
+        GC.KeepAlive(caller);
+        return summary;
+    }
+}`
+
         private func GetCurrentField(stateMachine object) object? {
             let field FieldInfo? = stateMachine.GetType().GetField(
                 "<>2__current",
