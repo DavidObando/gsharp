@@ -2823,7 +2823,7 @@ partial class CSharpToGSharpTranslator {
             if symbol is IMethodSymbol returningMethod &&
                 !returningMethod.ReturnsByRef &&
                 !returningMethod.ReturnsByRefReadonly &&
-                NullabilityImportAdapter.IsDeclaredOblivious(declared) &&
+                NullabilityImportAdapter.IsPlatformImportedTypeParameter(declared) &&
                 PartialPartnerAllowsObliviousPromotion(symbol) &&
                 this.ObliviousMethodReturnsNullableRefStorage(returningMethod) {
                 return true
@@ -3647,7 +3647,8 @@ partial class CSharpToGSharpTranslator {
             // NullReferenceException; throw`), unlike C#'s erased `x!`, so a
             // gratuitous assertion on a legitimately-null argument turns a legal
             // C# call into a crash that translate, compile and ILVerify all pass.
-            if this.IsImportedObliviousNullableTarget(targetSymbol, targetType, writtenValue) {
+            if this.IsImportedObliviousNullableTarget(targetSymbol, targetType, writtenValue) ||
+                this.IsObliviousImportedClassTypeParameterTarget(targetSymbol, writtenValue) {
                 return false
             }
             // Issue #3886: the DECLARATION side deliberately never promotes a
@@ -3886,10 +3887,12 @@ partial class CSharpToGSharpTranslator {
         // CorePublicApiSnapshotTests). Everything else keeps its bridge: an
         // annotated method (`Assert.Contains<T>`), an explicit type argument
         // (`Identity<SyntaxNode>(x)`), a type parameter the result depends on
-        // (`List<string> names = Wrap(x)`), and a CLASS type parameter
-        // (`List<string>.Add(T)`), which the receiver fixes before the
-        // argument is seen. A constrained type parameter and a reduced
-        // extension invocation (whose `this` receiver is not in the parameter
+        // (`List<string> names = Wrap(x)`), and a non-null-annotated CLASS
+        // type parameter (`List<string>.Add(T)`), which the receiver fixes
+        // before the argument is seen. Oblivious class slots are handled by
+        // `IsObliviousImportedClassTypeParameterTarget`. A constrained method
+        // type parameter and a reduced extension invocation (whose `this`
+        // receiver is not in the parameter
         // list) keep their bridge: gsc would reject a nullable type argument
         // against the constraint, and the receiver's variance goes unexamined.
         private func IsObliviousImportedInferredTypeParameterTarget(
@@ -3942,6 +3945,32 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        // An imported class's oblivious type-parameter slot is emitted as a
+        // platform type after substitution. Passing a nullable value through it
+        // preserves C# behavior; `!!` would turn an allowed null into a throw.
+        private func IsObliviousImportedClassTypeParameterTarget(
+            targetSymbol ISymbol?,
+            writtenValue ExpressionSyntax? = nil
+        ) bool {
+            if targetSymbol is not IParameterSymbol parameter {
+                return false
+            }
+            let original = parameter.OriginalDefinition
+            let declared = if writtenValue != nil && this.IsExpandedParamsArgument(writtenValue, parameter) {
+                GetParamsElementType(original) ?? TranslationContext.GetRawCSharpParameterType(
+                    original,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+            } else {
+                TranslationContext.GetRawCSharpParameterType(original, RawRoslynTypeReason.PrePassAnalysis)
+            }
+            return declared is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Type} typeParameter &&
+                NullabilityImportAdapter.IsDeclaredOblivious(declared) &&
+                !typeParameter.HasValueTypeConstraint &&
+                !typeParameter.HasUnmanagedTypeConstraint &&
+                this.TargetContractIsFrozenInMetadata(parameter)
+        }
+
         // Issue #3865: true when <paramref name="targetSymbol"/> is a WRITE sink
         // (parameter, field or property) that exists only as CLR metadata and
         // whose own declared reference type carries no nullable annotation.
@@ -3955,13 +3984,11 @@ partial class CSharpToGSharpTranslator {
         //    can legitimately be emitted non-nullable, and a nullable argument to
         //    it really does need the bridge. Only a contract already frozen in
         //    metadata is read by gsc's import rule.
-        //  * ORIGINAL definition's type. `List<string>.Add(T item)` substitutes
-        //    to `string`, but the DECLARED parameter type is the type parameter
-        //    `T`, whose `NullableAnnotation.None` says nothing about
-        //    obliviousness — gsc binds the substituted `string` as non-null. Only
-        //    a member whose own declared type is a concrete oblivious reference
-        //    type qualifies, exactly as `IsImportedObliviousNullableMember` scopes
-        //    the read side.
+        //  * ORIGINAL definition's type. A substituted `string` cannot tell us
+        //    whether the declaration was a concrete oblivious reference position;
+        //    only that declared position qualifies here. Oblivious generic slots
+        //    use `IsObliviousImportedClassTypeParameterTarget` instead, exactly
+        //    as the read side distinguishes open slots from concrete positions.
         private func IsImportedObliviousNullableTarget(
             targetSymbol ISymbol?,
             targetType ITypeSymbol? = nil,

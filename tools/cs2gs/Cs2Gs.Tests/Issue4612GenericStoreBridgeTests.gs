@@ -24,7 +24,7 @@ import System.Threading.Tasks
 import Xunit
 
 /// Issue #4612 (option 1): cs2gs keeps its fail-fast `!!` when a maybe-null
-/// value is stored into a type-parameter or array-element slot, and now reports each such site
+/// value reaches non-nullable type-parameter or array-element storage, and reports each such site
 /// as `CS2GS-GENERIC-STORE-BRIDGE`, so the runtime change is visible at
 /// translate time. Explicit nullable storage can supply a complete inferred method argument without a bridge.
 /// @remarks Discrimination witness (ADR-0154): with `ReportStoreBridge` returning
@@ -491,6 +491,99 @@ public static class C
         )
         Assert.Contains("parameter 'value' | slot-type=Node", sites[4].Message, StringComparison.Ordinal)
         Assert.Contains("| result-depends-on-slot=yes |", sites[4].Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ObliviousConstructedTypeParameterSlot_PassesNullWithoutBridge() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "issue4612-oblivious-slot", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let librarySource = `namespace Imports
+{
+    public sealed class Store<T>
+    {
+        public bool WasNull;
+        public void Add(T value) => WasNull = value is null;
+    }
+}
+`
+            let libraryTree = CSharpSyntaxTree.ParseText(librarySource, CSharpParseOptions(LanguageVersion.Latest))
+            let library = CSharpCompilation.Create(
+                "Issue4612ObliviousStore",
+                []SyntaxTree{libraryTree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            let libraryPath = Path.Combine(directory, "Issue4612ObliviousStore.dll")
+            {
+                using let stream = File.Create(libraryPath)
+                let emitted = library.Emit(stream)
+                Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            }
+            let source = `#nullable enable
+using System;
+using Imports;
+namespace Demo;
+public static class P
+{
+    private static string? Get() => null;
+#nullable disable
+    public static bool Run()
+    {
+        var store = new Store<string>();
+        store.Add(Get());
+        return store.WasNull;
+    }
+    public static void Main() => Console.WriteLine(Run());
+}`
+            let references = CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(libraryPath))
+                .ToList()
+            let project = CSharpProjectLoader.LoadInMemory(
+                [](string, string){("Probe.cs", source)},
+                references,
+                outputKind: OutputKind.ConsoleApplication
+            )
+            let importedStore = project.Compilation.GetTypeByMetadataName("Imports.Store`1")!!
+            let add = importedStore.GetMembers("Add").OfType[IMethodSymbol]().Single()
+            let slotType = Assert.IsAssignableFrom[ITypeParameterSymbol](add.Parameters[0].Type)
+            Assert.Equal(NullableAnnotation.None, slotType.NullableAnnotation)
+            let diagnostics = project.Compilation.GetDiagnostics()
+            Assert.True(
+                !diagnostics.Any((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error),
+                string.Join(
+                    Environment.NewLine,
+                    diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id + ": " + diagnostic.GetMessage())
+                )
+            )
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+            Assert.Contains("store.Add(Get())", printed)
+            let nativePath = Path.Combine(directory, "Native.dll")
+            {
+                using let stream = File.Create(nativePath)
+                let emitted = project.Compilation.Emit(stream)
+                Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            }
+            File.WriteAllText(
+                Path.Combine(directory, "Native.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
+            )
+            let expected = Encoding.UTF8.GetBytes("True" + Environment.NewLine)
+            Assert.Equal(expected, RunOutputBytes(nativePath))
+            let translated = EmittedOracle.Evaluate(
+                []string{printed},
+                EmittedOracleOptions{References: []string{libraryPath}}
+            )
+            Assert.Equal(0, translated.ExitCode)
+            Assert.Equal(expected, Encoding.UTF8.GetBytes(translated.Output))
+        } finally {
+            DeleteDirectory(directory)
+        }
     }
 
     @Fact
