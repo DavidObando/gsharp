@@ -301,6 +301,7 @@ internal shared class DefiniteAssignmentAnalyzer {
                     BoundBaseInterfaceCallExpression,
                     BoundBaseClassCallExpression,
                     BoundIndirectCallExpression,
+                    BoundFunctionPointerInvocationExpression,
                     BoundClrConstructorCallExpression,
                     BoundClrConversionCallExpression,
                     BoundClrIndexExpression,
@@ -1844,6 +1845,19 @@ internal shared class DefiniteAssignmentAnalyzer {
                     flowContext
                 )
             }
+            case call is BoundFunctionPointerInvocationExpression {
+                ProcessExpression(call.Pointer, assigned, diagnostics, pointerAliases, tracked, flowContext)
+                ProcessCallArguments(
+                    call.Arguments,
+                    call.FunctionPointerType.GetParameters(),
+                    assigned,
+                    diagnostics,
+                    pointerAliases,
+                    tracked,
+                    call.Syntax,
+                    flowContext
+                )
+            }
             case call is BoundClrConstructorCallExpression {
                 ProcessCallArguments(
                     call.Arguments,
@@ -2666,7 +2680,7 @@ internal shared class DefiniteAssignmentAnalyzer {
         // Issue #4400: an `in` argument — written `in x` or passed implicitly —
         // only lets the callee READ the storage, so it is analyzed exactly as a
         // value read of the operand (the same checks `f(x)` gets).
-        if refKind == RefKind.In && argument is BoundAddressOfExpression inAddress {
+        if (refKind is RefKind.In or RefKind.RefReadOnly) && argument is BoundAddressOfExpression inAddress {
             ProcessExpression(inAddress.Operand, assigned, diagnostics, pointerAliases, tracked, flowContext)
             return
         }

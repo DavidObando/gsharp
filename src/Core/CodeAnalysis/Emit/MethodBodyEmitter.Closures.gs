@@ -1214,6 +1214,11 @@ internal partial class MethodBodyEmitter {
         )
         let bareDelegateTypeSymbol = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(delegateTypeSymbol) ??
             delegateTypeSymbol
+        if bareDelegateTypeSymbol is FunctionPointerTypeSymbol {
+            this.il.OpCode(ILOpCode.Ldftn)
+            this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.DeclaringTypeSymbol))
+            return
+        }
         let isHandleBackedDelegate = MethodBodyHandleQueries.IsHandleBackedDelegateType(bareDelegateTypeSymbol)
         let isSymbolicImportedDelegate = MethodBodyHandleQueries.IsConstructedLegacyDelegate(bareDelegateTypeSymbol)
         let isSymbolicDelegate = bareDelegateTypeSymbol is DelegateTypeSymbol ||

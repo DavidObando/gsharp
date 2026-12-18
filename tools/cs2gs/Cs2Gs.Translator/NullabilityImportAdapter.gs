@@ -77,6 +77,18 @@ internal shared class NullabilityImportAdapter {
     internal func IsDeclaredNonNull(type ITypeSymbol?) bool -> type != nil &&
         Classify(type.NullableAnnotation) == ClrNullabilityState.NotAnnotated
 
+    /// Reports whether an open imported type-parameter position becomes a platform type.
+    @NullabilityImportAdapterMember("Decides open type-parameter import nullability through NullabilityImportRule")
+    internal func IsPlatformImportedTypeParameter(type ITypeSymbol?) bool {
+        if type is not ITypeParameterSymbol {
+            return false
+        }
+        return NullabilityImportRule.DecideConcrete(
+            Classify(type.NullableAnnotation),
+            TypeArgumentKind.Unknown
+        ) == ImportedReferenceNullability.Platform
+    }
+
     /// Reports whether two type symbols carry the same classified declared nullability.
     @NullabilityImportAdapterMember("Compares two ITypeSymbol declared nullability states via Classify")
     internal func HasSameDeclaredNullability(left ITypeSymbol?, right ITypeSymbol?) bool -> left != nil &&

@@ -15,6 +15,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Runtime.InteropServices
+import System.Text
 
 /// Result of resolving a handle-backed user-defined conversion operator (`op_Implicit` / `op_Explicit`).
 internal class MetadataConversionOperatorResolution {
@@ -1070,6 +1071,9 @@ internal shared class ConversionMetadataHelpers {
     ) bool {
         let a = StripModifiers(left) ?? left
         let b = StripModifiers(right) ?? right
+        if !FunctionPointerRefKindsMatch(a, b) {
+            return false
+        }
         if a is FunctionPointerTypeSymbol srcA && b is FunctionPointerTypeSymbol srcB {
             return srcA.SignatureEquals(srcB, equivalent)
         }
@@ -1166,6 +1170,170 @@ internal shared class ConversionMetadataHelpers {
     }
 
     private func CallingConventionModifierMatchesShortName(modifierType TypeSymbol, expectedShortName string) bool {
+        return TryExtractCallConvModifierShortName(modifierType, out var shortName) && string.Equals(
+            shortName,
+            expectedShortName,
+            StringComparison.Ordinal
+        )
+    }
+
+    /// Tells whether two function-pointer types have compatible ABI and signature contracts
+    /// for implicit conversion, treating multi-convention `CallConv*` lists as an unordered set
+    /// while preserving strict source-order identity in (cref:AreFunctionPointerContractsIdentical)
+    /// (issue #6578).
+    internal func AreFunctionPointerContractsCompatible(
+        left TypeSymbol,
+        right TypeSymbol,
+        equivalent(TypeSymbol, TypeSymbol) -> bool
+    ) bool {
+        if AreFunctionPointerContractsIdentical(left, right, equivalent) {
+            return true
+        }
+        let a = StripModifiers(left) ?? left
+        let b = StripModifiers(right) ?? right
+        if !FunctionPointerRefKindsMatch(a, b) {
+            return false
+        }
+        if a is MetadataFunctionPointerTypeSymbol && b is MetadataFunctionPointerTypeSymbol {
+            return false
+        }
+        if !TryGetUnmanagedExtendedShape(a, out var convsA, out var retA, out var paramsA) ||
+            !TryGetUnmanagedExtendedShape(b, out var convsB, out var retB, out var paramsB) {
+            return false
+        }
+        if paramsA.Length != paramsB.Length || convsA.IsEmpty || convsB.IsEmpty {
+            return false
+        }
+        let setA = HashSet[string](convsA, StringComparer.Ordinal)
+        let setB = HashSet[string](convsB, StringComparer.Ordinal)
+        if setA.Count != setB.Count || !setA.SetEquals(setB) {
+            return false
+        }
+        if !equivalent(retA, retB) {
+            return false
+        }
+        for var i = 0; i < paramsA.Length; i++ {
+            if !equivalent(paramsA[i], paramsB[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func FunctionPointerRefKindsMatch(left TypeSymbol, right TypeSymbol) bool {
+        if !TryGetFunctionPointerRefKinds(left, out var leftParameters, out var leftReturn) ||
+            !TryGetFunctionPointerRefKinds(right, out var rightParameters, out var rightReturn) ||
+            leftReturn != rightReturn ||
+            leftParameters.Length != rightParameters.Length {
+            return false
+        }
+        for var i = 0; i < leftParameters.Length; i++ {
+            if leftParameters[i] != rightParameters[i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func TryGetFunctionPointerRefKinds(
+        pointer TypeSymbol,
+        out parameters ImmutableArray[RefKind],
+        out result RefKind
+    ) bool {
+        parameters = default(ImmutableArray[RefKind])
+        result = RefKind.None
+        if pointer is FunctionPointerTypeSymbol source {
+            if source.HasUnsupportedModifiers {
+                return false
+            }
+            let kinds = ImmutableArray.CreateBuilder[RefKind](source.Arity)
+            for var i = 0; i < source.Arity; i++ {
+                kinds.Add(source.GetParameterRefKind(i))
+            }
+            parameters = kinds.MoveToImmutable()
+            result = source.ReturnRefKind
+            return true
+        }
+        if pointer is MetadataFunctionPointerTypeSymbol metadata {
+            if !TryGetMetadataPositionRefKind(metadata.ReturnType, isReturn: true, out result) {
+                return false
+            }
+            let kinds = ImmutableArray.CreateBuilder[RefKind](metadata.ParameterTypes.Length)
+            for parameter in metadata.ParameterTypes {
+                if !TryGetMetadataPositionRefKind(parameter, isReturn: false, out var kind) {
+                    return false
+                }
+                kinds.Add(kind)
+            }
+            parameters = kinds.MoveToImmutable()
+            return true
+        }
+        return false
+    }
+
+    private func TryGetMetadataPositionRefKind(position TypeSymbol, isReturn bool, out kind RefKind) bool {
+        let unsupported = StringBuilder()
+        kind = FunctionPointerTypeSymbol.GetMetadataPositionRefKind(position, isReturn, unsupported, 0)
+        return unsupported.Length == 0
+    }
+
+    private func TryGetUnmanagedExtendedShape(
+        type TypeSymbol,
+        out conventions ImmutableArray[string],
+        @NotNullWhen(true) out returnType TypeSymbol?,
+        out parameterTypes ImmutableArray[TypeSymbol]
+    ) bool {
+        conventions = default(ImmutableArray[string])
+        returnType = nil
+        parameterTypes = default(ImmutableArray[TypeSymbol])
+        if type is FunctionPointerTypeSymbol srcFp {
+            if srcFp.IsManaged || !srcFp.IsUnmanagedExtended {
+                return false
+            }
+            conventions = srcFp.UnmanagedConventions
+            returnType = srcFp.ReturnType
+            parameterTypes = srcFp.ParameterTypes
+            return true
+        }
+        if type is MetadataFunctionPointerTypeSymbol metaFp {
+            if metaFp.Header.IsInstance ||
+                metaFp.Header.CallingConvention != SignatureCallingConvention.Unmanaged ||
+                metaFp.RequiredParameterCount != metaFp.ParameterTypes.Length {
+                return false
+            }
+            for modifier in MetadataModifiers.Of(metaFp.ReturnType) {
+                if !modifier.IsRequired && !MetadataModifiers.IsCallingConvention(modifier.Type) {
+                    return false
+                }
+            }
+            let convBuilder = ImmutableArray.CreateBuilder[string](metaFp.UnmanagedConventions.Length)
+            for convMod in metaFp.UnmanagedConventions {
+                if !TryExtractCallConvModifierShortName(convMod, out var shortName) {
+                    return false
+                }
+                convBuilder.Add(shortName)
+            }
+            let paramBuilder = ImmutableArray.CreateBuilder[TypeSymbol](metaFp.ParameterTypes.Length)
+            for p in metaFp.ParameterTypes {
+                for modifier in MetadataModifiers.Of(p) {
+                    if !modifier.IsRequired {
+                        return false
+                    }
+                }
+                paramBuilder.Add(StripModifiers(p) ?? p)
+            }
+            conventions = convBuilder.MoveToImmutable()
+            returnType = StripModifiers(metaFp.ReturnType) ?? metaFp.ReturnType
+            parameterTypes = paramBuilder.MoveToImmutable()
+            return true
+        }
+        return false
+    }
+
+    private func TryExtractCallConvModifierShortName(
+        modifierType TypeSymbol,
+        @NotNullWhen(true) out shortName string?
+    ) bool {
         const prefix = "System.Runtime.CompilerServices.CallConv"
         let key = MetadataTypeKeys.Of(modifierType)
         let separator = key.IndexOf('!')
@@ -1174,11 +1342,12 @@ internal shared class ConversionMetadataHelpers {
         } else {
             key
         }
-        return fullName.StartsWith(prefix, StringComparison.Ordinal) && string.Equals(
-            fullName.Substring(prefix.Length),
-            expectedShortName,
-            StringComparison.Ordinal
-        )
+        if fullName.StartsWith(prefix, StringComparison.Ordinal) && fullName.Length > prefix.Length {
+            shortName = fullName.Substring(prefix.Length)
+            return true
+        }
+        shortName = nil
+        return false
     }
 
     private func SpliceMetadataValueTupleRest(constructed ConstructedMetadataTypeSymbol) ImmutableArray[TypeSymbol] {

@@ -21,6 +21,24 @@ import Xunit
 
 /// Behavioral tests for non-retiring incremental forks (#6269) and member-level incremental reuse (#6270).
 open class Issue6269IncrementalForkAndMemberReuseTests {
+    @Theory
+    @InlineData("@UnmanagedCallersOnly func Callback(x int32) void {}")
+    @InlineData("class Host { shared { @UnmanagedCallersOnly func Callback(x int32) void {} } }")
+    func Fork_UnmanagedCallbackSignatureChange_MatchesFreshDiagnostics(declaration string) {
+        let source = "package P\nimport System.Runtime.InteropServices\n" + declaration
+        let before = Parse("Callback.gs", source)
+        let after = Parse("Callback.gs", source.Replace("x int32", "x string"))
+        let other = Parse("Other.gs", "package P\nclass Other {}")
+        let original = Compilation(before, other){IsLibrary = true}
+        Assert.DoesNotContain(original.GetDiagnostics(), (d Diagnostic) -> d.IsError)
+        let fork = original.Fork(before, after)
+        let actual = fork.GetDiagnostics()
+        let expected = Compilation(after, other){IsLibrary = true}.GetDiagnostics()
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, fork.IncrementalReuse!!.Kind)
+        Assert.Contains(expected, (d Diagnostic) -> d.Id == "GS0648")
+        Assert.Equal(FormatDiagnostics(expected), FormatDiagnostics(actual))
+    }
+
     @Fact
     func Fork_BodyOnlyEdits_SequentialAndConcurrent_KeepBaseUnmutatedAndByteIdentical() {
         let aSource = `package P

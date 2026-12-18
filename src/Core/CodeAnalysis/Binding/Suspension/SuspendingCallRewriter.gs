@@ -70,6 +70,13 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         if node is BoundCallOperationExpression{IsElidedConditionalCall: true} {
             return node
         }
+        if node is BoundFunctionPointerFromMethodExpression pointer && newlySuspending.Contains(pointer.Method) {
+            diagnostics.ReportFunctionPointerAddressOfMismatch(
+                pointer.Syntax?.Location ?? default(TextLocation),
+                "an async task-returning or suspending method cannot be taken as a function pointer"
+            )
+            return BoundErrorExpression.WithFailedOperands(pointer)
+        }
         return base.RewriteExpression(node)
     }
 

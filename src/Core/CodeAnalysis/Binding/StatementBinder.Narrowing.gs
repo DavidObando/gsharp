@@ -6178,8 +6178,7 @@ internal partial class StatementBinder {
             RefKindsBeforeApply,
             ImportedParamsBeforeApply,
             ParametersAfterApply,
-            ClrCtorAfterApply,
-            FunctionPointerAfterApply
+            ClrCtorAfterApply
         }
 
         private enum CallSiteIndirectMode {
@@ -6193,7 +6192,6 @@ internal partial class StatementBinder {
             let RefKinds ImmutableArray[RefKind]
             let Parameters ImmutableArray[ParameterSymbol]
             let ImportedParameters[]?ParameterInfo
-            let FunctionPointerTypes ImmutableArray[TypeSymbol]
             let ApplyArguments bool
             let InvalidateUnknownAfter bool
             let RefMode CallSiteRefMode
@@ -6211,7 +6209,6 @@ internal partial class StatementBinder {
                 refKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
                 parameters ImmutableArray[ParameterSymbol] = default(ImmutableArray[ParameterSymbol]),
                 importedParameters[]?ParameterInfo = nil,
-                functionPointerTypes ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
                 invalidateUnknownAfter bool = false,
                 indirectMode CallSiteIndirectMode = CallSiteIndirectMode.None,
                 indirectTarget BoundExpression? = nil
@@ -6222,7 +6219,6 @@ internal partial class StatementBinder {
                 RefKinds = refKinds
                 Parameters = parameters
                 ImportedParameters = importedParameters
-                FunctionPointerTypes = functionPointerTypes
                 InvalidateUnknownAfter = invalidateUnknownAfter
                 IndirectMode = indirectMode
                 IndirectTarget = indirectTarget
@@ -7869,8 +7865,8 @@ internal partial class StatementBinder {
                         let frame = CallSiteFrame(
                             call.Arguments,
                             applyArguments: true,
-                            refMode: CallSiteRefMode.FunctionPointerAfterApply,
-                            functionPointerTypes: call.FunctionPointerType.ParameterTypes
+                            refMode: CallSiteRefMode.ParametersAfterApply,
+                            parameters: call.FunctionPointerType.GetParameters()
                         )
                         PushStep(WalkStepKind.CallSiteStep, state: frame)
                     }
@@ -8466,13 +8462,6 @@ internal partial class StatementBinder {
                     InvalidateRefKindArguments(frame.Arguments, frame.RefKinds)
                     if frame.ImportedParameters != nil {
                         InvalidateImportedParameterRefArguments(frame.Arguments, frame.ImportedParameters)
-                    }
-                } else if frame.RefMode == CallSiteRefMode.FunctionPointerAfterApply {
-                    let count = Math.Min(frame.Arguments.Length, frame.FunctionPointerTypes.Length)
-                    for var i = 0; i < count; i++ {
-                        if frame.FunctionPointerTypes[i] is ByRefTypeSymbol {
-                            RecordWritableReference(frame.Arguments[i], invalidateCallableState: true)
-                        }
                     }
                 }
                 if frame.InvalidateUnknownAfter {

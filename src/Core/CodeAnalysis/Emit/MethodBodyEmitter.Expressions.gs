@@ -1683,7 +1683,9 @@ internal partial class MethodBodyEmitter {
         // Issue #6248: a non-nullable value-type receiver cannot be nil, and
         // `brtrue` over a struct/value slot fails IL verification or tests
         // falsy zero bits. Capture the receiver once and emit the access unconditionally.
-        if ReflectionMetadataEmitter.IsNonNullableValueType(nc.Receiver.Type) {
+        if nc.Receiver.Type is not FunctionPointerTypeSymbol && ReflectionMetadataEmitter.IsNonNullableValueType(
+            nc.Receiver.Type
+        ) {
             this.EmitExpression(nc.Receiver)
             this.EmitStoreVariable(nc.Capture)
             this.EmitExpression(nc.WhenNotNull)

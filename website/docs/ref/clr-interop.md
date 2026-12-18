@@ -93,7 +93,7 @@ counts["g"] = 1
 Console.WriteLine(counts.ContainsKey("g"))
 ```
 
-Overload resolution considers imported methods, constructors, conversion operators, optional/default parameters (G# and CLR-supplied), ref-kind matching, numeric better-conversion tie breaking, and overload sets on user functions. Named arguments are accepted at the call site (`F(timeout: 30)`) for free functions, user methods, user constructors, extension functions, and inherited CLR methods (including delegate `Invoke`); indirect calls through a function-typed variable and variadic call sites do not accept names because the call target does not preserve parameter names. Diagnostics `GS0244`–`GS0247` and `GS0264`–`GS0267` cover the related failure modes.
+Overload resolution considers imported methods, constructors, conversion operators, optional/default parameters (G# and CLR-supplied), ref-kind matching, numeric better-conversion tie breaking, and overload sets on user functions. Named arguments are accepted at the call site (`F(timeout: 30)`) for free functions, user methods, user constructors, extension functions, and inherited CLR methods (including delegate `Invoke`); function-pointer calls, indirect calls through a function-typed variable, and variadic call sites do not accept names because the call target does not preserve parameter names. Diagnostics `GS0244`–`GS0247` and `GS0264`–`GS0267` cover the related failure modes.
 
 ## Extension methods
 
@@ -666,6 +666,12 @@ func native_dlsym(handle nint, name string) unmanaged[Cdecl] () -> void;
 ```
 
 Supported calling conventions are `Cdecl`, `Stdcall`, `Thiscall`, `Fastcall`, plus the open CLR model (`unmanaged[Cdecl, SuppressGCTransition] (T) -> R`). The bracketed slot after `unmanaged` is optional: bare `unmanaged (T) -> R` uses the platform-default unmanaged convention. Returning a managed delegate from a P/Invoke is rejected (GS0355) because the runtime cannot infer the lifetime contract; use Shape B or `nint` + `Marshal.GetDelegateForFunctionPointer` instead.
+
+In an `unsafe` context, `&Method` obtains an unmanaged pointer to a static `@UnmanagedCallersOnly` method. The method and its containing type must be non-generic; `ref`, `in`, `out`, reference-type and non-blittable signature values are rejected (GS0648). Use raw pointers for reference-like arguments. The method's `CallConvs` specifies its convention; an omitted list uses the platform default. The pointer can be passed directly to a parameter with a matching signature and convention. A method without the attribute instead produces a managed function pointer. Do not call a managed callback through a pointer with `SuppressGCTransition`: the runtime must transition back to managed code.
+
+Managed function pointers preserve imported `ref`, `in`, `out`, and `ref readonly` parameter contracts. These contracts must match when converting between pointer types. A call through a pointer with a `ref` or `ref readonly` return auto-dereferences the result, just like a ref-returning method; readonly and lifetime restrictions still apply.
+
+Callback values are checked against the CLR's no-marshalling boundary, not the C# `unmanaged` constraint: for example, `bool`, `char`, and nullable values are rejected even though C# may accept them in a callback declaration. Nullable fields, including nullable enums, are rejected in callback structs. A `decimal` value is supported directly, but not as a field of a callback struct. Imported struct fields must have compatible marshalling metadata; a `char` field is supported when its layout or field metadata selects Unicode. A `char` field with `CharSet.Auto` and no explicit Unicode override is rejected because its behavior depends on the runtime platform.
 
 To call through an address you obtain at run time (`NativeLibrary.GetExport`, `GetProcAddress`, `vkGetInstanceProcAddr`), convert it with `cast[T]` and call the result directly (the call emits `calli`):
 
