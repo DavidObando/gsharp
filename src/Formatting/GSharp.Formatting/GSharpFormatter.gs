@@ -246,8 +246,8 @@ shared class GSharpFormatter {
                         // while an over-wide short chain can still break at `.`.
                         // The arguments of a grouped prefix nest only when that prefix breaks at its dots.
                         if ShouldGroupMemberCallPrefix(index, close) && segment.Count > 0 {
-                            FlushSegment(completed, segment, operandSeparators, group: true)
-                            segment.Add(Doc.NestIfBroken(completed[completed.Count - 1], 4, delimited))
+                            let prefix = GroupMemberCallPrefix(completed, segment, operandSeparators)
+                            segment.Add(Doc.NestIfBroken(prefix, 4, delimited))
                         } else if ShouldNestLinkArguments(index, close) {
                             segment.Add(Doc.Nest(4, delimited))
                         } else {
@@ -361,7 +361,8 @@ shared class GSharpFormatter {
                 return cached
             }
             let relexed = SyntaxTree.ParseTokens(left + right)
-            let fuses = relexed.Length < 2 || !string.Equals(relexed[0].Text, left, StringComparison.Ordinal) ||
+            let fuses = relexed.Length < 2 ||
+                !string.Equals(relexed[0].Text, left, StringComparison.Ordinal) ||
                 !string.Equals(relexed[1].Text, right, StringComparison.Ordinal)
             fusionCache[key] = fuses
             return fuses
@@ -523,7 +524,9 @@ shared class GSharpFormatter {
                     left == SyntaxKind.IdentifierToken ||
                         left == SyntaxKind.DefaultKeyword ||
                         left == SyntaxKind.CloseParenthesisToken ||
-                        left == SyntaxKind.CloseSquareBracketToken
+                        left == SyntaxKind.CloseSquareBracketToken ||
+                        left == SyntaxKind.FuncKeyword &&
+                        current.Parent is FunctionLiteralExpressionSyntax
                 ) {
                 return Doc.Empty
             }
@@ -805,11 +808,8 @@ shared class GSharpFormatter {
                 .Kind == SyntaxKind.IdentifierToken &&
                 token.Parent is BinaryPatternSyntax &&
                 (
-                    string.Equals(token.Token.Text, "or", StringComparison.Ordinal) || string.Equals(
-                        token.Token.Text,
-                        "and",
-                        StringComparison.Ordinal
-                    )
+                    string.Equals(token.Token.Text, "or", StringComparison.Ordinal) ||
+                        string.Equals(token.Token.Text, "and", StringComparison.Ordinal)
                 )
 
             private func IsOperandSeparator(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.PlusToken ||
@@ -977,6 +977,21 @@ shared class GSharpFormatter {
                 operandSeparators.Clear()
             }
 
+            // GroupMemberCallPrefix puts the member-call prefix in its own group. In an operand after a
+            // separator, the group stays in the segment, so that the argument list belongs to the same
+            // nested operand as its callee. It returns the prefix group.
+            private func GroupMemberCallPrefix(completed List[Doc], segment List[Doc], operandSeparators List[int32]) Doc {
+                if operandSeparators.Count == 0 {
+                    FlushSegment(completed, segment, operandSeparators, group: true)
+                    return completed[completed.Count - 1]
+                }
+                let start = operandSeparators[operandSeparators.Count - 1] + 1
+                let prefix = Doc.Group(Doc.Concat(segment.GetRange(start, segment.Count - start)))
+                segment.RemoveRange(start, segment.Count - start)
+                segment.Add(prefix)
+                return prefix
+            }
+
             private func AddHardLines(completed List[Doc], count int32) {
                 completed.Add(Doc.HardLine)
                 if count > 1 {
@@ -1135,10 +1150,8 @@ shared class GSharpFormatter {
         if formattedTree.Diagnostics.Any((diagnostic Diagnostic) -> diagnostic.IsError) {
             return formattedTree.Diagnostics
         }
-        if !AreTreesEquivalent(inputTree.Root, formattedTree.Root) || !SignificantTokens(input).SequenceEqual(
-            SignificantTokens(formatted),
-            StringComparer.Ordinal
-        ) ||
+        if !AreTreesEquivalent(inputTree.Root, formattedTree.Root) ||
+            !SignificantTokens(input).SequenceEqual(SignificantTokens(formatted), StringComparer.Ordinal) ||
             !Comments(input).SequenceEqual(Comments(formatted), StringComparer.Ordinal) {
             let location = TextLocation(input, TextSpan(0, 0))
             return ImmutableArray.Create(
@@ -1279,7 +1292,7 @@ shared class GSharpFormatter {
         var hunkStart = -1
         var deletedLines = 0
         let replacement = StringBuilder()
-        let Flush = func () {
+        let Flush = func() {
             if hunkStart < 0 {
                 return
             }
