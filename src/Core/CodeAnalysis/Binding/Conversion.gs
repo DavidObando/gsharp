@@ -5158,7 +5158,12 @@ class Conversion {
             // ADR-0186 §9's oblivious scope would be unusable (ADR-0155 A9 records
             // that `!!` cannot bridge a literal `nil`).
             if from == TypeSymbol.Null {
-                return if to.TryGetPlatformUnderlying(out _) {
+                return if to.TryGetPlatformUnderlying(out var toPlatform) &&
+                    !(
+                    toPlatform is TypeParameterSymbol && NullabilityImportRule.ClassifyArgument(
+                        toPlatform
+                    ) == TypeArgumentKind.Unknown
+                ) {
                     Conversion.Implicit
                 } else {
                     Conversion.None
@@ -5234,6 +5239,11 @@ class Conversion {
                 return false
             }
             let unwrapped = destination.StripNullabilityAnnotation()
+            if unwrapped is TypeParameterSymbol tp {
+                return tp.ProvesNotNullConstraint && NullabilityImportRule.ClassifyArgument(
+                    tp
+                ) != TypeArgumentKind.Value
+            }
             return ConversionMetadataHelpers.IsImportedReferenceBacking(unwrapped) || IsReferenceLikeTarget(unwrapped)
         }
 

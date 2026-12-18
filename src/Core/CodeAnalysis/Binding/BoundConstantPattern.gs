@@ -53,14 +53,16 @@ class BoundConstantPattern : BoundPattern {
         /// @param valueType The static type of the tested value.
         /// @param value The pattern value.
         /// @returns The test.
-        internal func ClassifyTest(
-            valueType TypeSymbol,
-            value BoundExpression
-        ) ConstantPatternTestKind -> ClassifyTestOf(
-            valueType,
-            value is BoundLiteralExpression literal && literal.Value == nil,
-            UnwrapInputConversion(valueType, value).Type
-        )
+        internal func ClassifyTest(valueType TypeSymbol, value BoundExpression) ConstantPatternTestKind {
+            let unwrapped = UnwrapInputConversion(valueType, value)
+            let isNullLiteral = (value is BoundLiteralExpression literal && literal.Value == nil) ||
+                (
+                !NullableLifting.IsValueTypeNullable(valueType) &&
+                    unwrapped is BoundLiteralExpression unwrappedLiteral &&
+                    unwrappedLiteral.Value == nil
+            )
+            return ClassifyTestOf(valueType, isNullLiteral, unwrapped.Type)
+        }
 
         /// The test that a constant pattern emits, from the types alone (ADR-0213: the loop walker has no bound
         /// value): the static type of the tested value, whether the pattern value is the `nil` literal, and the type

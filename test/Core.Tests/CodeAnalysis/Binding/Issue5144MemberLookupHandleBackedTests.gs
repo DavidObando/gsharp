@@ -158,7 +158,7 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(hasDictUnderlying)
         Assert.Equal(TypeSymbol.Int32, dictIntUnderlying)
 
-        // 2c. [Nullable(2)] on open T: ref -> T?, value -> unchanged, unconstrained in-scope U -> unchanged
+        // 2c. [Nullable(2)] on open T: ref -> T?, value -> unchanged, unconstrained in-scope U -> U! (#4385)
         let importCtx = CompilationImportContext(set)
         let boxString = importCtx.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
         let boxInt = importCtx.GetConstructed(boxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
@@ -188,7 +188,8 @@ open class Issue5144MemberLookupHandleBackedTests {
 
         let resolvedUMaybe = MemberLookup.GetClrPropertyTypeSymbol(boxU, maybePropObj)
         Assert.False(resolvedUMaybe.IsStatedNullable)
-        Assert.Equal(unconstrainedU, resolvedUMaybe)
+        Assert.Equal(ReferenceNullabilityKind.Platform, resolvedUMaybe.ReferenceNullability)
+        Assert.Equal(PlatformTypeSymbol.Get(unconstrainedU), resolvedUMaybe)
 
         let resolvedFieldStr = MemberLookup.GetClrFieldTypeSymbol(boxString, maybeFieldStr)
         Assert.True(resolvedFieldStr.IsStatedNullable)

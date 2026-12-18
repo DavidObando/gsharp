@@ -1296,13 +1296,14 @@ internal partial class MethodBodyEmitter {
 
     shared {
         private func IsObjectStackType(type TypeSymbol) bool {
-            if MetadataTypeSymbolQueries.IsObjectType(type) {
+            let core = type.StripTopLevelPlatform()
+            if MetadataTypeSymbolQueries.IsObjectType(core) {
                 return true
             }
-            return type is TypeParameterSymbol ||
-                (type is ImportedTypeSymbol imported && imported.HasTypeParameterArgument) ||
-                (type is ConstructedMetadataTypeSymbol constructed && TypeSymbol.ContainsTypeParameter(constructed)) ||
-                (type is FunctionTypeSymbol fn && TypeSymbol.ContainsTypeParameter(fn))
+            return core is TypeParameterSymbol ||
+                (core is ImportedTypeSymbol imported && imported.HasTypeParameterArgument) ||
+                (core is ConstructedMetadataTypeSymbol constructed && TypeSymbol.ContainsTypeParameter(constructed)) ||
+                (core is FunctionTypeSymbol fn && TypeSymbol.ContainsTypeParameter(fn))
         }
 
         private func GetEnumUnderlyingTypeSymbol(type TypeSymbol?) TypeSymbol? ->

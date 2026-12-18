@@ -318,11 +318,12 @@ internal class MethodBodyPlanner {
         // shape zero-inits the storage uniformly (null for ref types, zeroed
         // bytes for value types) and IL-verifies for every closed argument.
         for def in scratch.DefaultExpressions {
-            let needsSlot = MethodBodyHandleQueries.IsValueType(def.Type) ||
-                def.Type is TypeParameterSymbol ||
-                (def.Type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
-                (def.Type is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
-                (def.Type.TryGetStatedNullableUnderlying(out var nullableDef) && nullableDef is TypeParameterSymbol)
+            let defCore = def.Type.StripTopLevelPlatform()
+            let needsSlot = MethodBodyHandleQueries.IsValueType(defCore) ||
+                defCore is TypeParameterSymbol ||
+                (defCore is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
+                (defCore is ConstructedMetadataTypeSymbol mdGen && TypeSymbol.ContainsTypeParameter(mdGen)) ||
+                (defCore.TryGetStatedNullableUnderlying(out var nullableDef) && nullableDef is TypeParameterSymbol)
             if !needsSlot {
                 continue
             }

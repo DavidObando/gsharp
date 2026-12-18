@@ -46,6 +46,9 @@ internal enum TypeArgumentKind {
 /// added: the legacy `--nullability=enabled` reading is retired by #4372,
 /// and the walkers keep their own legacy arm until then.
 internal shared class NullabilityImportRule {
+    /// The C# nullable-metadata byte for an oblivious position.
+    private const ObliviousByte uint8 = uint8(0)
+
     /// The C# nullable-metadata byte for a not-annotated position.
     private const NotAnnotatedByte uint8 = uint8(1)
 
@@ -74,33 +77,31 @@ internal shared class NullabilityImportRule {
         }
     }
 
-    /// ADR-0186 §2's open-type-parameter carve-out plus ADR-0193 owner
-    /// decision 1: an open slot widens to `T?` only for an explicit
-    /// `[Nullable(2)]`, and only when the argument is known to be a
-    /// reference type. Every other cell leaves the argument to speak for
-    /// itself.
+    /// ADR-0186 §2's open-type-parameter carve-out plus ADR-0193 / #4385:
+    /// an explicit `[Nullable(2)]` open slot widens a known reference argument
+    /// to `T?` and wraps an unknown-kind argument (such as an in-scope
+    /// unconstrained type parameter) in `T!` (`Platform`). Every other cell
+    /// leaves the argument unchanged.
     /// ```xmldoc
     /// <list type="table">
     /// <listheader><term>Declared</term><description>Reference / Value / Unknown</description></listheader>
-    /// <item><term><c>Annotated</c></term><description><c>Nullable</c> / <c>Unchanged</c> / <c>Unchanged</c></description></item>
+    /// <item><term><c>Annotated</c></term><description><c>Nullable</c> / <c>Unchanged</c> / <c>Platform</c></description></item>
     /// <item><term><c>NotAnnotated</c></term><description><c>Unchanged</c> in every column</description></item>
     /// <item><term><c>Oblivious</c> / absent</term><description><c>Unchanged</c> in every column</description></item>
     /// </list>
     /// ```
-    ///
-    /// The `Annotated` × `Unknown` cell is `Unchanged` by the
-    /// owner's 2026-09-24 ruling (ADR-0193 Open question 1). Revisiting it as
-    /// `Platform` is #4385, a Phase 3 exit criterion — not this class's
-    /// call to make on its own.
     /// @param declaredState What the open declaration says about the slot.
     /// @param argumentKind What is known about the substituted argument.
     /// @returns The decision.
     internal func DecideOpenSlot(
         declaredState ClrNullabilityState,
         argumentKind TypeArgumentKind
-    ) ImportedReferenceNullability -> if declaredState == ClrNullabilityState.Annotated &&
-        argumentKind == TypeArgumentKind.Reference {
+    ) ImportedReferenceNullability -> if declaredState != ClrNullabilityState.Annotated {
+        ImportedReferenceNullability.Unchanged
+    } else if argumentKind == TypeArgumentKind.Reference {
         ImportedReferenceNullability.Nullable
+    } else if argumentKind == TypeArgumentKind.Unknown {
+        ImportedReferenceNullability.Platform
     } else {
         ImportedReferenceNullability.Unchanged
     }
@@ -225,21 +226,28 @@ internal shared class NullabilityImportRule {
     /// an erased closed CLR type and so states no nullability of its own:
     /// every position in it reads as not-annotated, which is how the merge
     /// reader reads the same argument after (cref:TypeSymbol.FromClrType).
-    /// A `Nullable` decision annotates the argument's root only — never
-    /// its inner positions, which belong to the argument, not the slot.
+    /// A `Nullable` or `Platform` decision annotates the argument's root only
+    /// — never its inner positions, which belong to the argument, not the slot.
     /// @param argument The substituted closed CLR argument.
     /// @param declaredState What the open declaration says about the slot.
     /// @returns One byte per nullable-metadata position of [`argument`](paramref).
     internal func ApplyOpenSlotToFlags(argument Type, declaredState ClrNullabilityState) ImmutableArray[uint8] {
         let flags = ClrNullability.ExpandNullableFlags(argument, ImmutableArray.Create(NotAnnotatedByte))
-        if DecideOpenSlot(declaredState, ClassifyArgument(argument)) != ImportedReferenceNullability.Nullable ||
-            flags.IsEmpty {
+        if flags.IsEmpty {
             return flags
         }
-        // Only a Reference argument decides `Nullable`, and a reference type
-        // always owns byte 0 of its own subtree.
+        let decision = DecideOpenSlot(declaredState, ClassifyArgument(argument))
+        if decision != ImportedReferenceNullability.Nullable && decision != ImportedReferenceNullability.Platform {
+            return flags
+        }
+        // Reference (`Nullable`) and Unknown (`Platform`, #4385) arguments each
+        // own byte 0 of their own subtree.
         let builder = flags.ToBuilder()
-        builder[0] = AnnotatedByte
+        builder[0] = if decision == ImportedReferenceNullability.Nullable {
+            AnnotatedByte
+        } else {
+            ObliviousByte
+        }
         return builder.MoveToImmutable()
     }
 

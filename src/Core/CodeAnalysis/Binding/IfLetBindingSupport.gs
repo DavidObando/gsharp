@@ -120,7 +120,12 @@ internal shared class IfLetBindingSupport {
             // the value IS known non-nil, which is the one fact `T!` cannot
             // state and `T?`-plus-narrowing can.
             underlying = platformUnderlying
-            nullableStorageType = NullableTypeSymbol.Get(platformUnderlying)
+            nullableStorageType = if platformUnderlying is TypeParameterSymbol &&
+                NullabilityImportRule.ClassifyArgument(platformUnderlying) == TypeArgumentKind.Unknown {
+                initializerType
+            } else {
+                NullableTypeSymbol.Get(platformUnderlying)
+            }
         } else if initializerType == TypeSymbol.Null {
             // A bare `nil` literal — there's no narrowing to do; bind to
             // the declared underlying type if available, otherwise error.

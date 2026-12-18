@@ -689,7 +689,7 @@ internal partial class MethodBodyEmitter {
     private func EmitUserEventSubscription(node BoundEventSubscriptionExpression) {
         // ADR-0052: user-defined event subscription — call add_X or remove_X accessor.
         if node.Receiver is {} eventReceiver {
-            if eventReceiver.Type is TypeParameterSymbol typeParameterReceiver {
+            if eventReceiver.Type.StripTopLevelPlatform() is TypeParameterSymbol typeParameterReceiver {
                 // Issue #2519: mirror constrained field/property access. Boxing
                 // a reference-shaped T is a runtime no-op and provides the
                 // verifier with the class-constraint receiver shape expected by

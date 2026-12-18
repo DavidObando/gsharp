@@ -1271,6 +1271,13 @@ internal shared class RefCapabilities {
     }
 
     internal func IsReadOnlyReference(expression BoundExpression) bool -> switch expression {
+        case {} wrapped when GSharp
+            .Core
+            .CodeAnalysis
+            .Lowering
+            .SideEffectSpiller
+            .TryUnwrapPlatformOpenTypeParameterReceiver(wrapped, out var unwrapped, out _, out _, out _):
+        IsReadOnlyReference(unwrapped)
         // Check a byref local's readonly-pointer flag before the generic ByRefTypeSymbol arm (#6335).
         case BoundVariableExpression{Variable: LocalVariableSymbol{IsReadOnlyManagedPointer: true}}: true
         case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Type is ByRefTypeSymbol ||
@@ -1917,6 +1924,13 @@ internal shared class RefCapabilities {
     }
 
     internal func IsReadOnlyStorage(expression BoundExpression) bool -> switch expression {
+        case {} wrapped when GSharp
+            .Core
+            .CodeAnalysis
+            .Lowering
+            .SideEffectSpiller
+            .TryUnwrapPlatformOpenTypeParameterReceiver(wrapped, out var unwrapped, out _, out _, out _):
+        IsReadOnlyStorage(unwrapped)
         case BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}} receiver: receiver
             .Variable
             .IsReadOnly &&
