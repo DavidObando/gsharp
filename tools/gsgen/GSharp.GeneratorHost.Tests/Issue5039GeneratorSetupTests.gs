@@ -325,6 +325,38 @@ class Container {
     }
 
     @Fact
+    func Net11AspNetGenerators_LoadFromTargetingPack() {
+        let packs = Path.GetFullPath(
+            Path.Combine(
+                System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(),
+                "../../../packs/Microsoft.AspNetCore.App.Ref"
+            )
+        )
+        let pack = Directory
+            .GetDirectories(packs, "11.*")
+            .OrderByDescending(
+            (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
+                version
+            } else {
+                Version(0, 0)
+            }
+        )
+            .First()
+        let analyzerDirectory = Path.Combine(pack, "analyzers", "dotnet", "cs")
+        let paths = []string{
+            Path.Combine(analyzerDirectory, "Microsoft.AspNetCore.Http.RequestDelegateGenerator.dll"),
+            Path.Combine(analyzerDirectory, "Microsoft.AspNetCore.App.SourceGenerators.dll"),
+            Path.Combine(analyzerDirectory, "Microsoft.Extensions.Validation.ValidationsGenerator.dll")
+        }
+        for path in paths {
+            Assert.True(File.Exists(path), path)
+        }
+        using let discovery = GeneratorRunner.Discover(paths)
+        Assert.Empty(discovery.Failures)
+        Assert.NotEmpty(discovery.Generators)
+    }
+
+    @Fact
     func Discovery_LoadContextsAreCollectible() {
         let generator = CompileGenerator("v1")
         let context = DiscoverContext(generator)
@@ -447,6 +479,7 @@ class Container {
         let stdout = StringWriter()
         Assert.Equal(0, GsgenProgram.Run(args.ToArray(), stdout))
         Assert.Contains("warning GS9203", stdout.ToString())
+        Assert.DoesNotContain("unknown error", stdout.ToString())
         Assert.Contains("Invalid.dll", stdout.ToString())
         Assert.Contains("Missing.dll", stdout.ToString())
         Assert.Empty(GeneratedFiles())

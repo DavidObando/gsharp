@@ -391,9 +391,12 @@ shared class GsgenProgram {
             stdout.WriteLine(FormatRoslynDiagnostic(diagnostic))
         }
         for failure in result.Failures {
-            stdout.WriteLine(
-                "${GsgenDiagnostics.SyntheticAnchor}: warning GS9203: generator '${failure.Source}' failed: ${Flatten(failure.Exception)}"
-            )
+            let detail = if failure.Exception == nil {
+                string.Empty
+            } else {
+                ": ${Flatten(failure.Exception)}"
+            }
+            stdout.WriteLine("${GsgenDiagnostics.SyntheticAnchor}: warning GS9203: ${failure.Source} failed$detail")
         }
         for fallback in result.StubFallbacks {
             stdout.WriteLine("${GsgenDiagnostics.SyntheticAnchor}: info GS9204: $fallback")

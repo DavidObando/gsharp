@@ -823,6 +823,19 @@ partial class A {
         Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0609")
     }
 
+    @Theory
+    @InlineData("partial func operator implicit(x A) int32;")
+    @InlineData("partial func operator explicit(x A) int32;")
+    @InlineData("partial func operator +(x A, y A) A;")
+    @InlineData("shared { partial func operator +(x A, y A) A; }")
+    @InlineData("partial func operator implicit(x A, y A) int32;")
+    @InlineData("partial func operator implicit(x A) A;")
+    func UnimplementedPartialOperator_ReportsGS0609_EvenWhenNoSymbolIsRegistered(member string) {
+        let diagnostics = Compile("partial class A { " + member + " }")
+        Assert.Single(diagnostics.Where((d Diagnostic) -> d.Id == "GS0609"))
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS9998")
+    }
+
     @Fact
     func UnimplementedPartialMethod_DoesNotAlsoReportGS0325OrGS0388() {
         // Anti-cascade. A body-less `func` is otherwise either a P/Invoke stub

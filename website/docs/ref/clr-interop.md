@@ -547,6 +547,8 @@ Every primitive integer (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `nint`/
 
 The modern `@LibraryImport(...)` attribute is the source-generator-shaped sibling of `@DllImport`. The syntax is identical (`;`-bodied `func`, attribute on the declaration), but the emitter generates an explicit managed marshalling stub (outer wrapper) that calls a hidden blittable inner P/Invoke. The runtime never auto-marshals at the unmanaged boundary, which makes the resulting assemblies AOT-friendly and verifiable under `ilverify`.
 
+Unlike C#, G# does not use a Roslyn-generated partial method to implement `@LibraryImport`. Declare the `;`-bodied method **without** `partial`, including inside a `shared` block of a class. A C#-style `partial func` with no implementing part reports GS0609 and tells you to remove `partial`.
+
 ```gsharp
 package P
 import System

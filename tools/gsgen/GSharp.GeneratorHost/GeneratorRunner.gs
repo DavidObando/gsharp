@@ -176,7 +176,17 @@ shared class GeneratorRunner {
                 }
                 let reference = AnalyzerFileReference(fullPath, loader)
                 reference.AnalyzerLoadFailed += (_ object?, args AnalyzerLoadFailureEventArgs) -> {
-                    failures.Add(GeneratorFailure("failed to load analyzer '$path': ${args.Message}", args.Exception))
+                    let message = if string.IsNullOrWhiteSpace(args.Message) {
+                        args.ErrorCode.ToString()
+                    } else {
+                        args.Message
+                    }
+                    failures.Add(
+                        GeneratorFailure(
+                            "failed to load analyzer '$path' (${args.ErrorCode}, ${args.TypeName ?? "assembly"}): $message",
+                            args.Exception
+                        )
+                    )
                 }
                 generators.AddRange(reference.GetGenerators(LanguageNames.CSharp))
             } catch (ex Exception) {
