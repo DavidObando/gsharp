@@ -5,6 +5,7 @@
 
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.BuildTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.GsgenTask" />
+  <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.MapGsharpSourceRootsTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.ResolveReferencedGsharpRuntimesTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.WriteGsharpAssemblyInfoTask" />
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.WriteGsharpHotReloadArtifactsTask" />
@@ -192,7 +193,87 @@
     <DocumentationFile Condition=" '$(GenerateDocumentationFile)' == 'true' and '$(DocumentationFile)' == '' ">$(IntermediateOutputPath)$(TargetName).xml</DocumentationFile>
     <_GsharpShouldGenerateRunSettings Condition=" '$(IsTestProject)' == 'true' and '$(RunSettingsFilePath)' == '' ">true</_GsharpShouldGenerateRunSettings>
     <RunSettingsFilePath Condition=" '$(_GsharpShouldGenerateRunSettings)' == 'true' ">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'gsharp.generated.runsettings'))</RunSettingsFilePath>
+    <!-- Issue #6577: match Microsoft.Managed.Core.targets deterministic source root semantics. -->
+    <DeterministicSourcePaths Condition=" '$(DeterministicSourcePaths)' == '' and '$(Deterministic)' == 'true' and '$(ContinuousIntegrationBuild)' == 'true' ">true</DeterministicSourcePaths>
+    <SourceRootMappedPathsFeatureSupported>true</SourceRootMappedPathsFeatureSupported>
   </PropertyGroup>
+
+  <Target Name="_GsharpInitializeSourceRootMappedPathsFromSourceControl"
+          DependsOnTargets="InitializeSourceControlInformation"
+          Condition="'$(SourceControlInformationFeatureSupported)' == 'true'" />
+
+  <Target Name="InitializeSourceRootMappedPaths"
+          DependsOnTargets="_GsharpInitializeSourceRootMappedPathsFromSourceControl"
+          Returns="@(SourceRoot)">
+    <ItemGroup Condition="'@(_GsharpMappedSourceRoot)' != ''">
+      <_GsharpMappedSourceRoot Remove="@(_GsharpMappedSourceRoot)" />
+    </ItemGroup>
+    <MapGsharpSourceRootsTask SourceRoots="@(SourceRoot)"
+                              Deterministic="$(DeterministicSourcePaths)"
+                              ProjectDirectory="$(MSBuildProjectDirectory)"
+                              IntermediateDirectory="$(IntermediateOutputPath)">
+      <Output TaskParameter="MappedSourceRoots" ItemName="_GsharpMappedSourceRoot" />
+      <Output TaskParameter="ProjectDirectoryCovered" PropertyName="_GsharpProjectDirectoryCoveredBySourceRoot" />
+      <Output TaskParameter="IntermediateDirectoryCovered" PropertyName="_GsharpIntermediateDirectoryCoveredBySourceRoot" />
+    </MapGsharpSourceRootsTask>
+    <ItemGroup>
+      <SourceRoot Remove="@(SourceRoot)" />
+      <SourceRoot Include="@(_GsharpMappedSourceRoot)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_GsharpSetPathMapFromSourceRoots"
+          DependsOnTargets="InitializeSourceRootMappedPaths"
+          BeforeTargets="_GsharpCreateCoreCompileInputsCache;CoreCompile"
+          Condition="'$(DeterministicSourcePaths)' == 'true'">
+    <PropertyGroup>
+      <_GsharpHasUserPathMap Condition="'$(PathMap)' != ''">true</_GsharpHasUserPathMap>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_GsharpTopLevelSourceRoot Remove="@(_GsharpTopLevelSourceRoot)" />
+      <_GsharpTopLevelSourceRoot Include="@(SourceRoot)" Condition="'%(SourceRoot.NestedRoot)' == ''">
+        <EscapedKey>$([MSBuild]::ValueOrDefault('%(Identity)', '').Replace(',', ',,').Replace('=', '=='))</EscapedKey>
+        <EscapedValue>$([MSBuild]::ValueOrDefault('%(MappedPath)', '').Replace(',', ',,').Replace('=', '=='))</EscapedValue>
+      </_GsharpTopLevelSourceRoot>
+    </ItemGroup>
+
+    <PropertyGroup Condition="'@(_GsharpTopLevelSourceRoot)' != ''">
+      <_GsharpSourceRootPathMap>@(_GsharpTopLevelSourceRoot->'%(EscapedKey)=%(EscapedValue)', ',')</_GsharpSourceRootPathMap>
+      <PathMap Condition="'$(PathMap)' != ''">$(_GsharpSourceRootPathMap),$(PathMap)</PathMap>
+      <PathMap Condition="'$(PathMap)' == ''">$(_GsharpSourceRootPathMap)</PathMap>
+    </PropertyGroup>
+
+    <PropertyGroup>
+      <_GsharpNormalizedProjectDir>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)'))))</_GsharpNormalizedProjectDir>
+      <_GsharpEscapedProjectDir>$(_GsharpNormalizedProjectDir.Replace(',', ',,').Replace('=', '=='))</_GsharpEscapedProjectDir>
+      <_GsharpNormalizedIntermediateDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))'))))</_GsharpNormalizedIntermediateDir>
+      <_GsharpEscapedIntermediateDir Condition="'$(_GsharpNormalizedIntermediateDir)' != ''">$(_GsharpNormalizedIntermediateDir.Replace(',', ',,').Replace('=', '=='))</_GsharpEscapedIntermediateDir>
+      <_GsharpIntermediateWithinProject Condition="'$(_GsharpNormalizedIntermediateDir)' != '' and $(_GsharpNormalizedIntermediateDir.StartsWith('$(_GsharpNormalizedProjectDir)'))">true</_GsharpIntermediateWithinProject>
+    </PropertyGroup>
+
+    <!-- Map an uncovered project only when the user has not supplied a path map. -->
+    <PropertyGroup Condition="'$(_GsharpProjectDirectoryCoveredBySourceRoot)' != 'true' and '$(_GsharpHasUserPathMap)' != 'true'">
+      <_GsharpProjectFallbackPathMap>$(_GsharpEscapedProjectDir)=/_src/</_GsharpProjectFallbackPathMap>
+      <_GsharpProjectFallbackActive>true</_GsharpProjectFallbackActive>
+    </PropertyGroup>
+
+    <!-- Map an uncovered intermediate directory independently of project coverage.
+         Append the fallback after user mappings so an explicit equal-length mapping wins. -->
+    <PropertyGroup Condition="'$(_GsharpIntermediateDirectoryCoveredBySourceRoot)' != 'true' and '$(_GsharpEscapedIntermediateDir)' != '' and ('$(_GsharpProjectFallbackActive)' != 'true' or '$(_GsharpIntermediateWithinProject)' != 'true')">
+      <_GsharpIntermediateFallbackPathMap>$(_GsharpEscapedIntermediateDir)=/_obj/</_GsharpIntermediateFallbackPathMap>
+    </PropertyGroup>
+
+    <PropertyGroup>
+      <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' != '' and '$(_GsharpIntermediateFallbackPathMap)' != ''">$(_GsharpProjectFallbackPathMap),$(_GsharpIntermediateFallbackPathMap)</_GsharpFallbackPathMap>
+      <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' != '' and '$(_GsharpIntermediateFallbackPathMap)' == ''">$(_GsharpProjectFallbackPathMap)</_GsharpFallbackPathMap>
+      <_GsharpFallbackPathMap Condition="'$(_GsharpProjectFallbackPathMap)' == '' and '$(_GsharpIntermediateFallbackPathMap)' != ''">$(_GsharpIntermediateFallbackPathMap)</_GsharpFallbackPathMap>
+      <!-- Only an odd run of trailing commas already contains an entry separator. -->
+      <_GsharpMapSeparator Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(PathMap)', '(^|[^,])(,,)*,\z'))">,</_GsharpMapSeparator>
+      <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' != ''">$(PathMap)$(_GsharpMapSeparator)$(_GsharpFallbackPathMap)</PathMap>
+      <PathMap Condition="'$(_GsharpFallbackPathMap)' != '' and '$(PathMap)' == ''">$(_GsharpFallbackPathMap)</PathMap>
+    </PropertyGroup>
+  </Target>
 
   <!-- Visual Studio's legacy VSTest launcher does not infer a target framework
        for non-C#/VB CPS projects. Supply the same standard runsettings property
@@ -309,6 +390,9 @@
       <_GsharpCoreCompileInputsToHash Include="$(Version)" />
       <_GsharpCoreCompileInputsToHash Include="$(DebugType)" />
       <_GsharpCoreCompileInputsToHash Include="$(Deterministic)" />
+      <_GsharpCoreCompileInputsToHash Include="ContinuousIntegrationBuild=$(ContinuousIntegrationBuild)" />
+      <_GsharpCoreCompileInputsToHash Include="DeterministicSourcePaths=$(DeterministicSourcePaths)" />
+      <_GsharpCoreCompileInputsToHash Include="PathMap=$(PathMap)" />
       <_GsharpCoreCompileInputsToHash Include="$(NoWarn)" />
       <_GsharpCoreCompileInputsToHash Include="DefineConstants=$(DefineConstants)" />
       <_GsharpCoreCompileInputsToHash Include="$(TreatWarningsAsErrors)" />
@@ -818,6 +902,9 @@ internal shared class AutoGeneratedProgram {
         SourceLink="$(SourceLink)"
         EmbedAllSources="$(EmbedAllSources)"
         Deterministic="$(Deterministic)"
+        ContinuousIntegrationBuild="$(ContinuousIntegrationBuild)"
+        DeterministicSourcePaths="$(DeterministicSourcePaths)"
+        PathMap="$(PathMap)"
         Version="$(Version)"
         OutputType="$(OutputType)"
         RefAssembly="$(_GsharpRefAssemblyPath)"

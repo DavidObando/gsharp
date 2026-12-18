@@ -717,6 +717,99 @@ internal shared class MetadataStructLayout {
         return SpecialType.None
     }
 
+    internal func ClassifyUnmanagedCallbackSourceField(field FieldSymbol, charSet CharSet) bool? {
+        let attr = KnownAttributes.FindMarshalAs(field.Attributes)
+        var nativeType = -1
+        if attr != nil {
+            nativeType = -2
+            let value = attr.GetConstructorArgument(0, "unmanagedType")?.Value
+            if value != nil && KnownAttributes.TryConvertAttributeEnum[UnmanagedType](value, out var kind) {
+                nativeType = int32(kind)
+            }
+        }
+        return ClassifyUnmanagedCallbackField(field.Type, nativeType, charSet)
+    }
+
+    /// Classifies a callback struct field, or returns nil when its value type needs recursive classification.
+    internal func ClassifyUnmanagedCallbackField(type TypeSymbol, nativeType int32, charSet CharSet) bool? {
+        let unwrapped = MetadataModifiers.Strip(type.StripTopLevelPlatform())
+        // The legacy CLR type of a nullable symbol can be its underlying enum, not its emitted Nullable<T>.
+        if unwrapped.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(unwrapped) {
+            return false
+        }
+        var special = GetBuiltInSpecialType(unwrapped)
+        if unwrapped is EnumSymbol sourceEnum {
+            special = GetBuiltInSpecialType(sourceEnum.UnderlyingType)
+        } else if unwrapped is MetadataTypeSymbol metadataEnum && metadataEnum.Kinds.IsEnum {
+            if !LayoutHostTypes.TryGetEnumUnderlyingType(metadataEnum, out var underlying) || underlying == nil {
+                return false
+            }
+            special = GetBuiltInSpecialType(underlying)
+        } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(unwrapped, out var clr) && clr.IsEnum {
+            special = switch clr.GetEnumUnderlyingType().FullName {
+                case "System.SByte": SpecialType.SByte
+                case "System.Byte": SpecialType.Byte
+                case "System.Int16": SpecialType.Int16
+                case "System.UInt16": SpecialType.UInt16
+                case "System.Int32": SpecialType.Int32
+                case "System.UInt32": SpecialType.UInt32
+                case "System.Int64": SpecialType.Int64
+                case "System.UInt64": SpecialType.UInt64
+                default: SpecialType.None
+            }
+        }
+        let unspecified = nativeType == -1
+        switch special {
+            case SpecialType.Char {
+                // Auto depends on the runtime OS, which may differ from the build host (#6598).
+                return nativeType == int32(UnmanagedType.I2) ||
+                    nativeType == int32(UnmanagedType.U2) ||
+                    (unspecified && charSet == CharSet.Unicode)
+            }
+            case SpecialType.SByte, SpecialType.Byte {
+                return unspecified || nativeType == int32(UnmanagedType.I1) || nativeType == int32(UnmanagedType.U1)
+            }
+            case SpecialType.Int16, SpecialType.UInt16 {
+                return unspecified || nativeType == int32(UnmanagedType.I2) || nativeType == int32(UnmanagedType.U2)
+            }
+            case SpecialType.Int32, SpecialType.UInt32 {
+                return unspecified ||
+                    nativeType == int32(UnmanagedType.I4) ||
+                    nativeType == int32(UnmanagedType.U4) ||
+                    nativeType == int32(UnmanagedType.Error)
+            }
+            case SpecialType.Int64, SpecialType.UInt64 {
+                return unspecified || nativeType == int32(UnmanagedType.I8) || nativeType == int32(UnmanagedType.U8)
+            }
+            case SpecialType.IntPtr, SpecialType.UIntPtr {
+                return unspecified ||
+                    nativeType == int32(UnmanagedType.SysInt) ||
+                    nativeType == int32(UnmanagedType.SysUInt)
+            }
+            case SpecialType.Single {
+                return unspecified || nativeType == int32(UnmanagedType.R4)
+            }
+            case SpecialType.Double {
+                return unspecified || nativeType == int32(UnmanagedType.R8)
+            }
+            case SpecialType.None { }
+            default {
+                return false
+            }
+        }
+        if unwrapped is PointerTypeSymbol {
+            return unspecified
+        }
+        if unwrapped is FunctionPointerTypeSymbol or MetadataFunctionPointerTypeSymbol {
+            return unspecified || nativeType == int32(UnmanagedType.FunctionPtr)
+        }
+        return if unspecified || nativeType == int32(UnmanagedType.Struct) {
+            nil
+        } else {
+            false
+        }
+    }
+
     /// Returns `true` when [`type`](paramref) is blittable per ADR-0093 §2 without reflection.
     internal func IsBlittable(type TypeSymbol?, context CompilationImportContext? = nil) bool {
         if type == nil {
@@ -725,7 +818,16 @@ internal shared class MetadataStructLayout {
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
         var hitDepthLimit = false
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged: false, context: context, depth: 0, &hitDepthLimit)
+        return ClassifyBlittableCore(
+            type,
+            visiting,
+            memo,
+            unmanaged: false,
+            callback: false,
+            context: context,
+            depth: 0,
+            &hitDepthLimit
+        )
     }
 
     /// Returns `true` when [`type`](paramref) is unmanaged per #1336 without reflection.
@@ -736,7 +838,16 @@ internal shared class MetadataStructLayout {
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
         var hitDepthLimit = false
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged: true, context: context, depth: 0, &hitDepthLimit)
+        return ClassifyBlittableCore(
+            type,
+            visiting,
+            memo,
+            unmanaged: true,
+            callback: false,
+            context: context,
+            depth: 0,
+            &hitDepthLimit
+        )
     }
 
     /// Internal entry point shared with (cref:BlittableDetector) so mixed source and handle-backed structs share one
@@ -745,11 +856,12 @@ internal shared class MetadataStructLayout {
         type TypeSymbol,
         visiting HashSet[TypeSymbol],
         unmanaged bool,
-        context CompilationImportContext? = nil
+        context CompilationImportContext? = nil,
+        callback bool = false
     ) bool {
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
         var hitDepthLimit = false
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged, context, depth: 0, &hitDepthLimit)
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged, callback, context, depth: 0, &hitDepthLimit)
     }
 
     /// Identifies aggregate value structs on handle-backed and source symbols without reading `ClrType`.
@@ -1707,6 +1819,7 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
@@ -1723,7 +1836,16 @@ internal shared class MetadataStructLayout {
             return cached
         }
         var childHitDepthLimit = false
-        let result = ClassifyBlittableUncached(type, visiting, memo, unmanaged, context, depth, &childHitDepthLimit)
+        let result = ClassifyBlittableUncached(
+            type,
+            visiting,
+            memo,
+            unmanaged,
+            callback,
+            context,
+            depth,
+            &childHitDepthLimit
+        )
         if childHitDepthLimit {
             hitDepthLimit = true
         } else if !visiting.Contains(type) {
@@ -1737,6 +1859,7 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
@@ -1747,6 +1870,9 @@ internal shared class MetadataStructLayout {
         let special = GetBuiltInSpecialType(type)
         if special != SpecialType.None {
             if IsBlittablePrimitive(special) {
+                return true
+            }
+            if callback && special == SpecialType.Decimal {
                 return true
             }
             if unmanaged && IsUnmanagedOnlyPrimitive(special) {
@@ -1785,7 +1911,8 @@ internal shared class MetadataStructLayout {
                         elem,
                         visiting,
                         memo,
-                        unmanaged: true,
+                        unmanaged: unmanaged,
+                        callback: callback,
                         context: context,
                         depth: depth + 1,
                         &hitDepthLimit
@@ -1802,7 +1929,16 @@ internal shared class MetadataStructLayout {
             if structSym.IsGenericDefinition {
                 return false
             }
-            return ClassifySourceStructBlittable(structSym, visiting, memo, unmanaged, context, depth, &hitDepthLimit)
+            return ClassifySourceStructBlittable(
+                structSym,
+                visiting,
+                memo,
+                unmanaged,
+                callback,
+                context,
+                depth,
+                &hitDepthLimit
+            )
         }
         if type is MetadataTypeSymbol metadataType {
             return ClassifyMetadataTypeBlittable(
@@ -1812,6 +1948,7 @@ internal shared class MetadataStructLayout {
                 visiting,
                 memo,
                 unmanaged,
+                callback,
                 context,
                 depth,
                 &hitDepthLimit
@@ -1825,6 +1962,7 @@ internal shared class MetadataStructLayout {
                 visiting,
                 memo,
                 unmanaged,
+                callback,
                 context,
                 depth,
                 &hitDepthLimit
@@ -1838,15 +1976,16 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
     ) bool {
-        if structSym.IsRefStruct {
+        if structSym.IsRefStruct && !callback {
             return false
         }
         if structSym.IsClass {
-            if unmanaged {
+            if unmanaged || callback {
                 return false
             }
             let layout = structSym.LayoutMetadata
@@ -1864,11 +2003,30 @@ internal shared class MetadataStructLayout {
                 if field.IsStatic || field.IsConst {
                     continue
                 }
-                if !unmanaged && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
+                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
                     return false
                 }
+                if callback &&
+                    ClassifyUnmanagedCallbackSourceField(
+                    field,
+                    structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                ) is {} fieldResult {
+                    if !fieldResult {
+                        return false
+                    }
+                    continue
+                }
                 if field.Type is StructSymbol{IsClass: true} ||
-                    !ClassifyBlittableCore(field.Type, visiting, memo, unmanaged, context, depth + 1, &hitDepthLimit) {
+                    !ClassifyBlittableCore(
+                    field.Type,
+                    visiting,
+                    memo,
+                    unmanaged,
+                    callback,
+                    context,
+                    depth + 1,
+                    &hitDepthLimit
+                ) {
                     return false
                 }
             }
@@ -1877,12 +2035,24 @@ internal shared class MetadataStructLayout {
                     if !property.IsStatic &&
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
+                        if callback &&
+                            ClassifyUnmanagedCallbackField(
+                            property.Type,
+                            -1,
+                            structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                        ) is {} fieldResult {
+                            if !fieldResult {
+                                return false
+                            }
+                            continue
+                        }
                         if property.Type is StructSymbol{IsClass: true} ||
                             !ClassifyBlittableCore(
                             property.Type,
                             visiting,
                             memo,
                             unmanaged,
+                            callback,
                             context,
                             depth + 1,
                             &hitDepthLimit
@@ -1912,6 +2082,7 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
@@ -1919,7 +2090,7 @@ internal shared class MetadataStructLayout {
         if !definition.Kinds.IsValueType {
             return false
         }
-        if definition.IsByRefLike {
+        if definition.IsByRefLike && !callback {
             return false
         }
         if definition.Kinds.IsEnum {
@@ -1967,7 +2138,7 @@ internal shared class MetadataStructLayout {
                 if (field.Flags & FieldAttributes.Static) != 0 {
                     continue
                 }
-                if !unmanaged && (field.Flags & FieldAttributes.HasFieldMarshal) != 0 {
+                if !unmanaged && !callback && (field.Flags & FieldAttributes.HasFieldMarshal) != 0 {
                     return false
                 }
                 let rawFieldType = field.FieldType
@@ -1979,12 +2150,30 @@ internal shared class MetadataStructLayout {
                 } else {
                     MetadataTypeSubstitution.Substitute(set, rawFieldType, typeMap, effectiveContext)
                 }
+                if callback {
+                    let reader = definition.Module.Reader
+                    let descriptor = reader.GetFieldDefinition(field.Handle).GetMarshallingDescriptor()
+                    var nativeType = -1
+                    if !descriptor.IsNil {
+                        var blob = reader.GetBlobReader(descriptor)
+                        if blob.RemainingBytes > 0 {
+                            nativeType = int32(blob.ReadByte())
+                        }
+                    }
+                    if ClassifyUnmanagedCallbackField(fieldType, nativeType, definition.Layout!!.CharSet) is {} result {
+                        if !result {
+                            return false
+                        }
+                        continue
+                    }
+                }
                 if fieldType is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(
                     fieldType,
                     visiting,
                     memo,
                     unmanaged,
+                    callback,
                     effectiveContext,
                     depth + 1,
                     &hitDepthLimit

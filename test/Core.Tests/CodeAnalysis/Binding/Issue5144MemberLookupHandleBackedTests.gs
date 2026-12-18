@@ -921,6 +921,143 @@ open class Issue5144MemberLookupHandleBackedTests {
         Assert.True(syncElem.IsStatedNullable)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func FunctionPointerMemberReaders_PreserveRefContracts(handles bool) {
+        using let fixture = CSharpFixture(
+            "namespace FnPtrContract5144 { public unsafe class Holder {" +
+                "public delegate*<in int, out int, ref readonly int, ref readonly int> Field;" +
+                "public delegate*<in int, out int, ref readonly int, ref readonly int> Property => null;" +
+                "public delegate*<in int, out int, ref readonly int, ref readonly int> Method(" +
+                "delegate*<in int, out int, ref readonly int, ref readonly int> p) => p;" +
+                "} }",
+            assemblyName: "FnPtrContract5144Lib",
+            allowUnsafe: true
+        )
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let reflection = ResolveRefl(resolver, "FnPtrContract5144.Holder")
+        let receiver TypeSymbol = if handles {
+            RequireType(resolver.ImageSet!!.FindModule("FnPtrContract5144Lib")!!, "FnPtrContract5144.Holder")
+        } else {
+            ImportedTypeSymbol.Get(reflection)
+        }
+        let method = reflection.GetMethod("Method")!!
+        let results = []TypeSymbol{
+            MemberLookup.GetClrFieldTypeSymbol(receiver, reflection.GetField("Field")!!),
+            MemberLookup.GetClrPropertyTypeSymbol(receiver, reflection.GetProperty("Property")!!),
+            MemberLookup.GetClrMethodReturnTypeSymbol(receiver, method),
+            MemberLookup.GetClrMethodParameterTypeSymbol(receiver, method, 0)
+        }
+        for result in results {
+            let pointer = Assert.IsType[FunctionPointerTypeSymbol](result)
+            Assert.False(pointer.HasUnsupportedModifiers)
+            Assert.Equal(RefKind.In, pointer.GetParameterRefKind(0))
+            Assert.Equal(RefKind.Out, pointer.GetParameterRefKind(1))
+            Assert.Equal(RefKind.RefReadOnly, pointer.GetParameterRefKind(2))
+            Assert.Equal(RefKind.RefReadOnly, pointer.ReturnRefKind)
+        }
+    }
+
+    @Fact
+    func FunctionPointerMetadataProjection_PreservesUnsupportedModifiers() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let modifier = set.GetTypeSymbol(set.TryResolveName("System.Runtime.CompilerServices.IsVolatile")!!)!!
+        let refInt = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        let modified = MetadataModifiedTypeSymbol(refInt, ImmutableArray.Create(MetadataCustomModifier(modifier, true)))
+        let signature = MetadataFunctionPointerTypeSymbol(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            1,
+            TypeSymbol.Void,
+            ImmutableArray.Create[TypeSymbol](modified)
+        )
+        let pointer = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](refInt), TypeSymbol.Void)
+        let projected = FunctionPointerTypeSymbol.FromMetadataSignatureModifiers(pointer, signature)
+        Assert.True(projected.HasUnsupportedModifiers)
+    }
+
+    @Fact
+    func FunctionPointerSlotComparison_UsesRefContractsAcrossRepresentations() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let inAttribute = set.GetTypeSymbol(set.TryResolveName("System.Runtime.InteropServices.InAttribute")!!)!!
+        let outAttribute = set.GetTypeSymbol(set.TryResolveName("System.Runtime.InteropServices.OutAttribute")!!)!!
+        let refInt = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        let inRef = MetadataModifiedTypeSymbol(refInt, ImmutableArray.Create(MetadataCustomModifier(inAttribute, true)))
+        let outRef = MetadataModifiedTypeSymbol(
+            refInt,
+            ImmutableArray.Create(MetadataCustomModifier(outAttribute, true))
+        )
+        let header = SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None)
+        let metadataIn = MetadataFunctionPointerTypeSymbol(header, 1, inRef, ImmutableArray.Create[TypeSymbol](inRef))
+        let metadataOut = MetadataFunctionPointerTypeSymbol(header, 1, inRef, ImmutableArray.Create[TypeSymbol](outRef))
+        let metadataRef = MetadataFunctionPointerTypeSymbol(header, 1, inRef, ImmutableArray.Create[TypeSymbol](refInt))
+        let metadataWritableReturn = MetadataFunctionPointerTypeSymbol(
+            header,
+            1,
+            refInt,
+            ImmutableArray.Create[TypeSymbol](inRef)
+        )
+        let pointer = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](refInt), refInt)
+        let sourceIn = pointer.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.RefReadOnly)
+        let sourceRef = pointer.WithRefKinds(ImmutableArray.Create(RefKind.Ref), RefKind.RefReadOnly)
+        let sourceWritableReturn = pointer.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.Ref)
+        let same(TypeSymbol, TypeSymbol) -> bool = (a TypeSymbol, b TypeSymbol) -> object.ReferenceEquals(a, b)
+        Assert.True(DeclarationBinderHandleQueries.FunctionPointersEquivalent(sourceIn, metadataIn, same))
+        Assert.True(DeclarationBinderHandleQueries.FunctionPointersEquivalent(metadataIn, sourceIn, same))
+        Assert.False(DeclarationBinderHandleQueries.FunctionPointersEquivalent(sourceRef, metadataIn, same))
+        Assert.False(DeclarationBinderHandleQueries.FunctionPointersEquivalent(metadataOut, metadataRef, same))
+        Assert.False(DeclarationBinderHandleQueries.FunctionPointersEquivalent(sourceWritableReturn, metadataIn, same))
+        Assert.False(DeclarationBinderHandleQueries.FunctionPointersEquivalent(sourceIn, metadataWritableReturn, same))
+        Assert.False(
+            DeclarationBinderHandleQueries.FunctionPointersEquivalent(metadataIn, metadataWritableReturn, same)
+        )
+    }
+
+    @Fact
+    func FunctionPointerStructuralEquality_UsesRefContractsAcrossRepresentations() {
+        using let mode = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = SampleReferences.CreateResolver()
+        let set = resolver.ImageSet!!
+        let outAttribute = set.GetTypeSymbol(set.TryResolveName("System.Runtime.InteropServices.OutAttribute")!!)!!
+        let refInt = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        let outRef = MetadataModifiedTypeSymbol(
+            refInt,
+            ImmutableArray.Create(MetadataCustomModifier(outAttribute, true))
+        )
+        let header = SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None)
+        let metadataOut = MetadataFunctionPointerTypeSymbol(
+            header,
+            1,
+            refInt,
+            ImmutableArray.Create[TypeSymbol](outRef)
+        )
+        let metadataRef = MetadataFunctionPointerTypeSymbol(
+            header,
+            1,
+            refInt,
+            ImmutableArray.Create[TypeSymbol](refInt)
+        )
+        let pointer = FunctionPointerTypeSymbol.GetManaged(ImmutableArray.Create[TypeSymbol](refInt), refInt)
+        let sourceOut = pointer.WithRefKinds(ImmutableArray.Create(RefKind.Out), RefKind.Ref)
+        let sourceRef = pointer.WithRefKinds(ImmutableArray.Create(RefKind.Ref), RefKind.Ref)
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, sourceOut, metadataOut))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, sourceRef, metadataOut))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, metadataOut, sourceRef))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, metadataOut, metadataRef))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, metadataRef, metadataOut))
+    }
+
     @Fact
     func Round2_Finding3_HandleBackedFunctionPointerSignatures_AdaptToFunctionPointerTypeSymbol() {
         using let fixture = CSharpFixture(

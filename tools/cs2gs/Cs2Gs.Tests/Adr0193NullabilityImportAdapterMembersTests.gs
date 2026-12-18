@@ -89,6 +89,7 @@ class Adr0193NullabilityImportAdapterMembersTests {
             "NullabilityImportAdapter.IsLocalDeclaredNullable(ILocalSymbol)",
             "NullabilityImportAdapter.IsMethodTypeArgumentDeclaredNullable(IMethodSymbol, Int32)",
             "NullabilityImportAdapter.IsParameterDeclaredNullable(IParameterSymbol)",
+            "NullabilityImportAdapter.IsPlatformImportedTypeParameter(ITypeSymbol)",
             "NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNonNull(ITypeParameterSymbol)",
             "NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNullable(ITypeParameterSymbol)",
             "NullabilityImportAdapter.WithAnnotationFrom(ITypeSymbol, ITypeSymbol)",

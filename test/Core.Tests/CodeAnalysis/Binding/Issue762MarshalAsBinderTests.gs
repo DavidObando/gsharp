@@ -23,6 +23,14 @@ import Xunit
 /// and that GS0360 rejects unsupported combinations.
 open class Issue762MarshalAsBinderTests {
     @Fact
+    func MarshalAs_NullableValue_IsNotUnwrapped() {
+        let scope_ = BindSource(`import System.Runtime.InteropServices
+struct Payload { @MarshalAs(UnmanagedType.I4) var Value int32? }
+`)
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0358")
+    }
+
+    @Fact
     func MarshalAs_LPWStr_OnStringParameter_IsAccepted() {
         const source = `
 package P

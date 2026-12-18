@@ -120,6 +120,9 @@ internal shared class SuspensionInference {
         // user-facing surface while the CLR signature, state-machine hoisting
         // and slot assignment pick it up like any other parameter.
         for function in ordered {
+            if inferred.Contains(function) {
+                DeclarationBinder.ValidateUnmanagedCallersOnlyEmittedShape(function, bag)
+            }
             if function.IsSuspending {
                 function.AddHiddenContextParameter(runtime.ContextType)
             } else {

@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.Collections
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics
@@ -1127,6 +1128,161 @@ internal shared class KnownAttributes {
             }
         }
         return nil
+    }
+
+    /// Returns `true` when [`attributeType`](paramref) is
+    /// (cref:System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute).
+    func IsUnmanagedCallersOnlyType(attributeType TypeSymbol?) bool ->
+    DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+        attributeType,
+        typeof(UnmanagedCallersOnlyAttribute),
+        "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"
+    )
+
+    /// Returns `true` when [`attribute`](paramref) is
+    /// (cref:System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute).
+    func IsUnmanagedCallersOnly(attribute BoundAttribute?) bool -> IsUnmanagedCallersOnlyType(attribute?.AttributeType)
+
+    /// Finds the first `@UnmanagedCallersOnly(...)` attribute on
+    /// [`attributes`](paramref), or `null` when none is present (issue #6578).
+    func FindUnmanagedCallersOnly(attributes ImmutableArray[BoundAttribute]) BoundAttribute? {
+        if attributes.IsDefaultOrEmpty {
+            return nil
+        }
+        for attr in attributes {
+            if IsUnmanagedCallersOnly(attr) {
+                return attr
+            }
+        }
+        return nil
+    }
+
+    /// Extracts the deduplicated `CallConv*` short names declared by
+    /// `CallConvs` on `@UnmanagedCallersOnly` (issue #6578).
+    /// Returns an empty list when `CallConvs` is omitted, `nil`, or empty.
+    func TryGetUnmanagedCallersOnlyCallConvs(
+        attribute BoundAttribute,
+        out conventions ImmutableArray[string],
+        out errorReason string?
+    ) bool {
+        var callConvsArg BoundAttributeArgument? = nil
+        for namedArg in attribute.NamedArguments {
+            if string.Equals(namedArg.Name, "CallConvs", StringComparison.Ordinal) {
+                callConvsArg = namedArg
+            }
+        }
+        return TryReadUnmanagedCallConvs(callConvsArg?.Value, out conventions, out errorReason)
+    }
+
+    internal func TryReadUnmanagedCallConvs(
+        value object?,
+        out conventions ImmutableArray[string],
+        out errorReason string?
+    ) bool {
+        conventions = ImmutableArray[string].Empty
+        errorReason = nil
+        if value == nil {
+            return true
+        }
+        if value is not Array && value is not IList[CustomAttributeTypedArgument] {
+            errorReason = "'@UnmanagedCallersOnly' CallConvs must be an array of 'System.Runtime.CompilerServices.CallConv*' types"
+            return false
+        }
+        let names = ImmutableArray.CreateBuilder[string]()
+        let seen = HashSet[string](StringComparer.Ordinal)
+        for item in cast[IEnumerable](value) {
+            var element object? = item
+            if element is BoundAttributeArgument wrapped {
+                element = wrapped.Value
+            } else if element is CustomAttributeTypedArgument typed {
+                element = typed.Value
+            }
+            if element == nil {
+                errorReason = "'@UnmanagedCallersOnly' CallConvs cannot contain a nil entry"
+                return false
+            }
+            if !TryExtractCallConvShortNameFromAttributeElement(element, out var shortName, out var displayName) {
+                errorReason = "'@UnmanagedCallersOnly' CallConvs entry '${displayName}' is not a valid 'System.Runtime.CompilerServices.CallConv*' type"
+                return false
+            }
+            if shortName is "Cdecl" or "Stdcall" or "Thiscall" or "Fastcall" {
+                if seen.Contains("Cdecl") || seen.Contains("Stdcall") || seen.Contains("Thiscall") || seen.Contains(
+                    "Fastcall"
+                ) {
+                    errorReason = "'@UnmanagedCallersOnly' CallConvs may specify only one base calling convention"
+                    return false
+                }
+            }
+            if seen.Add(shortName) {
+                names.Add(shortName)
+            }
+        }
+        conventions = names.ToImmutable()
+        return true
+    }
+
+    internal func TryExtractCallConvShortNameFromAttributeElement(
+        element object,
+        @NotNullWhen(true) out shortName string?,
+        out displayName string
+    ) bool {
+        const prefix = "System.Runtime.CompilerServices.CallConv"
+        shortName = nil
+        var fullName string? = nil
+        if element is Type clrType {
+            displayName = clrType.FullName ?? clrType.Name
+            if clrType.IsGenericType ||
+                clrType.IsGenericTypeDefinition ||
+                clrType.IsNested ||
+                clrType.IsArray ||
+                clrType.IsPointer ||
+                clrType.IsByRef {
+                return false
+            }
+            fullName = clrType.FullName
+        } else if element is TypeSymbol typeSym {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(typeSym)
+            displayName = bare?.Name ?? typeSym.Name
+            if bare == nil ||
+                bare is ConstructedMetadataTypeSymbol ||
+                bare is MetadataArrayTypeSymbol ||
+                bare is ArrayTypeSymbol ||
+                bare is SliceTypeSymbol ||
+                bare is PointerTypeSymbol ||
+                bare is ByRefTypeSymbol ||
+                bare is FunctionPointerTypeSymbol ||
+                bare is MetadataFunctionPointerTypeSymbol {
+                return false
+            }
+            if bare is MetadataTypeSymbol md && (!md.GenericParameters.IsEmpty || md.ContainingType != nil) {
+                return false
+            }
+            if bare is ImportedTypeSymbol imp &&
+                (
+                !imp.TypeArguments.IsDefaultOrEmpty ||
+                    imp.OpenDefinition?.IsGenericType == true ||
+                    imp.OpenDefinition?.IsNested == true
+            ) {
+                return false
+            }
+            if !MetadataTypeSymbolQueries.TryGetFullName(bare, out fullName) {
+                return false
+            }
+            displayName = fullName
+        } else {
+            displayName = element.ToString() ?? "<unknown>"
+            return false
+        }
+        if fullName == nil || !fullName.StartsWith(prefix, StringComparison.Ordinal) ||
+            fullName.Length <= prefix.Length {
+            return false
+        }
+        let suffix = fullName.Substring(prefix.Length)
+        if suffix.IndexOf('+') >= 0 || suffix.IndexOf('`') >= 0 || suffix.IndexOf('.') >= 0 {
+            return false
+        }
+        shortName = suffix
+        return true
     }
 
     /// Returns `true` when [`clrType`](paramref) is

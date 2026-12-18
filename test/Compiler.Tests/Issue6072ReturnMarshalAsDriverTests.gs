@@ -67,7 +67,34 @@ public struct Payload {
         Assert.Throws[ArgumentException](() -> Marshal.SizeOf(reflected))
     }
 
+    @Fact
+    func BodyConstantMarshalAs_IsEmitted() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let emitted = fixture.Compile(`import System.Runtime.InteropServices
+public struct Payload {
+    @MarshalAs(UnmanagedType.U1) public const Value int32 = 1
+}`, "constant6597", false)
+        using let stream = File.OpenRead(emitted)
+        using let pe = PEReader(stream)
+        let md = pe.GetMetadataReader()
+        let payload = md
+            .TypeDefinitions
+            .Select(md.GetTypeDefinition)
+            .Single((t TypeDefinition) -> md.GetString(t.Name) == "Payload")
+        let field = md.GetFieldDefinition(
+            payload.GetFields().Single(
+                (h FieldDefinitionHandle) -> md.GetString(md.GetFieldDefinition(h).Name) == "Value"
+            )
+        )
+        Assert.True((field.Attributes & FieldAttributes.HasFieldMarshal) != 0)
+        Assert.Equal([]uint8{uint8(UnmanagedType.U1)}, md.GetBlobBytes(field.GetMarshallingDescriptor()))
+        AssertNoMarshalAttribute(md, field.GetCustomAttributes())
+    }
+
     @Theory
+    @InlineData("int[]", "[]?int32", "LPArray", "LPArray")
+    @InlineData("string", "string?", "LPWStr", "LPWStr")
+    @InlineData("System.DayOfWeek", "System.DayOfWeek", "I4", "I4")
     @InlineData("int[]", "[]int32", "LPArray", "LPArray")
     @InlineData("int[]", "[]int32", "LPArray, SizeConst = 3", "LPArray, SizeConst: 3")
     @InlineData("int[]", "[]int32", "LPArray, SizeParamIndex = 1", "LPArray, SizeParamIndex: 1")

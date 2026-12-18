@@ -4,6 +4,9 @@
 
 package GSharp.Core.CodeAnalysis.Emit
 
+import System.Collections.Generic
+import System.Collections.Immutable
+
 /// PDB-related emit options consumed by the (cref:ReflectionMetadataEmitter).
 /// Hung off (cref:Compilation.Compilation.DebugInformation) so embedders
 /// (gsc, the SDK `BuildTask`, language-service hosts) can configure debug
@@ -55,6 +58,32 @@ class DebugInformationOptions {
     /// content-derived `Mvid` and `PdbId` instead of fresh GUIDs
     /// and adds a `Reproducible` debug-directory entry to the PE.
     prop Deterministic bool
+
+    /// Gets or sets a value indicating whether CodeView PDB paths must be
+    /// directory-independent (bare PDB file name) even for sidecar PDBs.
+    /// Defaults to `false` so local builds preserve absolute sidecar paths
+    /// for interactive debugging.
+    prop DeterministicSourcePaths bool
+
+    private var _pathMap ImmutableArray[KeyValuePair[string, string]] = ImmutableArray[
+        KeyValuePair[string, string]
+    ].Empty
+
+    /// Gets or sets source path prefix remappings (Roslyn `/pathmap:`
+    /// semantics) applied to Portable PDB documents and synthesized CallerFilePath arguments. When non-empty,
+    /// sidecar CodeView entries also emit only the bare PDB file name.
+    prop PathMap ImmutableArray[KeyValuePair[string, string]] {
+        get {
+            return _pathMap
+        }
+        set {
+            _pathMap = if value.IsDefault {
+                ImmutableArray[KeyValuePair[string, string]].Empty
+            } else {
+                value
+            }
+        }
+    }
 
     /// Gets or sets a value indicating whether all primary source files
     /// referenced by the compilation are embedded inside the Portable PDB

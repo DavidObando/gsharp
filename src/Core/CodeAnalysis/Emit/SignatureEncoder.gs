@@ -594,9 +594,13 @@ internal class SignatureEncoder {
             let fnPtrSig = encoder.FunctionPointer(fnPtrConvention, FunctionPointerAttributes.None, 0)
             fnPtrSig.Parameters(fnPtr.ParameterTypes.Length, out var fnRetEnc, out var fnParamsEnc)
             this.EncodeCallConvModifiers(fnRetEnc, fnPtr)
-            this.EncodeReturnSymbol(fnRetEnc, fnPtr.ReturnType)
+            this.EncodeFunctionPointerReturn(fnRetEnc, fnPtr.ReturnType, fnPtr.ReturnRefKind)
             for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-                this.EncodeTypeSymbol(fnParamsEnc.AddParameter().Type(), fnPtr.ParameterTypes[i])
+                this.EncodeFunctionPointerParameter(
+                    fnParamsEnc.AddParameter(),
+                    fnPtr.ParameterTypes[i],
+                    fnPtr.GetParameterRefKind(i)
+                )
             }
         } else if type is FunctionTypeSymbol fn {
             // ADR-0087 §3 R6 / issue #2666: encode delegates from their symbolic shape.
@@ -672,11 +676,58 @@ internal class SignatureEncoder {
         let sig = BlobEncoder(sigBlob).MethodSignature(convention, 0, isInstanceMethod: false)
         sig.Parameters(fnPtr.ParameterTypes.Length, out var retEnc, out var paramsEnc)
         this.EncodeCallConvModifiers(retEnc, fnPtr)
-        this.EncodeReturnSymbol(retEnc, fnPtr.ReturnType)
+        this.EncodeFunctionPointerReturn(retEnc, fnPtr.ReturnType, fnPtr.ReturnRefKind)
         for var i = 0; i < fnPtr.ParameterTypes.Length; i++ {
-            this.EncodeTypeSymbol(paramsEnc.AddParameter().Type(), fnPtr.ParameterTypes[i])
+            this.EncodeFunctionPointerParameter(
+                paramsEnc.AddParameter(),
+                fnPtr.ParameterTypes[i],
+                fnPtr.GetParameterRefKind(i)
+            )
         }
         return this.emitCtx.Metadata.AddStandaloneSignature(this.emitCtx.Metadata.GetOrAddBlob(sigBlob))
+    }
+
+    private func EncodeFunctionPointerParameter(
+        encoder ParameterTypeEncoder,
+        type TypeSymbol,
+        refKind RefKind = RefKind.None
+    ) {
+        if refKind == RefKind.In {
+            encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetInAttributeTypeRef(), isOptional: false)
+        } else if refKind == RefKind.Out {
+            encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetOutAttributeTypeRef(), isOptional: false)
+        } else if refKind == RefKind.RefReadOnly {
+            let modifier = if this.emitCtx.TryResolveType(
+                "System.Runtime.CompilerServices.RequiresLocationAttribute",
+                requireExternalVisibility: false,
+                out var resolved
+            ) {
+                resolved
+            } else {
+                typeof(System.Runtime.CompilerServices.RequiresLocationAttribute)
+            }
+            encoder.CustomModifiers().AddModifier(this.outer.memberRefs.GetTypeReference(modifier), isOptional: true)
+        }
+        if type is ByRefTypeSymbol byRef {
+            this.EncodeTypeSymbol(encoder.Type(isByRef: true), byRef.PointeeType)
+        } else {
+            this.EncodeTypeSymbol(encoder.Type(), type)
+        }
+    }
+
+    private func EncodeFunctionPointerReturn(
+        encoder ReturnTypeEncoder,
+        type TypeSymbol,
+        refKind RefKind = RefKind.None
+    ) {
+        if refKind == RefKind.RefReadOnly {
+            encoder.CustomModifiers().AddModifier(this.outer.wellKnown.GetInAttributeTypeRef(), isOptional: false)
+        }
+        if type is ByRefTypeSymbol byRef {
+            this.EncodeTypeSymbol(encoder.Type(isByRef: true), byRef.PointeeType)
+        } else {
+            this.EncodeReturnSymbol(encoder, type)
+        }
     }
 
     /// ADR-0095 / issue #761: maps the
@@ -727,16 +778,58 @@ internal class SignatureEncoder {
 
     internal func EncodeClrType(encoder SignatureTypeEncoder, type Type?) {
         if type is {IsFunctionPointer: true} functionPointer {
-            this.EncodeTypeSymbol(
-                encoder,
-                FunctionPointerTypeSymbol.FromClrSignature(
-                    functionPointer,
-                    (position Type) -> TypeSymbol.FromClrTypeWithoutNullability(
-                        position,
-                        NullabilityFreeReason.TypeStructure
-                    )
+            let pointer = FunctionPointerTypeSymbol.FromClrSignature(
+                functionPointer,
+                (position Type) -> TypeSymbol.FromClrTypeWithoutNullability(
+                    position,
+                    NullabilityFreeReason.TypeStructure
                 )
             )
+            let signature = encoder.FunctionPointer(
+                FunctionPointerCallingConvention(pointer),
+                FunctionPointerAttributes.None,
+                0
+            )
+            signature.Parameters(pointer.Arity, out var returnEncoder, out var parameterEncoders)
+            this.EncodeCallConvModifiers(returnEncoder, pointer)
+            let returnType = functionPointer.GetFunctionPointerReturnType()
+            var returnModifiers = returnEncoder.CustomModifiers()
+            for modifier in returnType.GetRequiredCustomModifiers() {
+                returnModifiers = returnModifiers.AddModifier(
+                    this.outer.memberRefs.GetTypeReference(modifier),
+                    isOptional: false
+                )
+            }
+            for modifier in returnType.GetOptionalCustomModifiers() {
+                if modifier.FullName?.StartsWith(
+                    "System.Runtime.CompilerServices.CallConv",
+                    StringComparison.Ordinal
+                ) != true {
+                    returnModifiers = returnModifiers.AddModifier(
+                        this.outer.memberRefs.GetTypeReference(modifier),
+                        isOptional: true
+                    )
+                }
+            }
+            this.EncodeFunctionPointerReturn(returnEncoder, pointer.ReturnType)
+            let parameterTypes = functionPointer.GetFunctionPointerParameterTypes()
+            for var i = 0; i < parameterTypes.Length; i++ {
+                let parameterEncoder = parameterEncoders.AddParameter()
+                var modifiers = parameterEncoder.CustomModifiers()
+                for modifier in parameterTypes[i].GetRequiredCustomModifiers() {
+                    modifiers = modifiers.AddModifier(
+                        this.outer.memberRefs.GetTypeReference(modifier),
+                        isOptional: false
+                    )
+                }
+                for modifier in parameterTypes[i].GetOptionalCustomModifiers() {
+                    modifiers = modifiers.AddModifier(
+                        this.outer.memberRefs.GetTypeReference(modifier),
+                        isOptional: true
+                    )
+                }
+                this.EncodeFunctionPointerParameter(parameterEncoder, pointer.ParameterTypes[i])
+            }
             return
         }
         // ADR-0060 §13 / migration: same as EncodeTypeSymbol — a CLR `T&` (Type.IsByRef)

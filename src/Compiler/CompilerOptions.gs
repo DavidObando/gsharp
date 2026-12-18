@@ -86,6 +86,15 @@ internal shared class CompilerOptions {
         TextOption("doc", "<file>", "XML documentation output path."),
         TextOption("sourcelink", "<file>", "Source Link JSON file."),
         BooleanOption("deterministic", "Enable/disable deterministic emit."),
+        BooleanOption(
+            "deterministic-source-paths",
+            "Emit directory-independent CodeView PDB paths (default: disabled)."
+        ).WithAliases("deterministicsourcepaths"),
+        TextOption(
+            "pathmap",
+            "<K1=V1,K2=V2>",
+            "Remap source path prefixes in Portable PDB document names (repeatable)."
+        ),
         BooleanOption("embed", "Embed all primary sources in the PDB."),
         TextOption(
             "additionalfile",

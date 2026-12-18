@@ -1344,7 +1344,7 @@ internal partial class DeclarationBinder {
         // the right CLR TypeAttributes flag and emit the matching
         // ClassLayout / FieldLayout rows.
         StructLayoutBinder.ResolveLayoutAndFieldOffsets(structSymbol, Diagnostics)
-        for field in structSymbol.ConstFields {
+        for field in constFieldsBuilder {
             StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
         }
         // Header completion includes nested bases. Validate constructor contracts against that resolved identity.

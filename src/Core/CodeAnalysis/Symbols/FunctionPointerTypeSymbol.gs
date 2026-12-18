@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import System
 import System.Collections.Concurrent
 import System.Collections.Immutable
@@ -54,7 +55,11 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         unmanagedConventions ImmutableArray[string],
         unmanagedConventionClrTypes ImmutableArray[Type],
         ownerImageSet ReferenceImageSet? = nil,
-        isBuiltInOnly bool = false
+        isBuiltInOnly bool = false,
+        refKindBase FunctionPointerTypeSymbol? = nil,
+        parameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
+        returnRefKind RefKind = RefKind.None,
+        unsupportedModifierKey string? = nil
     ) : base(name, typeof(nint), ownerImageSet, isBuiltInOnly, false) {
         IsManaged = isManaged
         CallingConvention = callingConvention
@@ -63,6 +68,108 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         IsUnmanagedExtended = isUnmanagedExtended
         UnmanagedConventions = unmanagedConventions
         UnmanagedConventionClrTypes = unmanagedConventionClrTypes
+        this.refKindBase = refKindBase
+        this.parameterRefKinds = parameterRefKinds
+        this.returnRefKind = returnRefKind
+        UnsupportedModifierKey = unsupportedModifierKey
+    }
+
+    private let refKindBase FunctionPointerTypeSymbol?
+    private let parameterRefKinds ImmutableArray[RefKind]
+    private let returnRefKind RefKind
+    internal prop UnsupportedModifierKey string? {
+        get;
+    }
+    internal prop HasUnsupportedModifiers bool -> UnsupportedModifierKey != nil
+
+    internal func GetParameterRefKind(index int32) RefKind {
+        return if !parameterRefKinds.IsDefault {
+            parameterRefKinds[index]
+        } else if ParameterTypes[index] is ByRefTypeSymbol {
+            RefKind.Ref
+        } else {
+            RefKind.None
+        }
+    }
+
+    internal func GetParameters() ImmutableArray[ParameterSymbol] {
+        let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](ParameterTypes.Length)
+        for var i = 0; i < ParameterTypes.Length; i++ {
+            let type = ParameterTypes[i]
+            let pointee = if type is ByRefTypeSymbol byRef {
+                byRef.PointeeType
+            } else {
+                type
+            }
+            parameters.Add(ParameterSymbol("arg${i + 1}", pointee, refKind: GetParameterRefKind(i)))
+        }
+        return parameters.MoveToImmutable()
+    }
+
+    internal prop ReturnRefKind RefKind -> if refKindBase != nil {
+        returnRefKind
+    } else if ReturnType is ByRefTypeSymbol {
+        RefKind.Ref
+    } else {
+        RefKind.None
+    }
+
+    internal func WithRefKinds(
+        kinds ImmutableArray[RefKind],
+        resultKind RefKind,
+        unsupportedModifierKey string? = nil
+    ) FunctionPointerTypeSymbol {
+        let basis = refKindBase ?? this
+        let suffix = StringBuilder()
+        FunctionTypeSymbol.AppendIdentityKey(suffix, basis)
+        suffix.Append('|')
+        var different = resultKind != basis.ReturnRefKind
+        suffix.Append(int32(resultKind)).Append(':')
+        for var i = 0; i < kinds.Length; i++ {
+            different |= kinds[i] != basis.GetParameterRefKind(i)
+            suffix.Append(int32(kinds[i])).Append(',')
+        }
+        if !different && unsupportedModifierKey == nil {
+            return basis
+        }
+        if unsupportedModifierKey != nil {
+            return FunctionPointerTypeSymbol(
+                basis.Name,
+                basis.IsManaged,
+                basis.CallingConvention,
+                basis.ParameterTypes,
+                basis.ReturnType,
+                basis.IsUnmanagedExtended,
+                basis.UnmanagedConventions,
+                basis.UnmanagedConventionClrTypes,
+                basis.OwnerImageSet,
+                basis.IsBuiltInOnlyOwnership,
+                basis,
+                kinds,
+                resultKind,
+                unsupportedModifierKey
+            )
+        }
+        return RefKindCache.GetOrAddWithSuffix(
+            basis,
+            ImmutableArray[TypeSymbol].Empty,
+            suffix.ToString(),
+            () -> FunctionPointerTypeSymbol(
+                basis.Name,
+                basis.IsManaged,
+                basis.CallingConvention,
+                basis.ParameterTypes,
+                basis.ReturnType,
+                basis.IsUnmanagedExtended,
+                basis.UnmanagedConventions,
+                basis.UnmanagedConventionClrTypes,
+                basis.OwnerImageSet,
+                basis.IsBuiltInOnlyOwnership,
+                basis,
+                kinds,
+                resultKind
+            )
+        )
     }
 
     /// Gets a value indicating whether this is a <em>managed</em> function
@@ -148,19 +255,26 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         parameters ImmutableArray[TypeSymbol],
         returnType TypeSymbol
     ) FunctionPointerTypeSymbol {
-        if IsManaged {
-            return GetManaged(parameters, returnType)
-        }
-        return if IsUnmanagedExtended {
+        let result = if IsManaged {
+            GetManaged(parameters, returnType)
+        } else if IsUnmanagedExtended {
             GetUnmanagedExtended(UnmanagedConventions, UnmanagedConventionClrTypes, parameters, returnType)
         } else {
             Get(CallingConvention, parameters, returnType)
         }
+        if refKindBase == nil {
+            return result
+        }
+        return result.WithRefKinds(parameterRefKinds, ReturnRefKind, UnsupportedModifierKey)
     }
 
     /// Compares ABI and signature positions using the caller's type-equivalence relation.
     internal func SignatureEquals(other FunctionPointerTypeSymbol, equivalent(TypeSymbol, TypeSymbol) -> bool) bool {
-        if IsManaged != other.IsManaged || IsUnmanagedExtended != other.IsUnmanagedExtended || Arity != other.Arity {
+        if HasUnsupportedModifiers ||
+            other.HasUnsupportedModifiers ||
+            IsManaged != other.IsManaged ||
+            IsUnmanagedExtended != other.IsUnmanagedExtended ||
+            Arity != other.Arity {
             return false
         }
         if !IsManaged {
@@ -177,11 +291,12 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                 return false
             }
         }
-        if !equivalent(ReturnType, other.ReturnType) {
+        if ReturnRefKind != other.ReturnRefKind || !equivalent(ReturnType, other.ReturnType) {
             return false
         }
         for var i = 0; i < Arity; i++ {
-            if !equivalent(ParameterTypes[i], other.ParameterTypes[i]) {
+            if GetParameterRefKind(i) != other.GetParameterRefKind(i) ||
+                !equivalent(ParameterTypes[i], other.ParameterTypes[i]) {
                 return false
             }
         }
@@ -193,12 +308,12 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         internal func FromClrSignature(type Type, project(Type) -> TypeSymbol) FunctionPointerTypeSymbol {
             let parameters = ImmutableArray.CreateBuilder[TypeSymbol]()
             for parameter in type.GetFunctionPointerParameterTypes() {
-                parameters.Add(project(parameter))
+                parameters.Add(ProjectSignaturePosition(parameter, project))
             }
             let returnType = type.GetFunctionPointerReturnType()
-            let result = project(returnType)
+            let result = ProjectSignaturePosition(returnType, project)
             if !type.IsUnmanagedFunctionPointer {
-                return GetManaged(parameters.ToImmutable(), result)
+                return ProjectSignatureModifiers(GetManaged(parameters.ToImmutable(), result), type, nil)
             }
             // An unmodified Type omits calling conventions, including legacy Cdecl. Do not infer a default ABI.
             if object.ReferenceEquals(type, type.UnderlyingSystemType) {
@@ -235,18 +350,170 @@ class FunctionPointerTypeSymbol : TypeSymbol {
                     default: nil
                 }
                 if legacy is {} callingConvention {
-                    return Get(callingConvention, parameters.ToImmutable(), result)
+                    return ProjectSignatureModifiers(
+                        Get(callingConvention, parameters.ToImmutable(), result),
+                        type,
+                        nil
+                    )
                 }
             }
-            return GetUnmanagedExtended(
-                names.MoveToImmutable(),
-                ImmutableArray.CreateRange(conventions),
-                parameters.ToImmutable(),
-                result
+            return ProjectSignatureModifiers(
+                GetUnmanagedExtended(
+                    names.MoveToImmutable(),
+                    ImmutableArray.CreateRange(conventions),
+                    parameters.ToImmutable(),
+                    result
+                ),
+                type,
+                nil
             )
         }
 
+        internal func FromMetadataSignatureModifiers(
+            pointer FunctionPointerTypeSymbol,
+            metadata MetadataFunctionPointerTypeSymbol
+        ) FunctionPointerTypeSymbol -> ProjectSignatureModifiers(pointer, nil, metadata)
+
+        private func ProjectSignatureModifiers(
+            pointer FunctionPointerTypeSymbol,
+            clr Type?,
+            metadata MetadataFunctionPointerTypeSymbol?
+        ) FunctionPointerTypeSymbol {
+            let kinds = ImmutableArray.CreateBuilder[RefKind](pointer.Arity)
+            let unsupported = StringBuilder()
+            let clrParameters = clr?.GetFunctionPointerParameterTypes()
+            for var i = 0; i < pointer.Arity; i++ {
+                kinds.Add(
+                    if clrParameters != nil {
+                        GetClrPositionRefKind(clrParameters[i], false, unsupported, i)
+                    } else {
+                        GetMetadataPositionRefKind(metadata!!.ParameterTypes[i], false, unsupported, i)
+                    }
+                )
+            }
+            let resultKind = if clr != nil {
+                GetClrPositionRefKind(clr.GetFunctionPointerReturnType(), true, unsupported, -1)
+            } else {
+                GetMetadataPositionRefKind(metadata!!.ReturnType, true, unsupported, -1)
+            }
+            return pointer.WithRefKinds(
+                kinds.MoveToImmutable(),
+                resultKind,
+                if unsupported.Length == 0 {
+                    nil
+                } else {
+                    unsupported.ToString()
+                }
+            )
+        }
+
+        private func GetClrPositionRefKind(
+            type Type,
+            isReturn bool,
+            unsupported StringBuilder,
+            position int32
+        ) RefKind {
+            var kind = if type.IsByRef {
+                RefKind.Ref
+            } else {
+                RefKind.None
+            }
+            for modifier in type.GetRequiredCustomModifiers() {
+                ApplyPositionModifier(
+                    &kind,
+                    modifier.FullName ?? modifier.Name,
+                    modifier.AssemblyQualifiedName ?? modifier.FullName ?? modifier.Name,
+                    true,
+                    isReturn,
+                    unsupported,
+                    position
+                )
+            }
+            for modifier in type.GetOptionalCustomModifiers() {
+                ApplyPositionModifier(
+                    &kind,
+                    modifier.FullName ?? modifier.Name,
+                    modifier.AssemblyQualifiedName ?? modifier.FullName ?? modifier.Name,
+                    false,
+                    isReturn,
+                    unsupported,
+                    position
+                )
+            }
+            return kind
+        }
+
+        internal func GetMetadataPositionRefKind(
+            type TypeSymbol,
+            isReturn bool,
+            unsupported StringBuilder,
+            position int32
+        ) RefKind {
+            var kind = if MetadataModifiers.Strip(type) is ByRefTypeSymbol {
+                RefKind.Ref
+            } else {
+                RefKind.None
+            }
+            let modifiers = MetadataModifiers.Of(type)
+            for required in[]bool{true, false} {
+                for modifier in modifiers {
+                    if modifier.IsRequired != required {
+                        continue
+                    }
+                    let identity = MetadataTypeKeys.Of(modifier.Type)
+                    let separator = identity.IndexOf('!')
+                    let name = if separator >= 0 {
+                        identity.Substring(separator + 1)
+                    } else {
+                        identity
+                    }
+                    ApplyPositionModifier(&kind, name, identity, required, isReturn, unsupported, position)
+                }
+            }
+            return kind
+        }
+
+        private func ApplyPositionModifier(
+            ref kind RefKind,
+            name string,
+            identity string,
+            required bool,
+            isReturn bool,
+            unsupported StringBuilder,
+            position int32
+        ) {
+            if required && kind == RefKind.Ref && name == "System.Runtime.InteropServices.InAttribute" {
+                kind = if isReturn {
+                    RefKind.RefReadOnly
+                } else {
+                    RefKind.In
+                }
+            } else if required &&
+                kind == RefKind.Ref &&
+                !isReturn &&
+                name == "System.Runtime.InteropServices.OutAttribute" {
+                kind = RefKind.Out
+            } else if !required &&
+                name == "System.Runtime.CompilerServices.RequiresLocationAttribute" &&
+                !isReturn &&
+                kind == RefKind.Ref {
+                kind = RefKind.RefReadOnly
+            } else if required || name == "System.Runtime.CompilerServices.RequiresLocationAttribute" {
+                unsupported.Append(position).Append(':').Append(identity.Length).Append(':').Append(identity)
+            }
+        }
+
+        private func ProjectSignaturePosition(type Type, project(Type) -> TypeSymbol) TypeSymbol {
+            if type.IsByRef {
+                return ByRefTypeSymbol.Get(project(type.GetElementType()!!))
+            }
+            return project(type)
+        }
+
         private let Cache WeakTypeInternTable[FunctionPointerTypeSymbol] = WeakTypeInternTable[
+            FunctionPointerTypeSymbol
+        ]()
+        private let RefKindCache WeakTypeInternTable[FunctionPointerTypeSymbol] = WeakTypeInternTable[
             FunctionPointerTypeSymbol
         ]()
 
@@ -450,7 +717,10 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         /// (cref:ReferenceResolver.Dispose) to release stale
         /// (cref:Type) objects backed by a disposed metadata load context
         /// that would otherwise pin the context's memory indefinitely.
-        internal func ClearCache() -> Cache.Clear()
+        internal func ClearCache() {
+            Cache.Clear()
+            RefKindCache.Clear()
+        }
 
         internal func GetFallbackBranchNodeWeakRefsForTest(value FunctionPointerTypeSymbol) System
             .Collections

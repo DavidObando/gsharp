@@ -14,6 +14,22 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue5967DelegateReturnAttributeDriverTests {
+    @Theory
+    @InlineData("string?", "LPWStr")
+    @InlineData("[]?int32", "LPArray")
+    @InlineData("System.DayOfWeek", "I4")
+    func NullableAndImportedEnumDelegateSignature_EmitsMarshalAs(type string, form string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let dll = fixture.Compile(`import System.Runtime.InteropServices
+@return:MarshalAs(UnmanagedType.` + form + `)
+public delegate Reader(@MarshalAs(UnmanagedType.` + form + `) value ` + type + `) ` + type + `;`, "delegate6597review", false)
+        IlVerifier.Verify(dll)
+        let invoke = EmittedFixture.Load(dll).GetTypes().Single((t Type) -> t.Name == "Reader").GetMethod("Invoke")!!
+        let expected = Enum.Parse[UnmanagedType](form)
+        Assert.Equal(expected, invoke.ReturnParameter.GetCustomAttribute[MarshalAsAttribute]().Value)
+        Assert.Equal(expected, invoke.GetParameters()[0].GetCustomAttribute[MarshalAsAttribute]().Value)
+    }
+
     @Fact
     func MaybeNull_UsesInvokeReturnParameterLikeAnOrdinaryMethod() {
         using let fixture = NativeSliceLanguageTests.Fixture()

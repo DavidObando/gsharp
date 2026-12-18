@@ -78,6 +78,9 @@ partial class Binder {
                     isStatic,
                     existingMethods
                 )
+                if symbol != nil {
+                    binder.declarations.ValidateUnmanagedCallersOnly(symbol, BlittableDetector())
+                }
                 binder.declarations.BindPendingParameterDefaultValues()
                 binder.declarations.CheckPendingAttributeUsage()
                 FlushPendingUserGenericConstraintChecks(binder.$scope, binder.Diagnostics)
@@ -141,6 +144,9 @@ partial class Binder {
                         declared = candidate
                         break
                     }
+                }
+                if declared != nil {
+                    binder.declarations.ValidateUnmanagedCallersOnly(declared, BlittableDetector())
                 }
             } finally {
                 recordedFailedCalls = CallCandidateRecorder.EndBody(failedCallsScope)

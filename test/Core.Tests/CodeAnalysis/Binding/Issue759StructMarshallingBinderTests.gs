@@ -87,7 +87,7 @@ struct Bad {
     @InlineData("Pack: 3")
     @InlineData("Pack: 256")
     @InlineData("Size: -1")
-    func InvalidLayoutOperand_ReportsGS0648(argument string) {
+    func InvalidLayoutOperand_ReportsGS0649(argument string) {
         let source = `
 package P
 import System.Runtime.InteropServices
@@ -95,7 +95,7 @@ import System.Runtime.InteropServices
 struct Bad { var X int32 }
 `
         let scope_ = BindSource(source)
-        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0648")
+        Assert.Contains(scope_.Diagnostics, (d Diagnostic) -> d.Id == "GS0649")
     }
 
     @Fact

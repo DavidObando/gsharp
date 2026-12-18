@@ -724,7 +724,7 @@ internal shared class PInvokeBinder {
         // @LibraryImport collides with the function-wide
         // StringMarshalling knob, which is the canonical per-call lever.
         // Reject with GS0360 rather than silently honour one or the other.
-        if isLibraryImport && effectiveType == TypeSymbol.String {
+        if isLibraryImport && effectiveType?.StripTopLevelReferenceNullability() == TypeSymbol.String {
             diagnostics.ReportMarshalAsRejected(
                 annotationLocation,
                 positionName,
@@ -849,7 +849,7 @@ internal shared class PInvokeBinder {
         // the ref-kind: a `@MarshalAs(...)` on `ref int32` validates
         // against `int32` (the pointee), since the marshalling rule
         // applies to the pointed-at unmanaged form.
-        if !IsCompatibleMarshalAs(unmanagedType, effectiveType) {
+        if !IsCompatibleMarshalAs(unmanagedType, effectiveType?.StripTopLevelReferenceNullability()) {
             diagnostics.ReportMarshalAsIncompatibleType(
                 annotationLocation,
                 positionName,
@@ -923,8 +923,7 @@ internal shared class PInvokeBinder {
                 // responsibility — the runtime will reinterpret.
                 return paramType == TypeSymbol.Bool ||
                     IsIntegerOrNativeInteger(paramType) ||
-                    paramType is EnumSymbol ||
-                    paramType == TypeSymbol.Char
+                    DeclarationBinderHandleQueries.IsEnumLikeType(paramType) || paramType == TypeSymbol.Char
             }
             case UnmanagedType.SysInt, UnmanagedType.SysUInt {
                 return IsIntegerOrNativeInteger(paramType)

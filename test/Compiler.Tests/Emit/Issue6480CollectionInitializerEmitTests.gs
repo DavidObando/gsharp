@@ -773,7 +773,7 @@ Console.WriteLine(Run(false, pre))`
     }
 
     @Fact
-    func SourceFunctionPointer_NamedUnifiedBranchyArgument_CompilesVerifiesAndRuns() {
+    func SourceFunctionPointer_UnifiedBranchyArgument_CompilesVerifiesAndRuns() {
         using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
         let source = `package Probe
 import Goo
@@ -786,7 +786,7 @@ func Describe(value IBlob) string {
 func Run(flag bool) string {
     unsafe {
         let fp *func(IBlob) string = &Describe
-        return fp(value: if flag { SharedSubA{LabelA: "fa"} } else { SharedSubB{LabelB: "fb"} })
+        return fp(if flag { SharedSubA{LabelA: "fa"} } else { SharedSubB{LabelB: "fb"} })
     }
 }
 

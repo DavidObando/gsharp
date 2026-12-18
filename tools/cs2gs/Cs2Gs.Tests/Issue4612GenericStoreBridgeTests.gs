@@ -24,7 +24,7 @@ import System.Threading.Tasks
 import Xunit
 
 /// Issue #4612 (option 1): cs2gs keeps its fail-fast `!!` when a maybe-null
-/// value is stored into a type-parameter or array-element slot, and now reports each such site
+/// value reaches non-nullable type-parameter or array-element storage, and reports each such site
 /// as `CS2GS-GENERIC-STORE-BRIDGE`, so the runtime change is visible at
 /// translate time. Explicit nullable storage can supply a complete inferred method argument without a bridge.
 /// @remarks Discrimination witness (ADR-0154): with `ReportStoreBridge` returning
@@ -491,6 +491,216 @@ public static class C
         )
         Assert.Contains("parameter 'value' | slot-type=Node", sites[4].Message, StringComparison.Ordinal)
         Assert.Contains("| result-depends-on-slot=yes |", sites[4].Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ObliviousConstructedTypeParameterSlot_PassesNullWithoutBridge() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "issue4612-oblivious-slot", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let librarySource = `namespace Imports
+{
+    public sealed class Store<T>
+    {
+        public bool WasNull;
+        public void Add(T value) => WasNull = value is null;
+    }
+    public class Base<T> : System.Collections.IEnumerable
+    {
+        public void Add(T value) { }
+        public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
+    }
+    public sealed class PairStore<TNode, TValue>
+    {
+        public void Add(TValue value) { }
+    }
+    public class Outer<TNode>
+    {
+        public sealed class Store<TValue>
+        {
+            public void Add(TNode value) { }
+        }
+    }
+}
+#nullable enable
+namespace Imports
+{
+    public class NonNullBase<T> : System.Collections.IEnumerable where T : class
+    {
+        public bool WasNull;
+        public void Add(T value) => WasNull = value is null;
+        public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
+    }
+    public sealed class NonNullDerived<T> : NonNullBase<T> where T : class { }
+    public static class Api
+    {
+        public static Store<string> Fixed { get; } = new Store<string>();
+    }
+}
+`
+            let libraryTree = CSharpSyntaxTree.ParseText(librarySource, CSharpParseOptions(LanguageVersion.Latest))
+            let library = CSharpCompilation.Create(
+                "Issue4612ObliviousStore",
+                []SyntaxTree{libraryTree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            let libraryPath = Path.Combine(directory, "Issue4612ObliviousStore.dll")
+            {
+                using let stream = File.Create(libraryPath)
+                let emitted = library.Emit(stream)
+                Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            }
+            let source = `#nullable enable
+using System;
+using System.Collections.Generic;
+using Imports;
+namespace Demo;
+public sealed class Node { }
+public sealed class Derived<U> : Base<Node> { }
+public sealed class GenericDerived<U> : Base<U> { }
+public sealed class GenericDerivedHolder
+{
+    public GenericDerived<string> Collection { get; } = new();
+}
+public sealed class AnnotatedDerivedHolder
+{
+    public NonNullDerived<string> Collection { get; } = new();
+}
+public static class P
+{
+    private static string? Get() => null;
+    private static string? GetConditional() => null;
+    private static string? GetDirect() => null;
+    private static string? GetCollection() => null;
+    private static string? GetTargetTyped() => null;
+    private static string? GetNestedCollection() => null;
+    private static string? GetAnnotatedNested() => "nested";
+    private static Node? GetNode() => null;
+    private static string[]? GetArray() => null;
+    private static List<string?>? GetList() => null;
+#nullable disable
+    public static bool Run()
+    {
+        var store = new Store<string>();
+        store.Add(Get());
+        return store.WasNull;
+    }
+    public static void FixedReceiver() => Api.Fixed.Add(Get());
+    public static void ConditionalInheritedReceiver() => new GenericDerived<string>()?.Add(GetConditional());
+    public static void DirectInheritedReceiver() => new GenericDerived<string>().Add(GetDirect());
+    public static void InheritedCollectionInitializer()
+    {
+        var collection = new GenericDerived<string> { GetCollection() };
+        GenericDerived<string> targetTyped = new() { GetTargetTyped() };
+        var holder = new GenericDerivedHolder { Collection = { GetNestedCollection() } };
+    }
+    public static bool NestedAnnotatedSlot()
+    {
+        var holder = new AnnotatedDerivedHolder { Collection = { GetAnnotatedNested() } };
+        return holder.Collection.WasNull;
+    }
+    public static void SourceDefinedReceiver()
+    {
+        var nodeStore = new Store<Node>();
+        nodeStore.Add(GetNode());
+        var arrayStore = new Store<string[]>();
+        arrayStore.Add(GetArray());
+        var listStore = new Store<List<string?>>();
+        listStore.Add(GetList());
+        var pairStore = new PairStore<Node, string>();
+        pairStore.Add(Get());
+        var nestedStore = new Outer<Node>.Store<string>();
+        nestedStore.Add(GetNode());
+        var inheritedStore = new Derived<string>();
+        inheritedStore.Add(GetNode());
+    }
+    public static void Main() => Console.WriteLine(Run() + " " + NestedAnnotatedSlot());
+}`
+            let references = CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromFile(libraryPath))
+                .ToList()
+            let project = CSharpProjectLoader.LoadInMemory(
+                [](string, string){("Probe.cs", source)},
+                references,
+                outputKind: OutputKind.ConsoleApplication
+            )
+            let importedStore = project.Compilation.GetTypeByMetadataName("Imports.Store`1")!!
+            let add = importedStore.GetMembers("Add").OfType[IMethodSymbol]().Single()
+            let slotType = Assert.IsAssignableFrom[ITypeParameterSymbol](add.Parameters[0].Type)
+            Assert.Equal(NullableAnnotation.None, slotType.NullableAnnotation)
+            let annotatedBase = project.Compilation.GetTypeByMetadataName("Imports.NonNullBase`1")!!
+            let annotatedAdd = annotatedBase.GetMembers("Add").OfType[IMethodSymbol]().Single()
+            Assert.Equal(NullableAnnotation.NotAnnotated, annotatedAdd.Parameters[0].Type.NullableAnnotation)
+            let diagnostics = project.Compilation.GetDiagnostics()
+            Assert.True(
+                !diagnostics.Any((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error),
+                string.Join(
+                    Environment.NewLine,
+                    diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id + ": " + diagnostic.GetMessage())
+                )
+            )
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+            Assert.Contains("store.Add(Get())", printed)
+            Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
+            Assert.Contains("GetConditional()!!", printed)
+            Assert.Contains("GetDirect()!!", printed)
+            Assert.Contains("GetCollection()!!", printed)
+            Assert.Contains("GetTargetTyped()!!", printed)
+            Assert.Contains("GetNestedCollection()!!", printed)
+            Assert.Contains("GetAnnotatedNested()!!", printed)
+            Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
+            Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
+            Assert.Contains("listStore.Add(GetList()!!)", printed)
+            Assert.Contains("pairStore.Add(Get()!!)", printed)
+            Assert.Contains("nestedStore.Add(GetNode()!!)", printed)
+            Assert.Contains("inheritedStore.Add(GetNode()!!)", printed)
+            let nativePath = Path.Combine(directory, "Native.dll")
+            {
+                using let stream = File.Create(nativePath)
+                let emitted = project.Compilation.Emit(stream)
+                Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+            }
+            File.WriteAllText(
+                Path.Combine(directory, "Native.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
+            )
+            let expected = Encoding.UTF8.GetBytes("True False" + Environment.NewLine)
+            Assert.Equal(expected, RunOutputBytes(nativePath))
+            let translatedSource = Path.Combine(directory, "Translated.gs")
+            let translatedPath = Path.Combine(directory, "Translated.dll")
+            File.WriteAllText(translatedSource, printed)
+            File.WriteAllText(
+                Path.Combine(directory, "Translated.runtimeconfig.json"),
+                `{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}`
+            )
+            let compiler = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
+            Assert.NotNull(compiler)
+            let compiled = GscInvoker(compiler!!).Compile(
+                []string{translatedSource},
+                translatedPath,
+                TargetKind.Exe,
+                []string{libraryPath}
+            )
+            Assert.True(compiled.ExitCode == 0, compiled.Output)
+            Assert.Equal(expected, RunOutputBytes(translatedPath))
+            let withoutBridge = EmittedOracle.Evaluate(
+                []string{printed.Replace("GetAnnotatedNested()!!", "GetAnnotatedNested()", StringComparison.Ordinal)},
+                EmittedOracleOptions{References: []string{libraryPath}}
+            )
+            Assert.NotEqual(0, withoutBridge.ExitCode)
+            Assert.Contains(
+                withoutBridge.Diagnostics,
+                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0155"
+            )
+        } finally {
+            DeleteDirectory(directory)
+        }
     }
 
     @Fact

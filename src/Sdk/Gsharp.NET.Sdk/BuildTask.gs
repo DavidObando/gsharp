@@ -81,6 +81,23 @@ open class BuildTask : Task, ICancelableTask {
     /// `Deterministic` property.
     prop Deterministic string?
 
+    /// Gets or sets a value (parsed as a bool) indicating whether the build runs
+    /// in a continuous integration environment (MSBuild's
+    /// `ContinuousIntegrationBuild` property). Enables
+    /// `/deterministic-source-paths+` alongside deterministic emit unless
+    /// `DeterministicSourcePaths` overrides it.
+    prop ContinuousIntegrationBuild string?
+
+    /// Gets or sets a value (parsed as a bool) controlling directory-independent
+    /// CodeView PDB paths (MSBuild's `DeterministicSourcePaths` property,
+    /// forwarded as `gsc /deterministic-source-paths+`).
+    prop DeterministicSourcePaths string?
+
+    /// Gets or sets Roslyn-compatible `K1=V1,K2=V2` source path prefix
+    /// remappings (MSBuild's `PathMap` property, forwarded as
+    /// `gsc /pathmap:<value>`).
+    prop PathMap string?
+
     /// Gets or sets whether .NET 11 Runtime Async emission is enabled (GSharpRuntimeAsync MSBuild property).
     prop RuntimeAsync string?
 
@@ -298,6 +315,16 @@ open class BuildTask : Task, ICancelableTask {
         }
         if ParseBool(this.Deterministic) {
             args.Add("/deterministic+")
+        }
+        if ResolveDeterministicSourcePaths(
+            this.DeterministicSourcePaths,
+            this.ContinuousIntegrationBuild,
+            this.Deterministic
+        ) {
+            args.Add("/deterministic-source-paths+")
+        }
+        if !string.IsNullOrWhiteSpace(this.PathMap) {
+            args.Add(QuoteIfNeeded("/pathmap:${this.PathMap}"))
         }
         if ResolveRuntimeAsync(this.RuntimeAsync, this.Features) {
             args.Add("/runtime-async+")
@@ -660,6 +687,23 @@ open class BuildTask : Task, ICancelableTask {
         /// empty / null / unrecognized values as `false`.
         private func ParseBool(value string?) bool -> !string.IsNullOrEmpty(value) && bool.TryParse(value, out var b) &&
             b
+
+        /// Resolves whether directory-independent source/PDB paths are enabled
+        /// from `DeterministicSourcePaths`, `ContinuousIntegrationBuild`, and
+        /// `Deterministic` (#6577). Explicit `DeterministicSourcePaths` wins.
+        internal func ResolveDeterministicSourcePaths(
+            deterministicSourcePaths string?,
+            continuousIntegrationBuild string?,
+            deterministic string?
+        ) bool {
+            if deterministicSourcePaths != nil && !string.IsNullOrWhiteSpace(deterministicSourcePaths) {
+                return ParseBool(deterministicSourcePaths.Trim())
+            }
+            if !ParseBool(continuousIntegrationBuild) {
+                return false
+            }
+            return deterministic == nil || string.IsNullOrWhiteSpace(deterministic) || ParseBool(deterministic.Trim())
+        }
 
         /// Resolves whether Runtime Async is enabled from GSharpRuntimeAsync and Features (ADR-0232, #6340).
         /// Explicit GSharpRuntimeAsync always wins over Features.

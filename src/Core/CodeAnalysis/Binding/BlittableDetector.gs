@@ -32,6 +32,9 @@ internal class BlittableDetector {
     private let unmanagedCache Dictionary[TypeSymbol, bool] = Dictionary[TypeSymbol, bool](
         ReferenceEqualityComparer.Instance
     )
+    private let callbackCache Dictionary[TypeSymbol, bool] = Dictionary[TypeSymbol, bool](
+        ReferenceEqualityComparer.Instance
+    )
 
     /// Returns `true` when [`type`](paramref) is blittable per
     /// ADR-0093 §2.
@@ -58,12 +61,53 @@ internal class BlittableDetector {
             IsBlittableImpl(type, HashSet[TypeSymbol](ReferenceEqualityComparer.Instance), unmanaged: true)
     }
 
-    private func IsBlittableImpl(type TypeSymbol?, visiting HashSet[TypeSymbol], unmanaged bool) bool {
+    /// Returns whether a value can cross an unmanaged callback boundary without marshalling.
+    func IsUnmanagedCallbackValue(type TypeSymbol?) bool {
+        return type != nil &&
+            IsBlittableImpl(
+            type,
+            HashSet[TypeSymbol](ReferenceEqualityComparer.Instance),
+            unmanaged: false,
+            callback: true
+        )
+    }
+
+    internal func GetUnmanagedCallbackPositionError(
+        type TypeSymbol,
+        refKind RefKind,
+        isReturn bool,
+        name string?
+    ) string? {
+        if refKind != RefKind.None {
+            return if isReturn {
+                "ref returns are not permitted"
+            } else {
+                "ref, in, and out parameters are not permitted"
+            }
+        }
+        if (!isReturn || type != TypeSymbol.Void) && !IsUnmanagedCallbackValue(type) {
+            return if isReturn {
+                "the return type '${type.Name}' is not an unmanaged callback value"
+            } else {
+                "the type '${type.Name}' of parameter '${name}' is not an unmanaged callback value"
+            }
+        }
+        return nil
+    }
+
+    private func IsBlittableImpl(
+        type TypeSymbol?,
+        visiting HashSet[TypeSymbol],
+        unmanaged bool,
+        callback bool = false
+    ) bool {
         if type == nil || type == TypeSymbol.Error {
             // Already reported as a separate diagnostic; don't double-fire.
             return true
         }
-        let modeCache = if unmanaged {
+        let modeCache = if callback {
+            callbackCache
+        } else if unmanaged {
             unmanagedCache
         } else {
             cache
@@ -71,17 +115,20 @@ internal class BlittableDetector {
         if modeCache.TryGetValue(type, out var cached) {
             return cached
         }
-        let result = ClassifyImpl(type, visiting, unmanaged)
+        let result = ClassifyImpl(type, visiting, unmanaged, callback)
         modeCache[type] = result
         return result
     }
 
-    private func ClassifyImpl(type TypeSymbol, visiting HashSet[TypeSymbol], unmanaged bool) bool {
+    private func ClassifyImpl(type TypeSymbol, visiting HashSet[TypeSymbol], unmanaged bool, callback bool) bool {
         if type.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(type) {
             return false
         }
         let type = MetadataModifiers.Strip(type.StripTopLevelPlatform())
         if IsBlittablePrimitive(type) {
+            return true
+        }
+        if callback && type == TypeSymbol.Decimal {
             return true
         }
         // Issue #1336: `bool`, `char` and `decimal` are unmanaged (no GC
@@ -97,7 +144,7 @@ internal class BlittableDetector {
         if IsKnownNonBlittablePrimitive(type) {
             return false
         }
-        if TypeSymbol.IsByRefLike(type) {
+        if !callback && TypeSymbol.IsByRefLike(type) {
             return false
         }
         if type is ByRefTypeSymbol {
@@ -115,7 +162,7 @@ internal class BlittableDetector {
         if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
             // Keep the handle-backed traversal memo query-local so depth-limited walks never poison
             // this detector's persistent cache for valid descendants queried later.
-            return MetadataStructLayout.ClassifyHandleBackedType(type, visiting, unmanaged)
+            return MetadataStructLayout.ClassifyHandleBackedType(type, visiting, unmanaged, callback: callback)
         }
         if unmanaged && type is TypeParameterSymbol tp {
             return Binder.IsUnmanagedTypeForConstraint(tp)
@@ -126,7 +173,7 @@ internal class BlittableDetector {
             }
             try {
                 for elem in tupleSym.ElementTypes {
-                    if !IsBlittableImpl(elem, visiting, unmanaged: true) {
+                    if !IsBlittableImpl(elem, visiting, unmanaged, callback) {
                         return false
                     }
                 }
@@ -140,9 +187,9 @@ internal class BlittableDetector {
                 return false
             }
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(structSym, out var importedClr) {
-                return IsImportedValueType(type, importedClr, visiting, unmanaged)
+                return IsImportedValueType(type, importedClr, visiting, unmanaged, callback)
             }
-            return IsBlittableStruct(structSym, visiting, unmanaged)
+            return IsBlittableStruct(structSym, visiting, unmanaged, callback)
         }
         if unmanaged &&
             type is ImportedTypeSymbol openImported &&
@@ -170,19 +217,24 @@ internal class BlittableDetector {
                 return false
             }
             if clr.IsValueType {
-                return IsImportedValueType(type, clr, visiting, unmanaged)
+                return IsImportedValueType(type, clr, visiting, unmanaged, callback)
             }
         }
         return false
     }
 
-    private func IsBlittableStruct(structSym StructSymbol, visiting HashSet[TypeSymbol], unmanaged bool) bool {
+    private func IsBlittableStruct(
+        structSym StructSymbol,
+        visiting HashSet[TypeSymbol],
+        unmanaged bool,
+        callback bool
+    ) bool {
         // ADR-0093 §4: a class is blittable only when it carries an
         // explicit @StructLayout annotation and every field is blittable.
         // The default class layout is Auto, which is not P/Invoke-portable.
         if structSym.IsClass {
             // Issue #1336: a class is a managed reference type — never unmanaged.
-            if unmanaged {
+            if unmanaged || callback {
                 return false
             }
             let layout StructLayoutMetadata? = structSym.LayoutMetadata
@@ -202,10 +254,23 @@ internal class BlittableDetector {
         }
         try {
             for field in structSym.Fields {
-                if !unmanaged && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
+                if callback && (field.IsStatic || field.IsConst) {
+                    continue
+                }
+                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(field.Attributes) != nil {
                     return false
                 }
-                if field.Type is StructSymbol{IsClass: true} || !IsBlittableImpl(field.Type, visiting, unmanaged) {
+                if callback && MetadataStructLayout.ClassifyUnmanagedCallbackSourceField(
+                    field,
+                    structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                ) is {} result {
+                    if !result {
+                        return false
+                    }
+                    continue
+                }
+                if field.Type is StructSymbol{IsClass: true} ||
+                    !IsBlittableImpl(field.Type, visiting, unmanaged, callback) {
                     return false
                 }
             }
@@ -214,8 +279,18 @@ internal class BlittableDetector {
                     if !property.IsStatic &&
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
+                        if callback && MetadataStructLayout.ClassifyUnmanagedCallbackField(
+                            property.Type,
+                            -1,
+                            structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                        ) is {} result {
+                            if !result {
+                                return false
+                            }
+                            continue
+                        }
                         if property.Type is StructSymbol{IsClass: true} ||
-                            !IsBlittableImpl(property.Type, visiting, unmanaged) {
+                            !IsBlittableImpl(property.Type, visiting, unmanaged, callback) {
                             return false
                         }
                     }
@@ -234,7 +309,13 @@ internal class BlittableDetector {
         }
     }
 
-    private func IsImportedValueType(symbol TypeSymbol, type Type, visiting HashSet[TypeSymbol], unmanaged bool) bool {
+    private func IsImportedValueType(
+        symbol TypeSymbol,
+        type Type,
+        visiting HashSet[TypeSymbol],
+        unmanaged bool,
+        callback bool = false
+    ) bool {
         var added = false
         try {
             if !type.IsValueType ||
@@ -258,11 +339,39 @@ internal class BlittableDetector {
             }
             let fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             for field in fields {
-                if !unmanaged && (field.Attributes & FieldAttributes.HasFieldMarshal) != 0 {
+                if (!unmanaged && !callback && (field.Attributes & FieldAttributes.HasFieldMarshal) != 0) ||
+                    (callback && field.FieldType.IsByRef) {
                     return false
                 }
                 let fieldType = MemberLookup.GetClrFieldTypeSymbol(symbol, field)
-                if fieldType is StructSymbol{IsClass: true} || !IsBlittableImpl(fieldType, visiting, unmanaged) {
+                if callback {
+                    var nativeType = -1
+                    if (field.Attributes & FieldAttributes.HasFieldMarshal) != 0 {
+                        nativeType = -2
+                        for attribute in field.GetCustomAttributesData() {
+                            if attribute
+                                .AttributeType
+                                .FullName == "System.Runtime.InteropServices.MarshalAsAttribute" &&
+                                attribute.ConstructorArguments.Count > 0 {
+                                nativeType = Convert.ToInt32(attribute.ConstructorArguments[0].Value)
+                                break
+                            }
+                        }
+                    }
+                    let charSet = type.StructLayoutAttribute?.CharSet ?? CharSet.Ansi
+                    if MetadataStructLayout.ClassifyUnmanagedCallbackField(
+                        fieldType,
+                        nativeType,
+                        charSet
+                    ) is {} result {
+                        if !result {
+                            return false
+                        }
+                        continue
+                    }
+                }
+                if fieldType is StructSymbol{IsClass: true} ||
+                    !IsBlittableImpl(fieldType, visiting, unmanaged, callback) {
                     return false
                 }
             }

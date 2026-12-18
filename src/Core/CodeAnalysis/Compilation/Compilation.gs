@@ -111,7 +111,8 @@ open class Compilation : IDisposable {
             submission SubmissionBindingOptions?,
             recordMemberGroups bool,
             assemblyName string?,
-            preprocessorSymbols ImmutableHashSet[string]?
+            preprocessorSymbols ImmutableHashSet[string]?,
+            pathMap ImmutableArray[KeyValuePair[string, string]]
         ) {
             ExplicitReferences = explicitReferences
             ResolvedReferences = resolvedReferences
@@ -126,6 +127,7 @@ open class Compilation : IDisposable {
             RecordMemberGroups = recordMemberGroups
             AssemblyName = assemblyName
             PreprocessorSymbols = preprocessorSymbols
+            PathMap = pathMap
         }
 
         internal prop ExplicitReferences ReferenceResolver? {
@@ -167,6 +169,9 @@ open class Compilation : IDisposable {
         internal prop PreprocessorSymbols ImmutableHashSet[string]? {
             get;
         }
+        internal prop PathMap ImmutableArray[KeyValuePair[string, string]] {
+            get;
+        }
 
         internal func Matches(target Compilation) bool {
             let sameRefs = if ExplicitReferences == nil && target.References == nil {
@@ -187,7 +192,8 @@ open class Compilation : IDisposable {
                 object.ReferenceEquals(Submission, target.Submission) &&
                 RecordMemberGroups == target.RecordMemberGroups &&
                 string.Equals(AssemblyName, target.assemblyName, StringComparison.Ordinal) &&
-                target.SamePreprocessorSymbols(PreprocessorSymbols, target.PreprocessorSymbols)
+                target.SamePreprocessorSymbols(PreprocessorSymbols, target.PreprocessorSymbols) &&
+                PathMap.SequenceEqual(target.debugInformation.PathMap)
         }
     }
 
@@ -654,7 +660,7 @@ open class Compilation : IDisposable {
     internal func GetGlobalScope(cancellationToken CancellationToken) BoundGlobalScope {
         ThrowIfDisposed()
         let published = Volatile.Read[BoundGlobalScope?](&this.globalScope)
-        if published != nil {
+        if published != nil && HasCurrentPathMap() {
             return published
         }
         buildGate.Wait(cancellationToken)
@@ -786,7 +792,7 @@ open class Compilation : IDisposable {
         while true {
             ThrowIfDisposed()
             let published = Volatile.Read[BoundProgram?](&this.boundProgram)
-            if published != nil {
+            if published != nil && HasCurrentPathMap() {
                 return published
             }
             let generation = Volatile.Read(&this.bindingGeneration)
@@ -830,6 +836,7 @@ open class Compilation : IDisposable {
                 // ADR-0186: body binding reads imported member signatures too.
                 using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
                 using let recordingScope = CallCandidateRecorder.Enter(RecordMemberGroups, FailedCalls)
+                using let pathMapScope = CallerInfo.PathMapScope(debugInformation.PathMap)
                 using let prefixScope = PrefixBindingContext.Enter(FindPrefixCut())
                 ThrowIfCannotBuild_Locked()
                 BodyBindProbe?.Invoke()
@@ -880,10 +887,19 @@ open class Compilation : IDisposable {
         }
     }
 
+    private func HasCurrentPathMap() bool {
+        let options = Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions)
+        return options != nil && options.PathMap.SequenceEqual(debugInformation.PathMap)
+    }
+
     // Must run while the build gate is held.
     private func BuildGlobalScope_Locked() BoundGlobalScope {
         if globalScope != nil {
-            return globalScope!!
+            if HasCurrentPathMap() {
+                return globalScope!!
+            }
+            // CallerFilePath constants can occur in declarations as well as method bodies.
+            ResetConsumerBindingState_Locked()
         }
         ThrowIfCannotBuild_Locked()
         let forkBaseForReuse = Volatile.Read[Compilation?](&this.forkBaseCompilation)
@@ -934,6 +950,7 @@ open class Compilation : IDisposable {
         // leaf with no Compilation in reach.
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         using let recordingScope = CallCandidateRecorder.Enter(RecordMemberGroups, FailedCalls)
+        using let pathMapScope = CallerInfo.PathMapScope(debugInformation.PathMap)
         using let prefixScope = PrefixBindingContext.Enter(FindPrefixCut())
         var bound BoundGlobalScope
         if reused != nil {
@@ -2129,7 +2146,8 @@ open class Compilation : IDisposable {
         Submission,
         RecordMemberGroups,
         assemblyName,
-        PreprocessorSymbols
+        PreprocessorSymbols,
+        debugInformation.PathMap
     )
 
     private func CanReuseBoundStateFor(target Compilation) bool {
@@ -2196,7 +2214,8 @@ open class Compilation : IDisposable {
             Submission == nil &&
             bound.RecordMemberGroups == RecordMemberGroups &&
             string.Equals(bound.assemblyName, assemblyName, StringComparison.Ordinal) &&
-            SamePreprocessorSymbols(bound.PreprocessorSymbols, PreprocessorSymbols)
+            SamePreprocessorSymbols(bound.PreprocessorSymbols, PreprocessorSymbols) &&
+            bound.debugInformation.PathMap.SequenceEqual(debugInformation.PathMap)
     }
 
     private func SamePreprocessorSymbols(left ImmutableHashSet[string]?, right ImmutableHashSet[string]?) bool {
@@ -3096,6 +3115,8 @@ open class Compilation : IDisposable {
                 PdbFilePath: source.PdbFilePath,
                 SourceLinkFilePath: source.SourceLinkFilePath,
                 Deterministic: source.Deterministic,
+                DeterministicSourcePaths: source.DeterministicSourcePaths,
+                PathMap: source.PathMap,
                 EmbedAllSources: source.EmbedAllSources
             }
         }

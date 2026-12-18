@@ -10,7 +10,7 @@ internal shared class DiagnosticDescriptors {
     internal const ObsoleteUseDetailMessageFormat string = ": '{0}'"
     internal const EntryPointNameCaseHintMessageFormat string = " Did you mean 'Main'? Entry-point names are case-sensitive, so '{0}' is not an entry point."
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0648",
+        "GS0649",
         DiagnosticSeverity.Error,
         "Invalid @StructLayout {0} value '{1}'."
     )
@@ -2692,6 +2692,11 @@ internal shared class DiagnosticDescriptors {
         "GS0647",
         DiagnosticSeverity.Error,
         "The type '{0}' is defined in an assembly that is not referenced. You must add a reference to assembly '{1}'."
+    )
+    internal let InvalidUnmanagedCallersOnlyDeclaration DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0648",
+        DiagnosticSeverity.Error,
+        "Invalid '@UnmanagedCallersOnly' declaration: {0}."
     )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
