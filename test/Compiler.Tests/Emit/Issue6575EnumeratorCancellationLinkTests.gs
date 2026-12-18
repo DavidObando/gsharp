@@ -765,21 +765,7 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
     @InlineData("abandon-before-first")
     @InlineData("abandon-after-await")
     func LifetimeAndCallerRegistrations_MatchRoslyn(scenario string) {
-        using let fixture = NativeSliceLanguageTests.Fixture()
-        let nativePath = fixture.CompileCSharp(LifetimeOracle, "LifetimeOracle6575")
-        let native = EmittedFixture.Load(nativePath).GetType("LifetimeOracle6575")!!
-        let probe = native.GetMethod("Probe")!!
-        let oracle = native.GetMethod("Stream")!!
-        let emittedPath = fixture.Compile(LifetimeStream, "LifetimeStream6575", executable: false)
-        IlVerifier.Verify(emittedPath)
-        let emitted = EmittedFixture
-            .Load(emittedPath)
-            .GetTypes()
-            .Single((t Type) -> t.Name == "<Program>")
-            .GetMethod("Stream", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
-        let expected = cast[string](probe.Invoke(nil, []object? {oracle, scenario})!!)
-        let actual = cast[string](probe.Invoke(nil, []object? {emitted, scenario})!!)
-        Assert.Equal(expected, actual)
+        AssertLifetimeOracle("Stream", "Probe", scenario)
     }
 
     @Fact
@@ -814,19 +800,42 @@ async func Words(failAfterFirst bool, @EnumeratorCancellation ct CancellationTok
         )
     }
 
+    @Theory
+    @InlineData("complete")
+    @InlineData("fault")
+    @InlineData("cancel")
+    @InlineData("dispose-before-first")
+    @InlineData("dispose-at-yield")
+    @InlineData("dispose-after-await")
+    @InlineData("dispose-finally-fault")
+    func TerminalPaths_ClearEveryWorkingReference_AndPreserveReplay(scenario string) {
+        let method = LifetimeEmitted.Value.GetMethod(
+            "WorkingFields",
+            BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static
+        )!!
+        let result = LifetimeNative.Value.GetMethod("ProbeWorkingFields")!!.Invoke(nil, []object? {method, scenario})
+        Assert.Equal("working fields cleared; replay and escaped captures preserved", cast[string](result!!))
+    }
+
     shared {
-        private func AssertLifetimeOracle(methodName string, probeName string, scenario string) {
+        private let LifetimeNative Lazy[Type] = Lazy[Type](() -> CompileLifetimeNative())
+        private let LifetimeEmitted Lazy[Type] = Lazy[Type](
+            () -> CompileLibrary(LifetimeStream).GetTypes().Single((t Type) -> t.Name == "<Program>")
+        )
+
+        private func CompileLifetimeNative() Type {
             using let fixture = NativeSliceLanguageTests.Fixture()
-            let native = EmittedFixture.Load(fixture.CompileCSharp(LifetimeOracle, "RetentionOracle6575")).GetType(
+            return EmittedFixture.Load(fixture.CompileCSharp(LifetimeOracle, "LifetimeOracle6575")).GetType(
                 "LifetimeOracle6575"
             )!!
-            let emittedPath = fixture.Compile(LifetimeStream, "RetentionStream6575", executable: false)
-            IlVerifier.Verify(emittedPath)
-            let emitted = EmittedFixture
-                .Load(emittedPath)
-                .GetTypes()
-                .Single((t Type) -> t.Name == "<Program>")
-                .GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!!
+        }
+
+        private func AssertLifetimeOracle(methodName string, probeName string, scenario string) {
+            let native = LifetimeNative.Value
+            let emitted = LifetimeEmitted.Value.GetMethod(
+                methodName,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+            )!!
             let probe = native.GetMethod(probeName)!!
             var expected string
             try {
@@ -885,7 +894,7 @@ async func KeepLocal(make Func[object], cleaned Action, mode int32) IAsyncEnumer
         await Task.CompletedTask
         if mode == 1 { throw InvalidOperationException("body") }
     } finally {
-        GC.KeepAlive(held)
+        if held == nil { throw InvalidOperationException("held cleared before finally") }
         cleaned.Invoke()
     }
 }
@@ -897,9 +906,40 @@ async func KeepTuple(make Func[object], cleaned Action, mode int32) IAsyncEnumer
         await Task.CompletedTask
         if mode == 1 { throw InvalidOperationException("body") }
     } finally {
-        GC.KeepAlive(held)
+        if held.Item1 == nil { throw InvalidOperationException("tuple cleared before finally") }
         cleaned.Invoke()
     }
+}
+
+struct WorkingReceiver {
+    var Value object?
+
+    async func Iterate(make Func[object], verify Action[object?], gate Task, @EnumeratorCancellation ct CancellationToken, mode int32) IAsyncEnumerable[Func[object]] {
+        Value = make.Invoke()
+        let held = make.Invoke()
+        let captured = make.Invoke()
+        let read Func[object] = func() object {
+            if !ct.CanBeCanceled { throw InvalidOperationException("captured token cleared") }
+            if Value == nil { throw InvalidOperationException("captured receiver cleared") }
+            return captured
+        }
+        try {
+            yield read
+            await gate
+            ct.ThrowIfCancellationRequested()
+            if mode == 1 { throw InvalidOperationException("body") }
+            yield read
+        } finally {
+            verify.Invoke(Value)
+            verify.Invoke(held)
+            if mode == 2 { throw InvalidOperationException("finally") }
+        }
+    }
+}
+
+func WorkingFields(make Func[object], verify Action[object?], gate Task, ct CancellationToken, mode int32, seed object) IAsyncEnumerable[Func[object]] {
+    var receiver = WorkingReceiver{Value: seed}
+    return receiver.Iterate(make, verify, gate, ct, mode)
 }
 
 async func KeepCapture(make Func[object], mode int32) IAsyncEnumerable[Func[object]] {
@@ -956,7 +996,10 @@ public static class LifetimeOracle6575 {
             yield return 1;
             await Task.CompletedTask;
             if (mode == 1) throw new InvalidOperationException("body");
-        } finally { GC.KeepAlive(held); cleaned(); }
+        } finally {
+            Check(held != null, "held cleared before finally");
+            cleaned();
+        }
     }
 
     public static async IAsyncEnumerable<int> KeepTuple(Func<object> make, Action cleaned, int mode) {
@@ -965,7 +1008,10 @@ public static class LifetimeOracle6575 {
             yield return 1;
             await Task.CompletedTask;
             if (mode == 1) throw new InvalidOperationException("body");
-        } finally { GC.KeepAlive(held); cleaned(); }
+        } finally {
+            Check(held.Item1 != null, "tuple cleared before finally");
+            cleaned();
+        }
     }
 
     public static string ProbeRunningDispose(MethodInfo method, string unused) {
@@ -1102,10 +1148,81 @@ public static class LifetimeOracle6575 {
                 Check(scenario != "fault", "Expected body exception");
             } catch (InvalidOperationException ex) when (scenario == "fault" && ex.Message == "body") { }
         }
-        enumerator.DisposeAsync().GetAwaiter().GetResult();
+        enumerator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
         Check(ReferenceEquals(expected, read()), "Terminal cleanup changed an escaped capture");
         GC.KeepAlive(sequence);
         return "escaped capture preserved";
+    }
+
+    static IEnumerable<string> ReferenceFields(Type type, object? value, string path) {
+        if (value == null || type.IsPrimitive || type.IsEnum || type.IsPointer) yield break;
+        if (!type.IsValueType) { yield return path; yield break; }
+        foreach (var field in type.GetFields(Fields))
+            foreach (var reference in ReferenceFields(field.FieldType, field.GetValue(value), path + "." + field.Name))
+                yield return reference;
+    }
+
+    static void CheckWorkingFields(object enumerator) {
+        var fields = enumerator.GetType().GetFields(Fields);
+        Check(fields.Length > 0, "Expected state-machine fields");
+        var remaining = fields.Where(field => !field.Name.StartsWith("<>3__", StringComparison.Ordinal))
+            .SelectMany(field => ReferenceFields(field.FieldType, field.GetValue(enumerator), field.Name)).ToArray();
+        Check(remaining.Length == 0, "Retained working references: " + string.Join(", ", remaining));
+    }
+
+    public static string ProbeWorkingFields(MethodInfo method, string scenario) {
+        using var direct = new CancellationTokenSource();
+        var gate = new TaskCompletionSource();
+        int cleaned = 0;
+        Func<object> make = () => new object();
+        Action<object?> verify = value => {
+            Check(value != null, "Working reference cleared before finally");
+            cleaned++;
+        };
+        int mode = scenario == "fault" ? 1 : scenario == "dispose-finally-fault" ? 2 : 0;
+        var sequence = (IAsyncEnumerable<Func<object>>)method.Invoke(null, new object[] { make, verify, gate.Task, direct.Token, mode, new object() })!;
+        var replay = sequence.GetType().GetFields(Fields)
+            .Where(field => field.Name.StartsWith("<>3__", StringComparison.Ordinal))
+            .ToDictionary(field => field, field => field.GetValue(sequence));
+        Check(replay.Count > 0 && replay.Keys.Any(field => field.Name == "<>3__<>4__this"), "Receiver replay fields");
+        for (int iteration = 0; iteration < 2; iteration++) {
+            using var caller = new CancellationTokenSource();
+            var enumerator = sequence.GetAsyncEnumerator(caller.Token);
+            Check(ReferenceEquals(sequence, enumerator) == (iteration == 0), "Kickoff then clone");
+            Func<object>? read = null;
+            object? captured = null;
+            try {
+                if (scenario != "dispose-before-first") {
+                    Check(enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "First yield");
+                    read = enumerator.Current;
+                    captured = read();
+                    if (scenario != "dispose-at-yield" && scenario != "dispose-finally-fault") {
+                        if (scenario == "cancel") caller.Cancel();
+                        var sync = new ControlledContext();
+                        var previous = SynchronizationContext.Current;
+                        SynchronizationContext.SetSynchronizationContext(sync);
+                        ValueTask<bool> pending;
+                        try { pending = enumerator.MoveNextAsync(); }
+                        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                        if (!pending.IsCompleted) { gate.SetResult(); sync.RunOne(); }
+                        Check(pending.AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Second yield");
+                        if (scenario == "complete")
+                            Check(!enumerator.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(), "Completion");
+                    }
+                }
+                enumerator.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                Check(scenario != "fault" && scenario != "cancel" && scenario != "dispose-finally-fault", "Expected terminal exception");
+            } catch (OperationCanceledException) when (scenario == "cancel") { }
+              catch (InvalidOperationException error) when (error.Message == (mode == 2 ? "finally" : "body") && mode != 0) { }
+            Check(Registrations(caller) == 0 && Registrations(direct) == 0, "Terminal token registrations");
+            CheckWorkingFields(enumerator);
+            CheckWorkingFields(sequence);
+            foreach (var entry in replay)
+                Check(Equals(entry.Value, entry.Key.GetValue(sequence)), "Changed replay field: " + entry.Key.Name);
+            if (read != null) Check(ReferenceEquals(captured, read()), "Terminal cleanup changed an escaped capture");
+        }
+        Check(cleaned == (scenario == "dispose-before-first" ? 0 : 4), "User finally count");
+        return "working fields cleared; replay and escaped captures preserved";
     }
 
     sealed class ControlledContext : SynchronizationContext {
@@ -1252,16 +1369,13 @@ public static class LifetimeOracle6575 {
         bool abandoned = scenario.StartsWith("abandon");
         bool nulled = Field(state.Enumerator!, "<>x__combinedTokens") == null;
         bool disposed = IsDisposed(state);
-        bool tokenReference = state.Enumerator!.GetType().GetFields(Fields)
-            .Where(field => field.FieldType == typeof(CancellationToken))
-            .Any(field => ReferenceEquals(Field(field.GetValue(state.Enumerator!)!, "_source"), state.Linked));
         Check(nulled == !abandoned && disposed == !abandoned, "Terminal linked CTS cleanup");
         Check(Registrations(caller) == (abandoned ? 1 : 0), "Caller registration cleanup");
         if (scenario != "cancel") Check(Registrations(direct) == (abandoned ? 1 : 0), "Direct registration cleanup");
         Collect();
         bool contextAlive = Alive(state.Context);
         bool syncAlive = Alive(state.Sync);
-        return $"null={nulled};disposed={disposed};tokenReference={tokenReference};context={contextAlive};sync={syncAlive};pendingDispose={state.PendingDispose}";
+        return $"null={nulled};disposed={disposed};context={contextAlive};sync={syncAlive};pendingDispose={state.PendingDispose}";
     }
 
     public static string Probe(MethodInfo method, string scenario) {

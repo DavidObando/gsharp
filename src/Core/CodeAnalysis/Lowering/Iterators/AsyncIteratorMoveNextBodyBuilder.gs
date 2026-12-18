@@ -238,7 +238,6 @@ shared class AsyncIteratorMoveNextBodyBuilder {
 
         private func BuildCatchBody(exLocal LocalVariableSymbol) BoundBlockStatement {
             let stmts = ImmutableArray.CreateBuilder[BoundStatement]()
-            EmitCompletion(stmts, "catch")
             let exceptionType = TypeSymbol.FromClrTypeWithoutNullability(
                 typeof(Exception),
                 NullabilityFreeReason.TypeLiteral
@@ -262,6 +261,9 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 ),
                 isDisposeException
             )
+            let wasCompletingDispose = LocalVariableSymbol("<>completingDispose", isReadOnly: false, TypeSymbol.Bool)
+            stmts.Add(BoundVariableDeclaration(nil, wasCompletingDispose, completingDispose))
+            EmitCompletion(stmts, "catch")
             let promiseFieldType = typeof(ManualResetValueTaskSourceCore[bool])
             let setExceptionMethod = promiseFieldType.GetMethod("SetException", []Type{typeof(Exception)})
             let promiseAddr = BoundAddressOfExpression(
@@ -279,23 +281,20 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 TypeSymbol.Void,
                 ImmutableArray.Create[BoundExpression](BoundVariableExpression(nil, exLocal))
             )
-            stmts.Add(BoundIfStatement(nil, completingDispose, Stmt(EmitPromiseSetResult(false)), Stmt(call)))
+            stmts.Add(
+                BoundIfStatement(
+                    nil,
+                    BoundVariableExpression(nil, wasCompletingDispose),
+                    Stmt(EmitPromiseSetResult(false)),
+                    Stmt(call)
+                )
+            )
             return BoundBlockStatement(nil, stmts.ToImmutable())
         }
 
         private func EmitCompletion(stmts ImmutableArray[BoundStatement].Builder, localSuffix string) {
             stmts.Add(Stmt(WriteField(stateField, Literal(StateMachineStates.FinishedState))))
-            stmts.Add(Stmt(WriteField(currentField, BoundDefaultExpression(nil, currentField.Type))))
             EmitDisposeCombinedTokens(stmts, localSuffix)
-            // Value types and type parameters can also contain references. Preserve parameter replay fields.
-            for local in plan.HoistedLocals {
-                if local is ParameterSymbol {
-                    continue
-                }
-                if fieldMap.TryGetValue(local, out var field) {
-                    stmts.Add(Stmt(WriteField(field, BoundDefaultExpression(nil, field.Type))))
-                }
-            }
             // Complete releases the builder's captured execution context before the consumer resumes.
             stmts.Add(
                 Stmt(
@@ -308,6 +307,15 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                     )
                 )
             )
+            // Clear working storage, including structs and generic values that can contain references.
+            // Replay captures survive; GetResult releases the promise after terminal consumption.
+            for field in smClass.Fields {
+                if object.ReferenceEquals(field, stateField) || object.ReferenceEquals(field, promiseField) ||
+                    (plan.IsEnumerable && field.Name.StartsWith("<>3__", StringComparison.Ordinal)) {
+                    continue
+                }
+                stmts.Add(Stmt(WriteField(field, BoundDefaultExpression(nil, field.Type))))
+            }
         }
 
         private func EmitDisposeCombinedTokens(stmts ImmutableArray[BoundStatement].Builder, localSuffix string) {
@@ -331,22 +339,16 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 "CancellationTokenSource declares parameterless Dispose",
                 expression: "typeof(CancellationTokenSource).GetMethod(\"Dispose\", Type.EmptyTypes)"
             )
-            let clearAndDispose = BoundBlockStatement(
-                nil,
-                ImmutableArray.Create[BoundStatement](
-                    Stmt(WriteField(combinedField, BoundDefaultExpression(nil, ctsType))),
-                    Stmt(
-                        BoundImportedInstanceCallExpression(
-                            nil,
-                            BoundVariableExpression(nil, ctsLocal),
-                            disposeMethod,
-                            TypeSymbol.Void,
-                            ImmutableArray[BoundExpression].Empty
-                        )
-                    )
+            let dispose = Stmt(
+                BoundImportedInstanceCallExpression(
+                    nil,
+                    BoundVariableExpression(nil, ctsLocal),
+                    disposeMethod,
+                    TypeSymbol.Void,
+                    ImmutableArray[BoundExpression].Empty
                 )
             )
-            stmts.Add(BoundIfStatement(nil, notNull, clearAndDispose, elseStatement: nil))
+            stmts.Add(BoundIfStatement(nil, notNull, dispose, elseStatement: nil))
         }
 
         private func EmitPromiseSetResult(value bool) BoundExpression {
