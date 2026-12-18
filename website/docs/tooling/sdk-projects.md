@@ -279,6 +279,21 @@ For native `.gsproj` projects, `gsgen` hosts Roslyn source generators outside `g
 4. writes deterministic `.g.gs` files under `obj\gsgen\`; and
 5. adds those generated files to `@(Compile)` before invoking `gsc`.
 
+```mermaid
+sequenceDiagram
+    participant MSBuild as dotnet build
+    participant Gsgen as gsgen
+    participant Gsc as gsc
+    MSBuild->>MSBuild: Resolve C# analyzer assets into @(GsharpAnalyzer)
+    opt Analyzers or stray .cs compile items are present
+        MSBuild->>Gsgen: .gs sources, analyzers, additional files, project properties
+        Gsgen-->>MSBuild: Deterministic .g.gs files under obj/gsgen
+        MSBuild->>MSBuild: Add the generated files to @(Compile)
+    end
+    MSBuild->>Gsc: CoreCompile builds a response file and runs dotnet gsc.dll
+    Gsc-->>MSBuild: Assembly and diagnostics
+```
+
 `GsharpRunSourceGenerators=false` disables this pass. `GsgenToolFullPath` overrides the tool path. A project without analyzer paths or foreign C# files skips the launch, unless an earlier manifest needs orphan cleanup. Analyzer assemblies without actual generators do not trigger G# parsing, reference setup, or stub projection.
 
 `gsgen` projects G# declarations to C# stubs, runs the real Roslyn generators, translates generated C# back to G#, and emits partial `.g.gs` parts. This is the path used by source generators in migrated projects too: `cs2gs` preserves generator inputs rather than freezing generated output.

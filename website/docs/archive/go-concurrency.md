@@ -113,9 +113,29 @@ one unbounded form; it is deliberately the wordiest, because an unbounded
 buffer is a memory-leak risk Go does not even offer. Send is a statement
 (`ch <- value`); receive is a prefix expression (`<-ch`). `ch.Close()`
 closes (closing twice throws, like Go's panic; `Dispose()` is the idempotent
-close, so `using let ch = chan[T](n)` works). After a channel is closed and
-drained, receiving yields the element type's zero value — with no
-exception on the way.
+close, so `using let ch = chan[T](n)` works). A closed channel still delivers
+the values already in its buffer, and sending on it throws
+`ChannelClosedException`. After a channel is closed and drained, receiving
+yields the element type's zero value — with no exception on the way.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Open : chan#91;T#93;() or chan#91;T#93;(capacity)
+    Open --> Open : send, receive
+    Open --> Closed : Close() or Dispose()
+    state Closed {
+        [*] --> Draining
+        Draining --> Draining : receive a buffered value
+        Draining --> Drained : last buffered value received
+        Drained --> Drained : receive the zero value
+    }
+    note right of Closed
+        Close() again throws.
+        Dispose() again does nothing.
+        A send throws ChannelClosedException.
+    end note
+```
 
 A `chan[T]` converts implicitly to a receive-only `in chan[T]` or a
 send-only `out chan[T]`, never the reverse. That is what makes channel
@@ -168,6 +188,29 @@ snapshot, hence a method) and `Capacity` (fixed for the channel's life,
 hence a property) live. Foreign channels are supported through the public
 reader/writer protocol; only a G#-constructed channel has the rendezvous
 guarantee.
+
+```mermaid
+classDiagram
+    direction LR
+    class Channel~T~ {
+        <<chan[T]>>
+    }
+    class ChannelReader~T~ {
+        <<in chan[T]>>
+    }
+    class ChannelWriter~T~ {
+        <<out chan[T]>>
+    }
+    class Chan~T~ {
+        +Capacity int32
+        +Length() int32
+        +Close()
+        +Dispose()
+    }
+    Channel <|-- Chan : constructed by chan[T](…)
+    Channel ..> ChannelReader : implicit conversion
+    Channel ..> ChannelWriter : implicit conversion
+```
 
 ## Observable completion: `ok`, `while let`, `for … in`
 
