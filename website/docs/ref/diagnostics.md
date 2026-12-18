@@ -37,6 +37,12 @@ Attribute names below omit the `Attribute` suffix.
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
+## Unmanaged callbacks
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0648 | Error | An `@UnmanagedCallersOnly` method is instance, virtual, generic, or declared in a generic type, or uses by-reference or non-blittable signature values. | Use a non-generic static method in a non-generic type and pass supported values by value; use raw pointers for reference-like arguments. |
+
 ## Fixed-array ABI imports
 
 | Code | Severity | Meaning | Remedy |

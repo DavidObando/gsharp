@@ -770,6 +770,61 @@ internal partial class DeclarationBinder {
         return FunctionReturnBindingResult(type, typeIsValueTask, returnRefKind, isAsyncVoid)
     }
 
+    internal func ValidateUnmanagedCallersOnly(function FunctionSymbol, detector BlittableDetector) {
+        let syntax = function.Declaration
+        if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) == nil || syntax == nil {
+            return
+        }
+        let location = syntax.Identifier.Location
+        if (function.ReceiverType != nil && !function.IsExtension && !function.IsStatic) ||
+            function.IsOpen ||
+            function.IsOverride ||
+            function.IsAbstract ||
+            (function.StaticOwnerType is InterfaceSymbol && function.Accessibility != Accessibility.Private) {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                location,
+                "the method must be static and non-virtual"
+            )
+        }
+        let owner = function.StaticOwnerType ?? if function.IsExtension {
+            default(TypeSymbol?)
+        } else {
+            function.ReceiverType
+        }
+        if !function.TypeParameters.IsDefaultOrEmpty || (owner != nil && TypeSymbol.IsUnboundGenericDefinition(owner)) {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                location,
+                "the method and its containing type must not be generic"
+            )
+        }
+        if function.ReturnRefKind != RefKind.None {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(location, "ref returns are not permitted")
+        } else if function.Type != TypeSymbol.Void && !detector.IsUnmanagedCallbackValue(function.Type) {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                location,
+                "the return type '${function.Type.Name}' is not an unmanaged callback value"
+            )
+        }
+        for parameter in function.Parameters {
+            let parameterLocation = if parameter.DeclaringSyntaxNodes.IsEmpty {
+                location
+            } else {
+                parameter.DeclaringSyntaxNodes[0].Location
+            }
+            if parameter.RefKind != RefKind.None {
+                Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                    parameterLocation,
+                    "ref, in, and out parameters are not permitted"
+                )
+            } else if !detector.IsUnmanagedCallbackValue(parameter.Type) {
+                Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                    parameterLocation,
+                    "the type '${parameter.Type.Name}' of parameter '${parameter.Name}' is not an unmanaged callback value"
+                )
+            }
+        }
+    }
+
     private func BindFunctionAttributes(
         syntax FunctionDeclarationSyntax,
         type TypeSymbol,

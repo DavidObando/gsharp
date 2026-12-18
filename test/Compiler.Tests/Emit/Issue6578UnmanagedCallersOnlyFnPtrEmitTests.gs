@@ -58,82 +58,6 @@ unsafe func Main() {
     }
 
     @Fact
-    func ImportedUnmanagedMethodPointer_ByRefSignatures_PreserveMetadata() {
-        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
-        // The CLR rejects these callbacks at runtime; #6590 tracks the missing declaration diagnostic.
-        // This synthetic library tests imported signature handling only.
-        const callbacks = `package Callbacks
-import System
-import System.Runtime.CompilerServices
-import System.Runtime.InteropServices
-
-public class NativeRefHost {
-    shared {
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeRef(ref x int32) int32 {
-            x++
-            return x
-        }
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeIn(in x int32) int32 { return x + 3 }
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeOut(out x int32) int32 {
-            x = 9
-            return x
-        }
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeReturn(ref x int32) ref int32 { return ref x }
-    }
-}
-public class GenericNativeRef[T] {
-    shared {
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeRef(ref x int32) int32 {
-            x++
-            return x
-        }
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeIn(in x int32) int32 { return x + 3 }
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeOut(out x int32) int32 {
-            x = 9
-            return x
-        }
-        @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl)})
-        public func NativeReturn(ref x int32) ref int32 { return ref x }
-    }
-}
-`
-        let library = Compile(fixture.DirectoryPath, "Callbacks", callbacks, fixture.AssemblyPath, executable: false)
-        Assert.True(library.Code == 0, library.Diagnostics)
-        const source = `package Probe
-import Callbacks
-import Contracts
-import System
-
-unsafe func Main() {
-    Console.Write("${RefBridge.InvokeNativeRef(&NativeRefHost.NativeRef)},")
-    Console.Write("${RefBridge.InvokeNativeIn(&NativeRefHost.NativeIn)},")
-    Console.Write("${RefBridge.InvokeNativeOut(&NativeRefHost.NativeOut)},")
-    Console.Write("${RefBridge.InvokeNativeReturn(&NativeRefHost.NativeReturn)},")
-    Console.Write("${RefBridge.InvokeNativeRef(&GenericNativeRef[int32].NativeRef)},")
-    Console.Write("${RefBridge.InvokeNativeIn(&GenericNativeRef[int32].NativeIn)},")
-    Console.Write("${RefBridge.InvokeNativeOut(&GenericNativeRef[int32].NativeOut)},")
-    Console.Write("${RefBridge.InvokeNativeReturn(&GenericNativeRef[int32].NativeReturn)}")
-}
-`
-        let compiled = Compile(
-            fixture.DirectoryPath,
-            "NativeByRefConsumer",
-            source,
-            fixture.AssemblyPath,
-            extraReference: library.Path
-        )
-        Assert.True(compiled.Code == 0, compiled.Diagnostics)
-        IlVerifier.Verify(compiled.Path, []string{fixture.AssemblyPath, library.Path}, UnsafeIlVerifyIgnored)
-    }
-
-    @Fact
     func UnmanagedCallersOnly_DirectAndImportedInvocation_CompilesVerifiesAndRuns() {
         using let fixture = CSharpFixture(Contract, allowUnsafe: true)
         const source = `package Probe
@@ -150,6 +74,11 @@ unsafe func CdeclCallback(x int32) int32 {
 @UnmanagedCallersOnly
 unsafe func PlatformCallback(x int32) int32 {
     return x + 20
+}
+
+@UnmanagedCallersOnly
+unsafe func DecimalCallback(x System.Decimal) System.Decimal {
+    return x
 }
 
 @UnmanagedCallersOnly(CallConvs = []Type{typeof(CallConvCdecl), typeof(CallConvSuppressGCTransition)})
@@ -229,7 +158,8 @@ unsafe func Main() {
     let nintSame = nint(&CdeclCallback) == UnmanagedBridge.EchoCdecl(&CdeclCallback)
     let memberOk = UnmanagedBridge.EchoMember(&MemberCallback) != nint(0)
     let importedCombined = UnmanagedBridge.EchoCombined(&UnmanagedBridge.ImportedCombined) != nint(0)
-    Console.Write("${r1},${r2},${r3},${r4},${r5},${r6},${r7},${r8},${r10},${fastOk},${thisOk},${nintSame},${memberOk},${importedCombined}")
+    let decimalOk = UnmanagedBridge.InvokeDecimal(&DecimalCallback)
+    Console.Write("${r1},${r2},${r3},${r4},${r5},${r6},${r7},${r8},${r10},${fastOk},${thisOk},${nintSame},${memberOk},${importedCombined},${decimalOk}")
 }
 `
         let first = Compile(fixture.DirectoryPath, "Consumer", source, fixture.AssemblyPath)
@@ -245,7 +175,7 @@ unsafe func Main() {
 
         }
         let output = Run(first.Path)
-        Assert.Equal("15,15,21,25,25,True,True,105,55,True,True,True,True,True", output)
+        Assert.Equal("15,15,21,25,25,True,True,105,55,True,True,True,True,True,True", output)
     }
 
     @Fact
@@ -423,10 +353,6 @@ namespace Contracts {
         public static int InvokeManagedOut(delegate*<out int, int> p) { int x; return p(out x); }
         public static int InvokeManagedReturn(delegate*<ref int, ref int> p) { int x = 5; p(ref x) = 10; return x; }
         public static int InvokeManagedReadOnly(delegate*<in int, ref readonly int> p) { int x = 5; return p(in x); }
-        public static int InvokeNativeRef(delegate* unmanaged[Cdecl]<ref int, int> p) { int x = 5; return p(ref x); }
-        public static int InvokeNativeIn(delegate* unmanaged[Cdecl]<in int, int> p) { int x = 5; return p(in x); }
-        public static int InvokeNativeOut(delegate* unmanaged[Cdecl]<out int, int> p) { int x; return p(out x); }
-        public static int InvokeNativeReturn(delegate* unmanaged[Cdecl]<ref int, ref int> p) { int x = 5; p(ref x) = 10; return x; }
     }
     public static class GenericRef<T> {
         public static int ManagedRef(ref int x) => ++x;
@@ -448,6 +374,7 @@ namespace Contracts {
         public static int ImportedCombined(int x) => x;
         public static int InvokeCdecl(delegate* unmanaged[Cdecl]<int, int> cb, int x) => cb(x);
         public static int InvokePlatform(delegate* unmanaged<int, int> cb, int x) => cb(x);
+        public static bool InvokeDecimal(delegate* unmanaged<decimal, decimal> cb) => cb(12.5m) == 12.5m;
         public static int InvokeCombined(delegate* unmanaged[Cdecl, SuppressGCTransition]<int, int> cb, int x) => cb(x);
         public static nint EchoCombined(delegate* unmanaged[Cdecl, SuppressGCTransition]<int, int> cb) => (nint)cb;
         public static nint EchoMember(delegate* unmanaged[MemberFunction]<int, int> cb) => (nint)cb;
@@ -461,14 +388,11 @@ namespace Contracts {
     }
 }`
 
-        private func Compile(
-            directory string,
-            name string,
-            source string,
-            reference string,
-            executable bool = true,
-            extraReference string? = nil
-        )(Code int32, Diagnostics string, Path string) {
+        private func Compile(directory string, name string, source string, reference string, executable bool = true)(
+            Code int32,
+            Diagnostics string,
+            Path string
+        ) {
             let sourcePath = Path.Combine(directory, name + ".gs")
             let outputPath = Path.Combine(directory, name + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -484,9 +408,6 @@ namespace Contracts {
                 "/out:" + outputPath,
                 "/reference:" + reference,
                 sourcePath
-            }
-            if extraReference != nil {
-                arguments.Add("/reference:" + extraReference)
             }
             using let stdout = StringWriter()
             using let stderr = StringWriter()

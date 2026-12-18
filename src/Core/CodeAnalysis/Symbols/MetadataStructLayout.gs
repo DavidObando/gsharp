@@ -725,7 +725,16 @@ internal shared class MetadataStructLayout {
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
         var hitDepthLimit = false
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged: false, context: context, depth: 0, &hitDepthLimit)
+        return ClassifyBlittableCore(
+            type,
+            visiting,
+            memo,
+            unmanaged: false,
+            callback: false,
+            context: context,
+            depth: 0,
+            &hitDepthLimit
+        )
     }
 
     /// Returns `true` when [`type`](paramref) is unmanaged per #1336 without reflection.
@@ -736,7 +745,16 @@ internal shared class MetadataStructLayout {
         let visiting = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
         var hitDepthLimit = false
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged: true, context: context, depth: 0, &hitDepthLimit)
+        return ClassifyBlittableCore(
+            type,
+            visiting,
+            memo,
+            unmanaged: true,
+            callback: false,
+            context: context,
+            depth: 0,
+            &hitDepthLimit
+        )
     }
 
     /// Internal entry point shared with (cref:BlittableDetector) so mixed source and handle-backed structs share one
@@ -745,11 +763,12 @@ internal shared class MetadataStructLayout {
         type TypeSymbol,
         visiting HashSet[TypeSymbol],
         unmanaged bool,
-        context CompilationImportContext? = nil
+        context CompilationImportContext? = nil,
+        callback bool = false
     ) bool {
         let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
         var hitDepthLimit = false
-        return ClassifyBlittableCore(type, visiting, memo, unmanaged, context, depth: 0, &hitDepthLimit)
+        return ClassifyBlittableCore(type, visiting, memo, unmanaged, callback, context, depth: 0, &hitDepthLimit)
     }
 
     /// Identifies aggregate value structs on handle-backed and source symbols without reading `ClrType`.
@@ -1707,6 +1726,7 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
@@ -1723,7 +1743,16 @@ internal shared class MetadataStructLayout {
             return cached
         }
         var childHitDepthLimit = false
-        let result = ClassifyBlittableUncached(type, visiting, memo, unmanaged, context, depth, &childHitDepthLimit)
+        let result = ClassifyBlittableUncached(
+            type,
+            visiting,
+            memo,
+            unmanaged,
+            callback,
+            context,
+            depth,
+            &childHitDepthLimit
+        )
         if childHitDepthLimit {
             hitDepthLimit = true
         } else if !visiting.Contains(type) {
@@ -1737,6 +1766,7 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
@@ -1747,6 +1777,9 @@ internal shared class MetadataStructLayout {
         let special = GetBuiltInSpecialType(type)
         if special != SpecialType.None {
             if IsBlittablePrimitive(special) {
+                return true
+            }
+            if callback && special == SpecialType.Decimal {
                 return true
             }
             if unmanaged && IsUnmanagedOnlyPrimitive(special) {
@@ -1775,7 +1808,7 @@ internal shared class MetadataStructLayout {
         if type is TypeParameterSymbol {
             return false
         }
-        if unmanaged && type is TupleTypeSymbol tupleSym {
+        if (unmanaged || callback) && type is TupleTypeSymbol tupleSym {
             if !visiting.Add(tupleSym) {
                 return false
             }
@@ -1785,7 +1818,8 @@ internal shared class MetadataStructLayout {
                         elem,
                         visiting,
                         memo,
-                        unmanaged: true,
+                        unmanaged: unmanaged,
+                        callback: callback,
                         context: context,
                         depth: depth + 1,
                         &hitDepthLimit
@@ -1802,7 +1836,16 @@ internal shared class MetadataStructLayout {
             if structSym.IsGenericDefinition {
                 return false
             }
-            return ClassifySourceStructBlittable(structSym, visiting, memo, unmanaged, context, depth, &hitDepthLimit)
+            return ClassifySourceStructBlittable(
+                structSym,
+                visiting,
+                memo,
+                unmanaged,
+                callback,
+                context,
+                depth,
+                &hitDepthLimit
+            )
         }
         if type is MetadataTypeSymbol metadataType {
             return ClassifyMetadataTypeBlittable(
@@ -1812,6 +1855,7 @@ internal shared class MetadataStructLayout {
                 visiting,
                 memo,
                 unmanaged,
+                callback,
                 context,
                 depth,
                 &hitDepthLimit
@@ -1825,6 +1869,7 @@ internal shared class MetadataStructLayout {
                 visiting,
                 memo,
                 unmanaged,
+                callback,
                 context,
                 depth,
                 &hitDepthLimit
@@ -1838,15 +1883,16 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
     ) bool {
-        if structSym.IsRefStruct {
+        if structSym.IsRefStruct && !callback {
             return false
         }
         if structSym.IsClass {
-            if unmanaged {
+            if unmanaged || callback {
                 return false
             }
             let layout = structSym.LayoutMetadata
@@ -1865,7 +1911,16 @@ internal shared class MetadataStructLayout {
                     continue
                 }
                 if field.Type is StructSymbol{IsClass: true} ||
-                    !ClassifyBlittableCore(field.Type, visiting, memo, unmanaged, context, depth + 1, &hitDepthLimit) {
+                    !ClassifyBlittableCore(
+                    field.Type,
+                    visiting,
+                    memo,
+                    unmanaged,
+                    callback,
+                    context,
+                    depth + 1,
+                    &hitDepthLimit
+                ) {
                     return false
                 }
             }
@@ -1880,6 +1935,7 @@ internal shared class MetadataStructLayout {
                             visiting,
                             memo,
                             unmanaged,
+                            callback,
                             context,
                             depth + 1,
                             &hitDepthLimit
@@ -1909,6 +1965,7 @@ internal shared class MetadataStructLayout {
         visiting HashSet[TypeSymbol],
         memo Dictionary[TypeSymbol, bool],
         unmanaged bool,
+        callback bool,
         context CompilationImportContext?,
         depth int32,
         ref hitDepthLimit bool
@@ -1916,7 +1973,7 @@ internal shared class MetadataStructLayout {
         if !definition.Kinds.IsValueType {
             return false
         }
-        if definition.IsByRefLike {
+        if definition.IsByRefLike && !callback {
             return false
         }
         if definition.Kinds.IsEnum {
@@ -1979,6 +2036,7 @@ internal shared class MetadataStructLayout {
                     visiting,
                     memo,
                     unmanaged,
+                    callback,
                     effectiveContext,
                     depth + 1,
                     &hitDepthLimit

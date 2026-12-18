@@ -23,6 +23,57 @@ import Xunit
 /// and passing it directly to unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrBinderTests {
     @Theory
+    @InlineData("@UnmanagedCallersOnly func Bad(ref x int32) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad(in x int32) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad(out x int32) void { x = 1 }")
+    @InlineData("@UnmanagedCallersOnly func Bad(ref x int32) ref int32 { return ref x }")
+    @InlineData("@UnmanagedCallersOnly func Bad() ref int32 { throw System.Exception() }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x string) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad() string { return \"x\" }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x bool) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad(x char) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad(x int32?) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad(x System.Span[int32]) void {}")
+    @InlineData("@UnmanagedCallersOnly func Bad[T]() void {}")
+    @InlineData("class Host[T] { shared { @UnmanagedCallersOnly func Bad() void {} } }")
+    @InlineData("class Outer[T] { class Inner { shared { @UnmanagedCallersOnly func Bad() void {} } } }")
+    @InlineData("class Host { @UnmanagedCallersOnly func Bad() void {} }")
+    @InlineData("interface I { @UnmanagedCallersOnly func Bad() void; }")
+    @InlineData("sealed interface I { shared { @UnmanagedCallersOnly func Bad() void; } }")
+    @InlineData("sealed interface I { shared { @UnmanagedCallersOnly func Bad() void {} } }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var text string }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var flag bool }")
+    @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} class Payload {}")
+    func UnmanagedCallersOnly_InvalidDeclaration_ReportsDiagnostic(declaration string) {
+        let errors = GetErrors("package P\nimport System.Runtime.InteropServices\n" + declaration)
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0648")
+        Assert.All(errors, (d Diagnostic) -> Assert.Equal("GS0648", d.Id))
+    }
+
+    @Fact
+    func UnmanagedCallersOnly_BlittableValueDeclarations_AreAccepted() {
+        const source = `
+package P
+import System.Runtime.InteropServices
+
+@UnmanagedCallersOnly
+func Callback(x Payload) Payload { return x }
+@UnmanagedCallersOnly
+func DecimalCallback(x System.Decimal) System.Decimal { return x }
+@UnmanagedCallersOnly
+unsafe func PointerCallback(x *int32) *int32 { return x }
+@UnmanagedCallersOnly
+func RefStructCallback(x Plain) void {}
+ref struct Plain { var value int32 }
+struct Payload {
+    var value int32
+    var amount System.Decimal
+}
+`
+        Assert.Empty(GetErrors(source))
+    }
+
+    @Theory
     @InlineData("CallConvCdecl", "Cdecl")
     @InlineData("CallConvStdcall", "Stdcall")
     @InlineData("CallConvThiscall", "Thiscall")

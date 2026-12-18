@@ -477,6 +477,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         attributeName
     )
 
+    internal func ReportInvalidUnmanagedCallersOnlyDeclaration(location TextLocation, reason string) -> Report(
+        location,
+        DiagnosticDescriptors.InvalidUnmanagedCallersOnlyDeclaration,
+        reason
+    )
+
     /// Reports GS0211. The diagnostic ID is reserved (issue #179 / ADR-0047 §6)
     /// for historical reasons — the v1.0 release flagged every use of
     /// `@DllImport` with it. ADR-0086 / issue #727 removed the blanket
