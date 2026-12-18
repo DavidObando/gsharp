@@ -720,6 +720,10 @@ internal shared class MetadataStructLayout {
     /// Classifies a callback struct field, or returns nil when its value type needs recursive classification.
     internal func ClassifyUnmanagedCallbackField(type TypeSymbol, nativeType int32, charSet CharSet) bool? {
         let unwrapped = MetadataModifiers.Strip(type.StripTopLevelPlatform())
+        // The legacy CLR type of a nullable symbol can be its underlying enum, not its emitted Nullable<T>.
+        if unwrapped.IsStatedNullable || NullableLifting.IsAnyValueTypeNullable(unwrapped) {
+            return false
+        }
         var special = GetBuiltInSpecialType(unwrapped)
         if unwrapped is EnumSymbol sourceEnum {
             special = GetBuiltInSpecialType(sourceEnum.UnderlyingType)

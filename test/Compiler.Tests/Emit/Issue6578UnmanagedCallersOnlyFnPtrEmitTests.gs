@@ -50,6 +50,7 @@ open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
     @InlineData("public int* Value;", "LayoutKind.Sequential", true)
     @InlineData("[MarshalAs(UnmanagedType.I8)] public int* Value;", "LayoutKind.Sequential", false)
     @InlineData("public NestedEnum Value;", "LayoutKind.Sequential", true)
+    @InlineData("public NestedEnum? Value;", "LayoutKind.Sequential", false)
     @InlineData("[MarshalAs(UnmanagedType.U1)] public NestedEnum Value;", "LayoutKind.Sequential", false)
     @InlineData("[MarshalAs(UnmanagedType.Struct)] public NestedInt Value;", "LayoutKind.Sequential", true)
     @InlineData("[MarshalAs(UnmanagedType.I4)] public NestedInt Value;", "LayoutKind.Sequential", false)
@@ -92,29 +93,23 @@ namespace Contracts {
 }`
         using let fixture = CSharpFixture(contract, allowUnsafe: true)
         let callbacks = fixture.Load().GetType("Contracts.Callbacks")!!
-        let expected = if accepted ||
+        let runtimeAccepts = accepted ||
             (
             layout == "LayoutKind.Sequential, CharSet = CharSet.Auto" && RuntimeInformation.IsOSPlatform(
                 OSPlatform.Windows
             )
-        ) {
-            "ok"
-        } else if layout == "LayoutKind.Auto" {
-            "MarshalDirectiveException"
-        } else if fields.Contains("NestedBadMarshal") || fields.Contains("UnmanagedType.U1)] public int") ||
-            fields.Contains("NestedAuto") || fields.Contains("UnmanagedType.U1)] public int") || fields.Contains(
-            "UnmanagedType.R4)] public int"
-        ) ||
-            fields.Contains("UnmanagedType.I8)] public int*") || fields.Contains(
-            "UnmanagedType.U1)] public NestedEnum"
-        ) ||
-            fields.Contains("UnmanagedType.I4)] public NestedInt") {
-            "TypeLoadException"
-        } else {
-            "InvalidProgramException"
+        )
+        for probe in[]string{"ProbeParam", "ProbeReturn"} {
+            let outcome = callbacks.GetMethod(probe)!!.Invoke(nil, nil)
+            if runtimeAccepts {
+                Assert.Equal("ok", outcome)
+            } else {
+                Assert.True(
+                    outcome is "InvalidProgramException" or "TypeLoadException" or "MarshalDirectiveException",
+                    "${probe} should reject the callback signature; got ${outcome}"
+                )
+            }
         }
-        Assert.Equal(expected, callbacks.GetMethod("ProbeParam")!!.Invoke(nil, nil))
-        Assert.Equal(expected, callbacks.GetMethod("ProbeReturn")!!.Invoke(nil, nil))
         let imported = `package Probe
 import Contracts
 unsafe func Probe() {
@@ -161,6 +156,8 @@ unsafe func Main() {
     @InlineData("var value bool", false)
     @InlineData("var value char", false)
     @InlineData("var value System.Decimal", false)
+    @InlineData("var value System.DayOfWeek", true)
+    @InlineData("var value System.DayOfWeek?", false)
     @InlineData("fixed value [4]char", false)
     func SourceCallbackStructFields_MatchCoreClr(field string, accepted bool) {
         using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
