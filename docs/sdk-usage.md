@@ -238,4 +238,4 @@ To resolve only published packages instead, delete the project's `NuGet.config` 
 
 ## Attribute-driven build diagnostics
 
-`Gsharp.NET.Sdk` enables native use-site checks for trim, AOT, and single-file attributes through `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer`. Defaults follow the corresponding C# publish properties. Roslyn `DiagnosticAnalyzer` rules are not executed over G# syntax; source generators remain supported. `GsharpSuppressRoslynAnalyzerNotice=true` hides the informational notice about that limitation.
+`Gsharp.NET.Sdk` enables native use-site checks for trim, AOT, and single-file attributes through `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer`. Defaults follow the corresponding C# publish properties. The SDK evaluates defaults after project properties. Explicit `false` values override inferred analyzer settings. Roslyn `DiagnosticAnalyzer` rules are not executed over G# syntax; source generators remain supported. `GsharpSuppressRoslynAnalyzerNotice=true` hides the informational notice about that limitation.

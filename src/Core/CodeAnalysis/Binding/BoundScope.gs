@@ -104,6 +104,9 @@ partial class BoundScope {
         independentBodyRoot = true,
         bindingServices = BindingServices(){
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
+            AttributeUseSiteOptions = GetBindingServices().AttributeUseSiteOptions,
+            AttributeUseSiteAssemblyAttributes = GetBindingServices().AttributeUseSiteAssemblyAttributes,
+            AttributeUseSiteModuleAttributes = GetBindingServices().AttributeUseSiteModuleAttributes,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors,
             RecordedBodyDiagnostics = GetBindingServices().RecordedBodyDiagnostics,
             SpeculativeBodies = GetBindingServices().SpeculativeBodies,

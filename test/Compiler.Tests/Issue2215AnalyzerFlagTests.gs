@@ -26,6 +26,10 @@ open class Issue2215AnalyzerFlagTests {
     func Experimental_NoWarn_AllowsRealDriverEmit() {
         let sample = WriteTempGs(`import System.Diagnostics.CodeAnalysis
 @Experimental("TEST0001")
+class PreviewType { }
+class Holder { var Value PreviewType? }
+func Signature(value PreviewType?) PreviewType? { return value }
+@Experimental("TEST0001")
 func Trial() {
 }
 func Main() {
@@ -45,6 +49,10 @@ func Main() {
     @Fact
     func Experimental_SeverityOverride_AllowsWarningEmit() {
         let sample = WriteTempGs(`import System.Diagnostics.CodeAnalysis
+@Experimental("TEST0001")
+class PreviewType { }
+class Holder { var Value PreviewType? }
+func Signature(value PreviewType?) PreviewType? { return value }
 @Experimental("TEST0001")
 func Trial() {
 }

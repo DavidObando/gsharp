@@ -2384,11 +2384,6 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression(syntax)
             return true
         }
-        reportObsoleteUseIfApplicable(
-            syntax.Identifier.Location,
-            bestCtor,
-            bestCtor.DeclaringType?.Name ?? syntax.Identifier.ValueText
-        )
         let ctorParameters = bestCtor.GetParameters()
         let ctorRawArgs = RebindInlineOutConstructorArguments(
             syntax,

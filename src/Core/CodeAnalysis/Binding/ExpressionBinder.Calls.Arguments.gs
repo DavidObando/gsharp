@@ -2633,7 +2633,6 @@ internal partial class ExpressionBinder {
                     return true
                 }
                 let effectiveSyntax SyntaxNode = callSyntax ?? ce
-                reportObsoleteUseIfApplicable(ce.Identifier.Location, best, best.Name)
                 var inheritedCall = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundImportedInstanceCallExpression(
                         effectiveSyntax,
@@ -3327,7 +3326,6 @@ internal partial class ExpressionBinder {
         let returnOverride = ResolveImportedGenericReturnType(best, typeArgSymbols) ??
             MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(best, extensionSymbolicTypeArgs, receiver.Type)
         let function = ImportedFunctionSymbol(methodName, importedClass, best, ce, returnOverride)
-        reportObsoleteUseIfApplicable(ce.Identifier.Location, best, best.Name)
         let allArguments = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length + 1)
         allArguments.Add(receiver)
         allArguments.AddRange(arguments)

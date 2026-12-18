@@ -66,7 +66,8 @@ partial class Binder {
             isLibrary bool,
             submission SubmissionBindingOptions?,
             consumerAssemblyName string?,
-            conditionalCompilation ConditionalCompilationMap
+            conditionalCompilation ConditionalCompilationMap,
+            attributeUseSiteOptions BodyBindingOptions = default(BodyBindingOptions)
         ) BoundGlobalScope -> BindGlobalScopeWithRoot(
             previous: nil,
             syntaxTrees,
@@ -80,6 +81,7 @@ partial class Binder {
                 }
                 root.SetConsumerAssemblyName(consumerAssemblyName)
                 root.ConditionalCompilation = conditionalCompilation
+                root.GetBindingServices().AttributeUseSiteOptions = attributeUseSiteOptions
             }
         )
 

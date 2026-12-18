@@ -76,6 +76,13 @@ internal class BindingServices {
     /// Gets or sets the incremental body-binding options (body cache and dirty syntax trees)
     /// for a (cref:Binder.BindProgram) pass (ADR-0212 slice S8, issue #5312).
     var BodyBindingOptions BodyBindingOptions
+    internal var AttributeUseSiteOptions BodyBindingOptions
+    internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
+    internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
+    internal let AttributeUseSiteCache Dictionary[
+        (Target object, Kind UseSiteAttributeKind),
+        UseSiteAttributeInfo?
+    ] = Dictionary[(Target object, Kind UseSiteAttributeKind), UseSiteAttributeInfo?]()
 
     /// Gets or sets the per-member body diagnostics of this pass, keyed by the member, for the
     /// body-local check of the diagnostic-delta gate (ADR-0227 D4, issue #6128). Independent-body

@@ -10,6 +10,11 @@
   <UsingTask AssemblyFile="$(GsharpToolFullPath)" TaskName="Gsharp.NET.Sdk.Tools.WriteGsharpHotReloadArtifactsTask" />
 
   <PropertyGroup>
+    <!-- Evaluate after the project body supplies publish and compatibility properties. -->
+    <EnableTrimAnalyzer Condition=" '$(EnableTrimAnalyzer)' == '' and ('$(PublishTrimmed)' == 'true' or '$(PublishAot)' == 'true' or '$(IsTrimmable)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer Condition=" '$(EnableAotAnalyzer)' == '' and ('$(PublishAot)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableAotAnalyzer>
+    <EnableSingleFileAnalyzer Condition=" '$(EnableSingleFileAnalyzer)' == '' and ('$(PublishSingleFile)' == 'true' or '$(PublishAot)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableSingleFileAnalyzer>
+
     <CoreCompileDependsOn>_ComputeNonExistentFileProperty;_GsharpWriteHotReloadManifest</CoreCompileDependsOn>
     <!-- Avalonia's CompileAvaloniaXaml target hooks AfterCompile, a standard
          Microsoft.Managed.Core target that the G# language SDK does not import. -->

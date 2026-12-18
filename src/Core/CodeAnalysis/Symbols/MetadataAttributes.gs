@@ -662,10 +662,9 @@ internal shared class MetadataAttributes {
         if !TryFindAttribute(reader, entity, attributeNamespace, attributeName, out var attribute) {
             return false
         }
-        if MethodSignatureParameterCount(
-            reader,
-            ConstructorSignature(reader, attribute.Constructor)
-        ) != expectedParameters {
+        let parameterCount = MethodSignatureParameterCount(reader, ConstructorSignature(reader, attribute.Constructor))
+        if parameterCount != expectedParameters &&
+            !(attributeName == RequiresAssemblyFilesName && parameterCount == 1) {
             return false
         }
         var blob = reader.GetBlobReader(attribute.Value)
@@ -673,7 +672,7 @@ internal shared class MetadataAttributes {
             return false
         }
         var first string? = nil
-        if expectedParameters == 1 {
+        if parameterCount == 1 {
             if blob.RemainingBytes < 1 {
                 return false
             }

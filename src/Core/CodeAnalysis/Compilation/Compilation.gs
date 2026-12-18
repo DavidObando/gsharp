@@ -1000,7 +1000,16 @@ open class Compilation : IDisposable {
                     IsLibrary,
                     Submission,
                     EffectiveConsumerAssemblyName,
-                    ConditionalCompilation
+                    ConditionalCompilation,
+                    BodyBindingOptions(
+                        nil,
+                        nil,
+                        EnableTrimAnalyzer: EnableTrimAnalyzer,
+                        EnableAotAnalyzer: EnableAotAnalyzer,
+                        EnableSingleFileAnalyzer: EnableSingleFileAnalyzer,
+                        SeverityOptions: SeverityOptions,
+                        DiagnosticSuppressions: DiagnosticSuppressions
+                    )
                 )
             } finally {
                 recordedFailedCalls = CallCandidateRecorder.EndBody(scopeFailedCalls)
@@ -2473,7 +2482,7 @@ open class Compilation : IDisposable {
     /// (cref:EmitResult) this compilation produces is already filtered;
     /// a host that assembles diagnostics from (cref:GlobalScope) and
     /// (cref:BoundProgram) itself (the language server) calls this so it
-    /// reports exactly what gsc does. Errors are never suppressed.
+    /// reports exactly what gsc does. Ordinary compiler errors are never suppressed.
     /// @param diagnostics Diagnostics produced for this compilation.
     /// @returns The diagnostics that remain visible.
     func ApplySourceSuppressions(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
@@ -2490,7 +2499,17 @@ open class Compilation : IDisposable {
         if !hasNonError {
             return diagnostics
         }
-        return DiagnosticSuppressions.FilterCompilerDiagnostics(diagnostics)
+        let configured = ImmutableArray.CreateBuilder[Diagnostic]()
+        for diagnostic in diagnostics {
+            if diagnostic.Descriptor?.Category == "AttributeUseSite" && SeverityOptions is {} options {
+                if options.Apply(diagnostic) is {} effective {
+                    configured.Add(effective)
+                }
+            } else {
+                configured.Add(diagnostic)
+            }
+        }
+        return DiagnosticSuppressions.FilterCompilerDiagnostics(configured.ToImmutable())
     }
 
     /// Returns a (cref:SemanticModel) answering semantic queries for

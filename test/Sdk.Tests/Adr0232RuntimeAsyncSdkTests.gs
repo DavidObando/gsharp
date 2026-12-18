@@ -3,6 +3,9 @@
 package GSharp.Sdk.Tests
 
 import System
+import System.Diagnostics
+import System.Text.Json
+import Task = System.Threading.Tasks.Task
 import System.IO
 import System.Linq
 import System.Xml.Linq
@@ -16,7 +19,7 @@ import Xunit
 /// property precedence, and _GsharpCreateCoreCompileInputsCache hashing.
 class Adr0232RuntimeAsyncSdkTests : IDisposable {
     private let root DirectoryInfo = Directory.CreateDirectory(
-        Path.Combine(Path.GetTempPath(), "gs-6340-sdk-" + Guid.NewGuid().ToString("N"))
+        Path.Combine(AppContext.BaseDirectory, "sdk-attribute-tests", Guid.NewGuid().ToString("N"))
     )
 
     @Fact
@@ -118,32 +121,73 @@ class Adr0232RuntimeAsyncSdkTests : IDisposable {
         Assert.Contains("Roslyn DiagnosticAnalyzer", string(notice.Descendants().Single().Attribute(XName?("Text"))))
     }
 
-    @Fact
-    func Props_InferAnalyzerGatesLikeCSharpSdk() {
-        let props = XDocument.Load(Path.Combine(RepoRoot(), "src/Sdk/Gsharp.NET.Sdk/build/Gsharp.NET.Sdk.props"))
-        let elements = props.Descendants().ToList()
-        Assert.Contains(
-            elements,
-            (e XElement) -> e.Name.LocalName == "EnableTrimAnalyzer" && e.Attribute(
-                XName?("Condition")
-            ) is {} trimCondition &&
-                trimCondition.Value.Contains("PublishTrimmed", StringComparison.Ordinal) &&
-                trimCondition.Value.Contains("IsTrimmable", StringComparison.Ordinal)
+    @Theory
+    @InlineData("PublishTrimmed", "true", false, "true", "", "")
+    @InlineData("IsTrimmable", "true", false, "true", "", "")
+    @InlineData("PublishAot", "true", false, "true", "true", "true")
+    @InlineData("IsAotCompatible", "true", false, "true", "true", "true")
+    @InlineData("PublishSingleFile", "true", false, "", "", "true")
+    @InlineData("PublishTrimmed", "false", false, "", "", "")
+    @InlineData("PublishAot", "true", true, "false", "false", "false")
+    func Targets_InferAnalyzerGatesAfterProjectProperties(
+        property string,
+        value string,
+        disable bool,
+        trim string,
+        aot string,
+        singleFile string
+    ) {
+        let properties = XElement(
+            XName?("PropertyGroup")!!,
+            XElement(XName?("TargetFramework")!!, "net11.0"),
+            XElement(XName?(property)!!, value)
         )
-        Assert.Contains(
-            elements,
-            (e XElement) -> e.Name.LocalName == "EnableAotAnalyzer" && e.Attribute(
-                XName?("Condition")
-            ) is {} aotCondition &&
-                aotCondition.Value.Contains("PublishAot", StringComparison.Ordinal)
-        )
-        Assert.Contains(
-            elements,
-            (e XElement) -> e.Name.LocalName == "EnableSingleFileAnalyzer" && e.Attribute(
-                XName?("Condition")
-            ) is {} singleCondition &&
-                singleCondition.Value.Contains("PublishSingleFile", StringComparison.Ordinal)
-        )
+        if disable {
+            for name in[]string{"EnableTrimAnalyzer", "EnableAotAnalyzer", "EnableSingleFileAnalyzer"} {
+                properties.Add(XElement(XName?(name)!!, "false"))
+            }
+        }
+        let sdk = Path.Combine(RepoRoot(), "src", "Sdk", "Gsharp.NET.Sdk", "Sdk")
+        let project = Path.Combine(this.root.FullName, "Probe.gsproj")
+        XDocument(
+            XElement(
+                XName?("Project")!!,
+                XElement(XName?("Import")!!, XAttribute(XName?("Project")!!, Path.Combine(sdk, "Sdk.props"))),
+                properties,
+                XElement(XName?("Import")!!, XAttribute(XName?("Project")!!, Path.Combine(sdk, "Sdk.targets")))
+            )
+        ).Save(project)
+        let start = ProcessStartInfo("dotnet"){
+            WorkingDirectory = this.root.FullName,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        }
+        for argument in[]string{
+            "msbuild",
+            project,
+            "-nologo",
+            "-nr:false",
+            "-getProperty:EnableTrimAnalyzer,EnableAotAnalyzer,EnableSingleFileAnalyzer"
+        } {
+            start.ArgumentList.Add(argument)
+        }
+        using let process = Process.Start(start) ??
+            throw InvalidOperationException("Cannot evaluate analyzer defaults.")
+        let stdout = process.StandardOutput.ReadToEndAsync()
+        let stderr = process.StandardError.ReadToEndAsync()
+        if !process.WaitForExit(60_000) {
+            process.Kill(entireProcessTree: true)
+            process.WaitForExit()
+            throw TimeoutException("Analyzer property evaluation timed out.")
+        }
+        Task.WaitAll(stdout, stderr)
+        Assert.True(process.ExitCode == 0, stdout.Result + stderr.Result)
+        using let result = JsonDocument.Parse(stdout.Result)
+        let evaluated = result.RootElement.GetProperty("Properties")
+        Assert.Equal(trim, evaluated.GetProperty("EnableTrimAnalyzer").GetString())
+        Assert.Equal(aot, evaluated.GetProperty("EnableAotAnalyzer").GetString())
+        Assert.Equal(singleFile, evaluated.GetProperty("EnableSingleFileAnalyzer").GetString())
     }
 
     func Dispose() {

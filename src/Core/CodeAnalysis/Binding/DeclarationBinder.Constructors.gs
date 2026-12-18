@@ -1551,6 +1551,15 @@ internal partial class DeclarationBinder {
             ctorAccessibility,
             receiverType: structSymbol
         ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext}
+        ctorFunction.SetAttributes(
+            BindAttributes(
+                ctorSyntax.Annotations,
+                AttributeTargetKind.Method,
+                Binder.FunctionDeclarationAllowedTargets,
+                "a constructor declaration",
+                AttributeTargets.Constructor
+            )
+        )
         let constructorSymbol = ConstructorSymbol(ctorFunction, ctorSyntax)
         Binder.AttachDocumentation(ctorFunction, ctorSyntax)
         // ADR-0065 §2: propagate the contextual `convenience` modifier from

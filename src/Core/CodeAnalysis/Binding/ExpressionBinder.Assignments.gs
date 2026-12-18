@@ -2330,7 +2330,6 @@ internal partial class ExpressionBinder {
                     } else {
                         MemberLookup.GetClrMemberDeclaringTypeSymbol(importedEventTarget, inheritedEventInfo)
                     }
-                    reportObsoleteUseIfApplicable(bareName.Location, inheritedEventInfo, inheritedEventInfo.Name)
                     return BoundClrEventSubscriptionExpression(
                         nil,
                         inheritedReceiver,

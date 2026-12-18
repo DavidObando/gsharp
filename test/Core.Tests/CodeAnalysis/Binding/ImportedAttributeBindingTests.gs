@@ -150,7 +150,205 @@ func Main() {
         Assert.Contains(program.Diagnostics, (d Diagnostic) -> d.Id == "IL3002")
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc, false)
+    @InlineData(MetadataModelMode.Handles, false)
+    @InlineData(MetadataModelMode.Mlc, true)
+    @InlineData(MetadataModelMode.Handles, true)
+    func UseSiteShapeMatrix_ReportsSelectedSymbol(mode MetadataModelMode, imported bool) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(UseSiteShapeClrSource)
+        using let resolver = fixture.RuntimeReferences()
+        let prefix = if imported {
+            "import System\nimport System.Collections.Generic\nimport ShapeContracts\n"
+        } else {
+            UseSiteShapeSource
+        }
+        let cases = []string{
+            "func Test() { UseTarget.Static() }",
+            "func Test() { let target = UseTarget()\n target.Instance() }",
+            "func Test() { let target = UseTarget()\n target.Extension() }",
+            "func Test() { let target = UseTarget()\n let value = target.Value }",
+            "func Test() { let target = UseTarget()\n target.Value = 1 }",
+            "func Handler() {}\nfunc Test() { let target = UseTarget()\n target.Changed += Handler }",
+            "func Test() { let target = CtorTarget() }",
+            "func Test(value Token) {}",
+            "class Holder { var Value Token? }",
+            "func Test() { var value Token? = nil }",
+            "func Test(value List[Token]) {}",
+            "@ShapeMarker\nclass Marked {}",
+            "func Test() { let target = UseTarget()\n let callback Action = target.Instance }",
+            "func Test() { let left = UseTarget()\n let right = left + left }",
+            "func Test() { let target = UseTarget()\n let value = target[0] }",
+            "func Test() { let target = UseTarget()\n target[0] = 1 }",
+            "class Holder { var Value int32 = UseTarget.Static() }"
+        }
+        let expectedAnchors = []string{
+            "Static",
+            "Instance",
+            "Extension",
+            "Value",
+            "Value",
+            "Changed",
+            "CtorTarget",
+            "Token",
+            "Token",
+            "Token",
+            "Token",
+            "@ShapeMarker",
+            "Instance",
+            "left + left",
+            "target[0]",
+            "target[0]",
+            "Static"
+        }
+        for var caseIndex = 0; caseIndex < cases.Length; caseIndex++ {
+            let use = cases[caseIndex]
+            let tree = SyntaxTree.Parse(SourceText.From(prefix + "\n" + use))
+            let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+            let program = Binder.BindProgram(declarations, resolver)
+            let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+            let reports = diagnostics.Where((diagnostic Diagnostic) -> diagnostic.Id == "SHAPE").ToArray()
+            Assert.True(
+                reports.Length > 0,
+                use + "\n" + string.Join(
+                    "\n",
+                    diagnostics.Select((diagnostic Diagnostic) -> diagnostic.Id + ": " + diagnostic.Message)
+                )
+            )
+            Assert.All(
+                reports,
+                (diagnostic Diagnostic) -> {
+                    Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity)
+                    let expected = prefix.Length + 1 + use.LastIndexOf(expectedAnchors[caseIndex])
+                    Assert.Equal(expected, diagnostic.Location.Span.Start)
+                }
+            )
+            Assert.DoesNotContain(
+                diagnostics,
+                (diagnostic Diagnostic) -> diagnostic.IsError && diagnostic.Id != "SHAPE"
+            )
+        }
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func SelectedAccessors_KeepRequirementsAndLiteralMessages(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+namespace Accessors;
+public class AccessorTarget {
+    public int Value {
+        [RequiresUnreferencedCode("Uses {name} and {0}")] get => 0;
+        [RequiresDynamicCode("setter")] set { }
+    }
+    public event Action Changed {
+        [RequiresAssemblyFiles("add {handler}")] add { }
+        remove { }
+    }
+    [Obsolete("ordinary")] public void Old() { }
+    [Obsolete("error", true)] public void Removed() { }
+    [Obsolete("custom {detail}", DiagnosticId = "CUSTOMOLD", UrlFormat = "https://example.test/{0}")] public void Custom() { }
+}`)
+        using let resolver = fixture.RuntimeReferences()
+        let source = `import Accessors
+func Handler() {}
+func Main() {
+    let target = AccessorTarget()
+    let value = target.Value
+    target.Value = 1
+    target.Changed += Handler
+    target.Changed -= Handler
+    target.Old()
+    target.Removed()
+    target.Custom()
+}`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+        let program = Binder.BindProgram(
+            declarations,
+            resolver,
+            BodyBindingOptions(
+                nil,
+                nil,
+                EnableTrimAnalyzer: true,
+                EnableAotAnalyzer: true,
+                EnableSingleFileAnalyzer: true
+            )
+        )
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let trim = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "IL2026")
+        Assert.Contains("Uses {name} and {0}", trim.Message)
+        let dynamic = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "IL3050")
+        Assert.Contains("setter", dynamic.Message)
+        let files = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "IL3002")
+        Assert.Contains("add {handler}", files.Message)
+        Assert.Contains(
+            diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0204" && diagnostic.Severity == DiagnosticSeverity.Warning
+        )
+        Assert.Contains(
+            diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0204" && diagnostic.Severity == DiagnosticSeverity.Error
+        )
+        let custom = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "CUSTOMOLD")
+        Assert.Equal(DiagnosticSeverity.Warning, custom.Severity)
+        Assert.Contains("custom {detail}", custom.Message)
+        Assert.Equal("https://example.test/CUSTOMOLD", custom.Descriptor!!.HelpLinkUri)
+    }
+
     shared {
+        private const UseSiteShapeSource string = `import System
+import System.Collections.Generic
+import System.Diagnostics.CodeAnalysis
+class UseTarget {
+    @Experimental("SHAPE")
+    func Instance() {}
+    @Experimental("SHAPE")
+    prop Value int32 { get; set; }
+    @Experimental("SHAPE")
+    event Changed Action
+    @Experimental("SHAPE")
+    prop this[index int32] int32 { get { return 0 } set {} }
+    shared {
+        @Experimental("SHAPE")
+        func Static() int32 -> 0
+    }
+}
+class CtorTarget {
+    @Experimental("SHAPE")
+    init() {}
+}
+@Experimental("SHAPE")
+class Token {}
+@Experimental("SHAPE")
+class ShapeMarkerAttribute : Attribute {}
+@Experimental("SHAPE")
+func (target UseTarget) Extension() {}
+@Experimental("SHAPE")
+func (left UseTarget) operator +(right UseTarget) UseTarget { return left }
+`
+
+        private const UseSiteShapeClrSource string = `using System;
+using System.Diagnostics.CodeAnalysis;
+#pragma warning disable SHAPE
+namespace ShapeContracts {
+public class UseTarget {
+    [Experimental("SHAPE")] public static int Static() => 0;
+    [Experimental("SHAPE")] public void Instance() {}
+    [Experimental("SHAPE")] public int Value { get; set; }
+    [Experimental("SHAPE")] public event Action Changed { add {} remove {} }
+    [Experimental("SHAPE")] public int this[int index] { get => 0; set {} }
+    [Experimental("SHAPE")] public static UseTarget operator +(UseTarget left, UseTarget right) => left;
+}
+public class CtorTarget { [Experimental("SHAPE")] public CtorTarget() {} }
+[Experimental("SHAPE")] public class Token {}
+[Experimental("SHAPE")] public class ShapeMarkerAttribute : Attribute {}
+public static class Extensions { [Experimental("SHAPE")] public static void Extension(this UseTarget value) {} }
+}`
+
         private func FixtureResolver() ReferenceResolver {
             // Supplying a real reference path forces the compiler to load attribute
             // types through a MetadataLoadContext, reproducing the issue #288 crash.

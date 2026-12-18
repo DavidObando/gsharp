@@ -152,6 +152,8 @@ partial class Binder {
             )
         }
         binderCtx = BinderContext(parent)
+        useSiteAssemblyAttributes = binderCtx.Services.AttributeUseSiteAssemblyAttributes
+        useSiteModuleAttributes = binderCtx.Services.AttributeUseSiteModuleAttributes
         // Declaration binding captures lexical unsafe context. Metadata ownership does not establish that context.
         binderCtx.UnsafeDepth = if function?.IsUnsafe == true {
             1
@@ -7086,10 +7088,16 @@ partial class Binder {
     // <paramref name="location"/>. Severity is Warning by default,
     // promoted to Error when the attribute's second positional
     // argument (IsError) is true.
-    private var deferObsoleteUseChecks bool
-    private let pendingObsoleteUseChecks List[(Location TextLocation, Symbol Symbol, DisplayName string)] = List[
-        (Location TextLocation, Symbol Symbol, DisplayName string)
-    ]()
+    private var processingUseSiteChecks bool
+    private let pendingObsoleteUseChecks List[
+        (Location TextLocation, Target object, DisplayName string, Context FunctionSymbol?, Owner TypeSymbol?)
+    ] = List[(Location TextLocation, Target object, DisplayName string, Context FunctionSymbol?, Owner TypeSymbol?)]()
+    private let useSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
+        ReferenceEqualityComparer.Instance
+    )
+    private var useSiteLocation TextLocation
+    private var useSiteAssemblyAttributes ImmutableArray[BoundAttribute]
+    private var useSiteModuleAttributes ImmutableArray[BoundAttribute]
 
     private func ReportUnsupportedCompilerFeatureTypeDefinition(location TextLocation, clrType Type?) {
         if clrType != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeDefinitionFeature(
@@ -7133,15 +7141,42 @@ partial class Binder {
         } else {
             return
         }
-        if deferObsoleteUseChecks && target is TypeSymbol ts && !MemberLookupHandleQueries.HasImportedClrMemberSurface(
-            ts
-        ) {
-            pendingObsoleteUseChecks.Add((location, ts, displayName))
+        if !processingUseSiteChecks {
+            if target is not TypeSymbol && target is not EnumMemberSymbol {
+                return
+            }
+            pendingObsoleteUseChecks.Add((location, target, displayName, function, binderCtx.CurrentContainingType))
             return
         }
+        useSiteLocation = location
 
-        if TryGetObsolete(target, out var obsoleteMessage, out var isError) {
-            Diagnostics.ReportObsoleteUse(location, displayName, obsoleteMessage, isError)
+        if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out var obsolete) {
+            let obsoleteId = obsolete.DiagnosticId ?? string.Empty
+            if string.IsNullOrWhiteSpace(obsoleteId) {
+                if !Diagnostics.Any(
+                    (diagnostic Diagnostic) -> diagnostic.Id == "GS0204" && diagnostic.Location.Equals(location)
+                ) {
+                    Diagnostics.ReportObsoleteUse(location, displayName, obsolete.Message, obsolete.IsError)
+                }
+            } else if !AttributeUseSiteIsSuppressed(location, obsoleteId) {
+                ReportAttributeUse(
+                    location,
+                    obsoleteId,
+                    AttributeUseSiteSeverity(
+                        location,
+                        obsoleteId,
+                        if obsolete.IsError {
+                            DiagnosticSeverity.Error
+                        } else {
+                            DiagnosticSeverity.Warning
+                        }
+                    ),
+                    "'{0}' is obsolete.",
+                    displayName,
+                    obsolete.Message,
+                    FormatAttributeHelpLink(obsolete.UrlFormat, obsoleteId)
+                )
+            }
         }
 
         if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out var experimental) {
@@ -7162,7 +7197,7 @@ partial class Binder {
             }
         }
 
-        let options = binderCtx.Services.BodyBindingOptions
+        let options = binderCtx.Services.AttributeUseSiteOptions
         ReportRequiresUseIfApplicable(
             location,
             target,
@@ -7207,14 +7242,18 @@ partial class Binder {
             if string.IsNullOrEmpty(detail) {
                 messageFormat
             } else {
-                messageFormat + " " + detail
+                messageFormat + " {1}"
             },
             "AttributeUseSite",
             severity,
             true,
             helpLinkUri: helpLink
         )
-        Diagnostics.Report(Diagnostic.CreateReported(descriptor, location, severity, []object? {displayName}))
+        if !Diagnostics.Any((diagnostic Diagnostic) -> diagnostic.Id == id && diagnostic.Location.Equals(location)) {
+            Diagnostics.Report(
+                Diagnostic.CreateReported(descriptor, location, severity, []object? {displayName, detail})
+            )
+        }
     }
 
     private func ReportRequiresUseIfApplicable(
@@ -7249,7 +7288,7 @@ partial class Binder {
         diagnosticId string,
         defaultSeverity DiagnosticSeverity
     ) DiagnosticSeverity {
-        if binderCtx.Services.BodyBindingOptions.SeverityOptions is {} options {
+        if binderCtx.Services.AttributeUseSiteOptions.SeverityOptions is {} options {
             return options.GetEffectiveSeverity(Diagnostic(location, diagnosticId, defaultSeverity, string.Empty)) ??
                 defaultSeverity
         }
@@ -7257,7 +7296,7 @@ partial class Binder {
     }
 
     private func AttributeUseSiteIsSuppressed(location TextLocation, diagnosticId string) bool {
-        let options = binderCtx.Services.BodyBindingOptions
+        let options = binderCtx.Services.AttributeUseSiteOptions
         if options.SeverityOptions is {} severity && severity.SuppressesAttributeUseSite(diagnosticId) {
             return true
         }
@@ -7266,70 +7305,90 @@ partial class Binder {
         )
     }
 
-    private func TryGetObsolete(target object, out message string?, out isError bool) bool {
-        if target is Symbol symbol {
-            return KnownAttributes.TryGetObsolete(symbol, out message, out isError)
-        }
-        if target is MemberInfo member {
-            return KnownAttributes.TryGetObsolete(member, out message, out isError)
-        }
-        message = nil
-        isError = false
-        return false
-    }
-
     private func TryGetUseSiteAttribute(
         target object,
         kind UseSiteAttributeKind,
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
-        if target is Symbol symbol {
-            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
-        }
-        if target is MemberInfo member {
-            return KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
-        }
         info = nil
-        return false
+        let cache = binderCtx.Services.AttributeUseSiteCache
+        if cache.TryGetValue((target, kind), out info) {
+            return info != nil
+        }
+        let found = switch target {
+            case symbol is Symbol: KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
+            case member is MemberInfo: KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+            default: false
+        }
+        if !found {
+            info = nil
+        }
+        cache[(target, kind)] = info
+        return found
     }
 
     private func CallerHasUseSiteAttribute(kind UseSiteAttributeKind, diagnosticId string?) bool {
-        if function is {} currentFunction && KnownAttributes.HasUseSiteAttribute(
-            currentFunction.Attributes,
-            kind,
-            diagnosticId
-        ) {
-            return true
+        for attributes in GetLexicalUseSiteAttributes() {
+            if KnownAttributes.HasUseSiteAttribute(attributes, kind, diagnosticId) {
+                return true
+            }
         }
-        var containing = function?.ContainingType
+        var containing = binderCtx.CurrentContainingType ?? function?.ContainingType ?? function?.LexicalEnclosingType
         while containing != nil {
             if KnownAttributes.HasUseSiteAttribute(containing.Attributes, kind, diagnosticId) {
                 return true
             }
             containing = containing.ContainingType
         }
-        let options = binderCtx.Services.BodyBindingOptions
-        return KnownAttributes.HasUseSiteAttribute(options.AssemblyAttributes, kind, diagnosticId) ||
+        let options = binderCtx.Services.AttributeUseSiteOptions
+        return KnownAttributes.HasUseSiteAttribute(useSiteAssemblyAttributes, kind, diagnosticId) ||
+            KnownAttributes.HasUseSiteAttribute(options.AssemblyAttributes, kind, diagnosticId) ||
+            KnownAttributes.HasUseSiteAttribute(useSiteModuleAttributes, kind, diagnosticId) ||
             KnownAttributes.HasUseSiteAttribute(options.ModuleAttributes, kind, diagnosticId)
     }
 
     private func CallerSuppresses(diagnosticId string) bool {
-        if function is {} currentFunction && KnownAttributes.HasUnconditionalSuppression(
-            currentFunction.Attributes,
-            diagnosticId
-        ) {
-            return true
+        for attributes in GetLexicalUseSiteAttributes() {
+            if KnownAttributes.HasUnconditionalSuppression(attributes, diagnosticId) {
+                return true
+            }
         }
-        var containing = function?.ContainingType
+        var containing = binderCtx.CurrentContainingType ?? function?.ContainingType ?? function?.LexicalEnclosingType
         while containing != nil {
             if KnownAttributes.HasUnconditionalSuppression(containing.Attributes, diagnosticId) {
                 return true
             }
             containing = containing.ContainingType
         }
-        let options = binderCtx.Services.BodyBindingOptions
-        return KnownAttributes.HasUnconditionalSuppression(options.AssemblyAttributes, diagnosticId) ||
-            KnownAttributes.HasUnconditionalSuppression(options.ModuleAttributes, diagnosticId)
+        let options = binderCtx.Services.AttributeUseSiteOptions
+        return KnownAttributes.HasUnconditionalSuppression(
+            useSiteAssemblyAttributes,
+            diagnosticId,
+            function,
+            containingType: binderCtx.CurrentContainingType,
+            assemblyLevel: true
+        ) ||
+            KnownAttributes.HasUnconditionalSuppression(
+            useSiteModuleAttributes,
+            diagnosticId,
+            function,
+            containingType: binderCtx.CurrentContainingType,
+            assemblyLevel: true
+        ) ||
+            KnownAttributes.HasUnconditionalSuppression(
+            options.AssemblyAttributes,
+            diagnosticId,
+            function,
+            containingType: binderCtx.CurrentContainingType,
+            assemblyLevel: true
+        ) ||
+            KnownAttributes.HasUnconditionalSuppression(
+            options.ModuleAttributes,
+            diagnosticId,
+            function,
+            containingType: binderCtx.CurrentContainingType,
+            assemblyLevel: true
+        )
     }
 
     private func FormatAttributeHelpLink(format string?, diagnosticId string) string? {
@@ -7339,12 +7398,272 @@ partial class Binder {
         return format.Replace("{0}", diagnosticId, StringComparison.Ordinal)
     }
 
-    private func FlushPendingObsoleteUseChecks() {
-        deferObsoleteUseChecks = false
-        for pending in pendingObsoleteUseChecks {
-            ReportObsoleteUseIfApplicable(pending.Location, pending.Symbol, pending.DisplayName)
+    private func GetLexicalUseSiteAttributes() IEnumerable[ImmutableArray[BoundAttribute]] {
+        let attributes = List[ImmutableArray[BoundAttribute]]()
+        for var current = function; current != nil; current = current?.LexicalEnclosingFunction {
+            attributes.Add(current.Attributes)
         }
-        pendingObsoleteUseChecks.Clear()
+        // Retain annotations on every enclosing declaration, including signatures.
+        for context in useSiteContexts {
+            if object.ReferenceEquals(context.Key.SyntaxTree.Text, useSiteLocation.Text) &&
+                context.Key.Span.Start <= useSiteLocation.Span.Start &&
+                context.Key.Span.End >= useSiteLocation.Span.End {
+                attributes.Add(context.Value.Attributes)
+            }
+        }
+        return attributes
+    }
+
+    private func FlushPendingObsoleteUseChecks() {
+        processingUseSiteChecks = true
+        let previousFunction = function
+        let previousOwner = binderCtx.CurrentContainingType
+        try {
+            for pending in pendingObsoleteUseChecks {
+                let options = binderCtx.Services.AttributeUseSiteOptions
+                if !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Obsolete, out _) &&
+                    !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Experimental, out _) &&
+                    (
+                    !options.EnableTrimAnalyzer ||
+                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
+                ) &&
+                    (
+                    !options.EnableAotAnalyzer ||
+                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresDynamicCode, out _)
+                ) &&
+                    (
+                    !options.EnableSingleFileAnalyzer ||
+                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+                ) {
+                    continue
+                }
+                function = pending.Context
+                binderCtx.CurrentContainingType = pending.Owner
+                var functionSpan = int32.MaxValue
+                var ownerSpan = int32.MaxValue
+                for context in useSiteContexts {
+                    if !object.ReferenceEquals(context.Key.SyntaxTree.Text, pending.Location.Text) ||
+                        context.Key.Span.Start > pending.Location.Span.Start ||
+                        context.Key.Span.End < pending.Location.Span.End {
+                        continue
+                    }
+                    if pending.Context == nil &&
+                        context.Value is FunctionSymbol candidate &&
+                        context.Key.Span.Length < functionSpan {
+                        function = candidate
+                        functionSpan = context.Key.Span.Length
+                    }
+                    if pending.Owner == nil &&
+                        context.Value is TypeSymbol candidateOwner &&
+                        context.Key.Span.Length < ownerSpan {
+                        binderCtx.CurrentContainingType = candidateOwner
+                        ownerSpan = context.Key.Span.Length
+                    }
+                }
+                ReportObsoleteUseIfApplicable(pending.Location, pending.Target, pending.DisplayName)
+            }
+            pendingObsoleteUseChecks.Clear()
+        } finally {
+            function = previousFunction
+            binderCtx.CurrentContainingType = previousOwner
+            processingUseSiteChecks = false
+        }
+    }
+
+    private class UseSiteWalker : BoundSemanticTreeWalker {
+        private let binder Binder
+        private var currentAnchor SyntaxNode?
+        internal init(binder Binder) {
+            this.binder = binder
+        }
+
+        private func UseLocation(syntax SyntaxNode) TextLocation {
+            return switch syntax {
+                case call is CallExpressionSyntax: call.Identifier.Location
+                case name is NameExpressionSyntax: name.IdentifierToken.Location
+                case access is AccessorExpressionSyntax: UseLocation(access.RightPart)
+                case assignment is FieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
+                case assignment is MemberFieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
+                case subscription is EventSubscriptionExpressionSyntax: UseLocation(subscription.LeftHandSide)
+                default: syntax.Location
+            }
+        }
+
+        private func Check(node BoundExpression, target object?) {
+            let syntax = node.Syntax ?? currentAnchor
+            if target == nil || syntax == nil {
+                return
+            }
+            if target is FunctionSymbol selected &&
+                (selected.ReceiverType ?? selected.StaticOwnerType) is StructSymbol owner {
+                for property in owner.Properties.AddRange(owner.StaticProperties) {
+                    if object.ReferenceEquals(property.GetterSymbol, selected) || object.ReferenceEquals(
+                        property.SetterSymbol,
+                        selected
+                    ) {
+                        Check(node, property)
+                    }
+                }
+            }
+            let name = switch target {
+                case symbol is Symbol: symbol.Name
+                case member is MemberInfo: member.Name
+                default: string.Empty
+            }
+            let displayName = switch node {
+                case field is BoundFieldAccessExpression when field.StructType != nil: "${field.StructType.Name}.${name}"
+                case field is BoundFieldAssignmentExpression when field.StructType != nil: "${field.StructType.Name}.${name}"
+                default: name
+            }
+            binder.pendingObsoleteUseChecks.Add(
+                (UseLocation(syntax), target, displayName, binder.function, binder.binderCtx.CurrentContainingType)
+            )
+        }
+
+        override func VisitStatement(node BoundStatement?) {
+            if node == nil {
+                return
+            }
+            let saved = currentAnchor
+            currentAnchor = node.Syntax ?? currentAnchor
+            try {
+                base.VisitStatement(node)
+            } finally {
+                currentAnchor = saved
+            }
+        }
+
+        override func VisitExpression(node BoundExpression?) {
+            if node == nil {
+                return
+            }
+            let saved = currentAnchor
+            currentAnchor = node.Syntax ?? currentAnchor
+            try {
+                VisitResolvedExpression(node)
+            } finally {
+                currentAnchor = saved
+            }
+        }
+
+        private func VisitResolvedExpression(node BoundExpression) {
+            if node is BoundFunctionLiteralExpression literal {
+                let previous = binder.function
+                binder.function = literal.Function
+                try {
+                    VisitStatement(literal.Body)
+                } finally {
+                    binder.function = previous
+                }
+                VisitExpression(literal.ClosedFirstArgument)
+                return
+            }
+            if node is BoundCallOperationExpression call {
+                Check(node, call.CalledFunction)
+            }
+            switch node {
+                case variable is BoundVariableExpression {
+                    Check(node, variable.Variable)
+                }
+                case assignment is BoundAssignmentExpression {
+                    Check(node, assignment.Variable)
+                }
+                case access is BoundPropertyAccessExpression {
+                    Check(node, access.Property)
+                    Check(node, access.Property.GetterSymbol)
+                }
+                case write is BoundPropertyAssignmentExpression {
+                    Check(node, write.Property)
+                    Check(node, write.Property.SetterSymbol)
+                }
+                case access is BoundFieldAccessExpression {
+                    Check(node, access.Field)
+                }
+                case write is BoundFieldAssignmentExpression {
+                    Check(node, write.Field)
+                }
+                case ctor is BoundConstructorCallExpression {
+                    Check(node, ctor.SelectedConstructor?.Function)
+                    Check(node, ctor.StructType)
+                }
+                case ctor is BoundConstructorChainingExpression {
+                    Check(node, ctor.SelectedConstructor.Function)
+                }
+                case ctor is BoundClrConstructorCallExpression {
+                    Check(node, ctor.Constructor)
+                }
+                case access is BoundClrPropertyAccessExpression {
+                    Check(node, access.Member)
+                    if access.Member is PropertyInfo property {
+                        Check(node, property.GetMethod)
+                    }
+                }
+                case write is BoundClrPropertyAssignmentExpression {
+                    Check(node, write.Member)
+                    if write.Member is PropertyInfo property {
+                        Check(node, property.SetMethod)
+                    }
+                }
+                case index is BoundClrIndexExpression {
+                    Check(node, index.Indexer)
+                    Check(node, index.Indexer.GetMethod)
+                }
+                case index is BoundClrIndexAssignmentExpression {
+                    Check(node, index.Indexer)
+                    Check(node, index.Indexer.SetMethod)
+                }
+                case eventUse is BoundEventSubscriptionExpression {
+                    Check(node, eventUse.Event)
+                    Check(
+                        node,
+                        if eventUse.IsAdd {
+                            eventUse.Event.AddMethodSymbol
+                        } else {
+                            eventUse.Event.RemoveMethodSymbol
+                        }
+                    )
+                }
+                case eventUse is BoundClrEventSubscriptionExpression {
+                    Check(node, eventUse.Event)
+                    Check(
+                        node,
+                        if eventUse.IsAdd {
+                            eventUse.Event.AddMethod
+                        } else {
+                            eventUse.Event.RemoveMethod
+                        }
+                    )
+                }
+                case group is BoundMethodGroupExpression {
+                    Check(node, group.Function)
+                }
+                case group is BoundClrMethodGroupExpression {
+                    Check(node, group.ResolvedMethod)
+                }
+                case pointer is BoundFunctionPointerFromMethodExpression {
+                    Check(node, pointer.Method)
+                }
+                case op is BoundClrBinaryOperatorExpression {
+                    Check(node, op.Method)
+                }
+                case op is BoundClrUnaryOperatorExpression {
+                    Check(node, op.Method)
+                }
+                case conversion is BoundClrConversionCallExpression {
+                    Check(node, conversion.Method)
+                    Check(node, conversion.Function)
+                }
+                case baseCall is BoundBaseClassCallExpression {
+                    Check(node, baseCall.Method)
+                    Check(node, baseCall.Property)
+                }
+                case literal is BoundLiteralExpression {
+                    Check(node, literal.ImportedConstantField)
+                }
+                default { }
+            }
+            base.VisitExpression(node)
+        }
     }
 
     private func LookupType(identifier SyntaxToken, preferredArity int32) TypeSymbol? {
@@ -8160,7 +8479,6 @@ partial class Binder {
             for import_ in importDeclarations {
                 binder.BindImport(import_)
             }
-            binder.deferObsoleteUseChecks = true
             // Declare named delegate type-name shells before other type bodies so
             // their members can reference delegates. Signatures are bound after all
             // interface/enum/struct shells exist, making delegate constraints,
@@ -8350,7 +8668,6 @@ partial class Binder {
                 )
             }
             binder.declarations.CheckPendingAttributeUsage()
-            binder.FlushPendingObsoleteUseChecks()
             binder.declarations.ReportExplicitLayoutReferenceOverlaps(
                 declaredStructs.Select(
                     (declaration(Syntax StructDeclarationSyntax, Symbol StructSymbol)) -> declaration.Symbol
@@ -8624,6 +8941,7 @@ partial class Binder {
                     }
                 }
                 CaptureTrailingCellValue(binder.$scope, statements)
+                binder.pendingObsoleteUseChecks.AddRange(tlsBinder.pendingObsoleteUseChecks)
             }
             let imports = binder.$scope.GetOwnDeclaredImports()
             var functions = binder.$scope.GetDeclaredFunctions()
@@ -8733,6 +9051,103 @@ partial class Binder {
             // AnalyzeFunctionBody either; check their member accesses too.
             ProtectedReceiverDiagnostics.Report(topLevelBlock, synthesizedEntryPoint, binder.Diagnostics)
             binder.binderCtx.CompleteSourceNullableConstraints()
+            binder.useSiteAssemblyAttributes = boundAssemblyAttributes
+            binder.useSiteModuleAttributes = boundModuleAttributes
+            for owner in structs {
+                if owner.Declaration != nil {
+                    binder.useSiteContexts[owner.Declaration!!] = owner
+                }
+                for member in owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods) {
+                    if member.Declaration != nil {
+                        binder.useSiteContexts[member.Declaration!!] = member
+                    }
+                }
+                for property in owner.Properties.AddRange(owner.StaticProperties) {
+                    if property.Declaration != nil {
+                        binder.useSiteContexts[property.Declaration!!] = property
+                    }
+                }
+                for field in owner.Fields.AddRange(owner.StaticFields) {
+                    if field.Declaration != nil {
+                        binder.useSiteContexts[field.Declaration!!] = field
+                    }
+                }
+            }
+            for member in functions {
+                if member.Declaration != nil {
+                    binder.useSiteContexts[member.Declaration!!] = member
+                }
+            }
+            for owner in interfaces {
+                if owner.Declaration != nil {
+                    binder.useSiteContexts[owner.Declaration] = owner
+                }
+                for member in owner.Methods.AddRange(owner.StaticMethods) {
+                    if member.Declaration != nil {
+                        binder.useSiteContexts[member.Declaration!!] = member
+                    }
+                }
+            }
+            for owner in structs {
+                for constructor in owner.ExplicitConstructors {
+                    if constructor.Declaration is {} syntax {
+                        binder.useSiteContexts[syntax] = constructor.Function
+                    }
+                }
+            }
+            let declarationUses = UseSiteWalker(binder)
+            for owner in structs {
+                binder.binderCtx.CurrentContainingType = owner
+                for field in owner.Fields {
+                    if owner.InstanceFieldInitializers.TryGetValue(field, out var initializer) {
+                        declarationUses.VisitExpression(initializer)
+                    }
+                }
+                for field in owner.StaticFields {
+                    if owner.StaticFieldInitializers.TryGetValue(field, out var initializer) {
+                        declarationUses.VisitExpression(initializer)
+                    }
+                }
+                for constructor in owner.ExplicitConstructors {
+                    binder.function = constructor.Function
+                    if constructor.BaseInitializer is {} initializer {
+                        for argument in initializer.Arguments {
+                            declarationUses.VisitExpression(argument)
+                        }
+                    }
+                }
+                binder.function = nil
+            }
+            binder.binderCtx.CurrentContainingType = nil
+            for entry in binder
+                .useSiteContexts
+                .OrderBy(
+                (entry KeyValuePair[SyntaxNode, Symbol]) -> entry.Key.SyntaxTree.Text.FileName,
+                StringComparer.Ordinal
+            )
+                .ThenBy((entry KeyValuePair[SyntaxNode, Symbol]) -> entry.Key.Span.Start) {
+                let context = entry.Value
+                if context is FunctionSymbol method {
+                    for parameter in method.Parameters {
+                        for attribute in parameter.Attributes {
+                            binder.ReportObsoleteUseIfApplicable(
+                                attribute.Syntax.Location,
+                                attribute.AttributeType,
+                                attribute.AttributeType.Name
+                            )
+                        }
+                    }
+                }
+                for attribute in context.Attributes {
+                    binder.ReportObsoleteUseIfApplicable(
+                        attribute.Syntax.Location,
+                        attribute.AttributeType,
+                        attribute.AttributeType.Name
+                    )
+                }
+            }
+            UseSiteWalker(binder).VisitStatement(topLevelBlock)
+            binder.FlushPendingObsoleteUseChecks()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
             // Issue #3501 A2: synthesized ref-kind delegates (see
             // SynthesizedRefDelegateCache) join the declared named delegates so
@@ -8899,7 +9314,14 @@ partial class Binder {
                         IsFork: bodyOptions.IsFork,
                         ReuseCounter: bodyOptions.ReuseCounter,
                         IsBodyOnlyDelta: false,
-                        DirtyMembersOnly: false
+                        DirtyMembersOnly: false,
+                        EnableTrimAnalyzer: bodyOptions.EnableTrimAnalyzer,
+                        EnableAotAnalyzer: bodyOptions.EnableAotAnalyzer,
+                        EnableSingleFileAnalyzer: bodyOptions.EnableSingleFileAnalyzer,
+                        SeverityOptions: bodyOptions.SeverityOptions,
+                        DiagnosticSuppressions: bodyOptions.DiagnosticSuppressions,
+                        AssemblyAttributes: bodyOptions.AssemblyAttributes,
+                        ModuleAttributes: bodyOptions.ModuleAttributes
                     )
                 } else {
                     let mergedDirty = if bodyOptions.DirtyMembers is {} existing {
@@ -8915,7 +9337,14 @@ partial class Binder {
                         IsFork: bodyOptions.IsFork,
                         ReuseCounter: bodyOptions.ReuseCounter,
                         IsBodyOnlyDelta: false,
-                        DirtyMembersOnly: false
+                        DirtyMembersOnly: false,
+                        EnableTrimAnalyzer: bodyOptions.EnableTrimAnalyzer,
+                        EnableAotAnalyzer: bodyOptions.EnableAotAnalyzer,
+                        EnableSingleFileAnalyzer: bodyOptions.EnableSingleFileAnalyzer,
+                        SeverityOptions: bodyOptions.SeverityOptions,
+                        DiagnosticSuppressions: bodyOptions.DiagnosticSuppressions,
+                        AssemblyAttributes: bodyOptions.AssemblyAttributes,
+                        ModuleAttributes: bodyOptions.ModuleAttributes
                     )
                 }
             } else {
@@ -10040,6 +10469,9 @@ partial class Binder {
                     includeVariables: includeVariables
                 )
             }
+            parentScope.GetBindingServices().AttributeUseSiteOptions = bodyOptions
+            parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
+            parentScope.GetBindingServices().AttributeUseSiteModuleAttributes = globalScope.ModuleAttributes
             if !globalScope.HasNativeProtocols {
                 parentScope.GetBindingServices().BodyBindingOptions = bodyOptions
             }
@@ -10383,6 +10815,8 @@ partial class Binder {
                 if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
                     VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
                 }
+                UseSiteWalker(binder).VisitStatement(body)
+                binder.FlushPendingObsoleteUseChecks()
                 let lowered = if owner == nil {
                     Lowerer.Lower(body, binder.$scope.References)
                 } else {

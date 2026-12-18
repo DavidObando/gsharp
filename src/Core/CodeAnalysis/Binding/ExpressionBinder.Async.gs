@@ -398,7 +398,6 @@ internal partial class ExpressionBinder {
                     } else {
                         MemberLookup.GetClrMemberDeclaringTypeSymbol(inheritedImportedBase, baseClrEvent)
                     }
-                    reportObsoleteUseIfApplicable(eventNameSyntax.Location, baseClrEvent, baseClrEvent.Name)
                     return BoundClrEventSubscriptionExpression(
                         nil,
                         baseEventReceiver,
@@ -1171,7 +1170,6 @@ internal partial class ExpressionBinder {
         } else {
             MemberLookup.GetClrMemberDeclaringTypeSymbol(importedEventTarget, eventInfo)
         }
-        reportObsoleteUseIfApplicable(eventNameSyntax.Location, eventInfo, eventInfo.Name)
         return BoundClrEventSubscriptionExpression(
             nil,
             boundReceiver,

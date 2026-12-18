@@ -341,12 +341,113 @@ func Main() { Trial() }
 `
         let tree = SyntaxTree.Parse(SourceText.From(source))
         let globalScope = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
-        let program = Binder.BindProgram(
-            globalScope,
-            references: nil,
-            BodyBindingOptions(nil, nil, AssemblyAttributes: globalScope.AssemblyAttributes)
-        )
+        let program = Binder.BindProgram(globalScope)
         Assert.DoesNotContain(program.Diagnostics, (d Diagnostic) -> d.Id == "TEST0002")
+    }
+
+    @Theory
+    @InlineData("assembly")
+    @InlineData("module")
+    func Experimental_SourceContainerContextReachesBodies(target string) {
+        let source = "import System.Diagnostics.CodeAnalysis\n@" + target + ":Experimental(\"CONTAINER\")\n" + `
+@Experimental("CONTAINER")
+class Preview {}
+func Main() { var value Preview? = nil }
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        Assert.DoesNotContain(
+            declarations.Diagnostics.AddRange(program.Diagnostics),
+            (diagnostic Diagnostic) -> diagnostic.Id == "CONTAINER"
+        )
+    }
+
+    @Fact
+    func Experimental_TopLevelTypeUseIsDiagnosed() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@Experimental("TOPLEVEL")
+class Preview {}
+var value Preview? = nil
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostic = Assert.Single(
+            declarations.Diagnostics.AddRange(program.Diagnostics),
+            (item Diagnostic) -> item.Id == "TOPLEVEL"
+        )
+        Assert.Equal(source.IndexOf("Preview?"), diagnostic.Location.Span.Start)
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity)
+    }
+
+    @Fact
+    func UseSite_LexicalScopesCoverSignaturesAndNestedFunctions() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@Experimental("LEXICAL")
+class Preview {}
+@Experimental("LEXICAL")
+func Signature(value Preview?) Preview? { return value }
+@Experimental("LEXICAL")
+class Container { var Value Preview? }
+@RequiresUnreferencedCode("Uses {name} and {0}")
+func Trimmed() {}
+@RequiresUnreferencedCode("caller")
+func Annotated() {
+    let nested = func() { Trimmed() }
+    nested()
+}
+@UnconditionalSuppressMessage("Trimming", "IL2026")
+func Suppressed() {
+    let nested = func() { Trimmed() }
+    nested()
+}
+@Experimental("LEXICAL")
+func ExperimentalCaller() {
+    let nested = func() { var value Preview? = nil }
+    nested()
+}
+func Outside() { Trimmed()
+ var value Preview? = nil }
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(
+            declarations,
+            references: nil,
+            BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true)
+        )
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let trim = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "IL2026")
+        Assert.Equal(source.IndexOf("Trimmed()", source.IndexOf("func Outside")), trim.Location.Span.Start)
+        let experimental = Assert.Single(diagnostics, (diagnostic Diagnostic) -> diagnostic.Id == "LEXICAL")
+        Assert.Equal(source.IndexOf("Preview?", source.IndexOf("func Outside")), experimental.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError && diagnostic.Id != "LEXICAL")
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func UseSite_AssemblySuppressionMatchesOnlyTarget_AndNativeProtocolsPreservePolicy(native bool) {
+        let source = `package SuppressionCase
+import System.Diagnostics.CodeAnalysis
+@assembly:UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode", Scope = "member", Target = "~M:SuppressionCase.Selected")
+@RequiresUnreferencedCode("Uses {name} and {0}")
+func Trimmed() {}
+func Selected() { Trimmed() }
+func Other() { Trimmed() }
+` + if native {
+            "protocol P {}\n"
+        } else {
+            ""
+        }
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(
+            declarations,
+            references: nil,
+            BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true, AssemblyAttributes: declarations.AssemblyAttributes)
+        )
+        let diagnostic = Assert.Single(program.Diagnostics, (item Diagnostic) -> item.Id == "IL2026")
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity)
+        Assert.Contains("Uses {name} and {0}", diagnostic.Message)
+        Assert.Equal(source.IndexOf("Trimmed()", source.IndexOf("func Other")), diagnostic.Location.Span.Start)
     }
 
     @Fact

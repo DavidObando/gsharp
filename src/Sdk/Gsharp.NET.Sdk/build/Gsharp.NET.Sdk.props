@@ -58,12 +58,6 @@
     <!-- Master switch to skip the gsgen source-generator pass entirely. -->
     <GsharpRunSourceGenerators Condition=" '$(GsharpRunSourceGenerators)'=='' ">true</GsharpRunSourceGenerators>
 
-    <!-- Match the .NET SDK's trim/AOT analyzer activation. C# owns the Roslyn
-         analysis; G# executes the same attribute-driven rules natively. -->
-    <EnableTrimAnalyzer Condition=" '$(EnableTrimAnalyzer)' == '' and ('$(PublishTrimmed)' == 'true' or '$(PublishAot)' == 'true' or '$(IsTrimmable)' == 'true') ">true</EnableTrimAnalyzer>
-    <EnableAotAnalyzer Condition=" '$(EnableAotAnalyzer)' == '' and ('$(PublishAot)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableAotAnalyzer>
-    <EnableSingleFileAnalyzer Condition=" '$(EnableSingleFileAnalyzer)' == '' and ('$(PublishSingleFile)' == 'true' or '$(PublishAot)' == 'true' or '$(IsAotCompatible)' == 'true') ">true</EnableSingleFileAnalyzer>
-
     <!-- ADR-0082 / issue #722. The Gsharp.Extensions assembly ships inside this
          SDK NuGet under tools/extensions/. We auto-reference it from every
          consumer .gsproj so an `import Gsharp.Extensions.Go` (this PR),

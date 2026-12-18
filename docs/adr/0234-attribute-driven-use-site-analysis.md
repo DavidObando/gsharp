@@ -13,14 +13,27 @@ The high-value Roslyn rules reported by trim, AOT, and API-preview scenarios are
 
 ## Decision
 
-Generalize the binder's attribute use-site path. G# reports the following from source-bound and imported symbols:
+Use one semantic bound-tree walker to inspect each finalized member selection before lowering.
+Declaration type uses remain deferred until attributes and lexical declaration contexts are complete.
+Both paths share attribute decoding, suppression, severity, and deterministic reporting.
+Compilation supplies diagnostic policy separately from incremental body-cache options, including native-protocol passes.
+Synthetic functions retain their enclosing function for lexical annotation and suppression queries.
+
+G# reports the following from source-bound and imported symbols:
 
 - `ExperimentalAttribute` uses its `DiagnosticId` as an error. A caller in a matching experimental scope, including assembly and module scope, receives no diagnostic. `UrlFormat`, `NoWarn`, editorconfig severity, and scoped suppression use existing diagnostic paths.
 - `RequiresUnreferencedCodeAttribute` reports IL2026 when `EnableTrimAnalyzer` is enabled.
 - `RequiresDynamicCodeAttribute` reports IL3050 when `EnableAotAnalyzer` is enabled.
 - `RequiresAssemblyFilesAttribute` reports IL3002 when `EnableSingleFileAnalyzer` is enabled.
 
-The SDK infers these switches from the same publish properties as the C# SDK. A caller marked with the same `Requires*` attribute does not warn. `UnconditionalSuppressMessageAttribute` suppresses the corresponding use site.
+The SDK infers these switches after project properties, using the same publish properties as the C# SDK. Explicit `false` values take precedence. A caller marked with the same `Requires*` attribute does not warn. `UnconditionalSuppressMessageAttribute` suppresses the corresponding use site.
+Assembly and module suppressions require a matching `member` or `type` scope and documentation-ID target.
+A check ID can include the optional `:description` suffix.
+Property, indexer, and event uses inspect only the selected accessor, not unused accessors.
+Attribute messages are literal format arguments.
+
+`ObsoleteAttribute` retains GS0204 and warning severity unless `IsError` is true.
+Custom `DiagnosticId` and `UrlFormat` values override the default ID and help link.
 
 Imported metadata uses direct metadata readers in handle mode and `CustomAttributeData` in reflection mode. This includes type, member, and assembly attributes.
 
@@ -44,6 +57,7 @@ Rejected. A syntax projection cannot represent G# semantics faithfully and would
 
 Rejected by ADR-0027. It would couple the compiler to one Roslyn version and still require a semantic-model bridge.
 
-### Implement a second trim/AOT analyzer pass
+### Add checks to each overload-resolution branch
 
-Rejected. Attribute use sites already pass through the binder's obsolete-use callback, which provides one deterministic suppression and location funnel.
+Rejected. Independent source, imported, constrained, and accessor paths can miss individual callbacks.
+The shared semantic walker observes finalized selections without repeating overload resolution.

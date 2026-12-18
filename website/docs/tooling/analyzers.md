@@ -17,6 +17,10 @@ A normal Roslyn `DiagnosticAnalyzer` cannot inspect G# syntax because it runs ag
 
 G# natively enforces `ExperimentalAttribute` use sites and the build-time trim/AOT attributes `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles`. These diagnostics use the normal `<NoWarn>`, `.editorconfig`, and scoped-suppression controls.
 
+Member checks include the selected property, indexer, or event accessor. Unused accessors do not add requirements. Attribute messages remain literal text, including braces.
+
+A matching caller annotation suppresses the diagnostic inside nested functions and declaration signatures. Assembly and module `UnconditionalSuppressMessage` annotations require a matching `Scope` (`member` or `type`) and documentation-ID `Target`. They do not suppress unrelated callers.
+
 ## Using analyzers in a project
 
 Analyzers ship as ordinary .NET assemblies. Wire one into a `.gsproj` with the `GsharpCodeAnalyzer` item:
