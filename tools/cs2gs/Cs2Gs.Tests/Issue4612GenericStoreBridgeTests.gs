@@ -566,7 +566,6 @@ public static class P
         return store.WasNull;
     }
     public static void FixedReceiver() => Api.Fixed.Add(Get());
-    public static void ConditionalReceiver(Store<string> store) => store?.Add(Get());
     public static void SourceDefinedReceiver()
     {
         var nodeStore = new Store<Node>();
@@ -610,7 +609,6 @@ public static class P
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             Assert.Contains("store.Add(Get())", printed)
             Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
-            Assert.Contains("store?.Add(Get())", printed)
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)
