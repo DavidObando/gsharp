@@ -14,6 +14,16 @@ description: "Run Roslyn source generators and translate generated C# into G# pa
 3. Otherwise, `gsgen` binds the supplied `.gs` declarations, projects them into C# stubs, runs the Roslyn generator driver with any `/additionalfile:` and `/globaloption:` inputs, and translates the generated C# sources back to G#.
 4. Generated `.g.gs` files are written deterministically into `/out:<dir>`, orphan files from previous runs are removed, and an optional `/manifest:<path>` records the owned output list.
 
+```mermaid
+flowchart TD
+    discover["Discover generators in the /analyzer: assemblies"] --> check{"Generators or /csfile: inputs?"}
+    check -- No --> clean["Clean stale orphan files and write an empty manifest"] --> done([Exit])
+    check -- Yes --> project["Bind the .gs declarations and project them into C# stubs"]
+    project --> run["Run the Roslyn generator driver"]
+    run --> translate["Translate the generated C# back to G#"]
+    translate --> write["Write .g.gs files to /out:, remove orphans, and write the manifest"] --> done
+```
+
 ## Basic usage
 
 `gsgen` is typically invoked automatically by `Gsharp.NET.Sdk` before `CoreCompile` (or by `gsc` when `/analyzer:` is passed directly). You can also invoke it directly with command-line flags or a UTF-8 `@file.rsp` response file:

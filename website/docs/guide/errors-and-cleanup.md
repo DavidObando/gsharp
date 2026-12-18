@@ -73,6 +73,28 @@ clause exactly as it does in C#. A filter cannot `await` (`GS0572`) because ther
 is no suspension point in the first pass, and a clause that an earlier
 *unfiltered* clause already covers can never run (`GS0573`).
 
+This sequence shows a throw from inside a `try` that has a `finally`, caught by an outer clause with a `when` filter. The filter runs before the inner `finally`:
+
+```mermaid
+sequenceDiagram
+    participant Inner as inner try/finally
+    participant Runtime as CLR runtime
+    participant Filter as outer when filter
+    participant Handler as outer catch body
+    Inner->>Runtime: throw
+    Note over Runtime: First pass: find a handler
+    Runtime->>Filter: evaluate the condition
+    alt filter is true
+        Filter-->>Runtime: true
+        Note over Runtime: Second pass: unwind the stack
+        Runtime->>Inner: run finally
+        Runtime->>Handler: run catch body
+    else filter is false
+        Filter-->>Runtime: false
+        Note over Runtime: Try the next clause
+    end
+```
+
 A pattern variable definitely assigned when the filter succeeds is visible
 throughout the handler:
 
