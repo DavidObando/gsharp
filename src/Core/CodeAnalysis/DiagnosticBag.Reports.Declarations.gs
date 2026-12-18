@@ -14,10 +14,10 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
-    private let pendingPartialImplementations Dictionary[FunctionDeclarationSyntax, bool] = Dictionary[
+    private let pendingPartialImplementations Dictionary[
         FunctionDeclarationSyntax,
-        bool
-    ]()
+        (Order int32, NeedsRemainder bool)
+    ] = Dictionary[FunctionDeclarationSyntax, (Order int32, NeedsRemainder bool)]()
 
     /// Reports GS0644 when an imported CLR symbol requires an unsupported compiler feature (#6331).
     /// @param location The source location referencing the symbol.
@@ -1182,23 +1182,45 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     ReportPartialMethodHasNoImplementation(location, name, false)
 
     internal func DeferPartialMethodImplementationDiagnostic(syntax FunctionDeclarationSyntax) {
-        pendingPartialImplementations[syntax] = PrefixBindingContext.Current?.Remainder == PrefixRemainder.Nothing
+        let order = if pendingPartialImplementations.TryGetValue(syntax, out var existing) {
+            existing.Order
+        } else {
+            pendingPartialImplementations.Count
+        }
+        pendingPartialImplementations[syntax] = (
+            order,
+            PrefixBindingContext.Current?.Remainder == PrefixRemainder.Nothing
+        )
     }
 
-    internal func ReportDeferredPartialMethodImplementationDiagnostic(
-        method FunctionSymbol,
-        syntax FunctionDeclarationSyntax
-    ) {
-        if !pendingPartialImplementations.Remove(syntax, out var needsRemainder) {
+    internal func ReportDeferredPartialMethodImplementationDiagnostics(methods IEnumerable[FunctionSymbol]) {
+        if pendingPartialImplementations.Count == 0 {
             return
         }
-        let pushed = PushPremiseIf(needsRemainder, PrefixPremise.RestOfType)
-        ReportPartialMethodHasNoImplementation(
-            syntax.Identifier.Location,
-            method.Name,
-            KnownAttributes.FindLibraryImport(method.Attributes) != nil
-        )
-        PopPremiseIf(pushed)
+        let boundMethods = Dictionary[FunctionDeclarationSyntax, FunctionSymbol]()
+        for method in methods {
+            if method.Declaration is {} syntax && pendingPartialImplementations.ContainsKey(syntax) {
+                boundMethods.TryAdd(syntax, method)
+            }
+        }
+        for pending in pendingPartialImplementations.OrderBy(
+            (entry KeyValuePair[FunctionDeclarationSyntax, (Order int32, NeedsRemainder bool)]) -> entry.Value.Order
+        ) {
+            let syntax = pending.Key
+            let method FunctionSymbol? = if boundMethods.TryGetValue(syntax, out var boundMethod) {
+                boundMethod
+            } else {
+                nil
+            }
+            let pushed = PushPremiseIf(pending.Value.NeedsRemainder, PrefixPremise.RestOfType)
+            ReportPartialMethodHasNoImplementation(
+                syntax.Identifier.Location,
+                method?.Name ?? syntax.Identifier.ValueText,
+                method != nil && KnownAttributes.FindLibraryImport(method.Attributes) != nil
+            )
+            PopPremiseIf(pushed)
+        }
+        pendingPartialImplementations.Clear()
     }
 
     internal func ReportPartialMethodHasNoImplementation(
