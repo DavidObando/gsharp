@@ -98,6 +98,24 @@ func Literal() []int32 -> []int32{1, 2}
 `)
     }
 
+    @Fact
+    func Format_KeepsTheArgumentsOfAChainReceiverCallUnderTheCall() {
+        AssertFormats(`let platformNilChecks = ChoiceOption("platform-nil-checks", "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).", "on", "off", "true", "false", "+", "-").WithOptionalValue().WithAliases("platformnilchecks")
+`, `let platformNilChecks = ChoiceOption(
+    "platform-nil-checks",
+    "Insert the ADR-0186 nil check where a platform value is coerced to a non-null type (default: on; off is an escape hatch, not a supported mode).",
+    "on",
+    "off",
+    "true",
+    "false",
+    "+",
+    "-"
+)
+    .WithOptionalValue()
+    .WithAliases("platformnilchecks")
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)

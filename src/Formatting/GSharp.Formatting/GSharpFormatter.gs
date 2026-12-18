@@ -437,10 +437,14 @@ shared class GSharpFormatter {
             return chain is {} link && Breaks(link) && !ShouldGroupMemberCallPrefix($open, close)
         }
 
-        // The chain whose link this `(` opens the arguments of, or nil.
+        // The chain whose link this `(` opens the arguments of, or nil. Accessors nest to the
+        // right (`a.F(x).G(y)` is `a.(F(x).G(y))`), so the call that receives a whole chain,
+        // `ChoiceOption(…)` in `ChoiceOption(…).WithAliases(…)`, is the left part of the
+        // outermost accessor; it is the chain's receiver, not one of its links.
         private func LinkChain(token LayoutToken) MemberChainInfo? {
             if token.Token.Kind != SyntaxKind.OpenParenthesisToken ||
-                !(token.Parent is CallExpressionSyntax{Parent: AccessorExpressionSyntax accessor}) {
+                !(token.Parent is CallExpressionSyntax{Parent: AccessorExpressionSyntax accessor} call) ||
+                object.ReferenceEquals(accessor.LeftPart, call) && !(accessor.Parent is AccessorExpressionSyntax) {
                 return nil
             }
             return if memberChains.TryGetValue(accessor.DotToken.Position, out var chain) {
@@ -832,9 +836,11 @@ shared class GSharpFormatter {
                 kind == SyntaxKind.QuestionOpenBracketToken ||
                 kind == SyntaxKind.OpenBraceToken
 
-            private func StartsTypeClause(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.OpenSquareBracketToken &&
-                token.Parent is TypeClauseSyntax clause &&
-                clause.Span.Start == token.Token.Position
+            private func StartsTypeClause(token LayoutToken) bool {
+                return token.Token.Kind == SyntaxKind.OpenSquareBracketToken &&
+                    token.Parent is TypeClauseSyntax clause &&
+                    clause.Span.Start == token.Token.Position
+            }
 
             private func IsStructuralBrace(parent SyntaxNode?) bool -> (
                 parent is BlockStatementSyntax or
@@ -1365,7 +1371,7 @@ shared class GSharpFormatter {
         return result.ToImmutable()
     }
 
-    private func FindLineBoundary(offsets[]int32, position int32) int32 {
+    private func FindLineBoundary(offsets []int32, position int32) int32 {
         for var i = 0; i < offsets.Length; i++ {
             if offsets[i] == position {
                 return i
@@ -1374,7 +1380,7 @@ shared class GSharpFormatter {
         throw InvalidOperationException("Formatter edits must align to complete source lines.")
     }
 
-    private func SplitLines(text string)[]string {
+    private func SplitLines(text string) []string {
         let lines = List[string]()
         var start = 0
         for var i = 0; i < text.Length; i++ {
@@ -1392,7 +1398,7 @@ shared class GSharpFormatter {
         return lines.ToArray()
     }
 
-    private func DiffLines(original[]string, formatted[]string, compareLineContentOnly bool) List[DiffOperation]? {
+    private func DiffLines(original []string, formatted []string, compareLineContentOnly bool) List[DiffOperation]? {
         let maximum = original.Length + formatted.Length
         let offset = maximum + 1
         let frontier = Enumerable.Repeat(-1, (maximum * 2) + 3).ToArray()
@@ -1448,8 +1454,8 @@ shared class GSharpFormatter {
 
     private func BacktrackDiff(
         trace List[[]int32],
-        original[]string,
-        formatted[]string,
+        original []string,
+        formatted []string,
         distance int32,
         offset int32
     ) List[DiffOperation] {
