@@ -65,6 +65,7 @@ import System.Reflection
 /// tree size grows only where duplication risk was real.
 internal class SideEffectSpiller : NestedFunctionBodyRewriter {
     private var counter int32
+    private var inQuotedExpressionTreeLambda bool
     private let tempPrefix string
 
     internal init(tempPrefix string) {
@@ -77,6 +78,26 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return node
         }
         return base.RewriteExpression(node)
+    }
+
+    protected override func RewriteConversionExpression(node BoundConversionExpression) BoundExpression {
+        var expression = node.Expression
+        while expression is BoundConversionExpression conversion {
+            expression = conversion.Expression
+        }
+        if expression is BoundFunctionLiteralExpression && MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+            node.Type,
+            out _
+        ) {
+            let wasInQuotedExpressionTreeLambda = this.inQuotedExpressionTreeLambda
+            this.inQuotedExpressionTreeLambda = true
+            try {
+                return base.RewriteConversionExpression(node)
+            } finally {
+                this.inQuotedExpressionTreeLambda = wasInQuotedExpressionTreeLambda
+            }
+        }
+        return base.RewriteConversionExpression(node)
     }
 
     /// ```xmldoc
@@ -231,7 +252,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let rewritten = cast[BoundImportedInstanceCallExpression](base.RewriteImportedInstanceCallExpression(node))
         if !rewritten.IsConstrainedTypeParameterCall ||
             !HasObservableSideEffectArgument(rewritten.Arguments) ||
-            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver) {
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver, this.inQuotedExpressionTreeLambda) {
             return rewritten
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -266,7 +287,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let rewritten = cast[BoundUserInstanceCallExpression](base.RewriteUserInstanceCallExpression(node))
         if !rewritten.IsConstrainedTypeParameterCall ||
             !HasObservableSideEffectArgument(rewritten.Arguments) ||
-            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver) {
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Receiver, this.inQuotedExpressionTreeLambda) {
             return rewritten
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -294,7 +315,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let rewritten = cast[BoundClrIndexExpression](base.RewriteClrIndexExpression(node))
         if !rewritten.IsConstrainedTypeParameterAccess ||
             !HasObservableSideEffectArgument(rewritten.Arguments) ||
-            !ShouldCaptureConstrainedCallReceiver(rewritten.Target) {
+            !ShouldCaptureConstrainedCallReceiver(rewritten.Target, this.inQuotedExpressionTreeLambda) {
             return rewritten
         }
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -331,7 +352,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         if rewritten.IsConstrainedTypeParameterAccess {
             let candidateTarget = targetExpression ??
                 BoundVariableExpression(nil, BoundNodeForm.VariableTarget(rewritten))
-            if ShouldCaptureConstrainedCallReceiver(candidateTarget) {
+            if ShouldCaptureConstrainedCallReceiver(candidateTarget, this.inQuotedExpressionTreeLambda) {
                 targetExpression = this.CapturePropertyStorageReceiver(
                     candidateTarget,
                     statements,
@@ -629,6 +650,12 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         statements ImmutableArray[BoundStatement].Builder,
         captureComponents bool = false
     ) BoundExpression {
+        if this.inQuotedExpressionTreeLambda {
+            return receiver
+        }
+        if IsKnownReferenceTypeParameterReceiver(receiver) {
+            return this.MaybeSpill(receiver, true, "recv", statements)
+        }
         return CaptureRuntimeGenericStorageReceiver(
             this.SpillStorageReceiverParts(receiver, statements, captureComponents),
             receiver.Syntax,
@@ -1135,7 +1162,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 return storage
             }
             // Snapshot known references; unknown parameters need runtime-kind capture.
-            if BindingBinder.IsReferenceTypeForConstraint(parameter) {
+            if IsKnownReferenceTypeParameterReceiver(storage) {
                 let snapshot = declareLocal("Generic", false, storage.Type)
                 statements.Add(BoundVariableDeclaration(anchor, snapshot, storage))
                 return BoundVariableExpression(storage.Syntax, snapshot)
@@ -1275,8 +1302,17 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             return false
         }
 
-        private func ShouldCaptureConstrainedCallReceiver(receiver BoundExpression) bool ->
-        !IsBoxedTypeParameterReceiver(receiver) &&
+        private func IsKnownReferenceTypeParameterReceiver(receiver BoundExpression) bool ->
+        receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
+            !parameter.HasValueTypeConstraint &&
+            BindingBinder.IsReferenceTypeForConstraint(parameter)
+
+        private func ShouldCaptureConstrainedCallReceiver(
+            receiver BoundExpression,
+            inQuotedExpressionTreeLambda bool = false
+        ) bool ->
+        !inQuotedExpressionTreeLambda &&
+            !IsBoxedTypeParameterReceiver(receiver) &&
             !IsCapturedRuntimeGenericStorageReceiver(receiver) &&
             receiver.Type.StripTopLevelPlatform() is TypeParameterSymbol parameter &&
             !parameter.HasValueTypeConstraint &&

@@ -968,4 +968,71 @@ func FirstClass[T class](xs IEnumerable[T]) T -> xs.FirstOrDefault()
         Assert.NotEqual(0, code)
         Assert.Contains("(4,50,4,69): error GS0155: Cannot convert type 'T?' to 'T'.", diagnostics)
     }
+
+    @Fact
+    func OpenNullable2_QuotedGenericReceiverCallsRemainExpressionTreeNodes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `import System
+import System.Collections.Generic
+import System.Linq.Expressions
+
+class Holder { prop Value string -> "a" }
+
+func MethodTree[U IComparable[string]]() Expression[Func[U, int32]] {
+    let tree Expression[Func[U, int32]] = (x U) -> x.CompareTo(x.ToString())
+    return tree
+}
+
+func PropertyTree[U IComparable[string]]() Expression[Func[U, Holder, int32]] {
+    let tree Expression[Func[U, Holder, int32]] = (x U, holder Holder) ->
+        x.CompareTo(holder.Value.ToString())
+    return tree
+}
+
+func IndexerTree[U IComparable[string]]() Expression[Func[U, List[string], int32]] {
+    let tree Expression[Func[U, List[string], int32]] = (x U, items List[string]) ->
+        x.CompareTo(items[0].ToString())
+    return tree
+}
+
+Console.Write("OK")
+`
+        let (code, diagnostics) = fixture.TryCompile(source, "QuotedReceiver4385", true, "/warnaserror+")
+        Assert.True(code == 0, diagnostics)
+        let program = Path.Combine(fixture.Directory, "QuotedReceiver4385.dll")
+        IlVerifier.Verify(program, []string{})
+        Assert.Equal(Encoding.UTF8.GetBytes("OK"), fixture.RunBytes(program))
+    }
+
+    @Fact
+    func OpenNullable2_KnownReferenceConditionalRvalueIsSnapshottedBeforeArguments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = `import System
+
+var effectCount = 0
+let first = Token()
+let second = Token()
+let replacement = Token()
+let result = Compare[Token](true, first, second, replacement)
+Console.Write("${result}/${effectCount}")
+
+class Token { }
+
+func Identity[T class](value T) T -> value
+
+func Effect[T class](replacement T) T {
+    effectCount += 1
+    return replacement
+}
+
+func Compare[T class](choose bool, a T, b T, replacement T) bool {
+    return (choose ? Identity[T](a) : Identity[T](b)).Equals(Effect[T](replacement))
+}
+`
+        let (code, diagnostics) = fixture.TryCompile(source, "ConditionalReceiver4385", true, "/warnaserror+")
+        Assert.True(code == 0, diagnostics)
+        let program = Path.Combine(fixture.Directory, "ConditionalReceiver4385.dll")
+        IlVerifier.Verify(program, []string{})
+        Assert.Equal(Encoding.UTF8.GetBytes("False/1"), fixture.RunBytes(program))
+    }
 }
