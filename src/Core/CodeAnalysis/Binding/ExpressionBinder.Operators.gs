@@ -312,6 +312,26 @@ internal partial class ExpressionBinder {
                 }
                 break
             }
+            if isUnmanaged {
+                let detector = BlittableDetector()
+                var invalid = if declaringType?.IsGenericType == true {
+                    "the method and its containing type must not be generic"
+                } else {
+                    detector.GetUnmanagedCallbackPositionError(returnType, returnKind, true, nil)
+                }
+                for var i = 0; i < parameters.Length && invalid == nil; i++ {
+                    invalid = detector.GetUnmanagedCallbackPositionError(
+                        parameterTypes[i],
+                        parameterKinds[i],
+                        false,
+                        parameters[i].Name
+                    )
+                }
+                if invalid != nil {
+                    Diagnostics.ReportFunctionPointerAddressOfMismatch(syntax.OperatorToken.Location, invalid)
+                    return BoundErrorExpression.WithFailedOperands(clrGroup)
+                }
+            }
             let fpType = if isUnmanaged {
                 BindUnmanagedFunctionPointerType(
                     syntax,
@@ -437,7 +457,10 @@ internal partial class ExpressionBinder {
             reason = "only a static or free function can be taken as a function pointer"
         } else if target?.IsGeneric == true || method?.ContainsGenericParameters == true {
             reason = "a generic method cannot be taken as a function pointer"
+        } else if target?.HasTransformedPointerSignature == true {
+            reason = "an async task-returning or suspending method cannot be taken as a function pointer"
         } else if target?.IsAbstract == true ||
+            target?.IsNonPrivateInterfaceSlot == true ||
             method?.IsAbstract == true ||
             (method?.IsVirtual == true && method.DeclaringType?.IsInterface == true) {
             reason = "an abstract or virtual interface method cannot be taken as a function pointer"

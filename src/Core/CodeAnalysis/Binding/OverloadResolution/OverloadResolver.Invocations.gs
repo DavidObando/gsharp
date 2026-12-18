@@ -306,25 +306,12 @@ internal partial class OverloadResolver {
         var parameterSyntax[]ExpressionSyntax?
         var arguments = boundArguments
         if !argumentNames.IsDefault {
-            if parameterNames.IsDefaultOrEmpty || parameterNames.Length != functionPointerType.Arity {
-                Diagnostics.ReportNamedArgumentParameterNotFound(
-                    calleeLocation,
-                    calleeName,
-                    FirstNamedArgumentName(argumentNames)
-                )
-                return BoundErrorExpression(nil)
-            }
-            if !TryReorderUserCallArguments(
-                syntax.Arguments,
-                arguments,
-                functionPointerType.Arity,
-                parameterNameAt,
+            Diagnostics.ReportNamedArgumentParameterNotFound(
+                calleeLocation,
                 calleeName,
-                out parameterSyntax,
-                out arguments
-            ) {
-                return BoundErrorExpression(nil)
-            }
+                FirstNamedArgumentName(argumentNames)
+            )
+            return BoundErrorExpression(nil)
         } else {
             parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
             for var i = 0; i < syntax.Arguments.Count; i++ {
@@ -332,6 +319,7 @@ internal partial class OverloadResolver {
             }
         }
         let convertedArguments = ImmutableArray.CreateBuilder[BoundExpression](functionPointerType.Arity)
+        let parameters = functionPointerType.GetParameters()
         var hasRefKindErrors = false
         for var i = 0; i < functionPointerType.Arity; i++ {
             let argumentLocation = if i < parameterSyntax.Length {
@@ -374,6 +362,55 @@ internal partial class OverloadResolver {
                 hasRefKindErrors = true
                 convertedArguments.Add(arguments[i])
                 continue
+            }
+            if parameterKind != RefKind.None && argumentSyntax != nil {
+                let parameter = parameters[i]
+                if tryRebindInlineOutVarPlaceholder(
+                    arguments[i],
+                    argumentSyntax,
+                    parameter,
+                    parameter.Type
+                ) is {} rebound {
+                    convertedArguments.Add(rebound)
+                    continue
+                }
+                if arguments[i] is BoundAddressOfExpression address &&
+                    address.Operand.Type != TypeSymbol.Error &&
+                    !conversions.CheckByRefArgumentStorage(
+                    argumentLocation,
+                    parameter,
+                    address.Operand.Type,
+                    parameter.Type,
+                    address
+                ) {
+                    conversions.ReportByRefStorageMismatch(
+                        argumentLocation,
+                        parameter.Name,
+                        parameter.Type,
+                        ByRefStorageMatching.TryGetStorageType(address, parameter.RefKind) ?? address.Operand.Type
+                    )
+                    hasRefKindErrors = true
+                } else if arguments[i] is BoundConditionalAddressExpression address &&
+                    address.PointeeType != TypeSymbol.Error &&
+                    !conversions.CheckByRefArgumentStorage(
+                    argumentLocation,
+                    parameter,
+                    address.PointeeType,
+                    parameter.Type,
+                    address
+                ) {
+                    conversions.ReportByRefStorageMismatch(
+                        argumentLocation,
+                        parameter.Name,
+                        parameter.Type,
+                        address.PointeeType
+                    )
+                    hasRefKindErrors = true
+                }
+                if arguments[i] is BoundAddressOfExpression or BoundConditionalAddressExpression {
+                    convertedArguments.Add(arguments[i])
+                    continue
+                }
             }
             let finalizedArg = FinalizeBranchyArgument(
                 arguments[i],

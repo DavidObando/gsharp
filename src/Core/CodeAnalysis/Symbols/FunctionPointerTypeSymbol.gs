@@ -92,6 +92,20 @@ class FunctionPointerTypeSymbol : TypeSymbol {
         }
     }
 
+    internal func GetParameters() ImmutableArray[ParameterSymbol] {
+        let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](ParameterTypes.Length)
+        for var i = 0; i < ParameterTypes.Length; i++ {
+            let type = ParameterTypes[i]
+            let pointee = if type is ByRefTypeSymbol byRef {
+                byRef.PointeeType
+            } else {
+                type
+            }
+            parameters.Add(ParameterSymbol("arg${i + 1}", pointee, refKind: GetParameterRefKind(i)))
+        }
+        return parameters.MoveToImmutable()
+    }
+
     internal prop ReturnRefKind RefKind -> if refKindBase != nil {
         returnRefKind
     } else if ReturnType is ByRefTypeSymbol {

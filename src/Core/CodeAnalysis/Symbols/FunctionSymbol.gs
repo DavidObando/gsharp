@@ -352,6 +352,11 @@ class FunctionSymbol : Symbol {
     /// Gets a value indicating whether this function is an instance method on a user-defined class.
     prop IsInstanceMethod bool -> ReceiverType != nil
 
+    internal prop IsNonPrivateInterfaceSlot bool -> StaticOwnerType is InterfaceSymbol &&
+        Accessibility != Accessibility.Private
+
+    internal prop HasTransformedPointerSignature bool -> IsSuspending || (IsAsync && !IsAsyncVoid)
+
     /// Gets the synthesized `this` parameter for instance methods, or `null` for non-instance functions.
     /// Always at IL parameter slot 0 when emitted.
     prop ThisParameter ParameterSymbol? {

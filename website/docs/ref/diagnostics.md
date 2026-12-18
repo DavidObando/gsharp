@@ -41,7 +41,7 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
-| GS0648 | Error | An `@UnmanagedCallersOnly` method is instance, virtual, generic, or declared in a generic type, or uses by-reference or non-blittable signature values. | Use a non-generic static method in a non-generic type and pass supported values by value; use raw pointers for reference-like arguments. |
+| GS0648 | Error | An `@UnmanagedCallersOnly` method is instance, virtual, generic, declared in a generic type, async task-returning or suspending, or uses by-reference or non-blittable signature values. | Use a synchronous non-generic static method in a non-generic type and pass supported values by value; use raw pointers for reference-like arguments. |
 
 ## Fixed-array ABI imports
 
@@ -466,7 +466,7 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS0402 | Error | The operand of an increment/decrement operator must be writable storage or a writable ref-returning call. | A prefix or postfix `++`/`--` applied to something that is not writable storage, e.g. `5++`, `(a + b)--`, or a by-value function-call result. Mutable variables, fields, properties, indexed elements, pointers, and writable `ref`-returning calls are valid targets. |
 | GS0403 | Error | Cannot dereference, index, or perform arithmetic on a void pointer `*void`. | A true void-element pointer `*void` (C# `void*`) carries no element type, so `*p`, `p[i]`, `p + i`, `p - i`, and `p - q` are rejected; cast it to a typed pointer `*T` (e.g. `*int32(p)`) first. Casts to/from typed pointers and `nint`, and comparison/equality, are allowed. |
 | GS0404 | Error | A managed function-pointer type `*func(...) R` requires an `unsafe` context. | A managed function-pointer type clause `*func(T1, T2) R` used outside an `unsafe` context; like the raw pointer `*T`, a function pointer is only legal inside `unsafe`. |
-| GS0405 | Error | Cannot take the address of this method as a function pointer. | `&Method` where the operand is not a single static/free, non-generic, non-abstract method (e.g. an instance method, an overloaded method group, an abstract or virtual interface member, a generic method, or a CLR varargs method), or it is used outside an `unsafe` context. Also reported when taking or invoking a function pointer with unsupported signature modifiers. |
+| GS0405 | Error | Cannot take the address of this method as a function pointer. | `&Method` where the operand is not a single static/free, non-generic, non-abstract method (e.g. an instance method, an overloaded method group, an abstract or virtual interface member, a generic method, or a CLR varargs method), is async task-returning or suspending, or is used outside an `unsafe` context. Also reported for imported `@UnmanagedCallersOnly` methods with invalid callback signatures and when taking or invoking a function pointer with unsupported signature modifiers. |
 | GS0406 | Error | A fixed-size buffer field `fixed name [N]T` requires an `unsafe` context. | A `fixed name [N]T` buffer field declared in a non-`unsafe` struct; declare it inside an `unsafe struct`. |
 | GS0407 | Error | A fixed-size buffer field must have a fixed-length array element type `[N]T`. | A `fixed name <T>` field whose type clause is not a fixed-length array `[N]T`. |
 | GS0408 | Error | A fixed-size buffer field must have a positive length. | A `fixed name [N]T` field with `N <= 0`. |

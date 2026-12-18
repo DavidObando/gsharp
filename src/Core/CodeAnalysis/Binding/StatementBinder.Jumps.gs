@@ -6306,7 +6306,7 @@ internal partial class StatementBinder {
                         fnPtr,
                         receiver: nil,
                         isReadOnlyMember: false,
-                        ImmutableArray[ParameterSymbol].Empty,
+                        fnPtr.FunctionPointerType.GetParameters(),
                         paramOffset: 0,
                         fnPtr.Arguments,
                         fnPtr.Type,

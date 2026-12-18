@@ -72,6 +72,29 @@ internal class BlittableDetector {
         )
     }
 
+    internal func GetUnmanagedCallbackPositionError(
+        type TypeSymbol,
+        refKind RefKind,
+        isReturn bool,
+        name string?
+    ) string? {
+        if refKind != RefKind.None {
+            return if isReturn {
+                "ref returns are not permitted"
+            } else {
+                "ref, in, and out parameters are not permitted"
+            }
+        }
+        if (!isReturn || type != TypeSymbol.Void) && !IsUnmanagedCallbackValue(type) {
+            return if isReturn {
+                "the return type '${type.Name}' is not an unmanaged callback value"
+            } else {
+                "the type '${type.Name}' of parameter '${name}' is not an unmanaged callback value"
+            }
+        }
+        return nil
+    }
+
     private func IsBlittableImpl(
         type TypeSymbol?,
         visiting HashSet[TypeSymbol],

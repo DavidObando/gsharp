@@ -780,7 +780,7 @@ internal partial class DeclarationBinder {
             function.IsOpen ||
             function.IsOverride ||
             function.IsAbstract ||
-            (function.StaticOwnerType is InterfaceSymbol && function.Accessibility != Accessibility.Private) {
+            function.IsNonPrivateInterfaceSlot {
             Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
                 location,
                 "the method must be static and non-virtual"
@@ -797,13 +797,14 @@ internal partial class DeclarationBinder {
                 "the method and its containing type must not be generic"
             )
         }
-        if function.ReturnRefKind != RefKind.None {
-            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(location, "ref returns are not permitted")
-        } else if function.Type != TypeSymbol.Void && !detector.IsUnmanagedCallbackValue(function.Type) {
-            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
-                location,
-                "the return type '${function.Type.Name}' is not an unmanaged callback value"
-            )
+        ValidateUnmanagedCallersOnlyEmittedShape(function, Diagnostics)
+        if detector.GetUnmanagedCallbackPositionError(
+            function.Type,
+            function.ReturnRefKind,
+            true,
+            nil
+        ) is {} returnError {
+            Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(location, returnError)
         }
         for parameter in function.Parameters {
             let parameterLocation = if parameter.DeclaringSyntaxNodes.IsEmpty {
@@ -811,16 +812,13 @@ internal partial class DeclarationBinder {
             } else {
                 parameter.DeclaringSyntaxNodes[0].Location
             }
-            if parameter.RefKind != RefKind.None {
-                Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
-                    parameterLocation,
-                    "ref, in, and out parameters are not permitted"
-                )
-            } else if !detector.IsUnmanagedCallbackValue(parameter.Type) {
-                Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
-                    parameterLocation,
-                    "the type '${parameter.Type.Name}' of parameter '${parameter.Name}' is not an unmanaged callback value"
-                )
+            if detector.GetUnmanagedCallbackPositionError(
+                parameter.Type,
+                parameter.RefKind,
+                false,
+                parameter.Name
+            ) is {} parameterError {
+                Diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(parameterLocation, parameterError)
             }
         }
     }
@@ -2141,6 +2139,17 @@ internal partial class DeclarationBinder {
     }
 
     shared {
+        internal func ValidateUnmanagedCallersOnlyEmittedShape(function FunctionSymbol, diagnostics DiagnosticBag) {
+            if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) != nil &&
+                function.Declaration is {} syntax &&
+                function.HasTransformedPointerSignature {
+                diagnostics.ReportInvalidUnmanagedCallersOnlyDeclaration(
+                    syntax.Identifier.Location,
+                    "async task-returning and suspending methods are not permitted"
+                )
+            }
+        }
+
         private func BuildTypeParameterSubstitution(
             originals ImmutableArray[TypeParameterSymbol],
             replacements ImmutableArray[TypeParameterSymbol]

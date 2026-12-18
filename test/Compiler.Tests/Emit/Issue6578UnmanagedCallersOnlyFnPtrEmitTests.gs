@@ -21,6 +21,179 @@ import Xunit
 /// directly to G# and imported C# unmanaged function-pointer parameters.
 open class Issue6578UnmanagedCallersOnlyFnPtrEmitTests {
     @Theory
+    @InlineData("async func Bad() int32 { return 1 }")
+    @InlineData("suspend func Bad() int32 { return 1 }")
+    @InlineData("func Bad() int32 { let ch = chan[int32](1)\nreturn <-ch }")
+    func UnmanagedCallersOnly_AsyncOrSuspending_IsRejected(declaration string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport System.Runtime.InteropServices\n@UnmanagedCallersOnly " + declaration
+        let result = Compile(fixture.DirectoryPath, "AsyncCallback", source, fixture.AssemblyPath, executable: false)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0648", result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("async func Work() int32 { return 42 }")
+    @InlineData("suspend func Work() int32 { return 42 }")
+    @InlineData("func Work() int32 { let ch = chan[int32](1)\nch <- 42\nreturn <-ch }")
+    func FunctionPointer_AsyncOrSuspendingTarget_IsRejected(declaration string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\n" + declaration + "\nunsafe func Main() { let p = &Work\nlet _ = p() }\n"
+        let result = Compile(fixture.DirectoryPath, "SuspendingPointer", source, fixture.AssemblyPath)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0405", result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("&RefBridge.BoolCallback", "")
+    @InlineData("&I.M", "sealed interface I { shared { func M() int32; } }")
+    func MethodPointer_InvalidTarget_IsRejected(expression string, declaration string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\n" +
+            declaration +
+            "\nunsafe func Main() { let _ = " +
+            expression +
+            " }\n"
+        let result = Compile(fixture.DirectoryPath, "InvalidPointerTarget", source, fixture.AssemblyPath)
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0405", result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("let _ = p(out x)")
+    @InlineData("let _ = 1 + p(out x)")
+    func FunctionPointer_OutForwarding_AssignsOutput(call string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `package Probe
+import Contracts
+import System
+unsafe func Forward(out x int32) {
+    let p = &RefBridge.ManagedOut
+    ` + call + `
+}
+unsafe func Main() {
+    var x = 0
+    Forward(out x)
+    Console.Write(x)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "PointerOutForward", source, fixture.AssemblyPath)
+        Assert.Equal(0, result.Code)
+        Assert.Equal("9", Run(result.Path))
+    }
+
+    @Fact
+    func FunctionPointer_InlineOutAndDiscard_AreBound() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+import Contracts
+import System
+unsafe func Main() {
+    let p = &RefBridge.ManagedOut
+    let _ = p(out var value)
+    let _ = p(out _)
+    Console.Write(value)
+}
+`
+        let result = Compile(fixture.DirectoryPath, "PointerOutVar", source, fixture.AssemblyPath)
+        Assert.True(result.Code == 0, result.Diagnostics)
+        Assert.Equal("9", Run(result.Path))
+    }
+
+    @Theory
+    @InlineData("ManagedRef", "ref", "GS0239")
+    @InlineData("ManagedIn", "in", "GS0239")
+    func FunctionPointer_UnassignedRead_IsRejected(method string, modifier string, diagnostic string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `package Probe
+import Contracts
+unsafe func Bad(out x int32) {
+    let p = &RefBridge.` + method + `
+    let _ = p(` + modifier + ` x)
+    x = 1
+}
+`
+        let result = Compile(
+            fixture.DirectoryPath,
+            "PointerUnassigned",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains(diagnostic, result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData("var x int64 = 1", "p(ref x)")
+    @InlineData("let x = 1", "p(ref x)")
+    @InlineData("var x = 1", "p(value: ref x)")
+    @InlineData("var x = 1", "p()")
+    @InlineData("var x = 1", "p(ref x, ref x)")
+    func FunctionPointer_InvalidArguments_AreRejected(declaration string, call string) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = "package Probe\nimport Contracts\nunsafe func Bad() {\nlet p = &RefBridge.ManagedRef\n" +
+            declaration +
+            "\nlet _ = " +
+            call +
+            "\n}\n"
+        let result = Compile(
+            fixture.DirectoryPath,
+            "InvalidPointerArguments",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.True(result.Code != 0, result.Diagnostics)
+    }
+
+    @Fact
+    func FunctionPointer_NamedArguments_AreRejected() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+unsafe func Target(value int32) int32 { return value }
+unsafe func Bad() {
+    let p = &Target
+    let _ = p(value: 1)
+}
+`
+        let result = Compile(
+            fixture.DirectoryPath,
+            "NamedPointerArgument",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.NotEqual(0, result.Code)
+        Assert.Contains("GS0246", result.Diagnostics)
+    }
+
+    @Fact
+    func FunctionPointer_InArgument_PreservesNullableNarrowing() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        const source = `package Probe
+unsafe func Read(in value string?) { }
+unsafe func Use(value string?) int32 {
+    var text = value
+    if text != nil {
+        let p = &Read
+        p(in text)
+        return text.Length
+    }
+    return 0
+}
+`
+        let result = Compile(
+            fixture.DirectoryPath,
+            "InPointerNarrowing",
+            source,
+            fixture.AssemblyPath,
+            executable: false
+        )
+        Assert.True(result.Code == 0, result.Diagnostics)
+    }
+
+    @Theory
     @InlineData("@UnmanagedCallersOnly func Bad(x (int32, int32)) void {}")
     @InlineData("@UnmanagedCallersOnly func Bad() (int32, int32) { return (1, 2) }")
     @InlineData("@UnmanagedCallersOnly func Bad(x Payload) void {} struct Payload { var pair (int32, int32) }")
@@ -467,6 +640,7 @@ using System.Runtime.InteropServices;
 namespace Contracts {
     public struct GenericHolder<T> where T : unmanaged { public T Value; }
     public static unsafe class RefBridge {
+        [UnmanagedCallersOnly] public static bool BoolCallback(bool value) => value;
         public static int ManagedRef(ref int x) => ++x;
         public static int ManagedIn(in int x) => x + 3;
         public static int ManagedOut(out int x) { x = 9; return x; }

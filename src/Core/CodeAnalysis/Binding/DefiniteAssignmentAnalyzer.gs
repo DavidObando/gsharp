@@ -301,6 +301,7 @@ internal shared class DefiniteAssignmentAnalyzer {
                     BoundBaseInterfaceCallExpression,
                     BoundBaseClassCallExpression,
                     BoundIndirectCallExpression,
+                    BoundFunctionPointerInvocationExpression,
                     BoundClrConstructorCallExpression,
                     BoundClrConversionCallExpression,
                     BoundClrIndexExpression,
@@ -1836,6 +1837,19 @@ internal shared class DefiniteAssignmentAnalyzer {
                 ProcessCallArguments(
                     call.Arguments,
                     call.ArgumentRefKinds,
+                    assigned,
+                    diagnostics,
+                    pointerAliases,
+                    tracked,
+                    call.Syntax,
+                    flowContext
+                )
+            }
+            case call is BoundFunctionPointerInvocationExpression {
+                ProcessExpression(call.Pointer, assigned, diagnostics, pointerAliases, tracked, flowContext)
+                ProcessCallArguments(
+                    call.Arguments,
+                    call.FunctionPointerType.GetParameters(),
                     assigned,
                     diagnostics,
                     pointerAliases,
