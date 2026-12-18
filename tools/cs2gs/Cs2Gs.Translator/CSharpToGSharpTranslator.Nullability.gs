@@ -3967,10 +3967,27 @@ partial class CSharpToGSharpTranslator {
             }
             return declared is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Type} typeParameter &&
                 NullabilityImportAdapter.IsPlatformImportedTypeParameter(declared) &&
-                NullabilityImportAdapter.IsDeclaredOblivious(targetType) &&
+                NullabilityImportAdapter.IsDeclaredOblivious(targetType) && !this.ContainsSourceDeclaredType(
+                targetType
+            ) &&
                 !typeParameter.HasValueTypeConstraint &&
                 !typeParameter.HasUnmanagedTypeConstraint &&
                 this.TargetContractIsFrozenInMetadata(parameter)
+        }
+
+        private func ContainsSourceDeclaredType(type ITypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            return switch type {
+                case IArrayTypeSymbol array: this.ContainsSourceDeclaredType(array.ElementType)
+                case INamedTypeSymbol named: named.DeclaringSyntaxReferences.Length > 0 || named.TypeArguments.Any(
+                    (argument ITypeSymbol) -> this.ContainsSourceDeclaredType(argument)
+                )
+                case ITypeParameterSymbol typeParameter: typeParameter.DeclaringSyntaxReferences.Length > 0
+                case IPointerTypeSymbol pointer: this.ContainsSourceDeclaredType(pointer.PointedAtType)
+                default: false
+            }
         }
 
         // Issue #3865: true when <paramref name="targetSymbol"/> is a WRITE sink

@@ -534,9 +534,11 @@ namespace Imports
 using System;
 using Imports;
 namespace Demo;
+public sealed class Node { }
 public static class P
 {
     private static string? Get() => null;
+    private static Node? GetNode() => null;
 #nullable disable
     public static bool Run()
     {
@@ -545,6 +547,11 @@ public static class P
         return store.WasNull;
     }
     public static void FixedReceiver() => Api.Fixed.Add(Get());
+    public static void SourceDefinedReceiver()
+    {
+        var nodeStore = new Store<Node>();
+        nodeStore.Add(GetNode());
+    }
     public static void Main() => Console.WriteLine(Run());
 }`
             let references = CSharpProjectLoader
@@ -573,6 +580,7 @@ public static class P
             let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
             Assert.Contains("store.Add(Get())", printed)
             Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
+            Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             let nativePath = Path.Combine(directory, "Native.dll")
             {
                 using let stream = File.Create(nativePath)
