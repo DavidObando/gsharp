@@ -2069,6 +2069,7 @@ internal partial class DeclarationBinder {
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                     }
                     ValidateUnscopedRefPlacement(methodSymbol)
+                    Diagnostics.ReportDeferredPartialMethodImplementationDiagnostic(methodSymbol, methodSyntax)
                     // Issue #4370: the CLR represents every P/Invoke as a
                     // static method, so `@DllImport` / `@LibraryImport` on an
                     // instance method is rejected with GS0326 (pointing at the
@@ -3540,6 +3541,7 @@ internal partial class DeclarationBinder {
                         ValidateUnscopedRefPlacement(methodSymbol)
                     }
                     Binder.AttachDocumentation(methodSymbol, methodSyntax)
+                    Diagnostics.ReportDeferredPartialMethodImplementationDiagnostic(methodSymbol, methodSyntax)
                     // ADR-0086 / issue #1203: a `shared`-block method may be a
                     // static P/Invoke (`@DllImport ... func F(...) R;`). Resolve
                     // and attach the PInvokeMetadata so the body-binder skips the

@@ -201,7 +201,7 @@ This is the ADR's most consequential choice.
 
 **G#'s rule: an unimplemented partial method is always an error (`GS0609`).**
 
-For `@LibraryImport`, use the existing bodyless G# declaration **without** `partial` (ADR-0092). The native binder and emitter provide its implementation, so a separate partial implementing part is neither needed nor generated. A C#-style `partial @LibraryImport` declaration still reports GS0609, now with an explicit instruction to remove `partial` (issue #6592). This preserves the general partial-method contract and avoids two competing interop implementations.
+For `@LibraryImport`, use the existing bodyless G# declaration **without** `partial` (ADR-0092). The native binder and emitter provide its implementation, so a separate partial implementing part is neither needed nor generated. A C#-style `partial @LibraryImport` declaration still reports GS0609, now with an explicit instruction to remove `partial` (issue #6592). This preserves the general partial-method contract and avoids two competing interop implementations. Attribute recognition uses the resolved BCL attribute after declaration binding. Import aliases receive the same guidance; user-defined attributes with the same spelling do not.
 
 The reasoning is consistency with G#'s existing treatment of body-less
 declarations, not novelty. Every other way to write a body-less `func` in G#

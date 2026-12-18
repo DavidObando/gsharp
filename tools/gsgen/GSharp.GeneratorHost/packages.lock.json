@@ -103,7 +103,7 @@
         "type": "Project",
         "dependencies": {
           "GSharp.Cs2Gs.CodeModel": "[1.0.0, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.12.0, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.6.0, )",
           "Microsoft.VisualStudio.Validation": "[17.8.8, )"
         }
       }

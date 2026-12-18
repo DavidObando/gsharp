@@ -268,6 +268,45 @@ partial class Native {
     }
 
     @Fact
+    func PartialLibraryImport_ImportAliasExplainsNativeBodylessSpelling() {
+        const source = `
+package P
+import NativeImport = System.Runtime.InteropServices.LibraryImportAttribute
+partial class Native {
+    shared {
+        @NativeImport("libc", EntryPoint: "getpid")
+        public partial func GetPid() int32;
+    }
+}
+`
+        let diagnostic = Assert.Single(GetDiagnostics(BindSource(source)).Where((d Diagnostic) -> d.Id == "GS0609"))
+        Assert.Contains("Remove 'partial'", diagnostic.Message)
+        Assert.Equal(6, diagnostic.Location.StartLine)
+    }
+
+    @Fact
+    func PartialLibraryImport_UserDefinedShadowDoesNotSuggestNativeLowering() {
+        const source = `
+package P
+import System
+class LibraryImportAttribute : Attribute {
+    init(name string) {}
+}
+partial class Native {
+    shared {
+        @LibraryImport("custom")
+        public partial func GetPid() int32;
+    }
+}
+`
+        let diagnostics = GetDiagnostics(BindSource(source)).ToList()
+        let diagnostic = Assert.Single(diagnostics.Where((d Diagnostic) -> d.Id == "GS0609"))
+        Assert.DoesNotContain("Remove 'partial'", diagnostic.Message)
+        Assert.Equal(9, diagnostic.Location.StartLine)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0322" || d.Id == "GS0326")
+    }
+
+    @Fact
     func LibraryImport_With_Empty_EntryPoint_Reports_GS0329() {
         const source = `
 package P

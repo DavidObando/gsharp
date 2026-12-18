@@ -341,29 +341,8 @@ internal shared class PartialMethodMerger {
                 // Narrowed to the well-formed-but-unimplemented shape — a group
                 // with TWO declaring parts is a part-count problem (GS0610), and
                 // reporting "no implementation" twice would hide that.
-                // ADR-0225: with nothing after the cut, a later part can implement the method.
-                let pushed = diagnostics.PushPremiseIf(
-                    PrefixBindingContext.Current?.Remainder == PrefixRemainder.Nothing,
-                    PrefixPremise.RestOfType
-                )
-                let declaring = declaringParts[0]
-                diagnostics.ReportPartialMethodHasNoImplementation(
-                    declaring.Identifier.Location,
-                    name,
-                    declaring.Annotations.Any(
-                        (annotation AnnotationSyntax) -> {
-                            if annotation.HasTypeArgumentList {
-                                return false
-                            }
-                            let spelling = annotation.GetNameText()
-                            return spelling == "LibraryImport" ||
-                                spelling == "LibraryImportAttribute" ||
-                                spelling == "System.Runtime.InteropServices.LibraryImport" ||
-                                spelling == "System.Runtime.InteropServices.LibraryImportAttribute"
-                        }
-                    )
-                )
-                diagnostics.PopPremiseIf(pushed)
+                // Attribute identity is available only after the declaration binder resolves annotations.
+                diagnostics.DeferPartialMethodImplementationDiagnostic(declaringParts[0])
                 continue
             }
             for part in group {

@@ -334,7 +334,13 @@ class Container {
         )
         let pack = Directory
             .GetDirectories(packs, "11.*")
-            .OrderByDescending((path string) -> Version.Parse(Path.GetFileName(path)))
+            .OrderByDescending(
+            (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
+                version
+            } else {
+                Version(0, 0)
+            }
+        )
             .First()
         let analyzerDirectory = Path.Combine(pack, "analyzers", "dotnet", "cs")
         let paths = []string{

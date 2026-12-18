@@ -549,7 +549,10 @@ block. Three rules extend §B–§D:
   For .NET 11 targeting-pack generators, pin a Roslyn assembly version at least
   as new as the pack's references; the .NET 11 ASP.NET Core generators reference
   Microsoft.CodeAnalysis 5.11 (issue #6593). The host uses Roslyn
-  5.12 to load those assemblies. This fixes discovery only; the projection
+  5.12 to load those assemblies. Keep this pin in gsgen and its direct test
+  consumers; standalone cs2gs keeps its Roslyn 5.6 contract. Roslyn 5.12
+  adds a `params ImmutableArray<TKind>` registration overload, which cs2gs
+  does not classify as a params array. This fixes discovery only; the projection
   still elides method bodies, so invocation-driven generators cannot see
   `MapGet` calls (issue #6605).
 - Negative: LS regeneration rebuilds the stub compilation per debounced edit;

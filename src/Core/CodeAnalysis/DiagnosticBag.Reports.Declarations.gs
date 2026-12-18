@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -13,6 +14,11 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    private let pendingPartialImplementations Dictionary[FunctionDeclarationSyntax, bool] = Dictionary[
+        FunctionDeclarationSyntax,
+        bool
+    ]()
+
     /// Reports GS0644 when an imported CLR symbol requires an unsupported compiler feature (#6331).
     /// @param location The source location referencing the symbol.
     /// @param symbolName The display name of the imported symbol.
@@ -1172,8 +1178,34 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (ADR-0086 §1 / GS0325).
     /// @param location The source location of the declaring part's identifier.
     /// @param name The method name.
-    /// @param isLibraryImport Whether the declaration uses the native library-import spelling.
-    func ReportPartialMethodHasNoImplementation(location TextLocation, name string, isLibraryImport bool) -> Report(
+    func ReportPartialMethodHasNoImplementation(location TextLocation, name string) ->
+    ReportPartialMethodHasNoImplementation(location, name, false)
+
+    internal func DeferPartialMethodImplementationDiagnostic(syntax FunctionDeclarationSyntax) {
+        pendingPartialImplementations[syntax] = PrefixBindingContext.Current?.Remainder == PrefixRemainder.Nothing
+    }
+
+    internal func ReportDeferredPartialMethodImplementationDiagnostic(
+        method FunctionSymbol,
+        syntax FunctionDeclarationSyntax
+    ) {
+        if !pendingPartialImplementations.Remove(syntax, out var needsRemainder) {
+            return
+        }
+        let pushed = PushPremiseIf(needsRemainder, PrefixPremise.RestOfType)
+        ReportPartialMethodHasNoImplementation(
+            syntax.Identifier.Location,
+            method.Name,
+            KnownAttributes.FindLibraryImport(method.Attributes) != nil
+        )
+        PopPremiseIf(pushed)
+    }
+
+    internal func ReportPartialMethodHasNoImplementation(
+        location TextLocation,
+        name string,
+        isLibraryImport bool
+    ) -> Report(
         location,
         DiagnosticDescriptors.PartialMethodHasNoImplementation,
         name,

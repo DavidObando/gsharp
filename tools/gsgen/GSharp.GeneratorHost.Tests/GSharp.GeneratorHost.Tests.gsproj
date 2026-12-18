@@ -13,6 +13,8 @@
     <PackageReference Include="@(XunitPackageReference)" />
     <PackageReference Include="@(XunitRunnerVisualStudioPackageReference)" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.12.0" />
   </ItemGroup>
 
   <ItemGroup>

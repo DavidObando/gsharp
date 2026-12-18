@@ -9,11 +9,13 @@ PACKAGE=$(ls -t "$ROOT"/out/bin/Release/nupkgs/Gsharp.NET.Sdk.[0-9]*.nupkg | hea
 VERSION="${PACKAGE##*Gsharp.NET.Sdk.}"
 VERSION="${VERSION%.nupkg}"
 
-SCRATCH="$HOME/.cache/gsgen-net11-interop-$$"
+SCRATCH="$ROOT/out/artifacts/gsgen-net11-interop-$$"
 [[ ! -e "$SCRATCH" ]] || { echo "Scratch directory already exists: $SCRATCH"; exit 1; }
 mkdir -p "$SCRATCH"
 trap 'rm -rf "$SCRATCH"' EXIT
 cd "$SCRATCH"
+printf '<Project />\n' > Directory.Build.props
+printf '<Project />\n' > Directory.Build.targets
 cat > NuGet.config <<CONFIG
 <?xml version="1.0" encoding="utf-8"?>
 <configuration><packageSources><clear /><add key="local" value="$ROOT/out/bin/Release/nupkgs" /><add key="nuget" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>
