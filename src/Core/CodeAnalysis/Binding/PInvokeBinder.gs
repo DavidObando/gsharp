@@ -762,9 +762,6 @@ internal shared class PInvokeBinder {
         var sizeParamIndex int32? = nil
         var marshalType string? = nil
         var marshalTypeRef object? = nil
-        var marshalCookie string? = nil
-        var iidParameterIndex int32? = nil
-        var safeArrayUserType object? = nil
         var invalidArgument string? = nil
         for named in attr.NamedArguments {
             switch named.Name {
@@ -818,20 +815,13 @@ internal shared class PInvokeBinder {
                 case "MarshalTypeRef" {
                     marshalTypeRef = named.Value
                 }
-                case "MarshalCookie" {
-                    marshalCookie = named.Value as string
-                }
                 case "IidParameterIndex" {
-                    if TryReadInt32(named.Value, out var iid) && iid >= 0 && iid <= 0x1fffffff {
-                        iidParameterIndex = iid
-                    } else if unmanagedType is UnmanagedType.Interface or
-                        UnmanagedType.IUnknown or
-                        UnmanagedType.IDispatch {
+                    if !(TryReadInt32(named.Value, out var iid) && iid >= 0 && iid <= 0x1fffffff) &&
+                        (
+                        unmanagedType is UnmanagedType.Interface or UnmanagedType.IUnknown or UnmanagedType.IDispatch
+                    ) {
                         invalidArgument = named.Name
                     }
-                }
-                case "SafeArrayUserDefinedSubType" {
-                    safeArrayUserType = named.Value
                 }
                 default { }
             }
@@ -849,7 +839,9 @@ internal shared class PInvokeBinder {
         // the ref-kind: a `@MarshalAs(...)` on `ref int32` validates
         // against `int32` (the pointee), since the marshalling rule
         // applies to the pointed-at unmanaged form.
-        if !IsCompatibleMarshalAs(unmanagedType, effectiveType?.StripTopLevelReferenceNullability()) {
+        let marshalTypeSymbol = effectiveType?.StripTopLevelReferenceNullability()
+        if !(isField && marshalTypeSymbol is TypeParameterSymbol) &&
+            !IsCompatibleMarshalAs(unmanagedType, marshalTypeSymbol) {
             diagnostics.ReportMarshalAsIncompatibleType(
                 annotationLocation,
                 positionName,
@@ -877,13 +869,7 @@ internal shared class PInvokeBinder {
             )
             return nil
         }
-        let result = MarshalAsMetadata(unmanagedType, arraySubType, safeArraySubType, sizeConst, sizeParamIndex)
-        result.MarshalType = marshalType
-        result.MarshalTypeRef = marshalTypeRef
-        result.MarshalCookie = marshalCookie
-        result.IidParameterIndex = iidParameterIndex
-        result.SafeArrayUserDefinedSubType = safeArrayUserType
-        return result
+        return MarshalAsMetadata(unmanagedType, arraySubType, safeArraySubType, sizeConst, sizeParamIndex)
     }
 
     /// ADR-0096 / issue #762: the per-UnmanagedType compatibility

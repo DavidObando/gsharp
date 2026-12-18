@@ -666,7 +666,7 @@ internal class CustomAttributeEncoder {
             marshal = delegateType.ReturnMarshalAsMetadata
         }
         if marshal != nil {
-            this.EmitMarshalDescriptor(parent, marshal)
+            this.EmitMarshalDescriptor(parent, marshal, KnownAttributes.FindMarshalAs(attributes))
         }
         for attr in attributes {
             if attr.Target != filter {
@@ -679,12 +679,26 @@ internal class CustomAttributeEncoder {
         }
     }
 
-    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata) {
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata) ->
+    this.EmitMarshalDescriptor(parent, metadata, nil)
+
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata, attribute BoundAttribute?) {
+        let marshalType = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalType") as string
+        let marshalTypeRef = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalTypeRef")
+        let safeArrayType = KnownAttributes.GetMarshallingNamedArgument(attribute, "SafeArrayUserDefinedSubType")
+        let cookie = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalCookie") as string
+        let iid = KnownAttributes.GetMarshallingNamedArgument(attribute, "IidParameterIndex")
         let blob = BlobBuilder()
         blob.WriteBytes(
             metadata.EncodeFieldMarshalBlob(
-                this.GetMarshallingTypeName(metadata.MarshalTypeRef),
-                this.GetMarshallingTypeName(metadata.SafeArrayUserDefinedSubType)
+                marshalType ?? this.GetMarshallingTypeName(marshalTypeRef),
+                this.GetMarshallingTypeName(safeArrayType),
+                cookie,
+                if iid != nil {
+                    Convert.ToInt32(iid)
+                } else {
+                    default(int32?)
+                }
             )
         )
         this.emitCtx.Metadata.AddMarshallingDescriptor(parent, this.emitCtx.Metadata.GetOrAddBlob(blob))

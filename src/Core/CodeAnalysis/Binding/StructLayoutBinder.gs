@@ -263,7 +263,6 @@ internal shared class StructLayoutBinder {
         // 2) Optional named arguments.
         var pack int32? = nil
         var size int32? = nil
-        var charSet = CharSet.Ansi
         for named in attribute.NamedArguments {
             switch named.Name {
                 case "Pack" {
@@ -292,13 +291,13 @@ internal shared class StructLayoutBinder {
                     }
                 }
                 case "CharSet" {
-                    if named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[CharSet](
-                        value,
-                        out var parsed
-                    ) &&
-                        Enum.IsDefined(typeof(CharSet), parsed) {
-                        charSet = parsed
-                    } else {
+                    if !(
+                        named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[CharSet](
+                            value,
+                            out var parsed
+                        ) &&
+                            Enum.IsDefined(typeof(CharSet), parsed)
+                    ) {
                         diagnostics.ReportDllImportInvalidCharSet(
                             attribute.Syntax.Location,
                             named.Value?.ToString() ?? "<null>"
@@ -308,9 +307,7 @@ internal shared class StructLayoutBinder {
                 default { }
             }
         }
-        let result = StructLayoutMetadata(layout, pack, size)
-        result.CharSet = charSet
-        return result
+        return StructLayoutMetadata(layout, pack, size)
     }
 
     private func TryReadInt32(positional ImmutableArray[BoundAttributeArgument], out value int32) bool {

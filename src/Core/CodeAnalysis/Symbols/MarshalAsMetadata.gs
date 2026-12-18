@@ -83,35 +83,20 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
         get;
     }
 
-    internal prop MarshalType string? {
-        get;
-        set;
-    }
-    internal prop MarshalTypeRef object? {
-        get;
-        set;
-    }
-    internal prop MarshalCookie string? {
-        get;
-        set;
-    }
-    internal prop IidParameterIndex int32? {
-        get;
-        set;
-    }
-    internal prop SafeArrayUserDefinedSubType object? {
-        get;
-        set;
-    }
-
     /// Builds the CLR `FieldMarshal` blob bytes per ECMA-335
     /// II.23.4 for this `@MarshalAs` override. Consumed by the
     /// emitter, which wraps it in a (cref:BlobBuilder) and feeds
     /// it to `MetadataBuilder.AddMarshallingDescriptor`.
     /// @returns The encoded blob bytes (always at least one byte).
-    func EncodeFieldMarshalBlob()[]uint8 -> EncodeFieldMarshalBlob(nil, nil)
+    func EncodeFieldMarshalBlob()[]uint8 -> EncodeFieldMarshalBlob(nil, nil, nil, nil)
 
-    internal func EncodeFieldMarshalBlob(marshalTypeName string?, safeArrayUserTypeName string?)[]uint8 {
+    // Keep supplemental operands out of this public data class's synthesized Deconstruct contract.
+    internal func EncodeFieldMarshalBlob(
+        marshalTypeName string?,
+        safeArrayUserTypeName string?,
+        marshalCookie string?,
+        iidParameterIndex int32?
+    )[]uint8 {
         let bb = BlobBuilder()
         bb.WriteByte(uint8(UnmanagedType))
         switch UnmanagedType {
@@ -164,11 +149,11 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
             case UnmanagedType.CustomMarshaler {
                 bb.WriteSerializedString("")
                 bb.WriteSerializedString("")
-                bb.WriteSerializedString(MarshalType ?? marshalTypeName ?? "")
-                bb.WriteSerializedString(MarshalCookie ?? "")
+                bb.WriteSerializedString(marshalTypeName ?? "")
+                bb.WriteSerializedString(marshalCookie ?? "")
             }
             case UnmanagedType.Interface, UnmanagedType.IUnknown, UnmanagedType.IDispatch {
-                if IidParameterIndex is int32 index {
+                if iidParameterIndex is int32 index {
                     bb.WriteCompressedInteger(index)
                 }
             }

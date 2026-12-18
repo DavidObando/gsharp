@@ -67,13 +67,16 @@ public struct Payload {
         Assert.Throws[ArgumentException](() -> Marshal.SizeOf(reflected))
     }
 
-    @Fact
-    func GenericDefinitionFieldMarshal_MatchesRoslyn() {
+    @Theory
+    @InlineData("R8")
+    @InlineData("LPWStr")
+    @InlineData("LPArray")
+    func GenericDefinitionFieldMarshal_MatchesRoslyn(form string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let native = fixture.CompileCSharp(`using System.Runtime.InteropServices;
-public struct Box<T> { [MarshalAs(UnmanagedType.R8)] public T Value; }`, "generic6597cs")
+public struct Box<T> { [MarshalAs(UnmanagedType.` + form + `)] public T Value; }`, "generic6597cs")
         let emitted = fixture.Compile(`import System.Runtime.InteropServices
-public struct Box[T] { @MarshalAs(UnmanagedType.R8) public var Value T }
+public struct Box[T] { @MarshalAs(UnmanagedType.` + form + `) public var Value T }
 public func Echo(value Box[int32]) Box[int32] -> value`, "generic6597gs", false)
         IlVerifier.Verify(emitted)
         using let nativeStream = File.OpenRead(native)

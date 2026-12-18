@@ -2795,7 +2795,7 @@ internal class TypeDefEmitter {
         /// @param structSym The struct symbol being emitted.
         /// @returns The chosen layout flag.
         private func ResolveCharSetFlag(structSym StructSymbol) TypeAttributes {
-            return switch structSym.LayoutMetadata?.CharSet {
+            return switch KnownAttributes.GetSourceStructCharSet(structSym) {
                 case CharSet.Unicode: TypeAttributes.UnicodeClass
                 case CharSet.Auto: TypeAttributes.AutoClass
                 default: TypeAttributes.AnsiClass

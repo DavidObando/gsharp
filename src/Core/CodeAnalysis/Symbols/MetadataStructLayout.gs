@@ -2011,7 +2011,7 @@ internal shared class MetadataStructLayout {
                 if callback &&
                     ClassifyUnmanagedCallbackSourceField(
                     field,
-                    structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                    KnownAttributes.GetSourceStructCharSet(structSym)
                 ) is {} fieldResult {
                     if !fieldResult {
                         return false
@@ -2041,7 +2041,7 @@ internal shared class MetadataStructLayout {
                             ClassifyUnmanagedCallbackField(
                             property.Type,
                             -1,
-                            structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                            KnownAttributes.GetSourceStructCharSet(structSym)
                         ) is {} fieldResult {
                             if !fieldResult {
                                 return false

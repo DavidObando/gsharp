@@ -33,12 +33,6 @@ data class StructLayoutMetadata : IEquatable[StructLayoutMetadata] {
         Layout = layout
         Pack = pack
         Size = size
-        CharSet = CharSet.Ansi
-    }
-
-    internal prop CharSet CharSet {
-        get;
-        set;
     }
 
     /// Gets the resolved (cref:LayoutKind) for the declaring type.

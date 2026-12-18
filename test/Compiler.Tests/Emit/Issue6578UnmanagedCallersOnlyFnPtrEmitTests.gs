@@ -274,6 +274,74 @@ struct Payload { var Field Box[int32] }
     }
 
     @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
+    func GenericUnicodeLayout_SourceAndImportedAgree(callback bool, nested bool) {
+        using let fixture = CSharpFixture(`using System.Runtime.InteropServices;
+namespace Contracts {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct Box<T> { public char C; public T V; }
+    public struct Payload { public Box<int> Value; }
+}`, allowUnsafe: true)
+        let source = `import System.Runtime.InteropServices
+@StructLayout(LayoutKind.Sequential, CharSet: CharSet.Unicode)
+struct Box[T] {
+    var C char
+    var V T
+}
+struct Payload { var Value Box[int32] }
+`
+        let type = if nested {
+            "Payload"
+        } else {
+            "Box[int32]"
+        }
+        let annotation = if callback {
+            "@UnmanagedCallersOnly"
+        } else {
+            "@DllImport(\"native\")"
+        }
+        let body = if callback {
+            " { return 7 }"
+        } else {
+            ";"
+        }
+        let local = source + annotation + " func Probe(value " + type + ") int32" + body
+        let imported = "import System.Runtime.InteropServices\n" +
+            annotation +
+            " func Probe(value Contracts." +
+            type +
+            ") int32" +
+            body
+        let localResult = Compile(fixture.DirectoryPath, "GenericUnicodeSource", local, fixture.AssemblyPath, false)
+        let importedResult = Compile(
+            fixture.DirectoryPath,
+            "GenericUnicodeImported",
+            imported,
+            fixture.AssemblyPath,
+            false
+        )
+        if callback {
+            Assert.True(localResult.Code == 0, localResult.Diagnostics)
+            Assert.True(importedResult.Code == 0, importedResult.Diagnostics)
+        } else {
+            Assert.NotEqual(0, localResult.Code)
+            Assert.NotEqual(0, importedResult.Code)
+            let diagnostic = if nested {
+                "GS0349"
+            } else {
+                "GS0323"
+            }
+            Assert.Contains("error " + diagnostic + ":", localResult.Diagnostics)
+            Assert.Contains("error " + diagnostic + ":", importedResult.Diagnostics)
+            Assert.Equal(1, Regex.Matches(localResult.Diagnostics, "error GS[0-9]+:").Count)
+            Assert.Equal(1, Regex.Matches(importedResult.Diagnostics, "error GS[0-9]+:").Count)
+        }
+    }
+
+    @Theory
     @InlineData("Pass")
     @InlineData("RefBridge.PassUnscoped")
     func FunctionPointer_OutRefReturn_CannotEscapeLocal(target string) {

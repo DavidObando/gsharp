@@ -1335,7 +1335,10 @@ internal class FunctionEmitter {
         let innerFirstParam = this.outer.customAttrEncoder.NextParameterHandle()
         let innerReturnRow = EmitPInvokeReturnParameter(function, false)
         if innerReturnRow is {} returnRow && function.ReturnMarshalAsMetadata is {} marshal {
-            this.outer.customAttrEncoder.EmitMarshalDescriptor(returnRow, marshal)
+            this
+                .outer
+                .customAttrEncoder
+                .EmitMarshalDescriptor(returnRow, marshal, KnownAttributes.FindMarshalAs(function.Attributes))
         }
         var innerSeq = 1
         for p in function.Parameters {
@@ -1353,7 +1356,14 @@ internal class FunctionEmitter {
                 sequenceNumber: innerSeq++
             )
             if p.MarshalAsMetadata != nil {
-                this.outer.customAttrEncoder.EmitMarshalDescriptor(innerParamHandle, p.MarshalAsMetadata!!)
+                this
+                    .outer
+                    .customAttrEncoder
+                    .EmitMarshalDescriptor(
+                    innerParamHandle,
+                    p.MarshalAsMetadata!!,
+                    KnownAttributes.FindMarshalAs(p.Attributes)
+                )
             }
         }
         let innerName = "<" + function.Name + ">g__PInvoke|0_0"

@@ -264,7 +264,7 @@ internal class BlittableDetector {
                 }
                 if callback && MetadataStructLayout.ClassifyUnmanagedCallbackSourceField(
                     field,
-                    structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                    KnownAttributes.GetSourceStructCharSet(structSym)
                 ) is {} result {
                     if !result {
                         return false
@@ -284,7 +284,7 @@ internal class BlittableDetector {
                         if callback && MetadataStructLayout.ClassifyUnmanagedCallbackField(
                             property.Type,
                             -1,
-                            structSym.LayoutMetadata?.CharSet ?? CharSet.Ansi
+                            KnownAttributes.GetSourceStructCharSet(structSym)
                         ) is {} result {
                             if !result {
                                 return false
