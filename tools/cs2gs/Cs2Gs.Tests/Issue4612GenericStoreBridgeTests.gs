@@ -532,9 +532,16 @@ namespace Imports
         public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
     }
     public sealed class NonNullDerived<T> : NonNullBase<T> where T : class { }
+    public sealed class Inner { public NonNullDerived<string> Items { get; } = new(); }
+    public sealed class Outer : System.Collections.IEnumerable
+    {
+        public void Add(Inner value) { }
+        public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
+    }
     public static class Api
     {
         public static Store<string> Fixed { get; } = new Store<string>();
+        public static void Accept(string value) { }
     }
 }
 `
@@ -578,10 +585,20 @@ public static class P
     private static string? GetTargetTyped() => null;
     private static string? GetNestedCollection() => null;
     private static string? GetAnnotatedNested() => "nested";
+    private static string? GetConcrete() => null;
+    private static string? GetComplex() => null;
+    private static string? guarded;
     private static Node? GetNode() => null;
     private static string[]? GetArray() => null;
     private static List<string?>? GetList() => null;
+    public static T? GetGeneric<T>() where T : class => null;
+    public static void EnabledControls(NonNullDerived<string> store, string? value)
+    {
+        if (value != null) store.Add(value);
+        store.Add("safe");
+    }
 #nullable disable
+    public static void ForgivenControl(NonNullDerived<string> store) => store.Add(GetAnnotatedNested()!);
     public static bool Run()
     {
         var store = new Store<string>();
@@ -602,6 +619,9 @@ public static class P
         var holder = new AnnotatedDerivedHolder { Collection = { GetAnnotatedNested() } };
         return holder.Collection.WasNull;
     }
+    public static void Complex() { var value = new Outer { { new Inner { Items = { GetComplex() } } } }; }
+    public static void Concrete() => Api.Accept(GetConcrete());
+    public static void Guarded() { if (guarded != null) Api.Accept(guarded); }
     public static void SourceDefinedReceiver()
     {
         var nodeStore = new Store<Node>();
@@ -618,6 +638,10 @@ public static class P
         inheritedStore.Add(GetNode());
     }
     public static void Main() => Console.WriteLine(Run() + " " + NestedAnnotatedSlot());
+}
+public sealed class LocalDerived<T> : NonNullBase<T> where T : class
+{
+    public void AddUnqualified() => Add(P.GetGeneric<T>());
 }`
             let references = CSharpProjectLoader
                 .RuntimeReferences()
@@ -654,6 +678,34 @@ public static class P
             Assert.Contains("GetTargetTyped()!!", printed)
             Assert.Contains("GetNestedCollection()!!", printed)
             Assert.Contains("GetAnnotatedNested()!!", printed)
+            Assert.Contains("GetComplex()!!", printed)
+            Assert.Contains("Add(P.GetGeneric[T]()!!)", printed)
+            let bridgeSites = context
+                .Diagnostics
+                .Where((diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE")
+                .ToList()
+            Assert.Equal(4, bridgeSites.Count)
+            Assert.Equal(Expected(source, "GetAnnotatedNested() }"), Position(bridgeSites[0]))
+            Assert.Equal(Expected(source, "GetComplex() }"), Position(bridgeSites[1]))
+            Assert.Equal(Expected(source, "GetConcrete());"), Position(bridgeSites[2]))
+            Assert.Equal(Expected(source, "P.GetGeneric<T>()"), Position(bridgeSites[3]))
+            Assert.All(
+                bridgeSites,
+                (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity)
+            )
+            Assert.All(bridgeSites, (site TranslationDiagnostic) -> Assert.Contains("parameter 'value'", site.Message))
+            Assert.Contains("GetAnnotatedNested()", bridgeSites[0].Message)
+            Assert.Contains("GetComplex()", bridgeSites[1].Message)
+            Assert.Contains("GetConcrete()", bridgeSites[2].Message)
+            Assert.Contains("P.GetGeneric<T>()", bridgeSites[3].Message)
+            let quietContext = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            {
+                using let suppressed = quietContext.SuspendDiagnostics()
+                let quietPrinted = GSharpPrinter.Print(
+                    CSharpToGSharpTranslator().TranslateDocument(document, quietContext)
+                )
+                Assert.Equal(Encoding.UTF8.GetBytes(printed), Encoding.UTF8.GetBytes(quietPrinted))
+            }
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)
@@ -698,6 +750,62 @@ public static class P
                 withoutBridge.Diagnostics,
                 (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0155"
             )
+            let libraryRoot = Path.Combine(directory, "library")
+            Directory.CreateDirectory(libraryRoot)
+            GsharpTestProjectRunner.WriteIsolationBoundary(libraryRoot)
+            File.WriteAllText(
+                Path.Combine(libraryRoot, "Issue4612ObliviousStore.csproj"),
+                `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>`
+            )
+            File.WriteAllText(Path.Combine(libraryRoot, "Library.cs"), librarySource)
+            AssertProcess(ProcessRunner.Run("dotnet", []string{"build", "--configuration", "Release"}, libraryRoot))
+            let sourceRoot = Path.Combine(directory, "source")
+            Directory.CreateDirectory(sourceRoot)
+            GsharpTestProjectRunner.WriteIsolationBoundary(sourceRoot)
+            File.WriteAllText(
+                Path.Combine(sourceRoot, "Probe.csproj"),
+                `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Reference Include="Issue4612ObliviousStore"><HintPath>../library/bin/Release/net10.0/Issue4612ObliviousStore.dll</HintPath></Reference></ItemGroup></Project>`
+            )
+            File.WriteAllText(Path.Combine(sourceRoot, "Probe.cs"), source)
+            AssertProcess(ProcessRunner.Run("dotnet", []string{"build", "--configuration", "Release"}, sourceRoot))
+            AssertProcess(ProcessRunner.Run("git", []string{"init", "--quiet"}, sourceRoot))
+            using let global = JsonDocument.Parse(
+                File.ReadAllText(Path.Combine(IlVerifyRunner().RepoRoot, "global.json"))
+            )
+            let sdk = global.RootElement.GetProperty("msbuild-sdks").GetProperty("Gsharp.NET.Sdk").GetString()
+            let artifacts = Path.Combine(directory, "artifacts")
+            let migration = ProcessRunner.Run(
+                "dotnet",
+                []string{
+                    typeof(Cs2Gs.Cli.Program).Assembly.Location,
+                    "migrate",
+                    "--corpus",
+                    sourceRoot,
+                    "--out",
+                    Path.Combine(directory, "migrated"),
+                    "--artifacts",
+                    artifacts,
+                    "--sdk-version",
+                    sdk!!,
+                    "--sdk-pin",
+                    "global-json",
+                    "--translate-only",
+                    "--gsc",
+                    compiler!!
+                },
+                sourceRoot
+            )
+            AssertProcess(migration)
+            let id = CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+            Assert.True(Regex.Matches(migration.Output, Regex.Escape(id)).Count == 4, migration.Output)
+            let logs = Directory.GetFiles(artifacts, "translate.log", SearchOption.AllDirectories)
+            let log = File.ReadAllText(Assert.Single(logs))
+            Assert.Equal(4, Regex.Matches(log, Regex.Escape(id)).Count)
+            for site in bridgeSites {
+                let position = Position(site).Replace(":", ",", StringComparison.Ordinal)
+                Assert.Contains("Probe.cs($position)", log)
+            }
+            Assert.Contains("parameter 'value'", log)
         } finally {
             DeleteDirectory(directory)
         }

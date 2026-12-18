@@ -77,6 +77,9 @@ partial class CSharpToGSharpTranslator {
                     operatorInput = true
                 }
             }
+            if !operatorInput && projection == nil && targetSymbol is IParameterSymbol parameter {
+                this.ReportImportedNonNullBridge(value, original, parameter, knownSlotType)
+            }
             if !operatorInput {
                 let (finalStore, resolvedSlotType) = this.ResolveFinalStore(value)
                 if finalStore != nil {
@@ -105,6 +108,58 @@ partial class CSharpToGSharpTranslator {
                 projection
             )
             return bridged
+        }
+
+        private func ReportImportedNonNullBridge(
+            value ExpressionSyntax,
+            original GExpression?,
+            parameter IParameterSymbol,
+            knownSlotType ITypeSymbol?
+        ) {
+            let nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
+            let node = OutermostTransparentNode(value, stopAtAssignment: true)
+            if nullableContext.HasFlag(NullableContext.AnnotationsEnabled) || nullableContext.HasFlag(
+                NullableContext.WarningsEnabled
+            ) ||
+                value is PostfixUnaryExpressionSyntax &&
+                value.IsKind(SyntaxKind.SuppressNullableWarningExpression) || !this.TargetContractIsFrozenInMetadata(
+                parameter
+            ) ||
+                !NullabilityImportAdapter.IsDeclaredNonNull(
+                TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+            ) ||
+                NullabilityImportAdapter.IsDeclaredNullable(
+                knownSlotType ?? TranslationContext.GetRawCSharpParameterType(
+                    parameter,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+            ) ||
+                node == nil ||
+                !SymbolEqualityComparer.Default.Equals(this.ResolveStoreAtNode(node, value).Store, parameter) ||
+                this.context.IsFlowNonNull(value) || this.GSharpExpressionIsStaticallyNonNull(value, original) ||
+                this.IsLazyInitGuardedFieldUse(value) || this.IsNullGuardNarrowedFieldUse(value) ||
+                !(
+                this.NullableReferenceValueMayBeNull(
+                    value,
+                    respectDeclaredAnnotations: true,
+                    respectDeclaredCallResults: true
+                ) ||
+                    this.IsNullablePromotedValue(value)
+            ) {
+                return
+            }
+            let target = parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)
+            this.context.ReportOnce(
+                TranslationDiagnostic(
+                    "ImportedNonNullBridge",
+                    "A fail-fast '!!' on '$value' passed to $target parameter '${parameter.Name}' can throw where C# passes null.",
+                    value.GetLocation(),
+                    TranslationSeverity.Warning
+                ){DiagnosticId = CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId}
+            )
         }
 
         /// Called by the translation of a user-written C# `expr!`, which C#
@@ -1032,6 +1087,9 @@ partial class CSharpToGSharpTranslator {
     }
 
     shared {
+        /// The diagnostic id for a non-null imported parameter bridge under nullable-disabled C#.
+        const ImportedNonNullBridgeDiagnosticId string = "CS2GS-IMPORTED-NONNULL-BRIDGE"
+
         /// The diagnostic id for a fail-fast `!!` on a value stored into
         /// generic storage (see the class remarks). A forwarded, non-fatal warning:
         /// every site goes to the app's `translate.log`.
