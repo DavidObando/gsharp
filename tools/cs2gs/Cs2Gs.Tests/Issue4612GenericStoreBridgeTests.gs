@@ -554,12 +554,18 @@ namespace Demo;
 public sealed class Node { }
 public sealed class Derived<U> : Base<Node> { }
 public sealed class GenericDerived<U> : Base<U> { }
+public sealed class GenericDerivedHolder
+{
+    public GenericDerived<string> Collection { get; } = new();
+}
 public static class P
 {
     private static string? Get() => null;
     private static string? GetConditional() => null;
     private static string? GetDirect() => null;
     private static string? GetCollection() => null;
+    private static string? GetTargetTyped() => null;
+    private static string? GetNestedCollection() => null;
     private static Node? GetNode() => null;
     private static string[]? GetArray() => null;
     private static List<string?>? GetList() => null;
@@ -576,6 +582,8 @@ public static class P
     public static void InheritedCollectionInitializer()
     {
         var collection = new GenericDerived<string> { GetCollection() };
+        GenericDerived<string> targetTyped = new() { GetTargetTyped() };
+        var holder = new GenericDerivedHolder { Collection = { GetNestedCollection() } };
     }
     public static void SourceDefinedReceiver()
     {
@@ -623,6 +631,8 @@ public static class P
             Assert.Contains("GetConditional()!!", printed)
             Assert.Contains("GetDirect()!!", printed)
             Assert.Contains("GetCollection()!!", printed)
+            Assert.Contains("GetTargetTyped()!!", printed)
+            Assert.Contains("GetNestedCollection()!!", printed)
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)
