@@ -1035,4 +1035,205 @@ func Compare[T class](choose bool, a T, b T, replacement T) bool {
         IlVerifier.Verify(program, []string{})
         Assert.Equal(Encoding.UTF8.GetBytes("False/1"), fixture.RunBytes(program))
     }
+
+    @Fact
+    func ClassConstrainedImportedPlatformFieldReceiverEvaluation() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`#nullable disable
+namespace Imports4385Field;
+public static class Api {
+   public static T Echo<T>(T value) => value;
+}
+`, "Imports4385Field")
+        let source = `import Imports4385Field
+import System
+
+class SomeClass {
+   public var F int32
+   init(value int32) { F = value }
+}
+
+class State {
+    shared {
+        var calls int32 = 0
+       var receiverCalls int32 = 0
+       func Rhs(value int32) int32 {
+            calls += 1
+           return value
+       }
+       func RhsValue(value int32) int32 {
+           calls += 1
+           return value
+       }
+       func Receiver[U](value U) U {
+           receiverCalls += 1
+           return value
+        }
+    }
+}
+
+func SetField[U SomeClass](input U) int32 {
+   var x = Api.Echo[U](State.Receiver[U](input))
+   x.F = State.Rhs(7)
+    return x.F
+}
+
+func AddField[U SomeClass](input U) int32 {
+   var x = Api.Echo[U](State.Receiver[U](input))
+   x.F += State.Rhs(7)
+   return x.F
+}
+
+func SetFieldAndReassign[U SomeClass](input U, replacement U) int32 {
+   var x = Api.Echo[U](State.Receiver[U](input))
+   x.F = State.RhsValue((x = replacement).F)
+   return x.F
+}
+
+func AddFieldAndReassign[U SomeClass](input U, replacement U) int32 {
+   var x = Api.Echo[U](State.Receiver[U](input))
+   x.F += State.RhsValue((x = replacement).F)
+   return x.F
+}
+
+func NilSetField[U SomeClass]() {
+   var x = Api.Echo[U](default(U))
+   x.F = State.Rhs(7)
+}
+
+func NilAddField[U SomeClass]() {
+   var x = Api.Echo[U](default(U))
+   x.F += State.Rhs(7)
+}
+
+func PlainSetField(input SomeClass) int32 {
+   var x = Api.Echo[SomeClass](State.Receiver[SomeClass](input))
+   x.F = State.Rhs(7)
+   return x.F
+}
+
+func PlainAddField(input SomeClass) int32 {
+   var x = Api.Echo[SomeClass](State.Receiver[SomeClass](input))
+   x.F += State.Rhs(7)
+   return x.F
+}
+
+func PlainNilSetField() {
+   var x = Api.Echo[SomeClass](default(SomeClass))
+   x.F = State.Rhs(7)
+}
+
+func PlainNilAddField() {
+   var x = Api.Echo[SomeClass](default(SomeClass))
+   x.F += State.Rhs(7)
+}
+
+let set = SomeClass(1)
+State.calls = 0
+State.receiverCalls = 0
+let setResult = SetField[SomeClass](set)
+let setOutput = "${set.F}:${setResult}:${State.calls}:${State.receiverCalls}"
+
+let add = SomeClass(2)
+State.calls = 0
+State.receiverCalls = 0
+let addResult = AddField[SomeClass](add)
+let addOutput = "${add.F}:${addResult}:${State.calls}:${State.receiverCalls}"
+
+let setReassigned = SomeClass(31)
+let setReplacement = SomeClass(7)
+State.calls = 0
+State.receiverCalls = 0
+let setReassignResult = SetFieldAndReassign[SomeClass](setReassigned, setReplacement)
+let setReassignOutput =
+   "${setReassigned.F}:${setReplacement.F}:${setReassignResult}:${State.calls}:${State.receiverCalls}"
+
+let addReassigned = SomeClass(40)
+let addReplacement = SomeClass(9)
+State.calls = 0
+State.receiverCalls = 0
+let addReassignResult = AddFieldAndReassign[SomeClass](addReassigned, addReplacement)
+let addReassignOutput =
+   "${addReassigned.F}:${addReplacement.F}:${addReassignResult}:${State.calls}:${State.receiverCalls}"
+
+State.calls = 0
+State.receiverCalls = 0
+var nilSet = "NO_THROW"
+try {
+   NilSetField[SomeClass]()
+} catch (e NullReferenceException) {
+   nilSet = "${if e.Message.Contains("was nil") { "ATTR" } else { "PLAIN" }}:${State.calls}"
+}
+let nilSetOutput = "${nilSet}:${State.receiverCalls}"
+
+State.calls = 0
+State.receiverCalls = 0
+var nilAdd = "NO_THROW"
+try {
+   NilAddField[SomeClass]()
+} catch (e NullReferenceException) {
+   nilAdd = "${if e.Message.Contains("was nil") { "ATTR" } else { "PLAIN" }}:${State.calls}"
+}
+let nilAddOutput = "${nilAdd}:${State.receiverCalls}"
+
+State.calls = 0
+State.receiverCalls = 0
+var plainNilSet = "NO_THROW"
+try {
+   PlainNilSetField()
+} catch (e NullReferenceException) {
+   plainNilSet = "${if e.Message.Contains("was nil") { "ATTR" } else { "PLAIN" }}:${State.calls}"
+}
+let plainNilSetOutput = "${plainNilSet}:${State.receiverCalls}"
+
+State.calls = 0
+State.receiverCalls = 0
+var plainNilAdd = "NO_THROW"
+try {
+   PlainNilAddField()
+} catch (e NullReferenceException) {
+   plainNilAdd = "${if e.Message.Contains("was nil") { "ATTR" } else { "PLAIN" }}:${State.calls}"
+}
+let plainNilAddOutput = "${plainNilAdd}:${State.receiverCalls}"
+
+let plain = SomeClass(3)
+State.calls = 0
+State.receiverCalls = 0
+let plainSetResult = PlainSetField(plain)
+let plainSetOutput = "${plain.F}:${plainSetResult}:${State.calls}:${State.receiverCalls}"
+
+let plainAdd = SomeClass(4)
+State.calls = 0
+State.receiverCalls = 0
+let plainAddResult = PlainAddField(plainAdd)
+let plainAddOutput = "${plainAdd.F}:${plainAddResult}:${State.calls}:${State.receiverCalls}"
+
+Console.Write("${setOutput}|${addOutput}|${setReassignOutput}|${addReassignOutput}|${nilSetOutput}|${nilAddOutput}|${plainNilSetOutput}|${plainNilAddOutput}|${plainSetOutput}|${plainAddOutput}")
+`
+        let (codeOn, diagOn) = fixture.TryCompile(source, "FieldReceiver4385On", true, "/warnaserror+", "/r:" + library)
+        Assert.True(codeOn == 0, diagOn)
+        let programOn = Path.Combine(fixture.Directory, "FieldReceiver4385On.dll")
+        IlVerifier.Verify(programOn, []string{library})
+        let outputOn = Encoding.UTF8.GetString(fixture.RunBytes(programOn))
+        let (codeOff, diagOff) = fixture.TryCompile(
+            source,
+            "FieldReceiver4385Off",
+            true,
+            "/warnaserror+",
+            "/platform-nil-checks:off",
+            "/r:" + library
+        )
+        Assert.True(codeOff == 0, diagOff)
+        let programOff = Path.Combine(fixture.Directory, "FieldReceiver4385Off.dll")
+        IlVerifier.Verify(programOff, []string{library})
+        let outputOff = Encoding.UTF8.GetString(fixture.RunBytes(programOff))
+        Assert.Equal(
+            "7:7:1:1|9:9:1:1|7:7:7:1:1|49:9:9:1:1|ATTR:0:0|ATTR:0:0|ATTR:0:0|ATTR:0:0|7:7:1:1|11:11:1:1",
+            outputOn
+        )
+        Assert.Equal(
+            "7:7:1:1|9:9:1:1|7:7:7:1:1|49:9:9:1:1|PLAIN:1:0|PLAIN:0:0|PLAIN:1:0|PLAIN:0:0|7:7:1:1|11:11:1:1",
+            outputOff
+        )
+    }
 }

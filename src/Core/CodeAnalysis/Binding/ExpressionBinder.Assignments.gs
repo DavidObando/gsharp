@@ -1614,6 +1614,15 @@ internal partial class ExpressionBinder {
                         BindValue(tpField.Type),
                         tpField.Type
                     )
+                    if assignmentReceiver is BoundUnaryExpression or BoundConversionExpression {
+                        return BoundFieldAssignmentExpression.WithExpressionReceiver(
+                            nil,
+                            assignmentReceiver,
+                            tpFieldDeclaringType,
+                            tpField,
+                            tpFieldConverted
+                        )
+                    }
                     return BoundFieldAssignmentExpression(
                         nil,
                         variable,
