@@ -505,9 +505,10 @@ public static class C
         public bool WasNull;
         public void Add(T value) => WasNull = value is null;
     }
-    public class Base<T>
+    public class Base<T> : System.Collections.IEnumerable
     {
         public void Add(T value) { }
+        public System.Collections.IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
     }
     public sealed class PairStore<TNode, TValue>
     {
@@ -557,6 +558,8 @@ public static class P
 {
     private static string? Get() => null;
     private static string? GetConditional() => null;
+    private static string? GetDirect() => null;
+    private static string? GetCollection() => null;
     private static Node? GetNode() => null;
     private static string[]? GetArray() => null;
     private static List<string?>? GetList() => null;
@@ -569,6 +572,11 @@ public static class P
     }
     public static void FixedReceiver() => Api.Fixed.Add(Get());
     public static void ConditionalInheritedReceiver() => new GenericDerived<string>()?.Add(GetConditional());
+    public static void DirectInheritedReceiver() => new GenericDerived<string>().Add(GetDirect());
+    public static void InheritedCollectionInitializer()
+    {
+        var collection = new GenericDerived<string> { GetCollection() };
+    }
     public static void SourceDefinedReceiver()
     {
         var nodeStore = new Store<Node>();
@@ -613,6 +621,8 @@ public static class P
             Assert.Contains("store.Add(Get())", printed)
             Assert.Contains("Api.Fixed.Add(Get()!!)", printed)
             Assert.Contains("GetConditional()!!", printed)
+            Assert.Contains("GetDirect()!!", printed)
+            Assert.Contains("GetCollection()!!", printed)
             Assert.Contains("nodeStore.Add(GetNode()!!)", printed)
             Assert.Contains("arrayStore.Add(GetArray()!!)", printed)
             Assert.Contains("listStore.Add(GetList()!!)", printed)

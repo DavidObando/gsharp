@@ -4028,6 +4028,9 @@ partial class CSharpToGSharpTranslator {
                 if argument.Parent?.Parent is ObjectCreationExpressionSyntax objectCreation {
                     return this.context.GetRawCSharpExpressionType(objectCreation, RawRoslynTypeReason.PrePassAnalysis)
                 }
+            } else if writtenValue?.Parent is InitializerExpressionSyntax initializer &&
+                initializer.Parent is ObjectCreationExpressionSyntax objectCreation {
+                return this.context.GetRawCSharpExpressionType(objectCreation, RawRoslynTypeReason.PrePassAnalysis)
             }
             return method.ContainingType
         }
