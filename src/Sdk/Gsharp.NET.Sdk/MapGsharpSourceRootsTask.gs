@@ -81,18 +81,31 @@ open class MapGsharpSourceRootsTask : Task {
         } else {
             StringComparer.Ordinal
         }
+        let projectDir = this.ProjectDirectory
+        let baseDirectory = if projectDir != nil && !string.IsNullOrWhiteSpace(projectDir) {
+            Path.GetFullPath(projectDir)
+        } else {
+            Directory.GetCurrentDirectory()
+        }
         let deduplicated = List[ITaskItem]()
         let seen = Dictionary[string, int32](comparer)
         for item in items {
             if item == nil || string.IsNullOrWhiteSpace(item.ItemSpec) {
                 continue
             }
-            let normalized = EnsureTrailingSeparator(item.ItemSpec)
+            let normalized = EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(baseDirectory, item.ItemSpec)))
             if seen.TryGetValue(normalized, out var existingIndex) {
                 // Preserve metadata that was absent on the first occurrence.
                 let existing = deduplicated[existingIndex]
-                for name in item.MetadataNames {
-                    if name is string key && string.IsNullOrEmpty(existing.GetMetadata(key)) {
+                let names = List[string]()
+                for name in item.CloneCustomMetadata().Keys {
+                    if name is string key {
+                        names.Add(key)
+                    }
+                }
+                names.Sort(StringComparer.Ordinal)
+                for key in names {
+                    if string.IsNullOrEmpty(existing.GetMetadata(key)) {
                         let value = item.GetMetadata(key)
                         if !string.IsNullOrEmpty(value) {
                             existing.SetMetadata(key, value)
@@ -106,7 +119,6 @@ open class MapGsharpSourceRootsTask : Task {
             seen[normalized] = deduplicated.Count
             deduplicated.Add(copy)
         }
-        let projectDir = this.ProjectDirectory
         let normalizedProjectDir string? = if projectDir != nil && !string.IsNullOrWhiteSpace(projectDir) {
             NormalizeForPrefixMatch(Path.GetFullPath(projectDir))
         } else {
@@ -116,11 +128,6 @@ open class MapGsharpSourceRootsTask : Task {
         let normalizedIntermediateDir string? = if intermediateDir != nil && !string.IsNullOrWhiteSpace(
             intermediateDir
         ) {
-            let baseDirectory = if projectDir != nil && !string.IsNullOrWhiteSpace(projectDir) {
-                projectDir
-            } else {
-                Directory.GetCurrentDirectory()
-            }
             let fullPath = if Path.IsPathRooted(intermediateDir) {
                 Path.GetFullPath(intermediateDir)
             } else {
@@ -180,7 +187,7 @@ open class MapGsharpSourceRootsTask : Task {
             let normalizedContaining = if string.IsNullOrEmpty(containing) {
                 string.Empty
             } else {
-                EnsureTrailingSeparator(containing)
+                EnsureTrailingSeparator(Path.GetFullPath(Path.Combine(baseDirectory, containing)))
             }
             if !string.IsNullOrEmpty(normalizedContaining) && topLevelMapped.TryGetValue(
                 normalizedContaining,
@@ -206,7 +213,10 @@ open class MapGsharpSourceRootsTask : Task {
         }
 
         private func EnsureTrailingSeparator(path string) string {
-            if path.EndsWith("/", StringComparison.Ordinal) || path.EndsWith("\\", StringComparison.Ordinal) {
+            if path.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) || path.EndsWith(
+                Path.AltDirectorySeparatorChar.ToString(),
+                StringComparison.Ordinal
+            ) {
                 return path
             }
             return path + Path.DirectorySeparatorChar.ToString()
