@@ -1,15 +1,18 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Globalization
 import System.IO
 import System.Security.Cryptography
+import System.Runtime.CompilerServices
 import System.Text
 
 /// Source identities shared by gsgen and the compiler. See ADR-0234.
 internal shared class InvocationInterception {
     const AttributeName string = "System.Runtime.CompilerServices.InterceptsLocationAttribute"
+    private let identities ConditionalWeakTable[SourceText, string] = ConditionalWeakTable[SourceText, string]()
 
     func CallSyntax(syntax SyntaxNode?) CallExpressionSyntax? {
         if syntax is AccessorExpressionSyntax accessor {
@@ -24,8 +27,14 @@ internal shared class InvocationInterception {
             return nil
         }
         let text = call.SyntaxTree.Text
-        let hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))
-        let path = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.GetFileName(text.FileName)))
-        return "gsharp-v1:$hash:${call.Identifier.Span.Start.ToString(CultureInfo.InvariantCulture)}:$path"
+        let identity = identities.GetValue(
+            text,
+            (source SourceText) -> {
+                let hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.ToString())))
+                let path = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.GetFileName(source.FileName)))
+                return "$hash:$path"
+            }
+        )
+        return "gsharp-v1:$identity:${call.Identifier.Span.Start.ToString(CultureInfo.InvariantCulture)}"
     }
 }

@@ -1,10 +1,12 @@
 package GSharp.GeneratorHost.Tests
 
 import Cs2Gs.Translator.Loading
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.GeneratorHost
+import GsCallExpressionSyntax = GSharp.Core.CodeAnalysis.Syntax.CallExpressionSyntax
 import GsCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
 import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import Microsoft.CodeAnalysis
@@ -104,6 +106,145 @@ shared class Program {
         } finally {
             context.Unload()
         }
+    }
+
+    @Theory
+    @InlineData("async")
+    @InlineData("interface")
+    @InlineData("unmanaged")
+    @InlineData("async-original")
+    func UnsupportedInterceptorSignatures_AreRejected(kind string) {
+        let source = if kind == "async-original" {
+            `package App
+shared class Origin { public async func Original(value int32) int32 -> value }
+func Run() -> Origin.Original(2)`
+        } else {
+            `package App
+func Run() int32 -> System.Math.Abs(-2)`
+        }
+        let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = Assert.Single(user.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]())
+        let key = InvocationInterception.Key(call)!!
+        let attribute = "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n"
+        let method = switch kind {
+            case "async": "public async func Replace(value int32) int32 -> value"
+            case "unmanaged": "@System.Runtime.InteropServices.UnmanagedCallersOnly\npublic func Replace(value int32) int32 -> value"
+            case "interface": "func Replace(value int32) int32 { return value }"
+            default: "public func Replace(value int32) int32 -> value"
+        }
+        let interceptor = if kind == "interface" {
+            "package Generated\ninterface Interceptor[T] {\nshared {\n" + attribute + method + "\n}\n}"
+        } else {
+            "package Generated\nshared class Interceptor { " + attribute + method + " }"
+        }
+        let declaration = `package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute {
+    init(version int32, data string) {}
+}`
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let compilation = GsCompilation(
+            references,
+            user,
+            GsSyntaxTree.Parse(SourceText.From(declaration, "Attribute.gs")),
+            GsSyntaxTree.Parse(SourceText.From(interceptor, "Interceptor.gs"))
+        ){IsLibrary = true}
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        Assert.True(
+            result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0649"),
+            string.Join("\n", result.Diagnostics)
+        )
+        Assert.Equal(0, image.Length)
+    }
+
+    @Fact
+    func ProjectedDelegateArgument_ResolvesTheBoundOverload() {
+        let source = `package App
+import System
+import GSharp.GeneratorHost.Tests
+func Run() {
+    let handler Func[string] = () -> "ok"
+    InvocationOverloads.Route(cast[Delegate](handler))
+}`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        let tree = CSharpSyntaxTree.ParseText(projection)
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .AddSyntaxTrees(tree)
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+            .AddReferences(MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location))
+        let call = Assert.Single(
+            tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax](),
+            (invocation InvocationExpressionSyntax) -> invocation
+                .Expression
+                .ToString()
+                .Contains("InvocationOverloads.Route")
+        )
+        let method = Assert.IsAssignableFrom[IMethodSymbol](roslyn.GetSemanticModel(tree).GetSymbolInfo(call).Symbol)
+        Assert.Equal("System.Delegate", method.Parameters[0].Type.ToDisplayString())
+    }
+
+    @Fact
+    func HandlerParameterAttributes_AreNotProjectedAsAnUnannotatedLambda() {
+        let source = `package App
+import System
+import System.ComponentModel
+import GSharp.GeneratorHost.Tests
+func Handler(@Description("metadata") value string) string -> value
+func Run() {
+    let handler Func[string, string] = Handler
+    InvocationOverloads.Route(cast[Delegate](handler))
+}`
+        using let references = ReferenceResolver.WithReferences(
+            []string{
+                typeof(string).Assembly.Location,
+                typeof(System.ComponentModel.DescriptionAttribute).Assembly.Location,
+                typeof(InvocationOverloads).Assembly.Location
+            }
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.DoesNotContain("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+        let optional = source.Replace("@Description(\"metadata\") value string", "value string = \"fallback\"")
+        using let optionalCompilation = GsCompilation(
+            references,
+            GsSyntaxTree.Parse(SourceText.From(optional, "Input.gs"))
+        ){IsLibrary = true}
+        Assert.DoesNotContain(
+            "InvocationOverloads.Route",
+            GsToCSharpProjection.ProjectToCSharp(optionalCompilation),
+            StringComparison.Ordinal
+        )
+        let plain = source.Replace("@Description(\"metadata\") ", "")
+        using let plainCompilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(plain, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.Contains(
+            "InvocationOverloads.Route",
+            GsToCSharpProjection.ProjectToCSharp(plainCompilation),
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func UnmappedLocation_DoesNotDiscardFollowingGeneratedDocuments() {
+        let result = GeneratorRunner.Run(
+            "",
+            CSharpProjectLoader.RuntimeReferences(),
+            []IIncrementalGenerator{UnmappedGenerator()}
+        )
+        Assert.Empty(result.Failures)
+        Assert.Single(result.GeneratorDiagnostics.Where((diagnostic Diagnostic) -> diagnostic.Id == "GS9210"))
+        Assert.Equal("Good.g.cs", Assert.Single(result.Documents).HintName)
     }
 
     @Fact
@@ -261,6 +402,18 @@ func Run() string {
         }
     }
 
+    private class UnmappedGenerator : IIncrementalGenerator {
+        func Initialize(context IncrementalGeneratorInitializationContext) {
+            context.RegisterPostInitializationOutput(
+                (output IncrementalGeneratorPostInitializationContext) -> {
+                    output.AddSource("Bad.g.cs", `namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method)] internal class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } }
+internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unmapped")] public static void Method() {} }`)
+                    output.AddSource("Good.g.cs", "internal class Good {}")
+                }
+            )
+        }
+    }
+
     private class ProbeGenerator : IIncrementalGenerator {
         func Initialize(context IncrementalGeneratorInitializationContext) {
             context.RegisterSourceOutput(
@@ -285,5 +438,13 @@ func Run() string {
                 }
             )
         }
+    }
+}
+
+public class InvocationOverloads {
+    shared {
+        public func Route(handler Delegate) int32 -> 1
+
+        public func Route(handler Func[string]) int32 -> 2
     }
 }

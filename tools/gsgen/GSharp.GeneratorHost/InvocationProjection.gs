@@ -93,6 +93,7 @@ internal class InvocationProjection : BoundTreeWalker {
                 }
                 let parameters = List[string]()
                 let arguments = List[string]()
+                var supported = true
                 for var i = 0; i < call.Arguments.Length; i++ {
                     var argument = call.Arguments[i]
                     while method.GetParameters()[i].ParameterType.FullName == "System.Delegate" &&
@@ -100,17 +101,28 @@ internal class InvocationProjection : BoundTreeWalker {
                         argument = conversion.Expression
                     }
                     let name = "arg" + i.ToString(CultureInfo.InvariantCulture)
+                    let parameterType = speller.Spell(ClrNullability.GetParameterTypeSymbol(method.GetParameters()[i]))
                     let handler = if method.GetParameters()[i].ParameterType.FullName == "System.Delegate" {
                         walker.HandlerFunction(argument)
                     } else {
                         default(FunctionSymbol?)
                     }
+                    if method.GetParameters()[i].ParameterType.FullName == "System.Delegate" && handler == nil {
+                        supported = false
+                        break
+                    }
                     if handler != nil {
+                        if !handler.Attributes.IsDefaultOrEmpty || handler.Parameters.Any(
+                            (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
+                                parameter.HasExplicitDefaultValue
+                        ) {
+                            supported = false
+                            break
+                        }
                         arguments.Add(
-                            "(" + speller.Spell(argument.Type) + ")((" + renderer.RenderParameters(
-                                handler.Parameters,
-                                includeDefaults: false
-                            ) +
+                            "(global::System.Delegate)(" + speller.Spell(argument.Type) +
+                                ")((" +
+                                renderer.RenderParameters(handler.Parameters, includeDefaults: false) +
                                 ") => throw null!)"
                         )
                         continue
@@ -118,10 +130,13 @@ internal class InvocationProjection : BoundTreeWalker {
                         parameters.Add(speller.Spell(argument.Type) + " " + name)
                     }
                     if argument is BoundLiteralExpression literal && literal.Value is string value {
-                        arguments.Add(SymbolDisplay.FormatLiteral(value, true))
+                        arguments.Add("(" + parameterType + ")" + SymbolDisplay.FormatLiteral(value, true))
                     } else {
-                        arguments.Add(name)
+                        arguments.Add("(" + parameterType + ")" + name)
                     }
+                }
+                if !supported {
+                    continue
                 }
                 let owner = ownerType.FullName!!.Replace('+', '.')
                 builder

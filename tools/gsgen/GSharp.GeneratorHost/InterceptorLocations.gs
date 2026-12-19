@@ -22,7 +22,7 @@ internal class InterceptorLocations : CSharpSyntaxRewriter {
 
     internal prop HasUnmappedLocation bool {
         get;
-        private set;
+        set;
     }
 
     override func VisitAttribute(node AttributeSyntax) SyntaxNode? {

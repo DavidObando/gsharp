@@ -300,6 +300,7 @@ shared class GeneratorRunner {
             diagnostics.AddRange(perGenerator.Diagnostics)
             for source in perGenerator.GeneratedSources {
                 interceptorLocations.SourceModel = generatedCompilation.GetSemanticModel(source.SyntaxTree)
+                interceptorLocations.HasUnmappedLocation = false
                 let root = interceptorLocations.Visit(source.SyntaxTree.GetRoot())
                 if interceptorLocations.HasUnmappedLocation {
                     diagnostics.Add(

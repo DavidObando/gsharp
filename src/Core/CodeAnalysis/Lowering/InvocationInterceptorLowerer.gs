@@ -60,6 +60,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             returnType = imported.Function.Type
         } else if call is BoundCallExpression local {
             supported = local.Function.IsStatic &&
+                !local.Function.IsAsyncOrSuspending &&
                 local.Function.TypeParameters.IsDefaultOrEmpty &&
                 local.Function.Parameters.All((parameter ParameterSymbol) -> parameter.RefKind == RefKind.None)
             parameterTypes = local
@@ -71,7 +72,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         } else {
             supported = false
         }
-        let ownerSupported = target.StaticOwnerType is not StructSymbol owner ||
+        let ownerSupported = target.StaticOwnerType == nil ||
+            target.StaticOwnerType is StructSymbol owner &&
             owner.TypeParameters.IsDefaultOrEmpty &&
             owner.ContainingType == nil &&
             (owner.Accessibility == Accessibility.Public || owner.Accessibility == Accessibility.Internal)
@@ -80,6 +82,8 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             !ownerSupported ||
             (target.Accessibility != Accessibility.Public && target.Accessibility != Accessibility.Internal) ||
             !target.IsStatic ||
+            target.IsAsyncOrSuspending ||
+            KnownAttributes.FindUnmanagedCallersOnly(target.Attributes) != nil ||
             !target.TypeParameters.IsDefaultOrEmpty ||
             target.ReturnRefKind != RefKind.None ||
             target.Parameters.Length != parameterTypes.Length ||
