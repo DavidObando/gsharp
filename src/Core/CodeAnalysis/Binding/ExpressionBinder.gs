@@ -59,7 +59,7 @@ internal partial class ExpressionBinder {
     private let lookupType(string) -> TypeSymbol?
     private let lookupTypeToken(SyntaxToken) -> TypeSymbol?
     private let resolveClrTypeForGenericArg(TypeSymbol) -> Type?
-    private let reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void
+    private let reportObsoleteUseIfApplicable(TextLocation, object, string) -> void
     private let isAsyncIteratorReturnType(TypeSymbol) -> bool
     private let getCurrentFunction() -> FunctionSymbol?
     private let bindStatementList(
@@ -314,7 +314,7 @@ internal partial class ExpressionBinder {
         lookupType(string) -> TypeSymbol?,
         lookupTypeToken(SyntaxToken) -> TypeSymbol?,
         resolveClrTypeForGenericArg(TypeSymbol) -> Type?,
-        reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void,
+        reportObsoleteUseIfApplicable(TextLocation, object, string) -> void,
         isAsyncIteratorReturnType(TypeSymbol) -> bool,
         getCurrentFunction() -> FunctionSymbol?,
         bindStatementList(
@@ -1440,6 +1440,7 @@ internal partial class ExpressionBinder {
             binderCtx.ExpectCallSyntax(syntax)
             let result = BindExpressionWithTargetTypeCore(syntax, targetType)
             binderCtx.CompleteCallSyntax(syntax, result)
+            binderCtx.CompleteUseSiteExpression?(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)
             expressionBindStep++
             let exitStep = expressionBindStep
@@ -1653,6 +1654,7 @@ internal partial class ExpressionBinder {
             binderCtx.ExpectCallSyntax(syntax)
             let result = BindExpressionWithConditionalElision(syntax, canBeVoid)
             binderCtx.CompleteCallSyntax(syntax, result)
+            binderCtx.CompleteUseSiteExpression?(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)
             if !canBeVoid && result.Type == TypeSymbol.Void {
                 Diagnostics.ReportExpressionMustHaveValue(syntax.Location)

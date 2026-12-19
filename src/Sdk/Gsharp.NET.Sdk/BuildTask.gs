@@ -110,6 +110,15 @@ open class BuildTask : Task, ICancelableTask {
     /// Gets or sets compiler feature flags (Features MSBuild property, e.g. runtime-async=on).
     prop Features string?
 
+    /// Gets or sets the standard EnableTrimAnalyzer MSBuild property.
+    prop EnableTrimAnalyzer string?
+
+    /// Gets or sets the standard EnableAotAnalyzer MSBuild property.
+    prop EnableAotAnalyzer string?
+
+    /// Gets or sets the standard EnableSingleFileAnalyzer MSBuild property.
+    prop EnableSingleFileAnalyzer string?
+
     /// Gets or sets the assembly version stamped on the output.
     prop Version string?
 
@@ -336,6 +345,15 @@ open class BuildTask : Task, ICancelableTask {
         }
         if ResolveRuntimeAsync(this.RuntimeAsync, this.Features) {
             args.Add("/runtime-async+")
+        }
+        if ParseBool(this.EnableTrimAnalyzer) {
+            args.Add("/trim-analyzer+")
+        }
+        if ParseBool(this.EnableAotAnalyzer) {
+            args.Add("/aot-analyzer+")
+        }
+        if ParseBool(this.EnableSingleFileAnalyzer) {
+            args.Add("/single-file-analyzer+")
         }
         if !string.IsNullOrEmpty(this.Version) {
             args.Add("/version:${this.Version}")

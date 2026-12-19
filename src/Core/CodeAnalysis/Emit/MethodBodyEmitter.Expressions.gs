@@ -1598,7 +1598,10 @@ internal partial class MethodBodyEmitter {
                 "Imported data class '${literal.StructType.Name}' has no parameterless constructor and no positional primary-constructor shape to construct through."
             )
         }
-        let primaryCtor = ResolveImportedPositionalConstructor(importedClrType, parameters.Length) ??
+        let primaryCtor = BoundStructLiteralExpression.ResolveImportedPositionalConstructor(
+            importedClrType,
+            parameters.Length
+        ) ??
             throw InvalidOperationException(
             "Imported data class '${literal.StructType.Name}' has no positional constructor matching its ${parameters.Length}-member shape."
         )
@@ -2574,31 +2577,6 @@ internal partial class MethodBodyEmitter {
             } else {
                 default(RectangularArrayTypeSymbol?)
             }
-        }
-
-        /// Issue #2291: finds the public instance constructor on an imported
-        /// record class matching its positional shape — [`parameterCount`](paramref)
-        /// parameters, excluding the synthesized copy constructor
-        /// (`.ctor(SameType)`, recognizable as a single parameter whose type is
-        /// the declaring type itself).
-        private func ResolveImportedPositionalConstructor(importedClrType Type, parameterCount int32) ConstructorInfo? {
-            for ctor in ClrTypeUtilities.SafeGetConstructors(
-                importedClrType,
-                BindingFlags.Public | BindingFlags.Instance
-            ) {
-                let ctorParameters = ctor.GetParameters()
-                if ctorParameters.Length != parameterCount {
-                    continue
-                }
-                if ctorParameters.Length == 1 && ClrTypeUtilities.AreSame(
-                    ctorParameters[0].ParameterType,
-                    importedClrType
-                ) {
-                    continue
-                }
-                return ctor
-            }
-            return nil
         }
 
         // Issue #3867: the type to `box` before a null-conditional receiver's

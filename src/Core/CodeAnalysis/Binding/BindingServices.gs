@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Analyzers
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -75,6 +76,16 @@ internal class BindingServices {
     /// Gets or sets the incremental body-binding options (body cache and dirty syntax trees)
     /// for a (cref:Binder.BindProgram) pass (ADR-0212 slice S8, issue #5312).
     var BodyBindingOptions BodyBindingOptions
+    internal var AttributeUseSiteOptions BodyBindingOptions
+    internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
+        ReferenceEqualityComparer.Instance
+    )
+    internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
+    internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
+    internal let AttributeUseSiteCache Dictionary[
+        (Target object, Kind UseSiteAttributeKind),
+        UseSiteAttributeInfo?
+    ] = Dictionary[(Target object, Kind UseSiteAttributeKind), UseSiteAttributeInfo?]()
 
     /// Gets or sets the per-member body diagnostics of this pass, keyed by the member, for the
     /// body-local check of the diagnostic-delta gate (ADR-0227 D4, issue #6128). Independent-body
@@ -1032,7 +1043,14 @@ internal data struct BodyBindingOptions(
     DirtyMembersOnly bool = false,
     RelocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics] = default(
         ImmutableArray[RelocatedMemberDiagnostics]
-    )
+    ),
+    EnableTrimAnalyzer bool = false,
+    EnableAotAnalyzer bool = false,
+    EnableSingleFileAnalyzer bool = false,
+    SeverityOptions DiagnosticSeverityOptions? = nil,
+    DiagnosticSuppressions DiagnosticSuppressionMap? = nil,
+    AssemblyAttributes ImmutableArray[BoundAttribute] = default(ImmutableArray[BoundAttribute]),
+    ModuleAttributes ImmutableArray[BoundAttribute] = default(ImmutableArray[BoundAttribute])
 ) {
     func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly && DirtyTrees != nil && tree != nil && DirtyTrees.Contains(
         tree

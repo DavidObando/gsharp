@@ -466,6 +466,8 @@ class FunctionSymbol : Symbol {
     /// (which carry their context via (cref:ReceiverType)/(cref:StaticOwnerType)).
     prop LexicalEnclosingType TypeSymbol?
 
+    internal prop LexicalEnclosingFunction FunctionSymbol?
+
     /// Gets or sets a value indicating whether this function should be emitted with
     /// `MethodAttributes.SpecialName` (e.g., event accessor methods).
     prop IsSpecialName bool

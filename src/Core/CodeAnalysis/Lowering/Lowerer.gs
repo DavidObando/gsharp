@@ -889,6 +889,72 @@ class Lowerer : BoundTreeRewriter {
         return BoundBlockStatement(nil, statements.ToImmutable())
     }
 
+    internal class RangeEnumeration {
+        internal init(
+            enumerator LocalVariableSymbol,
+            getEnumerator BoundExpression,
+            moveNext BoundExpression,
+            current BoundExpression,
+            dispose BoundExpression?
+        ) {
+            Enumerator = enumerator
+            GetEnumerator = getEnumerator
+            MoveNext = moveNext
+            Current = current
+            Dispose = dispose
+        }
+
+        internal prop Enumerator LocalVariableSymbol {
+            get;
+        }
+        internal prop GetEnumerator BoundExpression {
+            get;
+        }
+        internal prop MoveNext BoundExpression {
+            get;
+        }
+        internal prop Current BoundExpression {
+            get;
+        }
+        internal prop Dispose BoundExpression? {
+            get;
+        }
+
+        internal func WithCollection(previous BoundExpression, collection BoundExpression) RangeEnumeration ->
+        if object.ReferenceEquals(previous, collection) {
+            this
+        } else {
+            RangeEnumeration(
+                Enumerator,
+                RangeReceiverRewriter(previous, collection).Replace(GetEnumerator),
+                MoveNext,
+                Current,
+                Dispose
+            )
+        }
+    }
+
+    private class RangeReceiverRewriter : BoundTreeRewriter {
+        private let previous BoundExpression
+        private let replacement BoundExpression
+
+        internal init(previous BoundExpression, replacement BoundExpression) {
+            this.previous = previous
+            this.replacement = replacement
+        }
+
+        internal func Replace(expression BoundExpression) BoundExpression -> RewriteExpression(expression)
+
+        protected override func RewriteExpression(node BoundExpression) BoundExpression -> if object.ReferenceEquals(
+            node,
+            previous
+        ) {
+            replacement
+        } else {
+            base.RewriteExpression(node)
+        }
+    }
+
     private func LowerCollectionRange(node BoundForRangeStatement, isDictionary bool) BoundStatement {
         // {
         //   var __enum = <coll>.GetEnumerator()
@@ -904,22 +970,11 @@ class Lowerer : BoundTreeRewriter {
         //   gotoTrue __enum.MoveNext() body
         //   break:
         // }
-        if !TryBuildGetEnumeratorCall(node.Collection, out var getEnumCall, out var enumeratorType, this.references) {
-            // Defensive: bail out unchanged if we can't resolve. The
-            // binder already validated this case, so this shouldn't fire.
+        let enumeration = node.Enumeration ?? BindRangeEnumeration(node.Syntax, node.Collection, this.references)
+        if enumeration == nil {
             return BoundExpressionStatement(node.Syntax, BoundErrorExpression(node.Syntax))
         }
-        if !TryBuildMoveNextAndCurrent(
-            enumeratorType,
-            out var moveNextCallFactory,
-            out var currentAccessFactory,
-            this.references
-        ) {
-            return BoundExpressionStatement(node.Syntax, BoundErrorExpression(node.Syntax))
-        }
-        let enumeratorSymbol = LocalVariableSymbol("$$enum", isReadOnly: true, type: enumeratorType)
-        let enumeratorDecl = BoundVariableDeclaration(node.Syntax, enumeratorSymbol, getEnumCall)
-        let enumeratorExpr = BoundVariableExpression(node.Syntax, enumeratorSymbol)
+        let enumeratorDecl = BoundVariableDeclaration(node.Syntax, enumeration.Enumerator, enumeration.GetEnumerator)
         let startLabel = GenerateLabel()
         let bodyLabel = GenerateLabel()
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -931,7 +986,7 @@ class Lowerer : BoundTreeRewriter {
         }
         statements.Add(BoundGotoStatement(node.Syntax, startLabel))
         statements.Add(BoundLabelStatement(node.Syntax, bodyLabel))
-        let currentAccess = currentAccessFactory(enumeratorExpr)
+        let currentAccess = enumeration.Current
         if isDictionary {
             // Issue #1328: a single-identifier dictionary iteration
             // (`for kv in dict`) binds the whole `KeyValuePair[K, V]` element —
@@ -1021,9 +1076,7 @@ class Lowerer : BoundTreeRewriter {
             )
         }
         statements.Add(BoundLabelStatement(node.Syntax, startLabel))
-        statements.Add(
-            BoundConditionalGotoStatement(node.Syntax, bodyLabel, moveNextCallFactory(enumeratorExpr), jumpIfTrue: true)
-        )
+        statements.Add(BoundConditionalGotoStatement(node.Syntax, bodyLabel, enumeration.MoveNext, jumpIfTrue: true))
         statements.Add(BoundLabelStatement(node.Syntax, node.BreakLabel))
         // Wrap the iteration in try-finally so the enumerator is disposed
         // on early break, return, or exception — matching C# foreach. We
@@ -1035,7 +1088,7 @@ class Lowerer : BoundTreeRewriter {
         // The state-machine planners must see this region before allocating
         // suspension states. Their resume dispatch and finally guards keep
         // the enumerator alive across yield/await and dispose it on exit.
-        let disposeCall BoundExpression? = TryBuildEnumeratorDisposeCall(enumeratorSymbol, this.references)
+        let disposeCall = enumeration.Dispose
         if disposeCall != nil {
             // Outer block:
             //   var $enum = coll.GetEnumerator();
@@ -1255,6 +1308,26 @@ class Lowerer : BoundTreeRewriter {
             } else {
                 current
             }
+        }
+
+        internal func BindRangeEnumeration(
+            syntax SyntaxNode?,
+            collection BoundExpression,
+            references ReferenceResolver?
+        ) RangeEnumeration? {
+            if !TryBuildGetEnumeratorCall(collection, out var getEnumerator, out var enumeratorType, references) ||
+                !TryBuildMoveNextAndCurrent(enumeratorType, out var moveNext, out var current, references) {
+                return nil
+            }
+            let enumerator = LocalVariableSymbol("$$enum", isReadOnly: true, type: enumeratorType)
+            let receiver = BoundVariableExpression(syntax, enumerator)
+            return RangeEnumeration(
+                enumerator,
+                getEnumerator,
+                moveNext(receiver),
+                current(receiver),
+                TryBuildEnumeratorDisposeCall(enumerator, references)
+            )
         }
 
         private func TryBuildEnumeratorDisposeCall(

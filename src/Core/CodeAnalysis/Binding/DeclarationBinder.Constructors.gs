@@ -160,6 +160,7 @@ internal partial class DeclarationBinder {
         }
         if initializer != nil && initializer.Arguments.IsEmpty == false {
             structSymbol.SetBaseConstructorInitializer(initializer)
+            binderCtx.UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location).BaseConstructor(initializer)
         }
     }
 
@@ -262,6 +263,9 @@ internal partial class DeclarationBinder {
         } finally {
             setCurrentFunction(savedFunction)
         }
+        binderCtx.UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location).BaseConstructor(
+            clrInit ?? gsharpInit
+        )
         if clrInit != nil {
             structSymbol.SetBaseConstructorInitializer(clrInit)
         } else if gsharpInit != nil {
@@ -1551,6 +1555,15 @@ internal partial class DeclarationBinder {
             ctorAccessibility,
             receiverType: structSymbol
         ){IsSpecialName = true, IsUnsafe = binderCtx.InUnsafeContext}
+        ctorFunction.SetAttributes(
+            BindAttributes(
+                ctorSyntax.Annotations,
+                AttributeTargetKind.Method,
+                Binder.FunctionDeclarationAllowedTargets,
+                "a constructor declaration",
+                AttributeTargets.Constructor
+            )
+        )
         let constructorSymbol = ConstructorSymbol(ctorFunction, ctorSyntax)
         Binder.AttachDocumentation(ctorFunction, ctorSyntax)
         // ADR-0065 §2: propagate the contextual `convenience` modifier from
@@ -1736,6 +1749,8 @@ internal partial class DeclarationBinder {
                     )
                 }
                 ReportInitializerDiagnostics(init)
+                binderCtx.UseSiteSelections(ctorSyntax.BaseKeyword?.Location ?? ctorSyntax.InitKeyword.Location)
+                    .BaseConstructor(init)
                 $scope = staticScope
             }
         } finally {

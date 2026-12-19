@@ -19,6 +19,11 @@ import System.Reflection
 /// operators (e.g. `System.Numerics.BigInteger` ↔ `int`,
 /// `System.Half` ↔ `float`).
 class BoundClrConversionCallExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Method)
+        recorder.Member(Function)
+    }
+
     convenience init(syntax SyntaxNode?, source BoundExpression, method MethodInfo, resultType TypeSymbol) {
         init(syntax, source, method, nil, nil, resultType)
     }

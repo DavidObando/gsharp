@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 
@@ -12,6 +13,13 @@ import GSharp.Core.CodeAnalysis.Syntax
 /// (cref:System.Threading.Tasks.Task{TResult})); the expression yields
 /// the unwrapped result type.
 class BoundAwaitExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Awaitable(AwaitableShape.Resolve(Expression.Type, recorder.References))
+        if Expression.Syntax == nil && Syntax is AwaitUsingStatementSyntax {
+            Expression.RecordSelectedUseSites(recorder)
+        }
+    }
+
     /// Initializes a new instance of the (cref:BoundAwaitExpression) class.
     /// @param syntax The originating syntax.
     /// @param expression The expression being awaited.

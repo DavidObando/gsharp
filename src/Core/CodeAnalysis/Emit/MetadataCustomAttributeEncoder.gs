@@ -1331,148 +1331,10 @@ internal class MetadataCustomAttributeEncoder {
         out isProperty bool,
         out metadataName string?
     ) bool {
-        memberType = nil
-        isProperty = false
-        metadataName = nil
-        let propertyCandidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
-        let fieldCandidates = List[(Name string, Type TypeSymbol, IsProperty bool)]()
-        let seenPropertySignatures = List[(Name string, Type TypeSymbol)]()
-        var current TypeSymbol? = UnwrapAttributeType(attributeType)
-        let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
-        while current != nil {
-            var def MetadataTypeSymbol? = nil
-            var typeArgs = ImmutableArray[TypeSymbol].Empty
-            if current is MetadataTypeSymbol md {
-                def = md
-            } else if current is ConstructedMetadataTypeSymbol cmd {
-                def = cmd.Definition
-                typeArgs = cmd.TypeArguments
-            } else {
-                break
-            }
-            if !visited.Add(def) {
-                break
-            }
-            let typeMap = if typeArgs.IsEmpty {
-                MetadataTypeMap.Empty
-            } else {
-                MetadataTypeMap.ForType(def, typeArgs)
-            }
-            for prop in def.Properties {
-                if !prop.Signature.Parameters.IsEmpty {
-                    continue
-                }
-                let getter = if prop.Getter.IsNil {
-                    default(MetadataMethodSymbol?)
-                } else {
-                    def.Module.GetMethodSymbol(prop.Getter)
-                }
-                let setter = if prop.Setter.IsNil {
-                    default(MetadataMethodSymbol?)
-                } else {
-                    def.Module.GetMethodSymbol(prop.Setter)
-                }
-                let getterIsPublicInstance = getter != nil &&
-                    (getter.Flags & MethodAttributes.Static) == 0 &&
-                    (getter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-                let setterIsPublicInstance = setter != nil &&
-                    (setter.Flags & MethodAttributes.Static) == 0 &&
-                    (setter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-                if !getterIsPublicInstance && !setterIsPublicInstance {
-                    continue
-                }
-                let resolvedPropType = if typeMap.IsEmpty {
-                    prop.Signature.ReturnType
-                } else {
-                    MetadataTypeSubstitution.Substitute(
-                        this.imageSet,
-                        prop.Signature.ReturnType,
-                        typeMap,
-                        this.importContext
-                    )
-                }
-                // Match reflection Type.GetMembers property hiding by (name, propertyType, indexParams):
-                // a derived get-only `int X` hides base writable `int X`, while derived get-only
-                // `string X` does NOT hide base writable `int X`.
-                var hidden = false
-                for seen in seenPropertySignatures {
-                    if seen.Name == prop.Name && MetadataAssignability.AreStructurallyEqual(
-                        this.imageSet,
-                        seen.Type,
-                        resolvedPropType,
-                        this.importContext
-                    ) {
-                        hidden = true
-                        break
-                    }
-                }
-                if !hidden {
-                    seenPropertySignatures.Add((prop.Name, resolvedPropType))
-                    if setterIsPublicInstance {
-                        propertyCandidates.Add((prop.Name, resolvedPropType, true))
-                    }
-                }
-            }
-            for field in def.Fields {
-                if (field.Flags & FieldAttributes.Static) != 0 ||
-                    (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
-                    continue
-                }
-                // Reflection Type.GetMembers does NOT hide base fields by name (MetadataMemberLookup.gs:1219),
-                // so a derived `readonly` field X must not suppress an inherited writable field X.
-                if (field.Flags & FieldAttributes.InitOnly) == 0 && (field.Flags & FieldAttributes.Literal) == 0 {
-                    let resolvedFieldType = if typeMap.IsEmpty {
-                        field.FieldType
-                    } else {
-                        MetadataTypeSubstitution.Substitute(this.imageSet, field.FieldType, typeMap, this.importContext)
-                    }
-                    fieldCandidates.Add((field.Name, resolvedFieldType, false))
-                }
-            }
-            let nextBase = def.BaseType
-            current = if nextBase == nil || nextBase is MissingTypeSymbol {
-                nil
-            } else if typeMap.IsEmpty {
-                nextBase
-            } else {
-                MetadataTypeSubstitution.Substitute(this.imageSet, nextBase, typeMap, this.importContext)
-            }
-        }
-        // Reflection Type.GetMembers enumerates properties across the entire inheritance chain
-        // BEFORE fields across the hierarchy, so a derived writable field must not shadow an
-        // inherited writable property of the same name.
-        let candidates = List[(Name string, Type TypeSymbol, IsProperty bool)](
-            propertyCandidates.Count + fieldCandidates.Count
-        )
-        candidates.AddRange(propertyCandidates)
-        candidates.AddRange(fieldCandidates)
-        for candidate in candidates {
-            if candidate.Name == requestedName {
-                memberType = candidate.Type
-                isProperty = candidate.IsProperty
-                metadataName = candidate.Name
-                return true
-            }
-        }
-        if candidates.Count > 0 {
-            let memberNames = [candidates.Count]string
-            for var i = 0; i < candidates.Count; i++ {
-                memberNames[i] = candidates[i].Name
-            }
-            for candidate in candidates {
-                if SyntaxFacts.GetEmittedIdentifier(
-                    candidate.Name,
-                    IdentifierNameContext.General,
-                    memberNames
-                ) == requestedName {
-                    memberType = candidate.Type
-                    isProperty = candidate.IsProperty
-                    metadataName = candidate.Name
-                    return true
-                }
-            }
-        }
-        return false
+        let selected = SelectImportedNamedMember(imageSet, importContext, attributeType, requestedName, out memberType)
+        isProperty = selected is MetadataPropertySymbol
+        metadataName = selected?.Name
+        return selected != nil
     }
 
     /// Builds a complete ECMA-335 II.23.3 custom-attribute value blob (prolog `0x0001`,
@@ -1759,6 +1621,142 @@ internal class MetadataCustomAttributeEncoder {
     )
 
     shared {
+        internal func SelectImportedNamedMember(
+            imageSet ReferenceImageSet,
+            importContext CompilationImportContext?,
+            attributeType TypeSymbol,
+            requestedName string,
+            out memberType TypeSymbol?
+        ) Symbol? {
+            memberType = nil
+            let propertyCandidates = List[(Member Symbol, Type TypeSymbol)]()
+            let fieldCandidates = List[(Member Symbol, Type TypeSymbol)]()
+            let seenPropertySignatures = List[(Name string, Type TypeSymbol)]()
+            var current TypeSymbol? = MetadataAssignability.UnwrapStructural(imageSet, attributeType)
+            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            while current != nil {
+                var def MetadataTypeSymbol? = nil
+                var typeArgs = ImmutableArray[TypeSymbol].Empty
+                if current is MetadataTypeSymbol md {
+                    def = md
+                } else if current is ConstructedMetadataTypeSymbol cmd {
+                    def = cmd.Definition
+                    typeArgs = cmd.TypeArguments
+                } else {
+                    break
+                }
+                if !visited.Add(def) {
+                    break
+                }
+                let typeMap = if typeArgs.IsEmpty {
+                    MetadataTypeMap.Empty
+                } else {
+                    MetadataTypeMap.ForType(def, typeArgs)
+                }
+                for prop in def.Properties {
+                    if !prop.Signature.Parameters.IsEmpty {
+                        continue
+                    }
+                    let getter = if prop.Getter.IsNil {
+                        default(MetadataMethodSymbol?)
+                    } else {
+                        def.Module.GetMethodSymbol(prop.Getter)
+                    }
+                    let setter = if prop.Setter.IsNil {
+                        default(MetadataMethodSymbol?)
+                    } else {
+                        def.Module.GetMethodSymbol(prop.Setter)
+                    }
+                    let getterIsPublicInstance = getter != nil &&
+                        (getter.Flags & MethodAttributes.Static) == 0 &&
+                        (getter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                    let setterIsPublicInstance = setter != nil &&
+                        (setter.Flags & MethodAttributes.Static) == 0 &&
+                        (setter.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                    if !getterIsPublicInstance && !setterIsPublicInstance {
+                        continue
+                    }
+                    let resolvedPropType = if typeMap.IsEmpty {
+                        prop.Signature.ReturnType
+                    } else {
+                        MetadataTypeSubstitution.Substitute(imageSet, prop.Signature.ReturnType, typeMap, importContext)
+                    }
+                    // Match reflection Type.GetMembers property hiding by (name, propertyType, indexParams):
+                    // a derived get-only `int X` hides base writable `int X`, while derived get-only
+                    // `string X` does NOT hide base writable `int X`.
+                    var hidden = false
+                    for seen in seenPropertySignatures {
+                        if seen.Name == prop.Name && MetadataAssignability.AreStructurallyEqual(
+                            imageSet,
+                            seen.Type,
+                            resolvedPropType,
+                            importContext
+                        ) {
+                            hidden = true
+                            break
+                        }
+                    }
+                    if !hidden {
+                        seenPropertySignatures.Add((prop.Name, resolvedPropType))
+                        if setterIsPublicInstance {
+                            propertyCandidates.Add((prop, resolvedPropType))
+                        }
+                    }
+                }
+                for field in def.Fields {
+                    if (field.Flags & FieldAttributes.Static) != 0 ||
+                        (field.Flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Public {
+                        continue
+                    }
+                    // Reflection Type.GetMembers does NOT hide base fields by name (MetadataMemberLookup.gs:1219),
+                    // so a derived `readonly` field X must not suppress an inherited writable field X.
+                    if (field.Flags & FieldAttributes.InitOnly) == 0 && (field.Flags & FieldAttributes.Literal) == 0 {
+                        let resolvedFieldType = if typeMap.IsEmpty {
+                            field.FieldType
+                        } else {
+                            MetadataTypeSubstitution.Substitute(imageSet, field.FieldType, typeMap, importContext)
+                        }
+                        fieldCandidates.Add((field, resolvedFieldType))
+                    }
+                }
+                let nextBase = def.BaseType
+                current = if nextBase == nil || nextBase is MissingTypeSymbol {
+                    nil
+                } else if typeMap.IsEmpty {
+                    nextBase
+                } else {
+                    MetadataTypeSubstitution.Substitute(imageSet, nextBase, typeMap, importContext)
+                }
+            }
+            // Reflection Type.GetMembers enumerates properties across the entire inheritance chain
+            // BEFORE fields across the hierarchy, so a derived writable field must not shadow an
+            // inherited writable property of the same name.
+            let candidates = List[(Member Symbol, Type TypeSymbol)](propertyCandidates.Count + fieldCandidates.Count)
+            candidates.AddRange(propertyCandidates)
+            candidates.AddRange(fieldCandidates)
+            for candidate in candidates {
+                if candidate.Member.Name == requestedName {
+                    memberType = candidate.Type
+                    return candidate.Member
+                }
+            }
+            let memberNames = [candidates.Count]string
+            for var i = 0; i < candidates.Count; i++ {
+                memberNames[i] = candidates[i].Member.Name
+            }
+            for candidate in candidates {
+                if SyntaxFacts.GetEmittedIdentifier(
+                    candidate.Member.Name,
+                    IdentifierNameContext.General,
+                    memberNames
+                ) == requestedName {
+                    memberType = candidate.Type
+                    return candidate.Member
+                }
+            }
+            return nil
+        }
+
         private func IsSameOrDerivedFrom(type Type, ancestor Type) bool {
             var current Type? = type
             while current != nil {

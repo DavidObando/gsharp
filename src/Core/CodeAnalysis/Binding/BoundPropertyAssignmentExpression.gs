@@ -9,6 +9,10 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Represents an assignment to a user-defined property (ADR-0051).
 class BoundPropertyAssignmentExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Property(Property, write: true)
+    }
+
     /// Initializes a new instance of the (cref:BoundPropertyAssignmentExpression) class.
     /// @param syntax The originating syntax, or `null` for synthesized nodes.
     /// @param receiver The instance receiver, or `null` for a static property.

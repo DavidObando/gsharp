@@ -4215,6 +4215,7 @@ internal partial class ExpressionBinder {
         let tempVar = LocalVariableSymbol(tempName, isReadOnly: !hasContentElement, resultType)
         $scope.TryDeclareVariable(tempVar)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+        binderCtx.RecordImplicitUseSiteExpression?(syntax, construction)
         statements.Add(BoundVariableDeclaration(syntax, tempVar, construction))
         // Only raw default construction needs reconstruction. A real
         // constructor has already established its own field values.
@@ -4315,6 +4316,7 @@ internal partial class ExpressionBinder {
                 let _ = BindExpression(initSyntax.Value)
                 continue
             }
+            binderCtx.UseSiteSelections(initSyntax.FieldIdentifier.Location).Property(member, write: true)
             let converted = BindExpression(initSyntax.Value, targetSymbol)
             let receiverExpr = BoundVariableExpression(initSyntax, tempVar)
             statements.Add(
@@ -4976,6 +4978,9 @@ internal partial class ExpressionBinder {
                 }
             }
             updatedInterp.ImplicitConversionOperand = interp
+            if updatedInterp.Syntax is {} useSite {
+                binderCtx.CompleteUseSiteExpression?(useSite, updatedInterp)
+            }
             argBuilder[argIndex] = updatedInterp
         }
         updatedReceiver = capturedReceiver

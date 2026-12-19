@@ -91,7 +91,7 @@ internal partial class OverloadResolver {
     // preference" and falls back to the arity-0 type.
     private let lookupTypeWithArity(SyntaxToken, int32) -> TypeSymbol?
 
-    private let reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void
+    private let reportObsoleteUseIfApplicable(TextLocation, object, string) -> void
     private let tryBindClrConstructorCall OverloadResolver_TryBindClrConstructorCallDelegate
     private let tryBindIntrinsicCall OverloadResolver_TryBindIntrinsicCallDelegate
     private let tryBindInheritedClrInstanceCall OverloadResolver_TryBindInheritedClrInstanceCallDelegate
@@ -261,7 +261,7 @@ internal partial class OverloadResolver {
         bindTypeClause(TypeClauseSyntax) -> TypeSymbol?,
         lookupType(string) -> TypeSymbol?,
         lookupTypeWithArity(SyntaxToken, int32) -> TypeSymbol?,
-        reportObsoleteUseIfApplicable(TextLocation, Symbol, string) -> void,
+        reportObsoleteUseIfApplicable(TextLocation, object, string) -> void,
         tryBindClrConstructorCall OverloadResolver_TryBindClrConstructorCallDelegate,
         tryBindIntrinsicCall OverloadResolver_TryBindIntrinsicCallDelegate,
         tryBindInheritedClrInstanceCall OverloadResolver_TryBindInheritedClrInstanceCallDelegate,

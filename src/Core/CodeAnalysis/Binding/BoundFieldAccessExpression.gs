@@ -9,6 +9,18 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Reads a field from a struct value: `receiver.Field` (Phase 3.B.1).
 class BoundFieldAccessExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        let member = KnownAttributes.GetUseSiteField(Field, StructType)
+        recorder.Member(
+            member,
+            if StructType != nil {
+                "${StructType.Name}.${member.Name}"
+            } else {
+                nil
+            }
+        )
+    }
+
     /// Initializes a new instance of the (cref:BoundFieldAccessExpression) class.
     /// @param syntax The originating syntax, or `null` for synthesized nodes.
     /// @param receiver The instance receiver, or `null` for a static field.

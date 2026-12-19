@@ -15,6 +15,10 @@ import System.Reflection
 /// receiver. Examples: `lst.Count`, `sb.Length`, `kvp.Key`,
 /// `Console.Out` (static, since Stream B).
 class BoundClrPropertyAccessExpression : BoundPropertyReferenceOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Property(Member)
+    }
+
     init(
         syntax SyntaxNode?,
         receiver BoundExpression?,

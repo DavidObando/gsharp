@@ -13,9 +13,38 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Reflection
 
 /// A struct composite literal: `Point{X: 1, Y: 2}` (Phase 3.B.1).
 class BoundStructLiteralExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if Syntax is not StructLiteralExpressionSyntax syntax {
+            return
+        }
+        recorder.Member(GetSelectedConstructor())
+        for initializer in Initializers {
+            if initializer.IsDeclarationInitializer {
+                continue
+            }
+            if (CallsDataConstructor || CallsPrimaryConstructor) &&
+                GetPrimaryMember(StructType, initializer.MemberName) is {} primary &&
+                (initializer.Field == primary || initializer.Property == primary) {
+                continue
+            }
+            let memberSyntax = syntax.Initializers.FirstOrDefault(
+                (entry FieldInitializerSyntax) -> entry.FieldIdentifier.ValueText == initializer.MemberName
+            )
+            if memberSyntax == nil {
+                continue
+            }
+            let memberRecorder = recorder.At(memberSyntax.FieldIdentifier.Location)
+            if initializer.Field is {} field {
+                memberRecorder.Member(KnownAttributes.GetUseSiteField(field, StructType))
+            }
+            memberRecorder.Property(initializer.Property, write: true)
+        }
+    }
+
     convenience init(syntax SyntaxNode?, structType StructSymbol, initializers ImmutableArray[BoundFieldInitializer]) {
         init(syntax, structType, initializers, nil)
     }
@@ -97,6 +126,39 @@ class BoundStructLiteralExpression : BoundExpression {
     internal prop CallsDataConstructor bool -> !IsZeroInitialization &&
         CopySource == nil &&
         StructType.UsesConstructorOwnedDataConstruction
+
+    internal func GetSelectedConstructor() object? {
+        if IsZeroInitialization || CopySource != nil {
+            return nil
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(StructType, out var imported) {
+            if !StructType.IsClass {
+                return if CallsDataConstructor {
+                    StructType.GetDataConstructionConstructor()
+                } else {
+                    nil
+                }
+            }
+            let defaultConstructor = imported.GetConstructor(Type.EmptyTypes)
+            if ReflectionMetadataEmitter.IsUserGenericTypeReference(StructType) ||
+                (
+                defaultConstructor != nil && !Initializers.Any(
+                    (initializer BoundFieldInitializer) -> initializer.Property is {HasSetter: false}
+                )
+            ) {
+                return defaultConstructor
+            }
+            return ResolveImportedPositionalConstructor(imported, StructType.PrimaryConstructorParameters.Length)
+        }
+        let definition = StructType.Definition ?? StructType
+        if StructType.IsClass {
+            return definition.ExplicitConstructors.FirstOrDefault()?.Function
+        }
+        if CallsDataConstructor {
+            return FindDataDefaultConstructor(definition)?.Function
+        }
+        return nil
+    }
 
     internal func IsInTypeZeroInitializer(initializer BoundFieldInitializer) bool -> IsZeroInitialization &&
         !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
@@ -183,6 +245,44 @@ class BoundStructLiteralExpression : BoundExpression {
     }
 
     shared {
+        internal func FindDataDefaultConstructor(definition StructSymbol) ConstructorSymbol? ->
+        if !definition.IsClass && definition.IsData && !definition.HasDataConstructionPrimary {
+            definition.EffectiveExplicitConstructors.FirstOrDefault(
+                (candidate ConstructorSymbol) -> !candidate.IsSynthesizedFromPrimaryConstructor &&
+                    candidate.Parameters.IsEmpty
+            )
+        } else {
+            nil
+        }
+
+        /// Issue #2291: finds the public instance constructor on an imported
+        /// record class matching its positional shape — [`parameterCount`](paramref)
+        /// parameters, excluding the synthesized copy constructor
+        /// (`.ctor(SameType)`, recognizable as a single parameter whose type is
+        /// the declaring type itself).
+        internal func ResolveImportedPositionalConstructor(
+            importedClrType Type,
+            parameterCount int32
+        ) ConstructorInfo? {
+            for ctor in ClrTypeUtilities.SafeGetConstructors(
+                importedClrType,
+                BindingFlags.Public | BindingFlags.Instance
+            ) {
+                let ctorParameters = ctor.GetParameters()
+                if ctorParameters.Length != parameterCount {
+                    continue
+                }
+                if ctorParameters.Length == 1 && ClrTypeUtilities.AreSame(
+                    ctorParameters[0].ParameterType,
+                    importedClrType
+                ) {
+                    continue
+                }
+                return ctor
+            }
+            return nil
+        }
+
         internal func UsesPrimaryConstructor(type StructSymbol) bool -> if type.IsClass {
             !MetadataTypeSymbolQueries.IsImportedAggregate(type) &&
                 (type.Definition ?? type).HasDeclaredPrimaryConstructor

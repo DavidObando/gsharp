@@ -10,6 +10,12 @@ import System.Threading
 
 /// Bound assignment expression.
 class BoundAssignmentExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if !Variable.Attributes.IsDefaultOrEmpty {
+            recorder.Member(Variable)
+        }
+    }
+
     private var target BoundExpression?
 
     /// Initializes a new instance of the (cref:BoundAssignmentExpression) class.

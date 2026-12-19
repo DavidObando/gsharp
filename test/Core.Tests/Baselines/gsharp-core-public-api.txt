@@ -345,6 +345,9 @@ type class GSharp.Core.CodeAnalysis.Analyzers.AnalysisContext : System.Object
   method public Void RegisterSyntaxTreeAction(System.Action`1<GSharp.Core.CodeAnalysis.Analyzers.SyntaxTreeAnalysisContext> action)
 type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, System.IDisposable
   method public Boolean IsActive(GSharp.Core.CodeAnalysis.Syntax.SyntaxNode syntax)
+  method public Boolean get_EnableAotAnalyzer()
+  method public Boolean get_EnableSingleFileAnalyzer()
+  method public Boolean get_EnableTrimAnalyzer()
   method public Boolean get_ImplicitSystemImport()
   method public Boolean get_IncrementalBodyReuse()
   method public Boolean get_IsLibrary()
@@ -372,6 +375,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit(System.IO.Stream peStream, System.IO.Stream pdbStream, System.IO.Stream refStream, System.IO.Stream docStream, String assemblyName = null, String assemblyVersion = null, String targetFrameworkMoniker = null)
   method public GSharp.Core.CodeAnalysis.Compilation.EmitResult Emit(System.IO.Stream peStream, System.IO.Stream refStream)
   method public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseReport get_IncrementalReuse()
+  method public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions get_SeverityOptions()
   method public GSharp.Core.CodeAnalysis.Diagnostics.ILogger get_Logger()
   method public GSharp.Core.CodeAnalysis.Emit.DebugInformationOptions get_DebugInformation()
   method public GSharp.Core.CodeAnalysis.PrefixBindResult BindPrefix(GSharp.Core.CodeAnalysis.Syntax.SyntaxTree tree, Int32 cut, GSharp.Core.CodeAnalysis.PrefixBindOptions options, GSharp.Core.CodeAnalysis.PrefixBindResult previous, System.Threading.CancellationToken cancellationToken = null)
@@ -396,6 +400,9 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public Void set_AssemblyName(String value)
   method public Void set_DebugInformation(GSharp.Core.CodeAnalysis.Emit.DebugInformationOptions value)
   method public Void set_EmbeddedResources(System.Collections.Immutable.ImmutableArray`1<System.ValueTuple`3<String, Byte[], Boolean>> value)
+  method public Void set_EnableAotAnalyzer(Boolean value)
+  method public Void set_EnableSingleFileAnalyzer(Boolean value)
+  method public Void set_EnableTrimAnalyzer(Boolean value)
   method public Void set_ImplicitSystemImport(Boolean value)
   method public Void set_IncrementalBodyReuse(Boolean value)
   method public Void set_IsLibrary(Boolean value)
@@ -406,12 +413,16 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   method public Void set_PreprocessorSymbols(System.Collections.Immutable.ImmutableHashSet`1<String> value)
   method public Void set_RecordMemberGroups(Boolean value)
   method public Void set_RuntimeAsync(Boolean value)
+  method public Void set_SeverityOptions(GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions value)
   method public Void set_Submission(GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions value)
   method public Void set_WarnOnMissingDocumentation(Boolean value)
   method public Void set_WorkBudget(GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget value)
   method public sealed Void Dispose()
   method public static GSharp.Core.CodeAnalysis.Diagnostic CreateInternalErrorDiagnostic(System.Exception ex)
   method public static Void ClearProcessCaches()
+  property public Boolean EnableAotAnalyzer { get; set; }
+  property public Boolean EnableSingleFileAnalyzer { get; set; }
+  property public Boolean EnableTrimAnalyzer { get; set; }
   property public Boolean ImplicitSystemImport { get; set; }
   property public Boolean IncrementalBodyReuse { get; set; }
   property public Boolean IsLibrary { get; set; }
@@ -426,6 +437,7 @@ type class GSharp.Core.CodeAnalysis.Compilation.Compilation : System.Object, Sys
   property public GSharp.Core.CodeAnalysis.Binding.SubmissionBindingOptions Submission { get; set; }
   property public GSharp.Core.CodeAnalysis.Compilation.CompilationWorkBudget WorkBudget { get; set; }
   property public GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseReport IncrementalReuse { get; }
+  property public GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions SeverityOptions { get; set; }
   property public GSharp.Core.CodeAnalysis.Diagnostics.ILogger Logger { get; set; }
   property public GSharp.Core.CodeAnalysis.Emit.DebugInformationOptions DebugInformation { get; set; }
   property public GSharp.Core.CodeAnalysis.Symbols.NullabilityMode Nullability { get; set; }

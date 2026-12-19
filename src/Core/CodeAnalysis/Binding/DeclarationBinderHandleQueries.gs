@@ -1190,6 +1190,7 @@ internal shared class DeclarationBinderHandleQueries {
             return false
         }
 
+        bound.SelectedConstructor = resolvedCtor
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(attrType, out var unsupportedAttrType) {
             diagnostics.ReportUnsupportedCompilerFeatureRequired(
                 attrLocation,

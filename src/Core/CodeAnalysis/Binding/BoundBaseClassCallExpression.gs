@@ -19,6 +19,11 @@ import System.Diagnostics.CodeAnalysis
 /// the interpreter dispatches directly to the base method body without
 /// re-entering the derived type's v-table (which would recurse infinitely).
 class BoundBaseClassCallExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Method)
+        recorder.Property(Property, IsSetterAccessor)
+    }
+
     private let returnTypeOverride TypeSymbol?
 
     /// Initializes a new instance of the (cref:BoundBaseClassCallExpression) class.

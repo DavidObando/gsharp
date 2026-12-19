@@ -22,6 +22,9 @@ internal partial class ExpressionBinder {
         let isStatic = IsStaticQualifiedResult(read, member)
         if isStatic || read is BoundErrorExpression {
             read.RecordStaticQualifier(owner, member, qualifierSyntax)
+            if isStatic && read.StaticQualifierSyntax is {} qualifier {
+                binderCtx.UseSiteSelections(qualifier.Location).Member(owner)
+            }
         }
     }
 

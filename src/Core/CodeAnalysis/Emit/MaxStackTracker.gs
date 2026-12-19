@@ -303,7 +303,6 @@ internal shared class MaxStackTracker {
         case OperandType.InlineSwitch: 4
         case OperandType.InlineI8: 8
         case OperandType.InlineR: 8
-        case OperandType.InlinePhi: 0
         default: 4
     }
 

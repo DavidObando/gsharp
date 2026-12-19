@@ -14,6 +14,12 @@ import System.Collections.Immutable
 /// inference to `BindConversion`, where the target delegate signature is
 /// available.
 class BoundMethodGroupExpression : BoundMethodReferenceOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if FunctionType != nil {
+            recorder.Member(Function)
+        }
+    }
+
     convenience init(syntax SyntaxNode?, function FunctionSymbol, type FunctionTypeSymbol) {
         init(syntax, nil, function, type)
     }

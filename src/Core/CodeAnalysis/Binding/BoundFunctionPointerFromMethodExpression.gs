@@ -13,6 +13,10 @@ import GSharp.Core.CodeAnalysis.Syntax
 /// as a managed function pointer value. Its result type is a managed
 /// (cref:FunctionPointerTypeSymbol) matching the method's signature.
 class BoundFunctionPointerFromMethodExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Method)
+    }
+
     /// Initializes a new instance of the (cref:BoundFunctionPointerFromMethodExpression) class.
     /// @param syntax The originating syntax (may be `null` for lowered nodes).
     /// @param method The target static method whose address is taken.
