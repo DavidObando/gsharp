@@ -846,7 +846,8 @@ internal shared class ClrOverloadResolution {
         symbolicArgumentConversionClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
-        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil
+        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
+        symbolicParameterType((MethodBase, int32) -> TypeSymbol)? = nil
     ) Result[T] {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
@@ -1027,7 +1028,14 @@ internal shared class ClrOverloadResolution {
             let only = applicable[0]
             return Result[T].Single(only.Method, BuildMappingArray(only.Mapping, argumentNames), only.IsExpanded)
         }
-        return RankApplicable(applicable, argTypes, argumentNames, trailingParameterCountToIgnore)
+        return RankApplicable(
+            applicable,
+            argTypes,
+            argumentNames,
+            trailingParameterCountToIgnore,
+            symbolicParameterType,
+            recoverTypeArgSymbols
+        )
     }
 
     private func HasDelegateRefKindMismatch(conversions[]ImplicitConversionKind) bool {
@@ -7919,7 +7927,9 @@ internal shared class ClrOverloadResolution {
         ],
         argTypes IReadOnlyList[Type?],
         argumentNames IReadOnlyList[string?]?,
-        trailingParameterCountToIgnore((MethodBase) -> int32)?
+        trailingParameterCountToIgnore((MethodBase) -> int32)?,
+        symbolicParameterType((MethodBase, int32) -> TypeSymbol)?,
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
     ) Result[T] {
         let ignoredTrailingParameterCounts = Dictionary[MethodBase, int32]()
         let IgnoredTrailingParameterCount = func (method T) int32 {
@@ -8203,7 +8213,9 @@ internal shared class ClrOverloadResolution {
                             candidate.Method,
                             candidate.ParamTypes,
                             candidate.Mapping,
-                            IgnoredTrailingParameterCount(candidate.Method)
+                            IgnoredTrailingParameterCount(candidate.Method),
+                            symbolicParameterType,
+                            recoverTypeArgSymbols
                         ) {
                             dominated = true
                             break
@@ -8285,7 +8297,9 @@ internal shared class ClrOverloadResolution {
         worse MethodBase,
         worseTypes[]Type,
         worseMapping[]?int32,
-        worseIgnored int32
+        worseIgnored int32,
+        symbolicParameterType((MethodBase, int32) -> TypeSymbol)?,
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
     ) bool {
         let betterParams = better.GetParameters()
         let worseParams = worse.GetParameters()
@@ -8304,13 +8318,50 @@ internal shared class ClrOverloadResolution {
                 return false
             }
         }
-        return PreferExpandedCarrier(betterParams[betterIndex].ParameterType, worseParams[worseIndex].ParameterType)
+        let betterSymbol = GetExpandedCarrierSymbol(better, betterIndex, symbolicParameterType, recoverTypeArgSymbols)
+        let worseSymbol = GetExpandedCarrierSymbol(worse, worseIndex, symbolicParameterType, recoverTypeArgSymbols)
+        return PreferExpandedCarrier(
+            betterParams[betterIndex].ParameterType,
+            worseParams[worseIndex].ParameterType,
+            VariadicCarriers.GetElementType(betterSymbol),
+            VariadicCarriers.GetElementType(worseSymbol)
+        )
     }
 
-    internal func PreferExpandedCarrier(betterCarrier Type, worseCarrier Type) bool {
-        let betterElement = GetParamsElementClrType(betterCarrier)
-        let worseElement = GetParamsElementClrType(worseCarrier)
-        if betterElement == nil || worseElement == nil || !ClrTypeUtilities.AreSame(betterElement, worseElement) {
+    private func GetExpandedCarrierSymbol(
+        method MethodBase,
+        index int32,
+        symbolicParameterType((MethodBase, int32) -> TypeSymbol)?,
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
+    ) TypeSymbol {
+        if symbolicParameterType != nil {
+            return symbolicParameterType(method, index)
+        }
+        if method is MethodInfo{IsGenericMethod: true} genericMethod && recoverTypeArgSymbols != nil {
+            let symbols = recoverTypeArgSymbols(genericMethod, true)
+            if !symbols.IsDefaultOrEmpty {
+                let openMethod = genericMethod.GetGenericMethodDefinition()
+                return MemberLookup.GetClrOpenParameterTypeSymbol(
+                    openMethod.GetParameters()[index],
+                    nil,
+                    ImmutableArray[TypeSymbol].Empty,
+                    openMethod,
+                    symbols
+                )
+            }
+        }
+        return ClrNullability.GetParameterTypeSymbol(method.GetParameters()[index])
+    }
+
+    internal func PreferExpandedCarrier(
+        betterCarrier Type,
+        worseCarrier Type,
+        betterElement TypeSymbol,
+        worseElement TypeSymbol
+    ) bool {
+        if betterElement == TypeSymbol.Error ||
+            worseElement == TypeSymbol.Error ||
+            !ConversionMetadataHelpers.AreSameTypeIdentity(betterElement, worseElement) {
             return false
         }
         let betterName = if betterCarrier.IsGenericType {

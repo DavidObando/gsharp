@@ -505,6 +505,7 @@ internal class MemberLookup {
                             continue
                         }
                         if !IsBetterSymbolicIndexerCandidate(
+                            targetType,
                             candidate.Property,
                             candidate.ParameterTypes,
                             candidate.IsExpanded,
@@ -592,6 +593,11 @@ internal class MemberLookup {
             argTypes,
             interpolatedStringArgs: interpolatedStringArgs,
             constantNarrowingArgumentCheck: ExpressionBinder.MakeConstantNarrowingArgumentCheck(boundArguments),
+            symbolicParameterType: (method MethodBase, index int32) -> GetClrMethodParameterTypeSymbol(
+                targetType,
+                method,
+                index
+            ),
             symbolicArgumentConversionClassifier: if byRefClassifier == nil {
                 default(
                     (
@@ -8852,6 +8858,7 @@ internal class MemberLookup {
         }
 
         private func IsBetterSymbolicIndexerCandidate(
+            targetType TypeSymbol,
             candidateProperty PropertyInfo,
             candidate ImmutableArray[TypeSymbol],
             candidateIsExpanded bool,
@@ -8967,7 +8974,13 @@ internal class MemberLookup {
                 ClrOverloadResolution.IsParamsArrayParameter(otherParameters[^1]) {
                 return ClrOverloadResolution.PreferExpandedCarrier(
                     candidateParameters[^1].ParameterType,
-                    otherParameters[^1].ParameterType
+                    otherParameters[^1].ParameterType,
+                    VariadicCarriers.GetElementType(
+                        GetIndexerParameterTypeSymbol(targetType, candidateProperty, candidateParameters.Length - 1)
+                    ),
+                    VariadicCarriers.GetElementType(
+                        GetIndexerParameterTypeSymbol(targetType, otherProperty, otherParameters.Length - 1)
+                    )
                 )
             }
             return false

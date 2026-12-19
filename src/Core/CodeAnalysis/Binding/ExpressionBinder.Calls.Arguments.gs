@@ -5584,6 +5584,16 @@ internal partial class ExpressionBinder {
                 cast[IReadOnlyList[string]](argumentNames)
             },
             recoverTypeArgSymbols: recoverTypeArgSymbols,
+            symbolicParameterType: (method MethodBase, index int32) -> MemberLookup.GetClrMethodParameterTypeSymbol(
+                constraintType ?? TypeSymbol.Error,
+                method,
+                index,
+                if method is MethodInfo info {
+                    recoverTypeArgSymbols(info, true)
+                } else {
+                    default(ImmutableArray[TypeSymbol?])
+                }
+            ),
             constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments),
             structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
                 arguments,

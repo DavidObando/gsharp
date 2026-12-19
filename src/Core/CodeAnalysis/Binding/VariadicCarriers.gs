@@ -229,8 +229,17 @@ internal shared class VariadicCarriers {
         if carrierClr.IsArray {
             return packedArray
         }
+        let functionLocalEscape = packedArray is not BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}}
         if TryGetCollectionBuilder(carrierClr, out _, out _) {
-            return WrapCollectionBuilder(conversions, diagnostics, syntax, carrier, element, packedArray)
+            return WrapCollectionBuilder(
+                conversions,
+                diagnostics,
+                syntax,
+                carrier,
+                element,
+                packedArray,
+                functionLocalEscape
+            )
         }
         return WrapPackedArray(
             conversions,
@@ -238,7 +247,7 @@ internal shared class VariadicCarriers {
             syntax,
             carrier,
             packedArray,
-            functionLocalEscape: packedArray is not BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}},
+            functionLocalEscape: functionLocalEscape,
             mutableInterfaceList: true
         )
     }
@@ -308,7 +317,8 @@ internal shared class VariadicCarriers {
         syntax SyntaxNode?,
         carrier TypeSymbol,
         element TypeSymbol,
-        packedArray BoundExpression
+        packedArray BoundExpression,
+        functionLocalEscape bool
     ) BoundExpression {
         let clr = BindingAuxHandleQueries.GetReflectionTypeOrNull(carrier, conversions.References)
         if clr == nil ||
@@ -328,7 +338,14 @@ internal shared class VariadicCarriers {
             spanClr.GetGenericTypeDefinition(),
             ImmutableArray.Create(element)
         )
-        let span = WrapPackedArray(conversions, diagnostics, syntax, spanType, packedArray)
+        let span = WrapPackedArray(
+            conversions,
+            diagnostics,
+            syntax,
+            spanType,
+            packedArray,
+            functionLocalEscape: functionLocalEscape
+        )
         let owner = ImportedClassSymbol(builder.DeclaringType!!, declaration: nil)
         let function = ImportedFunctionSymbol(
             builder.Name,

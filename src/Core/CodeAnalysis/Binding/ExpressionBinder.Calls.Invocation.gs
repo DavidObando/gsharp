@@ -5822,6 +5822,17 @@ internal partial class ExpressionBinder {
                         cast[IReadOnlyList[string]](argumentNames)
                     },
                     recoverTypeArgSymbols: recoverTypeArgSymbols,
+                    symbolicParameterType: (method MethodBase, index int32) -> MemberLookup
+                        .GetClrMethodParameterTypeSymbol(
+                        effectiveReceiverType ?? receiver?.Type ?? TypeSymbol.Error,
+                        method,
+                        index,
+                        if method is MethodInfo info {
+                            recoverTypeArgSymbols(info, true)
+                        } else {
+                            default(ImmutableArray[TypeSymbol?])
+                        }
+                    ),
                     supplementaryInterfaceCheck: supplementaryInterfaceCheck,
                     constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments),
                     structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
@@ -5872,6 +5883,17 @@ internal partial class ExpressionBinder {
                                 cast[IReadOnlyList[string]](argumentNames)
                             },
                             recoverTypeArgSymbols: recoverTypeArgSymbols,
+                            symbolicParameterType: (method MethodBase, index int32) -> MemberLookup
+                                .GetClrMethodParameterTypeSymbol(
+                                effectiveReceiverType ?? receiver?.Type ?? TypeSymbol.Error,
+                                method,
+                                index,
+                                if method is MethodInfo info {
+                                    recoverTypeArgSymbols(info, true)
+                                } else {
+                                    default(ImmutableArray[TypeSymbol?])
+                                }
+                            ),
                             supplementaryInterfaceCheck: supplementaryInterfaceCheck,
                             constantNarrowingArgumentCheck: MakeConstantNarrowingArgumentCheck(arguments),
                             structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(

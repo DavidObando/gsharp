@@ -2171,6 +2171,11 @@ internal partial class ExpressionBinder {
                     nativeConversions: conversions,
                     openGenericDefinition: openGenericDefinition,
                     symbolicTypeArguments: symbolicTypeArgs
+                ),
+                symbolicParameterType: (method MethodBase, index int32) -> MemberLookup.GetClrMethodParameterTypeSymbol(
+                    BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
+                    method,
+                    index
                 )
             )
             switch resolution.Outcome {

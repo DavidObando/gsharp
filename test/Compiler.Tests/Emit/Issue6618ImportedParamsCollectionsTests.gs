@@ -260,6 +260,87 @@ func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
     }
 
     @Fact
+    func RetainingBuilderCannotEscape() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func leak(x int32) Retained[int32] -> Contracts.EchoRetained(x, x)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0219", log, StringComparison.Ordinal)
+            let (safeExit, safeLog) = fixture.Compile(`import Probe
+func safe(x int32) int32 -> Contracts.EchoRetained(x, x).Length
+`, library: true)
+            Assert.True(safeExit == 0, "$mode: $safeLog")
+        }
+    }
+
+    @Fact
+    func SymbolicCarrierPreferenceRequiresIdenticalElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).Pick()
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            let (staticExit, staticLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Contracts.Dual[A, B]()
+`, library: true)
+            Assert.NotEqual(0, staticExit)
+            Assert.Contains("GS0160", staticLog, StringComparison.Ordinal)
+            let (constraintExit, constraintLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f[T IDual[A, B] notnull](x T) string -> x.Pick()
+`, library: true)
+            Assert.NotEqual(0, constraintExit)
+            Assert.Contains("GS0160", constraintLog, StringComparison.Ordinal)
+            let (constraintSafeExit, constraintSafeLog) = fixture.Compile(`import Probe
+class A { }
+func f[T IDual[A, A] notnull](x T) string -> x.Pick()
+`, library: true)
+            Assert.True(constraintSafeExit == 0, "$mode: $constraintSafeLog")
+            let (ctorExit, ctorLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() Dual[A, B] -> Dual[A, B]()
+`, library: true)
+            Assert.NotEqual(0, ctorExit)
+            Assert.Contains("GS0160", ctorLog, StringComparison.Ordinal)
+            let (indexExit, indexLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0)[nil]
+`, library: true)
+            Assert.NotEqual(0, indexExit)
+            Assert.True(indexLog.Contains("GS0266", StringComparison.Ordinal), indexLog)
+            let (emptyIndexExit, emptyIndexLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0)[0]
+`, library: true)
+            Assert.NotEqual(0, emptyIndexExit)
+            Assert.True(emptyIndexLog.Contains("GS0266", StringComparison.Ordinal), emptyIndexLog)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Contracts.Dual[A, A]())
+Console.WriteLine(Dual[A, A]().Kind)
+Console.WriteLine(Dual[A, A](0).Pick())
+Console.WriteLine(Dual[A, A](0)[A()])
+Console.WriteLine(Dual[A, A](0)[0])
+`, "span\nspan\nspan\nspan\nspan\n")
+    }
+
+    @Fact
     func EmptySpanOverloadsWithDifferentElementsAreAmbiguous() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -494,6 +575,32 @@ namespace Probe {
    public T this[int index] => values[index];
  }
  public static class BagBuilder { public static Bag<T> Create<T>(ReadOnlySpan<T> items) => new(items.ToArray()); }
+ [CollectionBuilder(typeof(RetainedBuilder), "Create")]
+ public readonly ref struct Retained<T> : IEnumerable<T> {
+  private readonly ReadOnlySpan<T> values;
+  public Retained(ReadOnlySpan<T> values) => this.values = values;
+  public int Length => values.Length;
+  IEnumerator<T> IEnumerable<T>.GetEnumerator() => throw new NotSupportedException();
+  IEnumerator IEnumerable.GetEnumerator() => throw new NotSupportedException();
+ }
+ public static class RetainedBuilder { public static Retained<T> Create<T>(ReadOnlySpan<T> values) => new(values); }
+ public interface IDual<T, U> {
+  string Pick(params T[] xs);
+  string Pick(params ReadOnlySpan<U> xs);
+ }
+ public class Dual<T, U> {
+  public string Kind;
+  public Dual(int marker) => Kind = "fixed";
+  public Dual(params T[] xs) => Kind = "array";
+  public Dual(params ReadOnlySpan<U> xs) => Kind = "span";
+  public string Pick(params T[] xs) => "array";
+  public string Pick(params ReadOnlySpan<U> xs) => "span";
+  public string this[params T[] xs] => "array";
+  public string this[params ReadOnlySpan<U> xs] => "span";
+  public string this[int marker, params T[] xs] => "array";
+  public string this[int marker, params ReadOnlySpan<U> xs] => "span";
+ }
+
  public class Extended { public int Last; }
  public static class Extensions {
   extension(Extended e) {
@@ -552,12 +659,15 @@ namespace Probe {
   public static string PickBoth(params ReadOnlySpan<int> xs) => "read";
   public static string PickBoth(params Span<int> xs) => "write";
   public static string CSharpPickBoth() => PickBoth(1, 2);
+  public static string Dual<T, U>(params T[] xs) => "array";
+  public static string Dual<T, U>(params ReadOnlySpan<U> xs) => "span";
   public static int GenericBuilder<T>(params Bag<T> xs) => xs.Length;
   public static string TypeName<T>(params ReadOnlySpan<T> xs) => typeof(T).Name;
   public static string BuilderTypeName<T>(params Bag<T> xs) => typeof(T).Name;
   public static Bag<int> GetBuilder() => new(new int[] { 8, 9 });
   public static int Builder(params Bag<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] + xs[1] : 0);
   public static ReadOnlySpan<int> Echo([System.Diagnostics.CodeAnalysis.UnscopedRef] params ReadOnlySpan<int> xs) => xs;
+  public static Retained<int> EchoRetained([System.Diagnostics.CodeAnalysis.UnscopedRef] params Retained<int> xs) => xs;
  }
 }`
     }
