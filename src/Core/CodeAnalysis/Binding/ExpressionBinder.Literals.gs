@@ -1791,7 +1791,9 @@ internal partial class ExpressionBinder {
             // which is exactly what closing `Converter`/`Func` over a
             // MetadataLoadContext type argument produces.
             var parameterType = parameters[parameterIndex].ParameterType
-            if isExpanded && parameterIndex == paramsIndex && parameterType.GetElementType() is {} elementType {
+            if isExpanded && parameterIndex == paramsIndex && ClrOverloadResolution.GetParamsElementClrType(
+                parameterType
+            ) is {} elementType {
                 parameterType = elementType
             }
             var targetParameterTypes = default(ImmutableArray[TypeSymbol])
@@ -1824,9 +1826,9 @@ internal partial class ExpressionBinder {
                 symbolicTarget = ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
             }
             if symbolicTarget != nil && isExpanded && parameterIndex == paramsIndex {
-                let elements = symbolicTarget.GetElementPositions()
-                symbolicTarget = if elements.Length == 1 {
-                    elements[0]
+                let element = VariadicCarriers.GetElementType(symbolicTarget)
+                symbolicTarget = if element != TypeSymbol.Error {
+                    element
                 } else {
                     default(TypeSymbol?)
                 }
@@ -1973,7 +1975,7 @@ internal partial class ExpressionBinder {
             if isExpanded && paramIndex == paramsIndex && ClrOverloadResolution.IsParamsArrayParameter(
                 parameters[paramIndex]
             ) &&
-                targetType.GetElementType() is {} elementType {
+                ClrOverloadResolution.GetParamsElementClrType(targetType) is {} elementType {
                 targetType = elementType
             }
             if argSyntax is InterpolatedStringExpressionSyntax interpolated &&
@@ -4860,19 +4862,10 @@ internal partial class ExpressionBinder {
             }
             let parameter = parameters[paramIndex]
             var parameterType = parameter.ParameterType
-            if isExpanded && paramIndex == parameters.Length - 1 && parameter.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> string.Equals(
-                    attribute.AttributeType.FullName,
-                    "System.ParamArrayAttribute",
-                    StringComparison.Ordinal
-                )
-            ) &&
-                parameterType.IsArray {
-                parameterType = Invariant.Required(
-                    parameterType.GetElementType(),
-                    "a params array has an element type",
-                    expression: "parameterType.GetElementType()"
-                )
+            if isExpanded && paramIndex == parameters.Length - 1 && ClrOverloadResolution.IsParamsArrayParameter(
+                parameter
+            ) {
+                parameterType = ClrOverloadResolution.GetParamsElementClrType(parameterType) ?? parameterType
             }
             // Issue #377 sub-item 1: accept a by-ref handler-typed parameter
             // (e.g. `ref DefaultInterpolatedStringHandler`). Peel before

@@ -4548,10 +4548,10 @@ internal class MemberLookup {
                     }
                     var parameterType = parameters[parameterIndex].ParameterType
                     if hasParams && parameterIndex == parameters.Length - 1 && string.IsNullOrEmpty(argumentName) &&
-                        parameterType.IsArray &&
                         !(symbolicArgTypes[i] is SliceTypeSymbol) &&
-                        !(symbolicArgTypes[i] is ArrayTypeSymbol) {
-                        parameterType = parameterType.GetElementType()!!
+                        !(symbolicArgTypes[i] is ArrayTypeSymbol) &&
+                        ClrOverloadResolution.GetParamsElementClrType(parameterType) is {} elementType {
+                        parameterType = elementType
                         nextPositionalParameter = parameterIndex
                     }
                     if IsErasureOnlyEnumMatch(parameterType, symbolicArgTypes[i]) {
@@ -8956,7 +8956,21 @@ internal class MemberLookup {
                     hasBetterPassingMode = true
                 }
             }
-            return hasBetterPassingMode
+            if hasBetterPassingMode {
+                return true
+            }
+            if candidateIsExpanded &&
+                otherIsExpanded &&
+                candidateParameters.Length == otherParameters.Length &&
+                candidateParameters.Length > 0 &&
+                ClrOverloadResolution.IsParamsArrayParameter(candidateParameters[^1]) &&
+                ClrOverloadResolution.IsParamsArrayParameter(otherParameters[^1]) {
+                return ClrOverloadResolution.PreferExpandedCarrier(
+                    candidateParameters[^1].ParameterType,
+                    otherParameters[^1].ParameterType
+                )
+            }
+            return false
         }
 
         private func ClassifySymbolicIndexerConversion(source BoundExpression, target TypeSymbol)(
@@ -9954,11 +9968,9 @@ internal class MemberLookup {
                 }
                 var slot = ClrNullability.GetParameterTypeSymbol(parameter)
                 if paramsElement {
-                    let elements = ConversionMetadataHelpers.GetElementPositions(slot)
-                    slot = if elements.Length == 1 {
-                        elements[0]
-                    } else {
-                        slot
+                    let element = VariadicCarriers.GetElementType(slot)
+                    if element != TypeSymbol.Error {
+                        slot = element
                     }
                 }
                 return if slot.ReferenceNullability == ReferenceNullabilityKind.Platform {
@@ -9968,7 +9980,7 @@ internal class MemberLookup {
                 }
             }
             if isExpanded && openParams.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(openParams[^1]) &&
-                openParams[^1].ParameterType.GetElementType() is Type paramsElementType {
+                ClrOverloadResolution.GetParamsElementClrType(openParams[^1].ParameterType) is Type paramsElementType {
                 let paramsIndex = openParams.Length - 1
                 let fixedPairs = Math.Min(paramsIndex, argumentCount)
                 for var i = 0; i < fixedPairs; i++ {
@@ -9985,7 +9997,7 @@ internal class MemberLookup {
                     )
                 }
                 let layoutParams = ClrNullability.GetOpenParameterDefinition(openParams[^1])
-                let layoutParamsElement = layoutParams.ParameterType.GetElementType()
+                let layoutParamsElement = ClrOverloadResolution.GetParamsElementClrType(layoutParams.ParameterType)
                 for var i = paramsIndex; i < argumentCount; i++ {
                     UnifyForMethodTypeArgs(
                         paramsElementType,

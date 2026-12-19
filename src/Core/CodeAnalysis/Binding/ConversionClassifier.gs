@@ -66,6 +66,40 @@ internal class ConversionClassifier {
 
     internal prop MemberLookup MemberLookup -> memberLookup
     internal prop References ReferenceResolver? -> binderCtx.References
+
+    internal func IsAccessibleBuilder(method MethodInfo) bool {
+        let owner = method.DeclaringType
+        if owner == nil {
+            return false
+        }
+        let includeInternal = binderCtx.CanAccessInternalMembers(owner.Assembly)
+        if !ClrMemberVisibility.IsVisible(method, includeInternal) &&
+            !(
+            binderCtx.HasClrFamilyAccess(owner, getCurrentFunction()) &&
+                (
+                ClrMemberVisibility.IsVisibleFromDerived(method, includeInternal) ||
+                    (includeInternal && method.IsFamilyAndAssembly)
+            )
+        ) {
+            return false
+        }
+        var current Type? = owner
+        while current != nil {
+            if current.IsNested {
+                if !ClrMemberVisibility.IsNestedTypeVisible(
+                    current,
+                    includeInternal,
+                    binderCtx.HasClrFamilyAccess(current.DeclaringType, getCurrentFunction())
+                ) {
+                    return false
+                }
+            } else if !current.IsPublic && !includeInternal {
+                return false
+            }
+            current = current.DeclaringType
+        }
+        return true
+    }
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
     private let isFormattableStringTargetType(TypeSymbol) -> bool

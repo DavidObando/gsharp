@@ -571,6 +571,19 @@ open class Issue5144ConversionHandleBackedTests {
     }
 
     @Fact
+    func VariadicCarrier_StripsOnlyTopLevelNullability() {
+        let set = BuildImageSetWithLibraries([][]uint8{})
+        let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")
+        let stringMeta = RequireWellKnown(set, "System.String")
+        let element = NullableTypeSymbol.Get(stringMeta)
+        let list = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](element))
+        for carrier in[]TypeSymbol{NullableTypeSymbol.Get(list), PlatformTypeSymbol.Get(list)} {
+            Assert.Equal(VariadicCarriers.CarrierKind.List, VariadicCarriers.GetCarrierKind(carrier))
+            Assert.Same(element, VariadicCarriers.GetElementType(carrier))
+        }
+    }
+
+    @Fact
     func Conversion_HandleBacked_NullableConstructedGeneric_RejectedForNonNullTarget() {
         let set = BuildImageSetWithLibraries([][]uint8{})
         let listDef = RequireWellKnown(set, "System.Collections.Generic.List`1")

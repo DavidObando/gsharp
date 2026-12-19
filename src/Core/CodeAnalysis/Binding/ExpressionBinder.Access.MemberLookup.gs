@@ -5153,18 +5153,67 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         diagnosticLocation TextLocation,
         indexSyntaxes GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[ExpressionSyntax]? = nil,
-        singleIndexSyntax ExpressionSyntax? = nil
+        singleIndexSyntax ExpressionSyntax? = nil,
+        alreadyPacked bool = false
     ) ImmutableArray[BoundExpression] {
         let indexParameters = indexer.GetIndexParameters()
+        let ReadParameterType = func (index int32) TypeSymbol {
+            let accessor = indexer.GetMethod ?? indexer.SetMethod
+            if accessor != nil && index == indexParameters.Length - 1 && ClrOverloadResolution.IsParamsArrayParameter(
+                indexParameters[index]
+            ) {
+                return MemberLookup.GetClrMethodParameterTypeSymbol(targetType, accessor, index)
+            }
+            return MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, index)
+        }
+        let suppliedIndexCount = if indexSyntaxes != nil {
+            indexSyntaxes.Count
+        } else if singleIndexSyntax != nil {
+            1
+        } else {
+            arguments.Length
+        }
+        if !alreadyPacked &&
+            indexParameters.Length > 0 &&
+            arguments.Length == indexParameters.Length &&
+            suppliedIndexCount < indexParameters.Length &&
+            ClrOverloadResolution.IsParamsArrayParameter(indexParameters[^1]) &&
+            !indexParameters[^1].ParameterType.IsArray &&
+            arguments[^1] is BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}} emptyArray {
+            let carrier = ReadParameterType(indexParameters.Length - 1)
+            let element = VariadicCarriers.GetElementType(carrier)
+            if element != TypeSymbol.Error {
+                return BindClrIndexerArguments(
+                    targetType,
+                    indexer,
+                    arguments.SetItem(
+                        indexParameters.Length - 1,
+                        VariadicCarriers.WrapImportedParams(
+                            conversions,
+                            Diagnostics,
+                            emptyArray.Syntax,
+                            indexParameters[^1].ParameterType,
+                            carrier,
+                            element,
+                            emptyArray
+                        )
+                    ),
+                    diagnosticLocation,
+                    indexSyntaxes,
+                    singleIndexSyntax,
+                    alreadyPacked: true
+                )
+            }
+        }
         // Issue #6388: pack expanded `params` indexer arguments (e.g. `this[params Index[] keys]`,
         // `this[params object[] keys]`, `this[params int[] keys]`) when called in expanded form.
-        if indexParameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+        if !alreadyPacked && indexParameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
             indexParameters[indexParameters.Length - 1]
         ) &&
-            arguments.Length >= indexParameters.Length {
+            arguments.Length >= indexParameters.Length - 1 {
             let paramsIndex = indexParameters.Length - 1
             let paramsParamInfo = indexParameters[paramsIndex]
-            let rawParamsParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, paramsIndex)
+            let rawParamsParamType = ReadParameterType(paramsIndex)
             let paramsElemType = VariadicCarriers.GetElementType(rawParamsParamType)
             let paramsParamType = if !paramsParamInfo.ParameterType.IsByRef && ClrNullability.HasAllowNull(
                 paramsParamInfo
@@ -5173,17 +5222,23 @@ internal partial class ExpressionBinder {
             } else {
                 rawParamsParamType
             }
-            let paramsArg = arguments[paramsIndex]
-            let isBareDefault = paramsArg is BoundDefaultExpression &&
-                paramsArg.Type == TypeSymbol.Error &&
-                paramsArg.Syntax is DefaultExpressionSyntax{TypeClause: nil}
-            let isNilLiteral = paramsArg is BoundLiteralExpression{Value: nil}
-            let hasNormalFormConversion = isBareDefault ||
-                (isNilLiteral && paramsParamType.AdmitsNil) ||
-                Conversion.Classify(paramsArg.Type, paramsParamType).IsImplicit ||
-                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(paramsArg.Type, paramsParamType)
+            let hasNormalFormConversion = if arguments.Length <= paramsIndex {
+                false
+            } else {
+                let paramsArg = arguments[paramsIndex]
+                let isBareDefault = paramsArg is BoundDefaultExpression &&
+                    paramsArg.Type == TypeSymbol.Error &&
+                    paramsArg.Syntax is DefaultExpressionSyntax{TypeClause: nil}
+                let isNilLiteral = paramsArg is BoundLiteralExpression{Value: nil}
+                isBareDefault || (isNilLiteral && paramsParamType.AdmitsNil) || Conversion.Classify(
+                    paramsArg.Type,
+                    paramsParamType
+                )
+                    .IsImplicit ||
+                    ConversionClassifier.HasUserDefinedImplicitConversionForTypes(paramsArg.Type, paramsParamType)
+            }
             let needsPacking = paramsElemType != TypeSymbol.Error &&
-                (arguments.Length > indexParameters.Length || !hasNormalFormConversion)
+                (arguments.Length != indexParameters.Length || !hasNormalFormConversion)
             if needsPacking {
                 let packedBuilder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length - paramsIndex)
                 for var pi = paramsIndex; pi < arguments.Length; pi++ {
@@ -5211,7 +5266,17 @@ internal partial class ExpressionBinder {
                 for var fi = 0; fi < paramsIndex; fi++ {
                     fixedBuilder.Add(arguments[fi])
                 }
-                fixedBuilder.Add(packedArray)
+                fixedBuilder.Add(
+                    VariadicCarriers.WrapImportedParams(
+                        conversions,
+                        Diagnostics,
+                        packedArray.Syntax,
+                        paramsParamInfo.ParameterType,
+                        rawParamsParamType,
+                        paramsElemType,
+                        packedArray
+                    )
+                )
                 if paramsIndex == 0 {
                     return fixedBuilder.MoveToImmutable()
                 }
@@ -5221,16 +5286,10 @@ internal partial class ExpressionBinder {
                     fixedBuilder.MoveToImmutable(),
                     diagnosticLocation,
                     indexSyntaxes,
-                    singleIndexSyntax
+                    singleIndexSyntax,
+                    alreadyPacked: true
                 )
             }
-        }
-        let suppliedIndexCount = if indexSyntaxes != nil {
-            indexSyntaxes.Count
-        } else if singleIndexSyntax != nil {
-            1
-        } else {
-            arguments.Length
         }
         let indexerCallerInfo = CallerInfo.ForPositionalClrCall(
             diagnosticLocation,
@@ -5249,7 +5308,7 @@ internal partial class ExpressionBinder {
         if arguments.Length < indexParameters.Length {
             let paramTypeOverrides = Dictionary[int32, TypeSymbol](indexParameters.Length - arguments.Length)
             for var i = arguments.Length; i < indexParameters.Length; i++ {
-                var omittedParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+                var omittedParamType = ReadParameterType(i)
                 if omittedParamType is ByRefTypeSymbol omittedByRef && indexParameters[i].ParameterType.IsByRef {
                     omittedParamType = omittedByRef.PointeeType
                 }
@@ -5271,7 +5330,7 @@ internal partial class ExpressionBinder {
                     indexParameters[i]
                 )
                     .HasAny {
-                    var omittedParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+                    var omittedParamType = ReadParameterType(i)
                     if omittedParamType is ByRefTypeSymbol omittedByRef && indexParameters[i].ParameterType.IsByRef {
                         omittedParamType = omittedByRef.PointeeType
                     }
@@ -5289,6 +5348,29 @@ internal partial class ExpressionBinder {
                 orderedArguments = rebuilt.MoveToImmutable()
             }
         }
+        if !alreadyPacked &&
+            indexParameters.Length > 0 &&
+            arguments.Length < indexParameters.Length &&
+            ClrOverloadResolution.IsParamsArrayParameter(indexParameters[^1]) &&
+            !indexParameters[^1].ParameterType.IsArray &&
+            orderedArguments[^1] is BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}} emptyArray {
+            let carrier = ReadParameterType(indexParameters.Length - 1)
+            let element = VariadicCarriers.GetElementType(carrier)
+            if element != TypeSymbol.Error {
+                orderedArguments = orderedArguments.SetItem(
+                    indexParameters.Length - 1,
+                    VariadicCarriers.WrapImportedParams(
+                        conversions,
+                        Diagnostics,
+                        emptyArray.Syntax,
+                        indexParameters[^1].ParameterType,
+                        carrier,
+                        element,
+                        emptyArray
+                    )
+                )
+            }
+        }
         let converted = ImmutableArray.CreateBuilder[BoundExpression](orderedArguments.Length)
         for var i = 0; i < orderedArguments.Length; i++ {
             var syntax ExpressionSyntax? = nil
@@ -5298,7 +5380,7 @@ internal partial class ExpressionBinder {
                 syntax = singleIndexSyntax
             }
             let location = syntax?.Location ?? diagnosticLocation
-            var parameterType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+            var parameterType = ReadParameterType(i)
             if i < indexParameters.Length && !indexParameters[i].ParameterType.IsByRef && ClrNullability.HasAllowNull(
                 indexParameters[i]
             ) {

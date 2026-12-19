@@ -522,8 +522,8 @@ internal partial class ExpressionBinder {
                     continue
                 }
                 var paramSym = ClrNullability.GetParameterTypeSymbol(effectiveParam)
-                if isExpandedSlot && paramSym.GetElementPositions() is [var elemSym] {
-                    paramSym = elemSym
+                if isExpandedSlot {
+                    paramSym = VariadicCarriers.GetElementType(paramSym)
                 }
                 if paramSym is ByRefTypeSymbol byRef && effectiveParam.ParameterType.IsByRef {
                     paramSym = byRef.PointeeType
@@ -3619,8 +3619,7 @@ internal partial class ExpressionBinder {
             try {
                 var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                 if ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
-                    delegateType.IsArray &&
-                    delegateType.GetElementType() is {} paramsDelegateElem {
+                    ClrOverloadResolution.GetParamsElementClrType(delegateType) is {} paramsDelegateElem {
                     delegateType = paramsDelegateElem
                 }
                 if MemberLookup.TryGetExpressionTreeDelegateType(delegateType, out var unwrapped) && unwrapped != nil {
@@ -5555,11 +5554,11 @@ internal partial class ExpressionBinder {
                         ClrNullability.GetParameterTypeSymbol(ownParams[ownSlot])
                     }
                     if useOwnParamsElement {
-                        let ownElements = ownTarget.GetElementPositions()
-                        if ownElements.IsDefaultOrEmpty {
+                        let ownElement = VariadicCarriers.GetElementType(ownTarget)
+                        if ownElement == TypeSymbol.Error {
                             continue
                         }
-                        ownTarget = ownElements[0]
+                        ownTarget = ownElement
                     }
                     if conversions.ClassifyArgumentConversion(argument, ownTarget).IsImplicit ||
                         IsImplicitConstantNarrowingArgument(argument, ownTarget) ||
@@ -5567,15 +5566,12 @@ internal partial class ExpressionBinder {
                         return true
                     }
                     if !useOwnParamsElement && ownParamsIndex >= 0 && ownSlot == ownParamsIndex {
-                        let ownElements = ownTarget.GetElementPositions()
-                        if !ownElements.IsDefaultOrEmpty &&
+                        let ownElement = VariadicCarriers.GetElementType(ownTarget)
+                        if ownElement != TypeSymbol.Error &&
                             (
-                            conversions.ClassifyArgumentConversion(argument, ownElements[0]).IsImplicit ||
-                                IsImplicitConstantNarrowingArgument(argument, ownElements[0]) ||
-                                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
-                                argument.Type,
-                                ownElements[0]
-                            )
+                            conversions.ClassifyArgumentConversion(argument, ownElement).IsImplicit ||
+                                IsImplicitConstantNarrowingArgument(argument, ownElement) ||
+                                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argument.Type, ownElement)
                         ) {
                             return true
                         }
@@ -5622,8 +5618,8 @@ internal partial class ExpressionBinder {
                         continue
                     }
                     var paramClr = parameters[slot].ParameterType
-                    if isParamsElement && paramClr.IsArray {
-                        paramClr = paramClr.GetElementType() ?? paramClr
+                    if isParamsElement {
+                        paramClr = ClrOverloadResolution.GetParamsElementClrType(paramClr) ?? paramClr
                     }
                     if paramClr.IsByRef {
                         paramClr = paramClr.GetElementType() ?? paramClr
@@ -6572,8 +6568,9 @@ internal partial class ExpressionBinder {
         if arityMatching.Count == 0 {
             return false
         }
-        let IsArrayOrSliceBranchy = func (argument BoundExpression) bool {
-            if ConversionMetadataHelpers.IsAnyArrayType(argument.Type) {
+        let HasCarrierShapedBranch = func (argument BoundExpression, carrier TypeSymbol, arrayCarrier bool) bool {
+            if (arrayCarrier && ConversionMetadataHelpers.IsAnyArrayType(argument.Type)) ||
+                Conversion.ClassifyNonStructural(argument.Type, carrier).IsImplicit {
                 return true
             }
             let leaves = List[(Branch BoundExpression, StripTopLevelNullable bool)]()
@@ -6592,7 +6589,8 @@ internal partial class ExpressionBinder {
                 if leafType == TypeSymbol.Null || leafType == TypeSymbol.Never {
                     continue
                 }
-                if ConversionMetadataHelpers.IsAnyArrayType(leafType) {
+                if (arrayCarrier && ConversionMetadataHelpers.IsAnyArrayType(leafType)) ||
+                    Conversion.ClassifyNonStructural(leafType, carrier).IsImplicit {
                     return true
                 }
             }
@@ -6609,7 +6607,6 @@ internal partial class ExpressionBinder {
             if !isDeferred && !TryGetUnifiedBranchySyntax(arguments[i], out branchySyntax) {
                 continue
             }
-            let argIsArrayShaped = IsArrayOrSliceBranchy(arguments[i])
             var commonTarget TypeSymbol? = nil
             var targetsDisagree = false
             for entry in arityMatching {
@@ -6619,8 +6616,6 @@ internal partial class ExpressionBinder {
                 if entry.ParamsIndex >= 0 {
                     if entry.IsExpanded && paramIndex >= entry.ParamsIndex {
                         paramIndex = entry.ParamsIndex
-                        useParamsElement = true
-                    } else if !entry.IsExpanded && paramIndex == entry.ParamsIndex && !argIsArrayShaped {
                         useParamsElement = true
                     }
                 }
@@ -6641,13 +6636,22 @@ internal partial class ExpressionBinder {
                         ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                     }
                 )
+                if !entry.IsExpanded &&
+                    paramIndex == entry.ParamsIndex &&
+                    !HasCarrierShapedBranch(
+                    arguments[i],
+                    candidateTarget,
+                    parameters[paramIndex].ParameterType.IsArray
+                ) {
+                    useParamsElement = true
+                }
                 if useParamsElement {
-                    let elements = candidateTarget.GetElementPositions()
-                    if elements.IsDefaultOrEmpty {
+                    let element = VariadicCarriers.GetElementType(candidateTarget)
+                    if element == TypeSymbol.Error {
                         targetsDisagree = true
                         break
                     }
-                    candidateTarget = elements[0]
+                    candidateTarget = element
                 } else if !parameters[paramIndex].ParameterType.IsByRef && ClrNullability.HasAllowNull(
                     parameters[paramIndex]
                 ) {
@@ -8737,7 +8741,8 @@ internal partial class ExpressionBinder {
                 }
                 // A `params Func[...][]` slot receives the lambda through the array
                 // element type in expanded form.
-                return parameterType.IsArray && parameterType.GetElementType() is {} elementType &&
+                return ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
+                    ClrOverloadResolution.GetParamsElementClrType(parameterType) is {} elementType &&
                     MatchesDelegateArity(elementType, arity)
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 determined = false
