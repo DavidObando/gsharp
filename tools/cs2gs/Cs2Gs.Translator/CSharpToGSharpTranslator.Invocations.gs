@@ -12671,10 +12671,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
-            case _ is ILiteralOperation or
-                IDefaultValueOperation or
-                ILocalReferenceOperation or
-                IParameterReferenceOperation: true
+            case _ is ILiteralOperation or IDefaultValueOperation: true
+            case local is ILocalReferenceOperation: local.Local.RefKind == RefKind.None
+            case parameter is IParameterReferenceOperation: parameter.Parameter.RefKind == RefKind.None
+            case field is IFieldReferenceOperation: field.Field.IsConst
             case declaration is IDeclarationExpressionOperation: this.ArgumentIsInert(declaration.Expression)
             case conversion is IConversionOperation when conversion.IsImplicit &&
                 !conversion.IsChecked &&
