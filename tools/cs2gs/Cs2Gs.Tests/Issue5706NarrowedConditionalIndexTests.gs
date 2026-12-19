@@ -215,6 +215,42 @@ public static class Demo
         Assert.DoesNotContain("param!!", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func NullableCallReceiver_ArgumentEffectsPrecedeTheNullFailure() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Node { public void Touch(int value) { Demo.Trace += "t"; } public void TouchAll(params int[] values) { } public bool Test(int value) { return true; } }
+public static class Demo {
+    public static string Trace = "";
+    static Node? Missing() { Trace += "r"; return null; }
+    static int Mark() { Trace += "a"; return 1; }
+    static int Replace(ref Node? node) { Trace += "b"; node = new Node(); return 2; }
+    static int Fail() { Trace += "c"; throw new InvalidOperationException(); }
+    public static void Simple(Node? node) { node.Touch(1); }
+    public static string Run() {
+        try { Missing().Touch(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        Node? node = null;
+        try { node.Touch(Replace(ref node)); } catch (NullReferenceException) { Trace += "!"; }
+        node = null;
+        try { node!.Touch(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { node.Touch(Fail()); } catch (InvalidOperationException) { Trace += "?"; }
+        try { node.TouchAll(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { ((node!)).Touch(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        Action<int>? callback = null;
+        try { callback(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { callback.Invoke(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        bool gate = false;
+        if (gate && node.Test(Mark())) Trace += "t";
+        return Trace;
+    }
+}
+`, strictIl: true, expectedOutput: "ra!b!a!c?a!a!a!a!")
+        Assert.DoesNotContain("Missing()!!.Touch(Mark())", printed, StringComparison.Ordinal)
+        Assert.Contains("node!!.Touch(1)", printed, StringComparison.Ordinal)
+    }
+
     @Theory
     @InlineData("key == null", "if (!Wrap(ref key)) return \"\";", "Nullable`1", true)
     @InlineData("key == null", "if (Look(in key).Length == 0) return \"\";", "Int32", true)

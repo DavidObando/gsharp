@@ -3261,69 +3261,50 @@ partial class CSharpToGSharpTranslator {
             if translated is ConditionalReceiverExpression {
                 return translated
             }
-            // Issue #5935: Nullable<T> members and extensions consume the nullable value itself.
-            // A receiver assertion would unwrap it to T and change member binding or null behavior.
+            if !this.IteratorForeachReceiverRequiresAssertion(recv) && !this.IsNullableForEachBindingUse(recv) &&
+                !this.YieldsValueNilableBeyondItsCSharpType(recv) && this.GSharpExpressionIsStaticallyNonNull(
+                recv,
+                translated
+            ) {
+                return ParenthesizeIfBareNumericLiteral(translated)
+            }
+            if this.ReceiverRequiresNonNullAssertion(recv) {
+                translated = EnsureNonNullAssertion(translated)
+            }
+            return ParenthesizeIfBareNumericLiteral(translated)
+        }
+
+        private func ReceiverRequiresNonNullAssertion(recv Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) bool {
+            // Issue #5935: Nullable<T> members consume the nullable value itself.
+            // ADR-0186: gsc checks a T! receiver without an explicit assertion,
+            // except when ADR-0169 retargets it to the nullable G# analyzer API (#4287).
             if this
                 .context
                 .GetRawCSharpExpressionType(recv, RawRoslynTypeReason.SyntaxDispatch)
                 ?.OriginalDefinition
-                .SpecialType == SpecialType.System_Nullable_T {
-                return translated
+                .SpecialType == SpecialType.System_Nullable_T ||
+                (!this.IsGSharpNullableAnalyzerExpression(recv) && this.PlatformTypedImportNeedsNoBridge(recv)) {
+                return false
             }
-            // ADR-0186 step 6 (PR 0): a read of oblivious CLR metadata is `T!`
-            // in G#, and gsc checks a `T!` receiver itself (§4).
-            //
-            // Issue #4287: not when ADR-0169 analyzer mode RETARGETS the member
-            // onto the G# analyzer API. The emitted read is then that API's
-            // member, which is `T?` (`method.ContainingType`), not the imported
-            // Roslyn position, and a call on it reports GS0159 without `!!`.
-            if !this.IsGSharpNullableAnalyzerExpression(recv) && this.PlatformTypedImportNeedsNoBridge(recv) {
-                return translated
-            }
-            let iteratorForeachReceiverRequiresAssertion = this.IteratorForeachReceiverRequiresAssertion(recv)
-            let nullableForEachBindingRequiresAssertion = this.IsNullableForEachBindingUse(recv)
-            let emittedNilableReceiverRequiresAssertion = this.YieldsValueNilableBeyondItsCSharpType(recv)
-            let composedReceiverMayBeNull = this.ComposedReceiverMayBeNull(recv)
-            if !iteratorForeachReceiverRequiresAssertion &&
-                !nullableForEachBindingRequiresAssertion &&
-                !emittedNilableReceiverRequiresAssertion &&
-                this.GSharpExpressionIsStaticallyNonNull(recv, translated) {
-                return ParenthesizeIfBareNumericLiteral(translated)
-            }
-            if iteratorForeachReceiverRequiresAssertion ||
-                nullableForEachBindingRequiresAssertion ||
-                emittedNilableReceiverRequiresAssertion ||
-                this.IsGSharpNullableAnalyzerExpression(recv) ||
+            return this.IteratorForeachReceiverRequiresAssertion(recv) || this.IsNullableForEachBindingUse(recv) ||
+                this.YieldsValueNilableBeyondItsCSharpType(recv) || this.IsGSharpNullableAnalyzerExpression(recv) ||
                 (
                 !this.IsActivePatternBinding(recv) && !this.ExpressionTreeForbidsReceiverAssertion(recv) &&
                     !this.IsGSharpFlowNarrowedLocal(recv) && !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(
                     recv
                 ) &&
                     (
-                    composedReceiverMayBeNull || this.ReceiverNeedsNullForgiveness(recv, isDereferenceReceiver: true) ||
+                    this.ComposedReceiverMayBeNull(recv) || this.ReceiverNeedsNullForgiveness(
+                        recv,
+                        isDereferenceReceiver: true
+                    ) ||
                         this.ReceiverIsNullableReferenceFieldOrProperty(recv) || this.NullableReferenceValueMayBeNull(
                         recv
                     )
                 )
-            ) {
-                translated = EnsureNonNullAssertion(translated)
-            } else if !this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv) {
-                // ADR-0160: a local bound from a C# `as` (`var p = o as object[];`)
-                // has G# type `T?`, because `as` yields `T?` in both languages. In
-                // OBLIVIOUS C# the value is then dereferenced with no null test
-                // (`p[0]`), and Roslyn — which never considers such a local
-                // maybe-null — reports nothing, so none of the predicates above
-                // fire. gsc rejects the dereference (GS0116 / GS0158).
-                //
-                // Asserting here is faithful: C# would raise a
-                // NullReferenceException at this same dereference, and `!!` raises
-                // at exactly the same point. Asserting at the `as` instead would
-                // move the throw earlier and break the guarded shape
-                // (`var p = o as T; if (p != null) …`), which Roslyn DOES flag and
-                // which the predicates above already handle correctly.
-                translated = EnsureNonNullAssertion(translated)
-            }
-            return ParenthesizeIfBareNumericLiteral(translated)
+            ) ||
+                // ADR-0160: `as` produces a nullable G# local even in oblivious C#.
+            (!this.IsWithinExpressionTreeLambda(recv) && this.IsLocalBoundFromAsExpression(recv))
         }
 
         // Issue #4555: a conditional, switch or `??` composition is nilable when

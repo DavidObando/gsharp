@@ -184,6 +184,31 @@ PRAGMA_WARNING restore CS8601
     }
 
     @Fact
+    func AnotherByReferenceMismatch_IsNotHidden() {
+        let source = `
+#nullable enable
+using System.Collections.Generic;
+public class Runner
+{
+    private string? key;
+    private List<string?> values = new List<string?>();
+    private string other = "value";
+    private static void Use(ref string key, ref List<string> values) { }
+    private static void Safe(ref string key, ref string other) { }
+    public void Go() { Use(ref key!, ref values); Safe(ref key!, ref other); }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let printed = GSharpPrinter.Print(unit)
+        Assert.Equal(1, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        Assert.Contains(Compile(printed), (d Diagnostic) -> d.Id == "GS0612")
+    }
+
+    @Fact
     func MetadataCallee_GetsNoSuppression() {
         // Review finding: gsc never reports GS0612 at an imported callee, and
         // an unneeded block can hide a variable the statement declares.
