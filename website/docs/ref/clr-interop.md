@@ -724,6 +724,8 @@ The annotation is a CLR *pseudo-custom* attribute: the binder validates the comb
 
 Managed methods, local function literals, and arrow lambdas use the same parameter descriptor encoding. Use `@field:MarshalAs(...)` on an auto-property or field-like event to annotate its backing field. A field-targeted pseudo-attribute on a member without backing storage reports GS0201. Instance backing fields participate in callback and P/Invoke classification. P/Invoke classification also checks source and imported base-class layouts, including constructed generic bases. Constant-field annotations are validated after the compiler infers the constant type, including constants in shared blocks and interfaces.
 
+Aggregate P/Invoke and unmanaged-callback signatures are validated in a single post-declaration pass, after all type bodies, backing fields, and inferred constant types are complete. Field marshalling descriptors are bound before recursive aggregate checks. Moving an interop declaration before its payload type, including across source files, does not change validation.
+
 **Interaction with `@LibraryImport`.** `@MarshalAs` on a non-string `@LibraryImport` parameter is honoured by writing FieldMarshal rows on both the outer wrapper and the inner P/Invoke parameters. `@MarshalAs` on a `@LibraryImport` *string* parameter is rejected with GS0360 — the function-wide `StringMarshalling:` knob is the canonical per-call lever for string encoding under the source-generator-shaped P/Invoke.
 
 ### Return `@MarshalAs` overrides

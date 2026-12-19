@@ -759,6 +759,65 @@ internal partial class DeclarationBinder {
         return FunctionReturnBindingResult(type, typeIsValueTask, returnRefKind, isAsyncVoid)
     }
 
+    internal func ValidateInteropDeclarations(
+        functions ImmutableArray[FunctionSymbol],
+        structs ImmutableArray[StructSymbol],
+        interfaces ImmutableArray[InterfaceSymbol]
+    ) {
+        let checkedFields = HashSet[FieldSymbol](ReferenceEqualityComparer.Instance)
+        let bindField = (field FieldSymbol?) -> {
+            if field != nil && checkedFields.Add(field) {
+                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+            }
+        }
+        // Finish every descriptor before any recursive aggregate classification.
+        for owner in structs {
+            for field in owner.Fields.AddRange(owner.StaticFields).AddRange(owner.ConstFields) {
+                bindField(field)
+            }
+            for property in owner.Properties.AddRange(owner.StaticProperties) {
+                bindField(property.BackingField)
+            }
+            for eventSymbol in owner.Events.AddRange(owner.StaticEvents) {
+                bindField(eventSymbol.BackingField)
+            }
+        }
+        for owner in interfaces {
+            for field in owner.StaticFields.AddRange(owner.ConstFields) {
+                bindField(field)
+            }
+        }
+        let detector = BlittableDetector()
+        let checkedFunctions = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+        let validateFunction = (function FunctionSymbol) -> {
+            if checkedFunctions.Add(function) {
+                ValidateInteropFunction(function, detector)
+            }
+        }
+        for function in functions {
+            validateFunction(function)
+        }
+        for owner in structs {
+            for function in owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods) {
+                validateFunction(function)
+            }
+        }
+        for owner in interfaces {
+            for function in owner
+                .Methods
+                .AddRange(owner.StaticMethods)
+                .AddRange(owner.PrivateMethods)
+                .AddRange(owner.StaticPrivateMethods) {
+                validateFunction(function)
+            }
+        }
+    }
+
+    internal func ValidateInteropFunction(function FunctionSymbol, detector BlittableDetector) {
+        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics)
+        ValidateUnmanagedCallersOnly(function, detector)
+    }
+
     internal func ValidateUnmanagedCallersOnly(function FunctionSymbol, detector BlittableDetector) {
         let syntax = function.Declaration
         if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) == nil || syntax == nil {

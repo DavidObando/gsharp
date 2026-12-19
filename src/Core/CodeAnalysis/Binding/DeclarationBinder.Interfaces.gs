@@ -997,9 +997,6 @@ internal partial class DeclarationBinder {
                 }
                 staticFieldsBuilder.Add(fieldSymbol)
             }
-            for field in staticFieldsBuilder {
-                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
-            }
             interfaceSymbol.SetStaticFields(staticFieldsBuilder.ToImmutable())
             if constFieldsBuilder.Count > 0 {
                 interfaceSymbol.SetConstFields(constFieldsBuilder.ToImmutable())

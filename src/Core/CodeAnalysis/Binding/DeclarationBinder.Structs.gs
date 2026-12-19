@@ -3352,9 +3352,6 @@ internal partial class DeclarationBinder {
                 }
                 staticFieldsBuilder.Add(fieldSymbol)
             }
-            for field in staticFieldsBuilder {
-                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
-            }
             structSymbol.SetStaticFields(staticFieldsBuilder.ToImmutable())
             // Issue #948: merge any const fields declared inside the shared block
             // with the body-level const fields already installed on the symbol.
@@ -4983,11 +4980,6 @@ internal partial class DeclarationBinder {
         }
         pendingCrossTypeConstFolds.AddRange(unfoldedBoundItems)
         FoldCrossTypeConstInitializers(reportUnfolded)
-        for batch in batches {
-            for item in batch.Items {
-                StructLayoutBinder.BindFieldMarshalAs(item.Field, Diagnostics)
-            }
-        }
     }
 
     internal func RegisterPendingConstInitializerBatch(

@@ -21,10 +21,10 @@ import System.Runtime.InteropServices
 /// (ADR-0096 / issue #762).
 internal shared class PInvokeBinder {
     /// When [`function`](paramref) carries an `@DllImport` or
-    /// `@LibraryImport` annotation, validates the shape and produces
-    /// a (cref:PInvokeMetadata) attached to the symbol. Reports
-    /// GS0322–GS0329 (DllImport) and GS0342–GS0344 (LibraryImport) on any
-    /// malformed input.
+    /// `@LibraryImport` annotation, validates the declaration shape and attaches
+    /// candidate import metadata. The post-declaration interop pass validates
+    /// signatures against complete source layouts and field descriptors, and
+    /// discards import metadata for invalid signatures.
     /// @param function The function symbol being declared.
     /// @param syntax The originating function declaration syntax.
     /// @param diagnostics The diagnostics bag for this binder.
@@ -108,6 +108,65 @@ internal shared class PInvokeBinder {
                 "ref-returning functions are not supported"
             )
         }
+        var hasStringSurface = function.Type == TypeSymbol.String
+        for parameter in function.Parameters {
+            if parameter.Type == TypeSymbol.String {
+                hasStringSurface = true
+                break
+            }
+        }
+        // ADR-0092 §2/§4 — a `string` return is supported: the emitted outer
+        // stub materializes the managed string from the inner P/Invoke's raw
+        // native pointer via `Marshal.PtrToStringUTF8`/`PtrToStringUni`. The
+        // returned native buffer is treated as non-owning (the native side
+        // owns it, e.g. `getenv`), so no free is emitted for the return. An
+        // explicit `StringMarshalling` is still required: `hasStringSurface`
+        // includes return types, so GS0344 fires for a string-return
+        // signature without `Utf8`/`Utf16`.
+        // Extract metadata from the attribute arguments.
+        let metadata PInvokeMetadata? = if isLibraryImport {
+            ExtractLibraryImportMetadata(
+                Invariant.Required(
+                    libraryImport,
+                    "a library import has a resolved LibraryImport attribute",
+                    expression: "libraryImport"
+                ),
+                function,
+                hasStringSurface,
+                diagnostics
+            )
+        } else {
+            ExtractDllImportMetadata(
+                Invariant.Required(
+                    dllImport,
+                    "a DLL import has a resolved DllImport attribute",
+                    expression: "dllImport"
+                ),
+                syntax,
+                function,
+                diagnostics
+            )
+        }
+        if metadata != nil {
+            function.PInvokeMetadata = metadata
+        }
+        return true
+    }
+
+    internal func ValidatePInvokeSignature(
+        function FunctionSymbol,
+        blittableDetector BlittableDetector,
+        diagnostics DiagnosticBag
+    ) {
+        let syntax = function.Declaration
+        let dllImport = KnownAttributes.FindDllImport(function.Attributes)
+        let libraryImport = KnownAttributes.FindLibraryImport(function.Attributes)
+        if syntax == nil || (dllImport == nil && libraryImport == nil) {
+            return
+        }
+        let isLibraryImport = libraryImport != nil && dllImport == nil
+        let identifierLocation = syntax.Identifier.Location
+        let diagnosticCount = diagnostics.Count
         // ADR-0094 / issue #760: parameter ref-kinds (`ref`/`out`/`in`) are now
         // supported on P/Invoke declarations. The pointee type must be
         // byref-marshalling-compatible (blittable primitive or a blittable
@@ -117,13 +176,8 @@ internal shared class PInvokeBinder {
         // Use the parameter-syntax type-clause location for diagnostics so
         // squiggles land on the offending type, not the function name.
         let parameterSyntaxes = syntax.Parameters
-        var hasStringParameter = false
-        let blittableDetector = BlittableDetector()
         for var i = 0; i < function.Parameters.Length; i++ {
             let parameter = function.Parameters[i]
-            if parameter.Type == TypeSymbol.String {
-                hasStringParameter = true
-            }
             var typeLocation = identifierLocation
             if i < parameterSyntaxes.Count && parameterSyntaxes[i].Type is {} typeClause {
                 typeLocation = typeClause.Location
@@ -208,7 +262,6 @@ internal shared class PInvokeBinder {
             }
             diagnostics.ReportPInvokeUnsupportedMarshallingType(typeLocation, parameter.Type?.Name ?? "?")
         }
-        let returnIsString = function.Type == TypeSymbol.String
         if function.Type != TypeSymbol.Void {
             let returnLocation = syntax.Type?.Location ?? identifierLocation
             // ADR-0095 / issue #761: a delegate return is rejected because
@@ -242,42 +295,9 @@ internal shared class PInvokeBinder {
                 diagnostics.ReportPInvokeUnsupportedMarshallingType(returnLocation, function.Type?.Name ?? "?")
             }
         }
-        // ADR-0092 §2/§4 — a `string` return is supported: the emitted outer
-        // stub materializes the managed string from the inner P/Invoke's raw
-        // native pointer via `Marshal.PtrToStringUTF8`/`PtrToStringUni`. The
-        // returned native buffer is treated as non-owning (the native side
-        // owns it, e.g. `getenv`), so no free is emitted for the return. An
-        // explicit `StringMarshalling` is still required: `returnIsString`
-        // feeds `hasStringSurface` below, so GS0344 fires for a string-return
-        // signature without `Utf8`/`Utf16`.
-        // Extract metadata from the attribute arguments.
-        let metadata PInvokeMetadata? = if isLibraryImport {
-            ExtractLibraryImportMetadata(
-                Invariant.Required(
-                    libraryImport,
-                    "a library import has a resolved LibraryImport attribute",
-                    expression: "libraryImport"
-                ),
-                function,
-                hasStringParameter || returnIsString,
-                diagnostics
-            )
-        } else {
-            ExtractDllImportMetadata(
-                Invariant.Required(
-                    dllImport,
-                    "a DLL import has a resolved DllImport attribute",
-                    expression: "dllImport"
-                ),
-                syntax,
-                function,
-                diagnostics
-            )
+        if diagnostics.Count != diagnosticCount {
+            function.PInvokeMetadata = nil
         }
-        if metadata != nil {
-            function.PInvokeMetadata = metadata
-        }
-        return true
     }
 
     /// Returns `true` when [`type`](paramref) is in the v1

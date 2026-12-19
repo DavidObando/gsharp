@@ -79,7 +79,7 @@ partial class Binder {
                     existingMethods
                 )
                 if symbol != nil {
-                    binder.declarations.ValidateUnmanagedCallersOnly(symbol, BlittableDetector())
+                    binder.declarations.ValidateInteropFunction(symbol, BlittableDetector())
                 }
                 binder.declarations.BindPendingParameterDefaultValues()
                 binder.declarations.CheckPendingAttributeUsage()
@@ -146,7 +146,7 @@ partial class Binder {
                     }
                 }
                 if declared != nil {
-                    binder.declarations.ValidateUnmanagedCallersOnly(declared, BlittableDetector())
+                    binder.declarations.ValidateInteropFunction(declared, BlittableDetector())
                 }
             } finally {
                 recordedFailedCalls = CallCandidateRecorder.EndBody(failedCallsScope)

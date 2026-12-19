@@ -13,6 +13,130 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue6072ReturnMarshalAsDriverTests {
+    @Theory
+    @InlineData(false, false, false, "value")
+    @InlineData(true, false, false, "value")
+    @InlineData(false, true, false, "value")
+    @InlineData(true, true, false, "value")
+    @InlineData(false, false, true, "value")
+    @InlineData(true, false, true, "value")
+    @InlineData(false, true, true, "value")
+    @InlineData(true, true, true, "value")
+    @InlineData(false, false, false, "ref")
+    @InlineData(true, false, false, "ref")
+    @InlineData(false, false, false, "return")
+    @InlineData(true, false, false, "return")
+    @InlineData(false, false, false, "backing")
+    @InlineData(true, false, false, "backing")
+    @InlineData(false, false, false, "library")
+    @InlineData(true, false, false, "library")
+    @InlineData(false, false, false, "plain")
+    @InlineData(true, false, false, "plain")
+    func AggregatePInvoke_ValidatesCompletedDeclarations(importFirst bool, nested bool, split bool, kind string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let preamble = "import System.Runtime.InteropServices\n"
+        let annotation = if kind == "library" {
+            "@LibraryImport(\"native\")"
+        } else {
+            "@DllImport(\"native\")"
+        }
+        let signature = if kind == "return" {
+            "func Probe() Payload;"
+        } else if kind == "ref" {
+            "func Probe(ref value Payload) int32;"
+        } else {
+            "func Probe(value Payload) int32;"
+        }
+        let imports = "class Imports {\nshared {\n" + annotation + "\n" + signature + "\n}\n}\n"
+        let storage = if kind == "backing" {
+            "@field:MarshalAs(UnmanagedType.U1) prop Value int32 { get; set; }\n"
+        } else {
+            (
+                if kind == "plain" {
+                    ""
+                } else {
+                    "@MarshalAs(UnmanagedType.U1) "
+                }
+            ) +
+                "var Value int32\n"
+        }
+        let payload = if nested {
+            "struct Payload {\nvar Value Inner\n}\nstruct Inner {\n" + storage + "}\n"
+        } else {
+            "struct Payload {\n" + storage + "}\n"
+        }
+        let first = if importFirst {
+            imports
+        } else {
+            payload
+        }
+        let second = if importFirst {
+            payload
+        } else {
+            imports
+        }
+        let source = preamble +
+            first +
+            (
+            if split {
+                ""
+            } else {
+                second
+            }
+        )
+        let otherSource = preamble + second
+        let otherPath = Path.Combine(fixture.Directory, "other.gs")
+        if split {
+            File.WriteAllText(otherPath, otherSource)
+        }
+        let (code, output) = if split {
+            fixture.TryCompile(source, "deferredInterop6597", false, otherPath)
+        } else {
+            fixture.TryCompile(source, "deferredInterop6597", false)
+        }
+        let emitted = Path.Combine(fixture.Directory, "deferredInterop6597.dll")
+        if kind == "plain" {
+            Assert.True(code == 0, output)
+            IlVerifier.Verify(emitted)
+            using let stream = File.OpenRead(emitted)
+            using let pe = PEReader(stream)
+            let md = pe.GetMetadataReader()
+            let method = md
+                .MethodDefinitions
+                .Select(md.GetMethodDefinition)
+                .Single((m MethodDefinition) -> md.GetString(m.Name) == "Probe")
+            Assert.False(method.GetImport().Module.IsNil)
+            return
+        }
+        Assert.NotEqual(0, code)
+        let diagnosticSource = if split && !importFirst {
+            otherSource
+        } else {
+            source
+        }
+        let typePosition = diagnosticSource.IndexOf(
+            "Payload",
+            diagnosticSource.IndexOf("class Imports", StringComparison.Ordinal),
+            StringComparison.Ordinal
+        )
+        let prefix = diagnosticSource.Substring(0, typePosition)
+        let line = prefix.Count((c char) -> c == '\n') + 1
+        let column = typePosition - prefix.LastIndexOf('\n')
+        let diagnostics = Regex
+            .Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
+            .Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value)
+            .ToArray()
+        Assert.Equal(
+            []string{
+                "GS0349@" + line.ToString() + "," + column.ToString() + "," + line.ToString() +
+                    "," +
+                    (column + "Payload".Length).ToString()
+            },
+            diagnostics
+        )
+        Assert.False(File.Exists(emitted))
+    }
+
     @Fact
     func FieldMarshalAndCharSet_MatchRoslyn() {
         using let fixture = NativeSliceLanguageTests.Fixture()

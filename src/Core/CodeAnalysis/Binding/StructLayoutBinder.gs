@@ -45,7 +45,6 @@ internal shared class StructLayoutBinder {
         // @FieldOffset placements.
         let isExplicit = metadata?.Layout == LayoutKind.Explicit
         for field in structSymbol.Fields {
-            BindFieldMarshalAs(field, diagnostics)
             if KnownAttributes.GetFieldMarshallingAttributes(field).IsDefaultOrEmpty {
                 if isExplicit {
                     // Every field of an Explicit-layout struct or class must carry
@@ -118,7 +117,6 @@ internal shared class StructLayoutBinder {
         }
         if !fieldAttributes.IsDefaultOrEmpty {
             field.SetAttributes(field.Attributes.AddRange(fieldAttributes))
-            BindFieldMarshalAs(field, diagnostics)
         }
     }
 
