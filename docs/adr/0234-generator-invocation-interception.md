@@ -1,0 +1,40 @@
+# ADR-0234: Project invocations and honor generator interceptors
+
+- **Status**: Implemented
+- **Date**: 2026-12-18
+- **Issues**: [#6605](https://github.com/DavidObando/gsharp/issues/6605), [#6607](https://github.com/DavidObando/gsharp/issues/6607)
+- **Related**: [ADR-0145](0145-source-generator-host-native-gsharp.md)
+
+## Context
+
+Declaration-only projection does not expose call sites to invocation-driven source generators.
+A generated C# interceptor refers to a projected C# location, not the original G# source.
+The compiler must not silently use a stale or incompatible interceptor.
+
+## Decision
+
+The generator host adds projected invocation witnesses to its C# declaration projection.
+It orders them by source identity and maps Roslyn interceptor locations back to the original G# call.
+A mapped identity contains the source file name, source checksum, and call position.
+The compiler rejects ambiguous identities instead of selecting a call by hash iteration order.
+The host translates generated C# as before, after it replaces projected location data with the mapped identity.
+
+Before execution lowering, gsc validates mapped `System.Runtime.CompilerServices.InterceptsLocationAttribute` attributes.
+It substitutes a compatible static interceptor for the original static call and preserves argument evaluation order.
+It reports GS0649 for duplicate, stale, unsupported, or incompatible mappings.
+The host reports GS9210 when it cannot map an intercepted projected location.
+The current implementation supports only the call and signature shapes that it validates; it does not claim general C# interceptor compatibility.
+
+## Consequences
+
+Invocation-driven generators can observe supported calls and replace them at execution.
+Editing a source file invalidates its mapped locations and requires generator execution again.
+The mapping order is deterministic for the same source inputs.
+ASP.NET request-delegate generator output still requires [#6623](https://github.com/DavidObando/gsharp/issues/6623) and [#6624](https://github.com/DavidObando/gsharp/issues/6624).
+NativeAOT acceptance remains open in [#6605](https://github.com/DavidObando/gsharp/issues/6605).
+
+## Alternatives considered
+
+Declaration-only projection cannot serve invocation-driven generators.
+ASP.NET-specific rewriting would couple the host to one generator and would not provide general call-site interception.
+Silently ignoring stale or incompatible locations could emit incorrect behavior.

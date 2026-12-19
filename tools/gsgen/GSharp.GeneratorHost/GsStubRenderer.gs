@@ -854,7 +854,7 @@ class GsStubRenderer {
         }
     }
 
-    private func RenderParameters(parameters ImmutableArray[ParameterSymbol], includeDefaults bool = true) string {
+    internal func RenderParameters(parameters ImmutableArray[ParameterSymbol], includeDefaults bool = true) string {
         if parameters.IsDefaultOrEmpty {
             return string.Empty
         }

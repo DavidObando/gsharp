@@ -2756,6 +2756,10 @@ open class Compilation : IDisposable {
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
         }
+        program = InvocationInterceptorLowerer.Lower(program)
+        if program.Diagnostics.Any((diagnostic Diagnostic) -> diagnostic.IsError) {
+            return (nil, program, syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray())
+        }
         let documentationDiagnostics = ValidateDocumentation(program)
         // Issue #5767: fold each conversion of a constant floating operand to its literal before
         // capture boxing and the async and iterator rewriters replace a `const` local read with a
