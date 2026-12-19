@@ -8,25 +8,18 @@ import Cs2Gs.CodeModel.Ast
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
 import Microsoft.CodeAnalysis.Text
 import System
 import System.Collections.Generic
+import System.Globalization
 import System.Linq
 import System.Runtime.CompilerServices
 
-/// Issues #3820 / #3824, ADR-0175: carries C# `#pragma warning
-/// disable/restore` regions naming a G# analyzer diagnostic (`GSA####`)
-/// across into the migrated tree as `@SuppressDiagnostic("GSA####")`
-/// annotations.
-///
-/// Only `GSA` identifiers are translated. Every other identifier family in
-/// the corpus names an analyzer that does not run on G# at all — StyleCop
-/// (`SA####`), the C# compiler (`CS####`), and the Roslyn ecosystem
-/// (`CA####`, `IDE####`, `VSTHRD###`, `RS####`) — so
-/// carrying them would emit annotations that suppress nothing. The one exception
-/// (issue #4422): CS8600, CS8601, CS8604 and CS8620, the csc nullability warnings that
-/// gsc reports at a by-reference argument as GS0612, translate to
-/// `@SuppressDiagnostic("GS0612")`.
+/// Carries supported C# pragma warning suppressions into G# diagnostic
+/// suppressions at declaration, statement, and constant-pattern scope.
+/// C# IDs are tracked separately because several can map to one G# ID.
+/// Attribute-defined IDs are carried when the corresponding use is present.
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         private sealed class CachedPragmaDirective {
@@ -109,16 +102,41 @@ partial class CSharpToGSharpTranslator {
         }
 
         /// Appends a `@SuppressDiagnostic` annotation to
-        /// [`translated`](paramref) for every `GSA` identifier whose
+        /// [`translated`](paramref) for each mapped identifier whose
         /// `#pragma warning disable` region covers the whole of
         /// [`source`](paramref).
         /// @param translated The translated G# member.
         /// @param source The C# member declaration it came from.
-        internal func AttachPragmaSuppressions(translated GMember, source MemberDeclarationSyntax?) {
+        internal func AttachPragmaSuppressions(
+            translated GMember,
+            source MemberDeclarationSyntax?,
+            typeScope bool = false
+        ) {
             if source == nil {
                 return
             }
             let ids = CoveringGsaSuppressions(source, out var activeDirectives, out var interruptedDirectives)
+            if typeScope {
+                interruptedDirectives.Clear()
+                for id in activeDirectives.Keys.ToList() {
+                    let existingNestedSuppression = source.Parent is TypeDeclarationSyntax &&
+                        (
+                        id.StartsWith("GSA", StringComparison.Ordinal) ||
+                            (CSharpPragmaDiagnosticIds.TryGetValue(id, out var target) && target == "GS0612")
+                    )
+                    if !existingNestedSuppression &&
+                        (
+                        id.StartsWith("GSA", StringComparison.Ordinal) ||
+                            (CSharpPragmaDiagnosticIds.TryGetValue(id, out var mapped) && mapped == "GS0612") ||
+                            (
+                            !this.HasSuppressedSourceDiagnostic(source.SyntaxTree, source.Span, id) &&
+                                !this.HasAttributeUseSiteId(source.SyntaxTree, source.Span, id)
+                        )
+                    ) {
+                        activeDirectives.Remove(id)
+                    }
+                }
+            }
             for interrupted in interruptedDirectives {
                 if !activeDirectives.ContainsKey(interrupted.Id) &&
                     !IsInterruptionHandledInDescendantBlock(
@@ -129,6 +147,7 @@ partial class CSharpToGSharpTranslator {
                     this.droppedGsaPragmas.Add((source.SyntaxTree, interrupted.DisableStart, interrupted.Id))
                 }
             }
+            this.FilterMappedSuppressions(source, ids, activeDirectives)
             let attributes List[AttributeUse]? = GetMemberAttributeList(translated)
             if attributes == nil || ids.Count == 0 {
                 return
@@ -147,9 +166,7 @@ partial class CSharpToGSharpTranslator {
             activeDirectives Dictionary[string, int32]
         ) {
             for entry in activeDirectives {
-                if entry.Key.StartsWith("GSA", StringComparison.Ordinal) {
-                    this.consumedGsaPragmas.Add((tree, entry.Value, entry.Key))
-                }
+                this.consumedGsaPragmas.Add((tree, entry.Value, entry.Key))
             }
         }
 
@@ -158,14 +175,12 @@ partial class CSharpToGSharpTranslator {
             activeDirectives Dictionary[string, int32]
         ) {
             for entry in activeDirectives {
-                if entry.Key.StartsWith("GSA", StringComparison.Ordinal) {
-                    this.droppedGsaPragmas.Add((tree, entry.Value, entry.Key))
-                }
+                this.droppedGsaPragmas.Add((tree, entry.Value, entry.Key))
             }
         }
 
         /// Issues #4447 / #3824: reports a `CS2GS-PRAGMA-DROPPED` warning for
-        /// every `#pragma warning disable GSA####` directive in [`root`](paramref)
+        /// every supported `#pragma warning disable` directive in [`root`](paramref)
         /// (or in a secondary partial-part tree merged into this unit) belonging
         /// to this unit that did not cover a whole member or a statement range
         /// that could be annotated with `@SuppressDiagnostic`, or that partially
@@ -188,6 +203,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 for id in cached.GsaOnlyIds {
                     let regionEnd = FindGsaRegionEnd(directives, i, id, root.FullSpan.End)
+                    if !IsKnownPragmaId(id) && !this.HasSuppressedSourceDiagnostic(
+                        rootTree,
+                        TextSpan.FromBounds(cached.SpanStart, regionEnd),
+                        id
+                    ) &&
+                        !this.HasAttributeUseSiteId(rootTree, TextSpan.FromBounds(cached.SpanStart, regionEnd), id) {
+                        continue
+                    }
                     if packageFilter != nil &&
                         !UnitOwnsGsaPragmaRegion(
                         cached.SpanStart,
@@ -223,6 +246,18 @@ partial class CSharpToGSharpTranslator {
                     }
                     for id in cached.GsaOnlyIds {
                         let regionEnd = FindGsaRegionEnd(foreignDirectives, i, id, foreignRoot.FullSpan.End)
+                        if !IsKnownPragmaId(id) && !this.HasSuppressedSourceDiagnostic(
+                            foreignTree,
+                            TextSpan.FromBounds(cached.SpanStart, regionEnd),
+                            id
+                        ) &&
+                            !this.HasAttributeUseSiteId(
+                            foreignTree,
+                            TextSpan.FromBounds(cached.SpanStart, regionEnd),
+                            id
+                        ) {
+                            continue
+                        }
                         if !OverlapsAnySpan(foreignSpans, cached.SpanStart, regionEnd) {
                             continue
                         }
@@ -285,6 +320,7 @@ partial class CSharpToGSharpTranslator {
                 out activeDirectives,
                 out var interruptedDirectives
             )
+            this.FilterMappedSuppressions(statement, candidates, activeDirectives)
             for interrupted in interruptedDirectives {
                 if !IsInterruptionHandledInDescendantBlock(
                     statement,
@@ -300,18 +336,22 @@ partial class CSharpToGSharpTranslator {
             let inherited = HashSet[string](StringComparer.Ordinal)
             for ancestor in statement.Ancestors() {
                 if ancestor is MemberDeclarationSyntax member {
-                    for id in CoveringGsaSuppressions(member, out _, out _) {
+                    let memberIds = CoveringGsaSuppressions(member, out var memberDirectives, out _)
+                    this.FilterMappedSuppressions(member, memberIds, memberDirectives)
+                    for id in memberIds {
                         inherited.Add(id)
                     }
                 } else if ancestor is Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax ancestorStatement &&
                     (!(ancestorStatement is BlockSyntax) || ancestorStatement.Parent is BlockSyntax) {
-                    for id in CoveringSpanSuppressions(
+                    let ancestorIds = CoveringSpanSuppressions(
                         directives,
                         ancestorStatement.Span,
                         includeNullability: false,
-                        out _,
+                        out var ancestorDirectives,
                         out _
-                    ) {
+                    )
+                    this.FilterMappedSuppressions(ancestorStatement, ancestorIds, ancestorDirectives)
+                    for id in ancestorIds {
                         inherited.Add(id)
                     }
                 }
@@ -321,13 +361,289 @@ partial class CSharpToGSharpTranslator {
             }
             let filtered = List[string](candidates.Count)
             for id in candidates {
-                if inherited.Contains(id) {
+                if inherited.Contains(id) && id.StartsWith("GSA", StringComparison.Ordinal) {
                     activeDirectives.Remove(id)
                 } else {
                     filtered.Add(id)
                 }
             }
             return filtered
+        }
+
+        private func IsPragmaDisabled(source SyntaxNode, id string) bool {
+            var disabled = false
+            for directive in GetCachedPragmaWarningDirectives(source.SyntaxTree.GetRoot()) {
+                if directive.SpanStart > source.SpanStart {
+                    break
+                }
+                if directive.IsRestoreAll {
+                    disabled = false
+                } else if directive.GsaOnlyIds.Contains(id) {
+                    disabled = directive.IsDisable
+                }
+            }
+            return disabled
+        }
+
+        private func FilterMappedSuppressions(
+            source SyntaxNode,
+            ids List[string],
+            activeDirectives Dictionary[string, int32]
+        ) {
+            if ids.Count == 0 {
+                return
+            }
+            ids.Clear()
+            for sourceId in activeDirectives.Keys.ToList() {
+                if sourceId.StartsWith("GSA", StringComparison.Ordinal) {
+                    ids.Add(sourceId)
+                    continue
+                }
+                let known = CSharpPragmaDiagnosticIds.TryGetValue(sourceId, out var mapped)
+                if !known && !IsSupportedSuppressionId(sourceId) {
+                    activeDirectives.Remove(sourceId)
+                    continue
+                }
+                let attributeId = (!known || mapped != sourceId) &&
+                    (
+                    (!known && this.HasSuppressedSourceDiagnostic(source.SyntaxTree, source.Span, sourceId)) ||
+                        this.HasAttributeUseSiteId(source.SyntaxTree, source.Span, sourceId)
+                )
+                if known && !ids.Contains(mapped) {
+                    ids.Add(mapped)
+                }
+                if attributeId && !ids.Contains(sourceId) {
+                    ids.Add(sourceId)
+                }
+                if !known && !attributeId {
+                    activeDirectives.Remove(sourceId)
+                }
+            }
+            this.RemoveUnmatchedSuppressions(source, ids, activeDirectives)
+            ids.Sort(StringComparer.Ordinal)
+        }
+
+        private func GetAttributePragmaIds(attribute AttributeData)(Source string?, Target string?) {
+            let name = attribute.AttributeClass?.ToDisplayString()
+            if name == "System.Diagnostics.CodeAnalysis.ExperimentalAttribute" &&
+                attribute.ConstructorArguments.Length > 0 &&
+                attribute.ConstructorArguments[0].Value is string id {
+                return (id, id)
+            }
+            if name == "System.ObsoleteAttribute" {
+                if attribute.ConstructorArguments.Length > 1 &&
+                    attribute.ConstructorArguments[1].Value is bool isError &&
+                    isError {
+                    return (nil, nil)
+                }
+                for argument in attribute.NamedArguments {
+                    if argument.Key == "DiagnosticId" && argument.Value.Value is string id && !string.IsNullOrEmpty(
+                        id
+                    ) {
+                        return (id, id)
+                    }
+                }
+                let sourceId = if attribute.ConstructorArguments.Length > 0 &&
+                    attribute.ConstructorArguments[0].Value is string {
+                    "CS0618"
+                } else {
+                    "CS0612"
+                }
+                return (sourceId, CSharpPragmaDiagnosticIds[sourceId])
+            }
+            let sourceId = switch name {
+                case "System.Diagnostics.CodeAnalysis.RequiresUnreferencedCodeAttribute": "IL2026"
+                case "System.Diagnostics.CodeAnalysis.RequiresDynamicCodeAttribute": "IL3050"
+                case "System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute": "IL3002"
+                default: default(string?)
+            }
+            return if sourceId == nil {
+                (nil, nil)
+            } else {
+                (sourceId, CSharpPragmaDiagnosticIds[sourceId])
+            }
+        }
+
+        private let suppressedSourceDiagnostics Dictionary[
+            (CSharpCompilation, Microsoft.CodeAnalysis.SyntaxTree),
+            List[(Id string, Start int32)]
+        ] = Dictionary[(CSharpCompilation, Microsoft.CodeAnalysis.SyntaxTree), List[(Id string, Start int32)]]()
+
+        private func HasSuppressedSourceDiagnostic(
+            tree Microsoft.CodeAnalysis.SyntaxTree,
+            span TextSpan,
+            id string
+        ) bool {
+            let compilation = this.context.Compilation
+            let key = (compilation, tree)
+            if !this.suppressedSourceDiagnostics.TryGetValue(key, out var diagnostics) {
+                diagnostics = List[(Id string, Start int32)]()
+                let options = compilation.Options.WithReportSuppressedDiagnostics(true)
+                let model = compilation.WithOptions(options).GetSemanticModel(tree)
+                for diagnostic in model.GetDiagnostics() {
+                    if diagnostic.IsSuppressed && diagnostic.Location.IsInSource {
+                        diagnostics.Add((diagnostic.Id, diagnostic.Location.SourceSpan.Start))
+                    }
+                }
+                this.suppressedSourceDiagnostics[key] = diagnostics
+            }
+            return diagnostics.Any((entry(Id string, Start int32)) -> entry.Id == id && span.Contains(entry.Start))
+        }
+
+        private let attributeUseSites Dictionary[
+            (CSharpCompilation, Microsoft.CodeAnalysis.SyntaxTree),
+            List[(Id string, Span TextSpan)]
+        ] = Dictionary[(CSharpCompilation, Microsoft.CodeAnalysis.SyntaxTree), List[(Id string, Span TextSpan)]]()
+
+        private func HasAttributeUseSiteId(tree Microsoft.CodeAnalysis.SyntaxTree, span TextSpan, id string) bool {
+            let compilation = this.context.Compilation
+            let key = (compilation, tree)
+            if !this.attributeUseSites.TryGetValue(key, out var sites) {
+                sites = List[(Id string, Span TextSpan)]()
+                let model = compilation.GetSemanticModel(tree)
+                for expression in tree.GetRoot().DescendantNodesAndSelf().OfType[ExpressionSyntax]() {
+                    let symbol = model.GetSymbolInfo(expression).Symbol
+                    if symbol != nil {
+                        CollectAttributeUseSites(symbol, expression.Span, sites)
+                    }
+                    if expression is WithExpressionSyntax {
+                        let clone = (model.GetOperation(expression) as IWithOperation)?.CloneMethod
+                        if clone != nil {
+                            CollectAttributeUseSites(clone, expression.Span, sites)
+                        }
+                    }
+                }
+                this.attributeUseSites[key] = sites
+            }
+            return sites.Any((site(Id string, Span TextSpan)) -> site.Id == id && span.Contains(site.Span))
+        }
+
+        private func CollectAttributeUseSites(symbol ISymbol, span TextSpan, sites List[(Id string, Span TextSpan)]) {
+            for attribute in symbol.GetAttributes() {
+                let (sourceId, targetId) = GetAttributePragmaIds(attribute)
+                if sourceId != nil && sourceId == targetId {
+                    sites.Add((sourceId, span))
+                }
+            }
+        }
+
+        private func RemoveUnmatchedSuppressions(
+            source SyntaxNode,
+            ids List[string],
+            activeDirectives Dictionary[string, int32]
+        ) {
+            if ids.Count == 0 {
+                return
+            }
+            let model = if source.SyntaxTree == this.context.SemanticModel.SyntaxTree {
+                this.context.SemanticModel
+            } else {
+                this.context.Compilation.GetSemanticModel(source.SyntaxTree)
+            }
+            for diagnostic in model.GetDiagnostics(source.Span) {
+                let csharpId = diagnostic.Id
+                let target = if csharpId is "CS0612" or "CS0618" or "CS0616" or "CS0619" {
+                    "GS0204"
+                } else {
+                    csharpId
+                }
+                ids.Remove(target)
+            }
+            for sourceId in activeDirectives.Keys.ToList() {
+                let target = if CSharpPragmaDiagnosticIds.TryGetValue(sourceId, out var mapped) {
+                    mapped
+                } else {
+                    sourceId
+                }
+                if !ids.Contains(target) && !ids.Contains(sourceId) {
+                    activeDirectives.Remove(sourceId)
+                }
+            }
+        }
+
+        private func SuppressionsForPatternConstant(
+            source ExpressionSyntax,
+            out activeDirectives Dictionary[string, int32]
+        ) List[string] {
+            let root = source.SyntaxTree.GetRoot()
+            let ids = CoveringSpanSuppressions(
+                GetCachedPragmaWarningDirectives(root),
+                source.Span,
+                includeNullability: false,
+                out activeDirectives,
+                out _
+            )
+            this.FilterMappedSuppressions(source, ids, activeDirectives)
+            return ids
+        }
+
+        private func ScopedAttributeSuppressions(
+            source ExpressionSyntax,
+            out activeDirectives Dictionary[string, int32]
+        ) List[string] {
+            let possible = this.SuppressionsForPatternConstant(source, out activeDirectives)
+            if possible.Count == 0 {
+                return possible
+            }
+            let result = List[string]()
+            let used = HashSet[string](StringComparer.Ordinal)
+            for expression in source.DescendantNodesAndSelf().OfType[ExpressionSyntax]() {
+                let symbol = this.context.GetSymbolInfo(expression).Symbol
+                if symbol == nil {
+                    continue
+                }
+                for attribute in symbol.GetAttributes() {
+                    let (sourceId, targetId) = GetAttributePragmaIds(attribute)
+                    if sourceId != nil && targetId != nil && activeDirectives.ContainsKey(sourceId) &&
+                        possible.Contains(targetId) {
+                        used.Add(sourceId)
+                        if !result.Contains(targetId) {
+                            result.Add(targetId)
+                        }
+                    }
+                }
+            }
+            for sourceId in activeDirectives.Keys.ToList() {
+                if !used.Contains(sourceId) {
+                    activeDirectives.Remove(sourceId)
+                }
+            }
+            result.Sort(StringComparer.Ordinal)
+            return result
+        }
+
+        private func TranslateSuppressedInvocation(
+            source InvocationExpressionSyntax,
+            translated GExpression?
+        ) GExpression? {
+            if translated == nil || GetCachedPragmaWarningDirectives(source.SyntaxTree.GetRoot()).Count == 0 ||
+                this.context.GetSymbolInfo(source).Symbol is not IMethodSymbol method ||
+                method.ReturnsVoid ||
+                method.ReturnsByRef ||
+                method.ReturnsByRefReadonly {
+                return translated
+            }
+            let resultType = TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.SyntaxDispatch)
+            if resultType == nil ||
+                resultType.IsRefLikeType ||
+                resultType is ITypeParameterSymbol ||
+                this.IsWithinExpressionTreeLambda(source) {
+                return translated
+            }
+            let ids = this.ScopedAttributeSuppressions(source, out var activeDirectives)
+            if ids.Count == 0 {
+                return translated
+            }
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives)
+            let name = this.NewSpillName()
+            return BlockExpression(
+                []GStatement{
+                    LocalDeclarationStatement(BindingKind.Let, name, initializer: translated){
+                        SuppressedDiagnostics = ids
+                    }
+                },
+                IdentifierExpression(name)
+            )
         }
 
         shared {
@@ -344,12 +660,38 @@ partial class CSharpToGSharpTranslator {
             // argument, the `in` direction) and CS8620 (nullability
             // differs in a nested type argument) — the csc warnings that match
             // gsc's GS0612 at a by-reference argument.
-            private let CSharpNullabilityIdsForGs0612 HashSet[string] = HashSet[string](StringComparer.Ordinal){
-                "CS8600",
-                "CS8601",
-                "CS8604",
-                "CS8620"
+            private let CSharpPragmaDiagnosticIds Dictionary[string, string] = Dictionary[string, string](
+                StringComparer.Ordinal
+            ){
+                ["CS0612"] = "GS0204",
+                ["CS0618"] = "GS0204",
+                ["CS8600"] = "GS0612",
+                ["CS8601"] = "GS0612",
+                ["CS8604"] = "GS0612",
+                ["CS8620"] = "GS0612",
+                ["IL2026"] = "IL2026",
+                ["IL3050"] = "IL3050",
+                ["IL3002"] = "IL3002"
             }
+
+            private func IsSupportedSuppressionId(id string) bool {
+                var i = 0
+                while i < id.Length && char.IsAsciiLetter(id[i]) {
+                    i++
+                }
+                if i == 0 || i == id.Length {
+                    return false
+                }
+                for var j = i; j < id.Length; j++ {
+                    if !char.IsAsciiDigit(id[j]) {
+                        return false
+                    }
+                }
+                return true
+            }
+
+            private func IsKnownPragmaId(id string) bool -> id.StartsWith("GSA", StringComparison.Ordinal) ||
+                CSharpPragmaDiagnosticIds.ContainsKey(id)
 
             private func GetMemberAttributeList(translated GMember?) List[AttributeUse]? {
                 let declared IReadOnlyList[AttributeUse]? = switch translated {
@@ -359,6 +701,7 @@ partial class CSharpToGSharpTranslator {
                     case c is ConstructorDeclaration: c.Attributes
                     case e is EventDeclaration: e.Attributes
                     case d is DestructorDeclaration: d.Attributes
+                    case t is TypeDeclaration: t.Attributes
                     default: default(IReadOnlyList[AttributeUse]?)
                 }
                 return declared as List[AttributeUse]
@@ -722,7 +1065,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 for entry in state {
                     if entry.Value && !interrupted.Contains(entry.Key) {
-                        result.Add(entry.Key)
+                        let mapped = if CSharpPragmaDiagnosticIds.TryGetValue(entry.Key, out var target) {
+                            target
+                        } else {
+                            entry.Key
+                        }
+                        if !result.Contains(mapped) {
+                            result.Add(mapped)
+                        }
                         if directiveStarts.TryGetValue(entry.Key, out var start) {
                             activeDirectives[entry.Key] = start
                         }
@@ -743,22 +1093,22 @@ partial class CSharpToGSharpTranslator {
                 string
             ] {
                 for code in directive.ErrorCodes {
-                    let text string? = switch code {
+                    var text string? = switch code {
                         case name is IdentifierNameSyntax: name.Identifier.ValueText
                         case literal is LiteralExpressionSyntax: literal.Token.ValueText
                         default: default(string?)
                     }
+                    if code is LiteralExpressionSyntax && text != nil && int32.TryParse(text, out var numericId) {
+                        text = "CS" + numericId.ToString("D4", CultureInfo.InvariantCulture)
+                    }
                     if text != nil && text.StartsWith("GSA", StringComparison.Ordinal) {
                         yield text
-                    } else if includeNullability && text != nil && CSharpNullabilityIdsForGs0612.Contains(text) {
-                        // Issue #4422: the csc nullability warnings a by-reference
-                        // argument can raise (a nested-type mismatch, a possible
-                        // null assigned through the reference, a possible null
-                        // converted to a non-null out/ref target) are the ones
-                        // gsc reports as GS0612. It is the only G# diagnostic they
-                        // map to: gsc's by-value nullability checks are errors,
-                        // which a suppression cannot hide.
-                        yield "GS0612"
+                    } else if text != nil && CSharpPragmaDiagnosticIds.TryGetValue(text, out var target) {
+                        if includeNullability || target != "GS0612" {
+                            yield text
+                        }
+                    } else if text != nil {
+                        yield text
                     }
                 }
             }

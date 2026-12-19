@@ -21,6 +21,38 @@ import System.Linq
 
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
+        private var patternSuppressionDeclarations List[GStatement]?
+
+        private func TranslateSwitchConstant(source ExpressionSyntax, declarations List[GStatement]) GExpression? {
+            let previous = this.patternSuppressionDeclarations
+            this.patternSuppressionDeclarations = declarations
+            try {
+                return this.TranslatePatternConstant(source)
+            } finally {
+                this.patternSuppressionDeclarations = previous
+            }
+        }
+
+        private func TranslatePatternConstant(source ExpressionSyntax) GExpression? {
+            let translated = this.TranslateExpression(source)
+            if this.patternSuppressionDeclarations == nil ||
+                translated == nil ||
+                this.context.GetSymbolInfo(source).Symbol is not IFieldSymbol field ||
+                !field.HasConstantValue {
+                return translated
+            }
+            let ids = this.ScopedAttributeSuppressions(source, out var activeDirectives)
+            if ids.Count == 0 {
+                return translated
+            }
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives)
+            let name = this.NewSpillName()
+            this.patternSuppressionDeclarations!!.Add(
+                LocalDeclarationStatement(BindingKind.Const, name, initializer: translated){SuppressedDiagnostics = ids}
+            )
+            return IdentifierExpression(name)
+        }
+
         private func TranslateLambda(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol? = nil
@@ -1005,7 +1037,8 @@ partial class CSharpToGSharpTranslator {
                         usedDesignators,
                         guards,
                         mutableBindings,
-                        node.GoverningExpression
+                        node.GoverningExpression,
+                        guardDeclarations
                     )
                 } finally {
                     this.activeSwitchEvaluationCache = previousSwitchCache
@@ -1454,7 +1487,8 @@ partial class CSharpToGSharpTranslator {
                         usedDesignators,
                         guards,
                         mutableBindings,
-                        node.GoverningExpression
+                        node.GoverningExpression,
+                        guardDeclarations
                     )
                 } finally {
                     this.activeSwitchEvaluationCache = previousSwitchCache
@@ -1627,14 +1661,14 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     let constantLabels = labels.Cast[CaseSwitchLabelSyntax]().ToList()
                     let mergedArm = SwitchStatementCase(
-                        ConstantPattern(this.TranslateExpression(constantLabels[0].Value)),
+                        ConstantPattern(this.TranslateSwitchConstant(constantLabels[0].Value, guardDeclarations)),
                         this.TranslateSwitchSectionBody(section, orderedBySection[section])
                     ){
                         AdditionalPatterns = constantLabels
                             .Skip(1)
                             .Select(
                             (l CaseSwitchLabelSyntax) -> cast[GPattern](
-                                ConstantPattern(this.TranslateExpression(l.Value))
+                                ConstantPattern(this.TranslateSwitchConstant(l.Value, guardDeclarations))
                             )
                         )
                             .ToList()
@@ -1657,7 +1691,8 @@ partial class CSharpToGSharpTranslator {
                                 usedDesignators,
                                 guards,
                                 mutableBindings,
-                                node.Expression
+                                node.Expression,
+                                guardDeclarations
                             )
                             // Issue #1730: install the pattern's bindings before
                             // translating the `when` guard and the case body, so
@@ -1720,7 +1755,10 @@ partial class CSharpToGSharpTranslator {
                                 this.state.SwitchSectionActiveLabels.Pop()
                             }
                             cases.Add(
-                                SwitchStatementCase(ConstantPattern(this.TranslateExpression(valueLabel.Value)), body)
+                                SwitchStatementCase(
+                                    ConstantPattern(this.TranslateSwitchConstant(valueLabel.Value, guardDeclarations)),
+                                    body
+                                )
                             )
                         }
                         case defaultLabel is DefaultSwitchLabelSyntax {
@@ -2784,12 +2822,12 @@ partial class CSharpToGSharpTranslator {
                     return this.BuildPatternTypeTest("_", constant.Expression, constant)
                 }
                 case constant is Microsoft.CodeAnalysis.CSharp.Syntax.ConstantPatternSyntax {
-                    return ConstantPattern(this.TranslateExpression(constant.Expression))
+                    return ConstantPattern(this.TranslatePatternConstant(constant.Expression))
                 }
                 case relational is Microsoft.CodeAnalysis.CSharp.Syntax.RelationalPatternSyntax {
                     return RelationalPattern(
                         relational.OperatorToken.Text,
-                        this.TranslateExpression(relational.Expression)
+                        this.TranslatePatternConstant(relational.Expression)
                     )
                 }
                 case Microsoft.CodeAnalysis.CSharp.Syntax.DiscardPatternSyntax {
@@ -2941,6 +2979,33 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateSwitchPattern(
+            pattern Microsoft.CodeAnalysis.CSharp.Syntax.PatternSyntax,
+            receiver GExpression?,
+            bindings List[(Symbol ISymbol, Replacement GExpression)],
+            usedDesignators HashSet[string],
+            guards List[GExpression],
+            mutableBindings List[(Symbol ILocalSymbol, MatchedValue GExpression)],
+            receiverSyntax ExpressionSyntax,
+            declarations List[GStatement]
+        ) GPattern? {
+            let previous = this.patternSuppressionDeclarations
+            this.patternSuppressionDeclarations = declarations
+            try {
+                return this.TranslateSwitchPatternCore(
+                    pattern,
+                    receiver,
+                    bindings,
+                    usedDesignators,
+                    guards,
+                    mutableBindings,
+                    receiverSyntax
+                )
+            } finally {
+                this.patternSuppressionDeclarations = previous
+            }
+        }
+
+        private func TranslateSwitchPatternCore(
             pattern Microsoft.CodeAnalysis.CSharp.Syntax.PatternSyntax,
             receiver GExpression?,
             bindings List[(Symbol ISymbol, Replacement GExpression)],
