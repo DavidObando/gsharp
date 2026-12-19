@@ -4842,8 +4842,7 @@ internal shared class ClrOverloadResolution {
             let hasParamsElem = expandedParamsArgTypes != nil &&
                 paramsIndex >= 0 &&
                 IsParamsArrayParameter(parameters[paramsIndex]) &&
-                parameters[paramsIndex].ParameterType.IsArray &&
-                parameters[paramsIndex].ParameterType.GetElementType() != nil
+                GetParamsElementClrType(parameters[paramsIndex].ParameterType) != nil
             for var i = 0; i < argTypes.Count; i++ {
                 if hasParamsElem && i == paramsIndex {
                     continue
@@ -4861,9 +4860,8 @@ internal shared class ClrOverloadResolution {
                     }
                     let targetParamType = if i == paramsIndex &&
                         IsParamsArrayParameter(parameters[i]) &&
-                        parameters[i].ParameterType.IsArray &&
                         !CanBindSingleParamsNormalForm(openMethod, parameters[i], arg) &&
-                        parameters[i].ParameterType.GetElementType() is {} singleParamsElem {
+                        GetParamsElementClrType(parameters[i].ParameterType) is {} singleParamsElem {
                         singleParamsElem
                     } else {
                         parameters[i].ParameterType
@@ -4876,7 +4874,7 @@ internal shared class ClrOverloadResolution {
                 }
             }
             if hasParamsElem && expandedParamsArgTypes != nil {
-                let paramsElemType = parameters[paramsIndex].ParameterType.GetElementType()!!
+                let paramsElemType = GetParamsElementClrType(parameters[paramsIndex].ParameterType)!!
                 for elemArg in expandedParamsArgTypes {
                     try {
                         if !UnifyForInference(
@@ -4905,8 +4903,7 @@ internal shared class ClrOverloadResolution {
                     }
                     var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                     if IsParamsArrayParameter(parameters[paramIndex]) &&
-                        delegateType.IsArray &&
-                        delegateType.GetElementType() is {} paramsDelegateElem {
+                        GetParamsElementClrType(delegateType) is {} paramsDelegateElem {
                         delegateType = paramsDelegateElem
                     }
                     if delegateType.IsGenericType && !delegateType.IsGenericTypeDefinition && string.Equals(
@@ -4974,8 +4971,7 @@ internal shared class ClrOverloadResolution {
             try {
                 var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                 if IsParamsArrayParameter(parameters[paramIndex]) &&
-                    delegateType.IsArray &&
-                    delegateType.GetElementType() is {} paramsDelegateElem {
+                    GetParamsElementClrType(delegateType) is {} paramsDelegateElem {
                     delegateType = paramsDelegateElem
                 }
                 // Issue #2375: mirror UnifyForInference's #2142 unwrap — a

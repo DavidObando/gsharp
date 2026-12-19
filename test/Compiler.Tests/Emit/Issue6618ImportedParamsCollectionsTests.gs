@@ -75,6 +75,120 @@ class Local { }
     }
 
     @Fact
+    func ExpandedConsumersPreserveBehavior() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+let indexed = Indexed()
+Console.WriteLine(indexed[1, 2])
+Console.WriteLine(indexed[Contracts.GetList()])
+indexed[1, 2] = 5
+Console.WriteLine(indexed.Last)
+Console.WriteLine(FixedIndexed()[7])
+Console.WriteLine(FixedArrayIndexed()[8])
+Console.WriteLine(NullableIndexed()[nil, "ok"])
+let ext = Extended()
+Console.WriteLine(ext[1, 2])
+ext[2, 3] = 4
+Console.WriteLine(ext.Last)
+Console.WriteLine(Derived().Value)
+Console.WriteLine(Base().Value)
+Console.WriteLine(Base(Contracts.GetList()).Value)
+Console.WriteLine(FormatDerived().Value)
+Console.WriteLine(GenericDerived().Value)
+Console.WriteLine(EmptyGenericDerived().Value)
+Console.WriteLine(NullableDerived().Value)
+Console.WriteLine(Contracts.Apply((x int32) -> x + 1))
+Console.WriteLine(Contracts.Apply(Contracts.PlusOne))
+Console.WriteLine(Contracts.ApplyGeneric(41, (x int32) -> x + 1))
+Console.WriteLine(Contracts.Format("v=${3}"))
+Console.WriteLine(Contracts.OrderList(b: Contracts.Trace(1), a: Contracts.Trace(2)))
+Console.WriteLine(Contracts.OrderSpan(b: Contracts.Trace(3), a: Contracts.Trace(4)))
+Console.WriteLine(Contracts.OrderBag(b: Contracts.Trace(5), a: Contracts.Trace(6)))
+Console.WriteLine(Contracts.OrderInterface(b: Contracts.Trace(7), a: Contracts.Trace(8)))
+class Derived : Base {
+    init() : base(1, 2) { }
+}
+class FormatDerived : FormatBase {
+    init() : base("v=${3}") { }
+}
+class Local { }
+class GenericDerived : GenericBase[Local] {
+    init() : base(Local(), Local()) { }
+}
+class EmptyGenericDerived : GenericBase[Local] {
+    init() : base() { }
+}
+class NullableDerived : NullableBase {
+    init() : base(nil, "ok") { }
+}
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(
+                Encoding.UTF8.GetBytes(
+                    "3\n5\n8\n7\n8\n2\n3\n9\n3\n0\n5\nv=3\nLocal\nLocal\n2\n42\n42\n42\nv=3\n1\n2\n21\n3\n4\n43\n5\n6\n65\n7\n8\n87\n"
+                ),
+                fixture.Run()
+            )
+        }
+    }
+
+    @Fact
+    func MutableInterfacesWorkWithTargetingPack() {
+        using let fixture = Fixture(referencePack: true)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine(Contracts.Mutable(2, 3))
+Console.WriteLine(Contracts.MutableList(1, 2))
+`, referencePack: true)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(Encoding.UTF8.GetBytes("306\n3\n"), fixture.Run())
+        }
+    }
+
+    @Fact
+    func InaccessibleBuilderIsDiagnosed() {
+        using let fixture = Fixture()
+        fixture.UseInaccessibleBuilder()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func f() int32 -> HiddenContracts.Hidden(1)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0544", log, StringComparison.Ordinal)
+            let (indexExit, indexLog) = fixture.Compile(`import Probe
+func f() int32 -> HiddenIndexer()[1, 2, 3]
+`, library: true)
+            Assert.NotEqual(0, indexExit)
+            Assert.Contains("GS0544", indexLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", indexLog, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func FriendAssemblyCanAccessInternalBuilder() {
+        using let fixture = Fixture()
+        fixture.UseInaccessibleBuilder(friend: true)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+Console.WriteLine(HiddenContracts.Hidden(1))
+`)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath, fixture.ExtraReference!!})
+            Assert.Equal(Encoding.UTF8.GetBytes("0\n"), fixture.Run())
+        }
+    }
+
+    @Fact
     func ExpandedSpanCannotEscape() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -102,6 +216,34 @@ func f() string -> String.Join(",")
     }
 
     @Fact
+    func IndexerRejectsNilNonNullableElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+func f() int32 -> RequiredIndexed()[nil, nil]
+`, library: true)
+            Assert.True(exit != 0, "$mode: $log")
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func BaseConstructorRejectsNilNonNullableElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class Bad : RequiredBase {
+    init() : base(nil, nil) { }
+}
+`, library: true)
+            Assert.True(exit != 0, "$mode: $log")
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
     func NonNullableElementRejectsNil() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -118,13 +260,19 @@ func f() int32 -> Contracts.Required(nil)
         private let root string
         prop ContractPath string
         prop OutputPath string
+        var ExtraReference string? = nil
 
-        init() {
+        init(referencePack bool = false) {
             root = Path.Combine(AppContext.BaseDirectory, "issue6618-" + Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(root)
             ContractPath = Path.Combine(root, "Probe.dll")
             OutputPath = Path.Combine(root, "App.dll")
-            let references = TrustedPlatformAssemblies().Select(
+            let frameworkReferences = if referencePack {
+                ReferenceClosure.RefPackAssemblies()
+            } else {
+                TrustedPlatformAssemblies()
+            }
+            let references = frameworkReferences.Select(
                 (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
             )
             let compilation = CSharpCompilation.Create(
@@ -139,11 +287,55 @@ func f() int32 -> Contracts.Required(nil)
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        func Compile(source string, library bool = false)(int32, string) {
+        func UseInaccessibleBuilder(friend bool = false) {
+            let typesPath = Path.Combine(root, "HiddenTypes.dll")
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToArray()
+            let options = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            let types = CSharpCompilation.Create(
+                "HiddenTypes",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(HiddenTypesSource)},
+                references,
+                options
+            )
+            let typesResult = types.Emit(typesPath)
+            Assert.True(typesResult.Success, string.Join(Environment.NewLine, typesResult.Diagnostics))
+            let api = CSharpCompilation.Create(
+                "HiddenApi",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(HiddenApiSource)},
+                references.Append(MetadataReference.CreateFromFile(typesPath)),
+                options
+            )
+            let apiPath = Path.Combine(root, "HiddenApi.dll")
+            let apiResult = api.Emit(apiPath)
+            Assert.True(apiResult.Success, string.Join(Environment.NewLine, apiResult.Diagnostics))
+            let friendAttribute = if friend {
+                "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App\")]\n"
+            } else {
+                ""
+            }
+            let hiddenSource = HiddenTypesSource.Replace("namespace Probe", friendAttribute + "namespace Probe")
+                .Replace("public static class HiddenContainer", "internal static class HiddenContainer")
+            let hiddenTypes = CSharpCompilation.Create(
+                "HiddenTypes",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(hiddenSource)},
+                references,
+                options
+            )
+            let hiddenResult = hiddenTypes.Emit(typesPath)
+            Assert.True(hiddenResult.Success, string.Join(Environment.NewLine, hiddenResult.Diagnostics))
+            ContractPath = apiPath
+            ExtraReference = typesPath
+        }
+
+        func Compile(source string, library bool = false, referencePack bool = false)(int32, string) {
             let sourcePath = Path.Combine(root, "App.gs")
             File.WriteAllText(sourcePath, source)
             let args = List[string]{
                 "/out:" + OutputPath,
+                "/assemblyname:App",
                 if library {
                     "/target:library"
                 } else {
@@ -152,7 +344,15 @@ func f() int32 -> Contracts.Required(nil)
                 "/targetframework:net10.0",
                 "/reference:" + ContractPath
             }
-            args.AddRange(TrustedPlatformAssemblies().Select((path string) -> "/reference:" + path))
+            if ExtraReference != nil {
+                args.Add("/reference:" + ExtraReference)
+            }
+            let frameworkReferences = if referencePack {
+                ReferenceClosure.RefPackAssemblies()
+            } else {
+                TrustedPlatformAssemblies()
+            }
+            args.AddRange(frameworkReferences.Select((path string) -> "/reference:" + path))
             args.Add(sourcePath)
             using let stdout = StringWriter()
             using let stderr = StringWriter()
@@ -207,6 +407,20 @@ func f() int32 -> Contracts.Required(nil)
             }
         }
 
+        private const HiddenTypesSource string = `using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+namespace Probe {
+ [CollectionBuilder(typeof(HiddenContainer.Builder), "Create")]
+ public class HiddenBag<T> : IEnumerable<T> {
+   public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)Array.Empty<T>()).GetEnumerator();
+   IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+ }
+ public static class HiddenContainer { public static class Builder { public static HiddenBag<T> Create<T>(ReadOnlySpan<T> xs) => new(); } }
+}`
+        private const HiddenApiSource string = `namespace Probe { public class HiddenIndexer { public int this[int first, params HiddenBag<int> xs] => 0; } public static class HiddenContracts { public static int Hidden(params HiddenBag<int> xs) => 0; } }`
+
         private const ContractSource string = `using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -223,7 +437,32 @@ namespace Probe {
    public T this[int index] => values[index];
  }
  public static class BagBuilder { public static Bag<T> Create<T>(ReadOnlySpan<T> items) => new(items.ToArray()); }
+ public class Extended { public int Last; }
+ public static class Extensions {
+  extension(Extended e) {
+   public int this[params List<int> xs] { get => xs[0] + xs[1]; set => e.Last = xs[0] + xs[1] + value; }
+  }
+ }
+ public class NullableIndexed { public int this[params List<string?> xs] => xs.Count; }
+ public class RequiredIndexed { public int this[params List<string> xs] => xs.Count; }
+ public class FixedArrayIndexed { public int this[int first, params int[] xs] => first + xs.Length; }
+ public class FixedIndexed { public int this[int first, params List<int> xs] => first + xs.Count; }
+ public class Indexed { public int Last; public int this[params List<int> xs] { get => xs.Count == 0 ? 0 : xs[0] + xs[1]; set => Last = xs[0] + xs[1] + value; } }
+ public class FormatBase { public string Value; public FormatBase(params ReadOnlySpan<FormattableString> xs) { Value = xs[0].ToString(); } }
+ public class GenericBase<T> { public string Value; public GenericBase(params List<T> xs) { Value = typeof(T).Name; } }
+ public class RequiredBase { public RequiredBase(params List<string> xs) { } }
+ public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
+ public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
  public static class Contracts {
+  public static int PlusOne(int x) => x + 1;
+  public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);
+  public static T ApplyGeneric<T>(T value, params ReadOnlySpan<Func<T, T>> fs) => fs[0](value);
+  public static string Format(params ReadOnlySpan<FormattableString> fs) => fs[0].ToString();
+  public static int Trace(int x) { Console.WriteLine(x); return x; }
+  public static int OrderList(int a, int b, params List<int> xs) => a * 10 + b;
+  public static int OrderSpan(int a, int b, params ReadOnlySpan<int> xs) => a * 10 + b;
+  public static int OrderBag(int a, int b, params Bag<int> xs) => a * 10 + b;
+  public static int OrderInterface(int a, int b, params ICollection<int> xs) => a * 10 + b;
   public static int Read(params ReadOnlySpan<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] : 0);
   public static int Write(params Span<int> xs) => xs.Length * 100 + (xs.Length > 0 ? xs[0] : 0);
   public static string Pick(params int[] xs) => "array";

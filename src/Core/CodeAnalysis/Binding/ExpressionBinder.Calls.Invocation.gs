@@ -3619,8 +3619,7 @@ internal partial class ExpressionBinder {
             try {
                 var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                 if ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
-                    delegateType.IsArray &&
-                    delegateType.GetElementType() is {} paramsDelegateElem {
+                    ClrOverloadResolution.GetParamsElementClrType(delegateType) is {} paramsDelegateElem {
                     delegateType = paramsDelegateElem
                 }
                 if MemberLookup.TryGetExpressionTreeDelegateType(delegateType, out var unwrapped) && unwrapped != nil {
@@ -5622,8 +5621,8 @@ internal partial class ExpressionBinder {
                         continue
                     }
                     var paramClr = parameters[slot].ParameterType
-                    if isParamsElement && paramClr.IsArray {
-                        paramClr = paramClr.GetElementType() ?? paramClr
+                    if isParamsElement {
+                        paramClr = ClrOverloadResolution.GetParamsElementClrType(paramClr) ?? paramClr
                     }
                     if paramClr.IsByRef {
                         paramClr = paramClr.GetElementType() ?? paramClr

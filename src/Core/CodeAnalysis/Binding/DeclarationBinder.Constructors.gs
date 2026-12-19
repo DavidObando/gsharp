@@ -465,10 +465,22 @@ internal partial class DeclarationBinder {
         // supplied.
         if argSyntax != nil && bindInterpolatedStringAsFormattable != nil {
             let bestCtorParams = bestCtor.GetParameters()
-            let limit = Math.Min(boundArguments.Count, bestCtorParams.Length)
+            let limit = if isExpanded {
+                boundArguments.Count
+            } else {
+                Math.Min(boundArguments.Count, bestCtorParams.Length)
+            }
             for var i = 0; i < limit; i++ {
+                let target = if isExpanded && i >= bestCtorParams.Length - 1 {
+                    ClrOverloadResolution.GetParamsElementClrType(
+                        bestCtorParams[bestCtorParams.Length - 1].ParameterType
+                    )
+                } else {
+                    bestCtorParams[i].ParameterType
+                }
                 if argSyntax(i) is InterpolatedStringExpressionSyntax interpolated &&
-                    ClrOverloadResolution.IsFormattableStringTarget(bestCtorParams[i].ParameterType) {
+                    target != nil &&
+                    ClrOverloadResolution.IsFormattableStringTarget(target) {
                     boundArguments[i] = bindInterpolatedStringAsFormattable!!(interpolated, nil)
                 }
             }
@@ -516,7 +528,7 @@ internal partial class DeclarationBinder {
         if isExpanded {
             let paramsIndex = ctorParams.Length - 1
             let paramArrayType = ctorParams[paramsIndex].ParameterType
-            let elementClrType Type? = paramArrayType.GetElementType()
+            let elementClrType Type? = ClrOverloadResolution.GetParamsElementClrType(paramArrayType)
             // Issue #3984 (review): the packed array is what the emitter pushes
             // at the base call, so it has to be built over the SYMBOLIC element
             // — `params T[]` on a `Base[T]` is `!T0[]`, not the erased
@@ -530,9 +542,20 @@ internal partial class DeclarationBinder {
                 paramsIndex
             )?.UnwrapAnyNullability()
             let symbolicParamsSlice SliceTypeSymbol? = projectedParams as SliceTypeSymbol
-            // The packed array's element, read through the funnel and taken
-            // bare: the emitter pushes an array of the erased element shape.
+            let projectedElement = if projectedParams == nil {
+                TypeSymbol.Error
+            } else {
+                VariadicCarriers.GetElementType(projectedParams)
+            }
+            // Preserve the imported element's nullability and symbolic shape.
             let elementTypeSymbol = symbolicParamsSlice?.ElementType ??
+                (
+                if projectedElement != TypeSymbol.Error {
+                    projectedElement
+                } else {
+                    nil
+                }
+            ) ??
                 (
                 if elementClrType == nil {
                     TypeSymbol.Object
@@ -568,6 +591,8 @@ internal partial class DeclarationBinder {
                         out var udc
                     ) {
                         element = udc
+                    } else {
+                        element = conversions.BindConversion(argLocation(srcIndex), element, elementTypeSymbol)
                     }
                 }
                 packed.Add(element)
@@ -597,7 +622,18 @@ internal partial class DeclarationBinder {
                     }
                 )
             }
-            expandedBuilder.Add(arrayExpr)
+            let carrierType = projectedParams ?? ClrNullability.GetParameterTypeSymbol(ctorParams[paramsIndex])
+            expandedBuilder.Add(
+                VariadicCarriers.WrapImportedParams(
+                    conversions,
+                    Diagnostics,
+                    arrayExpr.Syntax,
+                    paramArrayType,
+                    carrierType,
+                    elementTypeSymbol,
+                    arrayExpr
+                )
+            )
             orderedArgs = expandedBuilder.MoveToImmutable()
         } else {
             // Issue #3984 (review): a constructor selected with OMITTED optional
@@ -806,7 +842,7 @@ internal partial class DeclarationBinder {
             // the same recovery #1471 applies to an explicit `default`
             // argument, and the reason it matters is identical: `default(T)`
             // must reify over the real slot rather than lower to `ldnull`.
-            if symbolicTarget != nil && i >= suppliedArgumentCount {
+            if symbolicTarget != nil && i >= suppliedArgumentCount && !(isExpanded && i == ctorParams.Length - 1) {
                 orderedArg = ConversionClassifier.CreateOptionalDefaultArgument(
                     ctorParams[i],
                     parameterType: symbolicTarget,
@@ -2013,7 +2049,7 @@ internal partial class DeclarationBinder {
         private func ReadParamsElementShape(paramsParameter ParameterInfo) TypeSymbol {
             let positions = ClrNullability.GetParameterTypeSymbol(paramsParameter).GetElementPositions()
             return if positions.Length == 1 {
-                positions[0].StripToBareShape()
+                positions[0]
             } else {
                 TypeSymbol.Object
             }

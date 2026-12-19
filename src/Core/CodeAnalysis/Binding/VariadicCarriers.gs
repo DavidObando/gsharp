@@ -135,7 +135,7 @@ internal shared class VariadicCarriers {
     internal func WrapPackedArray(
         conversions ConversionClassifier,
         diagnostics DiagnosticBag,
-        callSyntax SyntaxNode,
+        callSyntax SyntaxNode?,
         carrierType TypeSymbol,
         packedArray BoundExpression,
         references ReferenceResolver? = nil,
@@ -153,10 +153,14 @@ internal shared class VariadicCarriers {
                     (name is "System.Collections.Generic.ICollection`1" or "System.Collections.Generic.IList`1") {
                     let carrierClr = BindingAuxHandleQueries.GetReflectionTypeOrNull(carrierType, effectiveReferences)
                     let element = GetElementType(carrierType)
-                    let listDefinition = carrierClr?.Assembly.GetType("System.Collections.Generic.List`1")
+                    var listDefinition Type? = nil
+                    if effectiveReferences != nil {
+                        effectiveReferences.TryResolveType("System.Collections.Generic.List`1", out listDefinition)
+                    }
+                    listDefinition ??= carrierClr?.Assembly.GetType("System.Collections.Generic.List`1")
                     if carrierClr == nil || listDefinition == nil || !carrierClr.IsGenericType {
                         diagnostics.ReportVariadicCarrierElementNotConstructible(
-                            callSyntax.Location,
+                            callSyntax?.Location ?? default(TextLocation),
                             carrierType,
                             element
                         )
@@ -176,7 +180,7 @@ internal shared class VariadicCarriers {
                         packedArray,
                         effectiveReferences
                     )
-                    return conversions.BindConversion(callSyntax.Location, list, carrierType)
+                    return conversions.BindConversion(callSyntax?.Location ?? default(TextLocation), list, carrierType)
                 }
                 return conversions.BindConversion(
                     callSyntax?.Location ?? default(TextLocation),
@@ -211,6 +215,32 @@ internal shared class VariadicCarriers {
         }
     }
 
+    internal func WrapImportedParams(
+        conversions ConversionClassifier,
+        diagnostics DiagnosticBag,
+        syntax SyntaxNode?,
+        carrierClr Type,
+        carrier TypeSymbol,
+        element TypeSymbol,
+        packedArray BoundExpression
+    ) BoundExpression {
+        if carrierClr.IsArray {
+            return packedArray
+        }
+        if TryGetCollectionBuilder(carrierClr, out _, out _) {
+            return WrapCollectionBuilder(conversions, diagnostics, syntax, carrier, element, packedArray)
+        }
+        return WrapPackedArray(
+            conversions,
+            diagnostics,
+            syntax,
+            carrier,
+            packedArray,
+            functionLocalEscape: packedArray is not BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}},
+            mutableInterfaceList: true
+        )
+    }
+
     internal func TryGetCollectionBuilder(carrier Type, out element Type?, out builder MethodInfo?) bool {
         element = nil
         builder = nil
@@ -234,7 +264,7 @@ internal shared class VariadicCarriers {
             }
             var match MethodInfo? = nil
             for method in builderType.GetMethods(
-                BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
             ) {
                 if method.Name != methodName || !method.IsGenericMethodDefinition || method.GetGenericArguments()
                     .Length != 1 {
@@ -273,14 +303,21 @@ internal shared class VariadicCarriers {
     internal func WrapCollectionBuilder(
         conversions ConversionClassifier,
         diagnostics DiagnosticBag,
-        syntax SyntaxNode,
+        syntax SyntaxNode?,
         carrier TypeSymbol,
         element TypeSymbol,
         packedArray BoundExpression
     ) BoundExpression {
         let clr = BindingAuxHandleQueries.GetReflectionTypeOrNull(carrier, conversions.References)
-        if clr == nil || !TryGetCollectionBuilder(clr, out _, out var builder) || builder == nil {
-            diagnostics.ReportVariadicCarrierElementNotConstructible(syntax.Location, carrier, element)
+        if clr == nil ||
+            !TryGetCollectionBuilder(clr, out _, out var builder) ||
+            builder == nil ||
+            !conversions.IsAccessibleBuilder(builder) {
+            diagnostics.ReportVariadicCarrierElementNotConstructible(
+                syntax?.Location ?? default(TextLocation),
+                carrier,
+                element
+            )
             return BoundErrorExpression(syntax)
         }
         let spanClr = builder.GetParameters()[0].ParameterType
@@ -336,7 +373,7 @@ internal shared class VariadicCarriers {
 
     private func WrapViaCarrierConstructor(
         diagnostics DiagnosticBag,
-        callSyntax SyntaxNode,
+        callSyntax SyntaxNode?,
         carrierType TypeSymbol,
         packedArray BoundExpression,
         selectConstructor(Type, Type) -> ConstructorInfo?,

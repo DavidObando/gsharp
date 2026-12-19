@@ -6224,16 +6224,7 @@ internal partial class ExpressionBinder {
                 paramsPos,
                 mergedTypeArgs
             )
-            let unwrapped = carrierType.UnwrapAnyNullability()
-            var elemType TypeSymbol = if unwrapped is SliceTypeSymbol slice {
-                slice.ElementType
-            } else if unwrapped.GetElementPositions() is {Length: 1} positions {
-                positions[0]
-            } else if paramsInfo.ParameterType.GetElementType() is {} clrElem {
-                TypeSymbol.FromClrTypeWithoutNullability(clrElem, NullabilityFreeReason.TypeStructure)
-            } else {
-                TypeSymbol.Object
-            }
+            let elemType = VariadicCarriers.GetElementType(carrierType)
             let packedCount = Math.Max(0, boundIndices.Length - fixedCount)
             let packed = ImmutableArray.CreateBuilder[BoundExpression](packedCount)
             for var m = fixedCount; m < boundIndices.Length; m++ {
@@ -6259,7 +6250,18 @@ internal partial class ExpressionBinder {
                 }
                 packed.Add(conversions.BindConversion(argLoc, rawArg, elemType))
             }
-            argsBuilder.Add(BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable()))
+            let packedArray = BoundArrayCreationExpression(nil, SliceTypeSymbol.Get(elemType), packed.MoveToImmutable())
+            argsBuilder.Add(
+                VariadicCarriers.WrapImportedParams(
+                    conversions,
+                    Diagnostics,
+                    packedArray.Syntax,
+                    paramsInfo.ParameterType,
+                    carrierType,
+                    elemType,
+                    packedArray
+                )
+            )
         }
         refKinds = refKindsBuilder.MoveToImmutable()
         return argsBuilder.MoveToImmutable()
