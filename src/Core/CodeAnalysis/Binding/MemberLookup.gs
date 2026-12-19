@@ -8972,15 +8972,26 @@ internal class MemberLookup {
                 candidateParameters.Length > 0 &&
                 ClrOverloadResolution.IsParamsArrayParameter(candidateParameters[^1]) &&
                 ClrOverloadResolution.IsParamsArrayParameter(otherParameters[^1]) {
+                let CandidateTargets = func (property PropertyInfo, supplied ImmutableArray[TypeSymbol]) ImmutableArray[
+                    TypeSymbol
+                ] {
+                    let parameters = property.GetIndexParameters()
+                    let targets = supplied.ToBuilder()
+                    for var i = arguments.Length; i < parameters.Length - 1; i++ {
+                        targets.Add(GetIndexerParameterTypeSymbol(targetType, property, i))
+                    }
+                    targets.Add(
+                        VariadicCarriers.GetElementType(
+                            GetIndexerParameterTypeSymbol(targetType, property, parameters.Length - 1)
+                        )
+                    )
+                    return targets.ToImmutable()
+                }
                 return ClrOverloadResolution.PreferExpandedCarrier(
                     candidateParameters[^1].ParameterType,
                     otherParameters[^1].ParameterType,
-                    VariadicCarriers.GetElementType(
-                        GetIndexerParameterTypeSymbol(targetType, candidateProperty, candidateParameters.Length - 1)
-                    ),
-                    VariadicCarriers.GetElementType(
-                        GetIndexerParameterTypeSymbol(targetType, otherProperty, otherParameters.Length - 1)
-                    )
+                    CandidateTargets(candidateProperty, candidate),
+                    CandidateTargets(otherProperty, other)
                 )
             }
             return false

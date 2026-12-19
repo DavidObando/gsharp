@@ -150,7 +150,8 @@ func Read[T IOptionalIndexer notnull](value T) int32 -> value[1]
         AssertRuntime(`import System
 import Probe
 Console.WriteLine(Contracts.Map(x -> x + 1, Contracts.GetList()))
-`, "3\n")
+Console.WriteLine(Contracts.MapSequence(x -> x + 1, Contracts.GetImmutable()))
+`, "3\n5\n")
     }
 
     @Fact
@@ -257,6 +258,47 @@ func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
             Assert.NotEqual(0, exit)
             Assert.Contains("GS0219", log, StringComparison.Ordinal)
         }
+    }
+
+    @Fact
+    func FixedSymbolicTargetsMustMatchBeforeCarrierPreference() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).PickFixed(nil)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            let (sameExit, sameLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).Same(nil)
+`, library: true)
+            Assert.NotEqual(0, sameExit)
+            Assert.Contains("GS0160", sameLog, StringComparison.Ordinal)
+            let (sameTypeExit, sameTypeLog) = fixture.Compile(`import Probe
+class A { }
+func f() string -> Dual[A, A](0).Same(nil)
+`, library: true)
+            Assert.NotEqual(0, sameTypeExit)
+            Assert.Contains("GS0160", sameTypeLog, StringComparison.Ordinal)
+            let (optionalExit, optionalLog) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).PickOptional()
+`, library: true)
+            Assert.NotEqual(0, optionalExit)
+            Assert.Contains("GS0160", optionalLog, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Dual[A, A](0).PickFixed(nil))
+Console.WriteLine(Dual[A, A](0).PickOptional(nil))
+`, "span\nspan\n")
     }
 
     @Fact
@@ -593,6 +635,12 @@ namespace Probe {
   public Dual(int marker) => Kind = "fixed";
   public Dual(params T[] xs) => Kind = "array";
   public Dual(params ReadOnlySpan<U> xs) => Kind = "span";
+  public string Same(T? first) => "first";
+  public string Same(U? first) => "second";
+  public string PickFixed(T? first, params int[] xs) => "array";
+  public string PickFixed(U? first, params ReadOnlySpan<int> xs) => "span";
+  public string PickOptional(T? first = default, params int[] xs) => "array";
+  public string PickOptional(U? first = default, params ReadOnlySpan<int> xs) => "span";
   public string Pick(params T[] xs) => "array";
   public string Pick(params ReadOnlySpan<U> xs) => "span";
   public string this[params T[] xs] => "array";
@@ -630,6 +678,7 @@ namespace Probe {
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
  public static class Contracts {
   public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
+  public static R MapSequence<T, R>(Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
   public static int PlusOne(int x) => x + 1;
   public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);
   public static T ApplyGeneric<T>(T value, params ReadOnlySpan<Func<T, T>> fs) => fs[0](value);
