@@ -5822,13 +5822,13 @@ internal partial class ExpressionBinder {
                         cast[IReadOnlyList[string]](argumentNames)
                     },
                     recoverTypeArgSymbols: recoverTypeArgSymbols,
-                    symbolicParameterType: (method MethodBase, index int32) -> MemberLookup
+                    symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
                         .GetClrMethodParameterTypeSymbol(
                         effectiveReceiverType ?? receiver?.Type ?? TypeSymbol.Error,
                         method,
                         index,
                         if method is MethodInfo info {
-                            recoverTypeArgSymbols(info, true)
+                            recoverTypeArgSymbols(info, isExpanded)
                         } else {
                             default(ImmutableArray[TypeSymbol?])
                         }
@@ -5883,13 +5883,13 @@ internal partial class ExpressionBinder {
                                 cast[IReadOnlyList[string]](argumentNames)
                             },
                             recoverTypeArgSymbols: recoverTypeArgSymbols,
-                            symbolicParameterType: (method MethodBase, index int32) -> MemberLookup
+                            symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
                                 .GetClrMethodParameterTypeSymbol(
                                 effectiveReceiverType ?? receiver?.Type ?? TypeSymbol.Error,
                                 method,
                                 index,
                                 if method is MethodInfo info {
-                                    recoverTypeArgSymbols(info, true)
+                                    recoverTypeArgSymbols(info, isExpanded)
                                 } else {
                                     default(ImmutableArray[TypeSymbol?])
                                 }

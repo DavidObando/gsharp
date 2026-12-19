@@ -2172,7 +2172,8 @@ internal partial class ExpressionBinder {
                     openGenericDefinition: openGenericDefinition,
                     symbolicTypeArguments: symbolicTypeArgs
                 ),
-                symbolicParameterType: (method MethodBase, index int32) -> MemberLookup.GetClrMethodParameterTypeSymbol(
+                symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> MemberLookup
+                    .GetClrMethodParameterTypeSymbol(
                     BuildClrCallTargetType(clrType, openGenericDefinition, symbolicTypeArgs),
                     method,
                     index

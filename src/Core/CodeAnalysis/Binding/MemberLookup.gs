@@ -593,7 +593,7 @@ internal class MemberLookup {
             argTypes,
             interpolatedStringArgs: interpolatedStringArgs,
             constantNarrowingArgumentCheck: ExpressionBinder.MakeConstantNarrowingArgumentCheck(boundArguments),
-            symbolicParameterType: (method MethodBase, index int32) -> GetClrMethodParameterTypeSymbol(
+            symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> GetClrMethodParameterTypeSymbol(
                 targetType,
                 method,
                 index

@@ -261,6 +261,71 @@ func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
     }
 
     @Fact
+    func NormalFormGenericCandidatesRemainAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+func f() string -> Contracts.NormalChoice(nil, Object(), []object{Object()})
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func BaseInitializerRequiresIdenticalSymbolicElements() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+class Derived : Dual[A, B] { init() : base() { } }
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            Assert.Contains("App.gs(4,", log, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+class Derived : Dual[A, A] { init() : base() { } }
+Console.WriteLine(Derived().Kind)
+`, "span\n")
+    }
+
+    @Fact
+    func ArrayIsNormalFormForGenericSpanParams() {
+        AssertRuntime(`import System
+import Probe
+let values = []int32{2}
+Console.WriteLine(Contracts.MapSpan(0, x -> x + 1, values))
+Console.WriteLine(Contracts.MapSpan(0, x -> x + 1, Span[int32](values)))
+Console.WriteLine(Contracts.MapNested(0, x -> x + 1, values))
+`, "3\n3\n3\n")
+    }
+
+    @Fact
+    func DuplicateFrameworkExtensionMethodsResolve() {
+        using let fixture = Fixture(referencePack: true)
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import System.Reflection
+Console.WriteLine("abc".AsSpan().Length)
+Console.WriteLine(typeof(String).GetCustomAttribute[ObsoleteAttribute]() == nil)
+func reflected() Attribute? -> typeof(String).GetCustomAttribute[Attribute]()
+`, referencePack: true)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(Encoding.UTF8.GetBytes("3\nTrue\n"), fixture.Run())
+        }
+    }
+
+    @Fact
     func FixedSymbolicTargetsMustMatchBeforeCarrierPreference() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -679,6 +744,10 @@ namespace Probe {
  public static class Contracts {
   public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
   public static R MapSequence<T, R>(Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
+  public static R MapSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => f(xs[0]);
+  public static R MapNested<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<IEnumerable<T>> xs) => f(System.Linq.Enumerable.First(xs[0]));
+  public static string NormalChoice<T, U>(IEnumerable<U>? first, U second, params T[] xs) => "first";
+  public static string NormalChoice<T, U>(IEnumerable<T>? first, U second, params T[] xs) => "second";
   public static int PlusOne(int x) => x + 1;
   public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);
   public static T ApplyGeneric<T>(T value, params ReadOnlySpan<Func<T, T>> fs) => fs[0](value);

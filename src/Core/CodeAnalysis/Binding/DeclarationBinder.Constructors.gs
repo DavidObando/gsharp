@@ -350,7 +350,12 @@ internal partial class DeclarationBinder {
                     boundArguments,
                     nativeConversions: conversions,
                     receiverType: importedBaseType
-                )
+                ),
+                symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> if importedBaseType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(importedBaseType, method, index)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(method.GetParameters()[index])
+                }
             )
             switch resolution.Outcome {
                 case ClrOverloadResolution.ResolutionOutcome.Resolved {
