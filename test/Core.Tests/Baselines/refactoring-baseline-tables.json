@@ -4,11 +4,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=D3E49AA02F8C4730"
     ],
     "FieldDef": [
       "rows=9 sha256=800FFBB82CF71E88"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=12 sha256=48FECC458EEAD99E"
@@ -18,6 +30,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=98D1D85E24EB49F3"
+    ],
+    "Param": [
+      "rows=8 sha256=D75B7C082B51AA30"
     ],
     "TypeDef": [
       "rows=4 sha256=89D072A7B23D078F"
@@ -33,11 +48,23 @@
       "System.Memory, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=25 sha256=EFD86029CF3C5BFC"
     ],
     "FieldDef": [
       "rows=14 sha256=90CC9C87404133CE"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=56 sha256=EF97534016DFF59A"
@@ -47,6 +74,9 @@
     ],
     "MethodDef": [
       "rows=29 sha256=BCF0E9B0495C7EC8"
+    ],
+    "Param": [
+      "rows=15 sha256=6DA15F731CEE9F66"
     ],
     "TypeDef": [
       "rows=8 sha256=D6DE57618F17C46C"
@@ -60,11 +90,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=FF19436B7074A129"
     ],
     "FieldDef": [
       "rows=2 sha256=EFCD763D0DFFA711"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=EBA705E204D001E7"
@@ -74,6 +116,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=47376A6BFB6D3828"
+    ],
+    "Param": [
+      "rows=4 sha256=06CFE68C30D6E297"
     ],
     "TypeDef": [
       "rows=2 sha256=4AFA87763067F1DE"
@@ -87,11 +132,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
       "rows=1 sha256=C7AA2C7873EAA4EA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=4BD910646AA64AE5"
@@ -101,6 +158,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=CAEDB2B5324552CE"
+    ],
+    "Param": [
+      "rows=3 sha256=0E6B4453761A3CA4"
     ],
     "TypeDef": [
       "rows=2 sha256=EA8D14889BE9699F"
@@ -114,11 +174,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=0922E4BC292B0E64"
     ],
     "FieldDef": [
       "rows=3 sha256=802B88FB142A48BC"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=4FBBB709C74A3724"
@@ -128,6 +200,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=172D8A8F37A7B522"
@@ -141,11 +216,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=12 sha256=996A6B5851502631"
     ],
     "FieldDef": [
       "rows=11 sha256=0B33F622A8A10F11"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=30 sha256=93A0CFED4E497AA0"
@@ -155,6 +242,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=024A38A8411D603B"
+    ],
+    "Param": [
+      "rows=11 sha256=4D87A33B75B22A21"
     ],
     "TypeDef": [
       "rows=5 sha256=672BF3A93427CF82"
@@ -168,11 +258,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=F32298A77C9E1E99"
     ],
     "FieldDef": [
       "rows=7 sha256=75F8B126605154A2"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=13 sha256=B5FB4980F02DBD44"
@@ -182,6 +284,9 @@
     ],
     "MethodDef": [
       "rows=10 sha256=E022503DC9FE40C5"
+    ],
+    "Param": [
+      "rows=10 sha256=A30435C08F88D516"
     ],
     "TypeDef": [
       "rows=2 sha256=93AFDC048CF1CA07"
@@ -195,11 +300,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=2204FFFA61C012D5"
     ],
     "FieldDef": [
       "rows=4 sha256=0BA3D004E6D7B414"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=22 sha256=A80A4631A5DF865F"
@@ -209,6 +326,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=DBDA366374F79CD5"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=A3FE1CF8A57EC76D"
@@ -222,11 +342,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=18FD81C0FA8783EA"
     ],
     "FieldDef": [
       "rows=5 sha256=FBA404C96F5621C6"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=22 sha256=A80A4631A5DF865F"
@@ -236,6 +368,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=DBDA366374F79CD5"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=570E51D92D5E270A"
@@ -249,11 +384,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=16 sha256=AE66E30BFCD2D75F"
     ],
     "FieldDef": [
       "rows=17 sha256=86B5FDDC91550BE4"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=30 sha256=F7D8F720AC24632B"
@@ -263,6 +410,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=A872D1B2602F57A9"
+    ],
+    "Param": [
+      "rows=4 sha256=ED95317A9DBB77F7"
     ],
     "TypeDef": [
       "rows=7 sha256=85A497078E203DE7"
@@ -277,11 +427,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=D3921BE2BD76207C"
     ],
     "FieldDef": [
       "rows=3 sha256=D1E76268F06CCAB4"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=23 sha256=6D3F3A9881D4C10C"
@@ -291,6 +453,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=E322E2F55ACE1137"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=4 sha256=6F8E278AC5FB32CF"
@@ -306,11 +471,23 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=17 sha256=944C3B978D7A9DE1"
     ],
     "FieldDef": [
       "rows=36 sha256=089A5B43B43F43A0"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=56 sha256=11706CF8B9E6FC25"
@@ -320,6 +497,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=3FA3FCFBC56A0B2E"
+    ],
+    "Param": [
+      "rows=6 sha256=62F33677295DB021"
     ],
     "TypeDef": [
       "rows=7 sha256=1EC6DA21DD9D3B41"
@@ -333,11 +513,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=438A6FB4E9E7BD22"
     ],
     "FieldDef": [
       "rows=4 sha256=0BA3D004E6D7B414"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=22 sha256=A80A4631A5DF865F"
@@ -347,6 +539,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=DBDA366374F79CD5"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=072D5B310C03E37D"
@@ -361,11 +556,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=C12753B2AC53AAC4"
     ],
     "FieldDef": [
       "rows=11 sha256=AC9A4A7AE4819B35"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=30 sha256=84570D2A0AF8FB0C"
@@ -375,6 +582,9 @@
     ],
     "MethodDef": [
       "rows=10 sha256=448021CC6FCD1A5E"
+    ],
+    "Param": [
+      "rows=2 sha256=D3234642401027BF"
     ],
     "TypeDef": [
       "rows=5 sha256=DBD409D6B373BB77"
@@ -389,11 +599,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=16 sha256=57B631B927922A51"
     ],
     "FieldDef": [
       "rows=20 sha256=01044DC4FD60864E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=48 sha256=A08A910690D51E94"
@@ -403,6 +625,9 @@
     ],
     "MethodDef": [
       "rows=16 sha256=739C7B6700B8E80E"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=7 sha256=35F3F49E2434475A"
@@ -416,11 +641,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=11 sha256=11E60E52AB536DC5"
     ],
     "FieldDef": [
       "rows=7 sha256=503F58CB8602766D"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=24DFF9125F152F79"
@@ -430,6 +667,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=F607CE0454D2FCFF"
+    ],
+    "Param": [
+      "rows=5 sha256=5DC61D07A6527AB4"
     ],
     "TypeDef": [
       "rows=6 sha256=7F00B277E8F166DC"
@@ -445,11 +685,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=A979ABB02465A2CF"
     ],
     "FieldDef": [
       "rows=14 sha256=4E4519AFDD40AC69"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=29 sha256=399B01DACC8B0BEB"
@@ -459,6 +711,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=8491CE1C43175D91"
+    ],
+    "Param": [
+      "rows=5 sha256=1D8F945EAE3ADBD8"
     ],
     "TypeDef": [
       "rows=4 sha256=4C133658E8E63166"
@@ -474,11 +729,23 @@
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=C819BBCF23A687CF"
     ],
     "FieldDef": [
       "rows=5 sha256=CA4D3C5EBD605421"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=F1078C14ED7D9E0B"
@@ -488,6 +755,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=A8735E63BE1855A7"
@@ -501,11 +771,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=16 sha256=67C976D87909580F"
     ],
     "FieldDef": [
       "rows=16 sha256=DF0B557F3EF1178B"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=C4D02A6B790C29F8"
@@ -515,6 +797,9 @@
     ],
     "MethodDef": [
       "rows=18 sha256=BE57A01B86219474"
+    ],
+    "Param": [
+      "rows=7 sha256=A85843ACAB2DA22E"
     ],
     "TypeDef": [
       "rows=9 sha256=D5FCE3B510B4025A"
@@ -528,11 +813,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=E3EB5B38A11F4A88"
     ],
     "FieldDef": [
       "rows=4 sha256=C7363DB663E5F97C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=15 sha256=F10508768E220567"
@@ -542,6 +839,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=FD76ACDF97F896F3"
@@ -556,11 +856,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1566ABC5BC6097A4"
     ],
     "FieldDef": [
       "rows=7 sha256=38B8B86A57968132"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=27 sha256=B789831EE9953971"
@@ -570,6 +882,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=A48C99CBE4A3DB75"
@@ -583,11 +898,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=CECC691861DB5E0B"
     ],
     "FieldDef": [
       "rows=6 sha256=FCDCD87116C8A0F9"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=69634B067E982286"
@@ -597,6 +924,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=A4AA904FAFBC6834"
+    ],
+    "Param": [
+      "rows=5 sha256=C6836A1B0D6928C5"
     ],
     "TypeDef": [
       "rows=4 sha256=2B64AAE6D337079F"
@@ -611,11 +941,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=97680C317B5C9693"
     ],
     "FieldDef": [
       "rows=2 sha256=408B4EFCB6334D6E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=18 sha256=BF5E5A12449A743F"
@@ -625,6 +967,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=99F134E055CFB784"
@@ -639,11 +984,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=999328CC9DB8DF18"
     ],
     "FieldDef": [
       "rows=6 sha256=475CFC8A87A7C07A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=14 sha256=0F89C2B2846FF2F8"
@@ -653,6 +1010,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=2DAB5D457A8DB2BE"
+    ],
+    "Param": [
+      "rows=10 sha256=ADE9300DAB3B065D"
     ],
     "TypeDef": [
       "rows=3 sha256=D1F70AAB0E610F52"
@@ -667,11 +1027,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=BAFFDE50B6CC3EDF"
     ],
     "FieldDef": [
       "rows=11 sha256=47F0DF8931F45DF2"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=15 sha256=340CC94F5919B4B5"
@@ -681,6 +1053,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=2DAB5D457A8DB2BE"
+    ],
+    "Param": [
+      "rows=10 sha256=5C78D08CA5533D82"
     ],
     "TypeDef": [
       "rows=3 sha256=199429E3CB4893E0"
@@ -694,11 +1069,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=885C7C90D09F5A55"
     ],
     "FieldDef": [
       "rows=4 sha256=E06CE79358FA8500"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=10 sha256=183AE1648A184D49"
@@ -708,6 +1095,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=0A80809F8F0F066D"
+    ],
+    "Param": [
+      "rows=2 sha256=DB51E6A06E583D29"
     ],
     "TypeDef": [
       "rows=2 sha256=1B19F5FE8432036A"
@@ -721,11 +1111,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=872E2B9671401F36"
     ],
     "FieldDef": [
       "rows=3 sha256=9FC1275305C15982"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=EAA7A50F8D426DE5"
@@ -735,6 +1137,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=E734813DB52F0BC7"
+    ],
+    "Param": [
+      "rows=4 sha256=9329013275E9AAC1"
     ],
     "TypeDef": [
       "rows=5 sha256=CE54C59F2856A694"
@@ -748,11 +1153,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1FB851082472A7FA"
     ],
     "FieldDef": [
       "rows=1 sha256=5579EC743EC78BCA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=B8DBADFC0840210B"
@@ -762,6 +1179,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=4B07CEBEEA674BF6"
+    ],
+    "Param": [
+      "rows=2 sha256=0FF5992582F3263B"
     ],
     "TypeDef": [
       "rows=2 sha256=1A46BA779BB20A7E"
@@ -775,11 +1195,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=E4ABB9DED52A011B"
     ],
     "FieldDef": [
       "rows=2 sha256=7589787677A250EF"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=B44BCEABCD93C657"
@@ -789,6 +1221,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=B3A5A96073CAC3A3"
+    ],
+    "Param": [
+      "rows=4 sha256=708931F224D7039D"
     ],
     "TypeDef": [
       "rows=4 sha256=18D10CDCAF2AF1A6"
@@ -802,11 +1237,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=32A019C40D69FE82"
     ],
     "FieldDef": [
       "rows=4 sha256=FEE7FFD0D7373B41"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=14 sha256=64D8443BC29149E6"
@@ -816,6 +1263,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=835233AD4D282DC4"
+    ],
+    "Param": [
+      "rows=5 sha256=4950819EC3BFBB9F"
     ],
     "TypeDef": [
       "rows=2 sha256=15BDDAB0DF594E9A"
@@ -829,11 +1279,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=13 sha256=7304C26ABB7C9D23"
     ],
     "FieldDef": [
       "rows=5 sha256=42DCB762A0F4E9FF"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=97417498763BD048"
@@ -843,6 +1305,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=F08246FD91927D5D"
+    ],
+    "Param": [
+      "rows=4 sha256=AB91E36B067084AB"
     ],
     "TypeDef": [
       "rows=6 sha256=3F9937751A76AFC1"
@@ -856,11 +1321,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=19690855FEF0CE6A"
     ],
     "FieldDef": [
       "rows=6 sha256=1FE4B8AC08D78D24"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=09A107B69DBE64C6"
@@ -870,6 +1347,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=B138DB8332F66D4A"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=B8DF66F711D46878"
@@ -883,11 +1363,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=A67D9CE3FBDCD02F"
     ],
     "FieldDef": [
       "rows=1 sha256=63779E84ABA530D3"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=75D058533A1D3DC5"
@@ -897,6 +1389,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=CC73D35140E60998"
+    ],
+    "Param": [
+      "rows=3 sha256=13C4F207626C1064"
     ],
     "TypeDef": [
       "rows=2 sha256=B12067C2341D8EEC"
@@ -910,11 +1405,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=0D51AEA14BCF6003"
     ],
     "FieldDef": [
       "rows=3 sha256=EEC478C891F4D673"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=D33097264CD7C1E9"
@@ -924,6 +1431,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=AB6E0DB00FFC3E6E"
@@ -937,11 +1447,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=BDC2441388024628"
     ],
     "FieldDef": [
       "rows=6 sha256=1FE4B8AC08D78D24"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=F13BBF64462477DE"
@@ -951,6 +1473,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=B138DB8332F66D4A"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=51506119F8C5842C"
@@ -964,11 +1489,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=13 sha256=E79D8553F461F42A"
     ],
     "FieldDef": [
       "rows=10 sha256=F9B258CDEA43EFD7"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=817B2553D1AED196"
@@ -978,6 +1515,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=DF40B8825F199B9B"
+    ],
+    "Param": [
+      "rows=9 sha256=1670A466B472FCD0"
     ],
     "TypeDef": [
       "rows=7 sha256=BE2081ECA626FC39"
@@ -991,11 +1531,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=BF456D9B6BD90638"
     ],
     "FieldDef": [
       "rows=6 sha256=057A3C5E07D2B2D1"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=86738D2EC39AE6D9"
@@ -1005,6 +1557,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=9730BB9E006BAECB"
+    ],
+    "Param": [
+      "rows=2 sha256=94D8125768A3677E"
     ],
     "TypeDef": [
       "rows=6 sha256=4800EDCBD4513684"
@@ -1018,11 +1573,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=904C36567348FB4B"
     ],
     "FieldDef": [
       "rows=2 sha256=B942D45541E34A6B"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=47B3A9BD720E2960"
@@ -1032,6 +1599,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=A8A4AA8EAA3E5F38"
+    ],
+    "Param": [
+      "rows=4 sha256=7A93633DBD22176C"
     ],
     "TypeDef": [
       "rows=2 sha256=D2FE30921FA566FF"
@@ -1047,11 +1617,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=20 sha256=8BD3180DA7205E29"
     ],
     "FieldDef": [
       "rows=49 sha256=CC82ED29DAD399B3"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=39 sha256=5CC57EB3A09B3CFB"
@@ -1061,6 +1643,9 @@
     ],
     "MethodDef": [
       "rows=22 sha256=C6D8AE017B7A4383"
+    ],
+    "Param": [
+      "rows=15 sha256=A639BCC73A4E1A35"
     ],
     "TypeDef": [
       "rows=10 sha256=5D7928C314F62C4B"
@@ -1075,11 +1660,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=523C07B96B8A41E4"
     ],
     "FieldDef": [
       "rows=5 sha256=819132A0C3E54F96"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=20 sha256=99087FE3D6FB4815"
@@ -1089,6 +1686,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=0718394006E87932"
+    ],
+    "Param": [
+      "rows=3 sha256=5DA4C432E8C7B90E"
     ],
     "TypeDef": [
       "rows=4 sha256=F9EC12C778777069"
@@ -1102,11 +1702,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=25F5AE57C68942AA"
     ],
     "FieldDef": [
       "rows=5 sha256=E46D99B2A76C9D6C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=1EFB8C10A6E3648C"
@@ -1116,6 +1728,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=88551B580E3AB161"
+    ],
+    "Param": [
+      "rows=12 sha256=234AE57685DC24CD"
     ],
     "TypeDef": [
       "rows=2 sha256=18AF73E73B16476C"
@@ -1129,11 +1744,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=F29B539420FE4F40"
     ],
     "FieldDef": [
       "rows=5 sha256=E0DE7608C727E7A1"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=12 sha256=2C8158D2D1A73E44"
@@ -1143,6 +1770,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=5E705B1BA61E988B"
+    ],
+    "Param": [
+      "rows=4 sha256=C9CA20B10D3851C6"
     ],
     "TypeDef": [
       "rows=2 sha256=6AC515CD13A5FE29"
@@ -1156,11 +1786,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1BF8A75A7B68A167"
     ],
     "FieldDef": [
       "rows=3 sha256=59A78E9E57F28991"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=9EBDAF7EF55D75D3"
@@ -1170,6 +1812,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=E0AC4692DC9581F7"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=A8CDDE7903CD8970"
@@ -1184,11 +1829,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=8A751A85EE6975C0"
     ],
     "FieldDef": [
       "rows=6 sha256=950F7CE6F3195DCF"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=24 sha256=29D7CC4F2B02917E"
@@ -1198,6 +1855,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=B50116256D1B5A9B"
@@ -1211,10 +1871,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=3F4BF0AA3F175E8D"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -1225,6 +1897,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=52AE43483D4D3106"
+    ],
+    "Param": [
+      "rows=5 sha256=D8CC2F746486047F"
     ],
     "TypeDef": [
       "rows=2 sha256=48638991E4937019"
@@ -1238,11 +1913,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=69CBF5E19D9C1AA1"
     ],
     "FieldDef": [
       "rows=1 sha256=7A4EF08644AE82B4"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=37CCC2C3BB2CAEFE"
@@ -1252,6 +1939,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=4381E885E1FB6272"
+    ],
+    "Param": [
+      "rows=6 sha256=00DA7AE379A68CEC"
     ],
     "TypeDef": [
       "rows=2 sha256=41FB2C506FC17E00"
@@ -1265,10 +1955,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=15 sha256=3BA5E808BFA8334D"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -1279,6 +1981,9 @@
     ],
     "MethodDef": [
       "rows=12 sha256=7CF7E5811F5AF6AE"
+    ],
+    "Param": [
+      "rows=14 sha256=0B9799C0DCC36CEF"
     ],
     "TypeDef": [
       "rows=5 sha256=2710EA2D473692BE"
@@ -1292,11 +1997,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=122D2ABF4F981188"
     ],
     "FieldDef": [
       "rows=3 sha256=00CB465A3344916B"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=25 sha256=FA6750695FA4A737"
@@ -1306,6 +2023,9 @@
     ],
     "MethodDef": [
       "rows=12 sha256=8985A2FF337DB3D0"
+    ],
+    "Param": [
+      "rows=13 sha256=8B3342A2F15F73CC"
     ],
     "TypeDef": [
       "rows=3 sha256=4F99B77E52928FB5"
@@ -1321,11 +2041,23 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=457C47EA91EA4EE0"
     ],
     "FieldDef": [
       "rows=6 sha256=7C8A18F5562E1587"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=16 sha256=9D547DE35826ABFB"
@@ -1335,6 +2067,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=9380D6037B9C9307"
@@ -1348,11 +2083,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=AE0687461C254BCA"
     ],
     "FieldDef": [
       "rows=4 sha256=9A8FE943DFF4B99B"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=C307764DE5CCB4D4"
@@ -1362,6 +2109,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=BBFEC6762B37D7CC"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=442271ABC6C498ED"
@@ -1375,11 +2125,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=15 sha256=F271935127B3AACB"
     ],
     "FieldDef": [
       "rows=3 sha256=2216A35BE26D52AC"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=11 sha256=7A8C0BFBDE467871"
@@ -1389,6 +2151,9 @@
     ],
     "MethodDef": [
       "rows=10 sha256=D59F239D3B5ECD5E"
+    ],
+    "Param": [
+      "rows=7 sha256=50F83B72C019A86E"
     ],
     "TypeDef": [
       "rows=5 sha256=5904BAF9E32C8EEC"
@@ -1402,11 +2167,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=C5C970216BD75750"
     ],
     "FieldDef": [
       "rows=4 sha256=F22C70ADBBD2DF4A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=15 sha256=10B295478D8481A8"
@@ -1416,6 +2193,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=1362C077E7C89936"
+    ],
+    "Param": [
+      "rows=13 sha256=F13E1573B8A7F5A5"
     ],
     "TypeDef": [
       "rows=5 sha256=736639E514C42555"
@@ -1430,11 +2210,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=D26430212CE9D3AD"
     ],
     "FieldDef": [
       "rows=4 sha256=6EE6139831FBD66B"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=15 sha256=36DA3A48E36AF7EC"
@@ -1444,6 +2236,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=660F140E0C8C847A"
+    ],
+    "Param": [
+      "rows=4 sha256=DBFE70E985A0BD0E"
     ],
     "TypeDef": [
       "rows=2 sha256=DC27A84C16CDCFA6"
@@ -1458,11 +2253,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=11 sha256=20122010C9FC0E73"
     ],
     "FieldDef": [
       "rows=6 sha256=0FA5DE3BE29535F2"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=20 sha256=D2227805508A6D4E"
@@ -1472,6 +2279,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=0549250752CF5C61"
+    ],
+    "Param": [
+      "rows=4 sha256=E41D9DFA5ED681DB"
     ],
     "TypeDef": [
       "rows=3 sha256=3DEAE78EEC95DA27"
@@ -1487,11 +2297,23 @@
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=83BF3736C1121E65"
     ],
     "FieldDef": [
       "rows=16 sha256=3B89FBD620BC89EC"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=25 sha256=89171939ABCBF4FB"
@@ -1501,6 +2323,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=504E661B38B1855F"
+    ],
+    "Param": [
+      "rows=4 sha256=C44B594D96E645E5"
     ],
     "TypeDef": [
       "rows=6 sha256=65D820E350799046"
@@ -1514,10 +2339,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -1528,6 +2365,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=63E9C70F573611A4"
@@ -1541,11 +2381,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=E2E15D8743AF3F26"
     ],
     "FieldDef": [
       "rows=8 sha256=A5F78F954A7C263C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=5BFCBFFEB33D5624"
@@ -1555,6 +2407,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=F34A653C3E20A99B"
+    ],
+    "Param": [
+      "rows=3 sha256=0294E22EFC6B9498"
     ],
     "TypeDef": [
       "rows=2 sha256=04EBED127DD842E6"
@@ -1568,10 +2423,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=1798D9907F71CA80"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -1582,6 +2449,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=CD5B8A487369E6D6"
+    ],
+    "Param": [
+      "rows=6 sha256=19B9032BDDBCD6A3"
     ],
     "TypeDef": [
       "rows=2 sha256=24D77411FD2F13FE"
@@ -1595,10 +2465,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -1609,6 +2491,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=E12976C99393CCA6"
@@ -1622,10 +2507,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -1636,6 +2533,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=6462824C4A142C99"
@@ -1649,11 +2549,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=CEC51F8F5891F3EB"
     ],
     "FieldDef": [
       "rows=3 sha256=C861371CF2BD8AFF"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=16 sha256=47CFDD10E6565EF3"
@@ -1663,6 +2575,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=5F1740447D616701"
+    ],
+    "Param": [
+      "rows=2 sha256=0FF5992582F3263B"
     ],
     "TypeDef": [
       "rows=4 sha256=50611DD74C978C71"
@@ -1676,11 +2591,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=954D7EA376E34A9B"
     ],
     "FieldDef": [
       "rows=2 sha256=86374AA0225D1FEA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=3E1B4D6B57255824"
@@ -1690,6 +2617,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=1DD95B9F109E0375"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=F07EDB14CA359233"
@@ -1703,11 +2633,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=43D1C115153E14D5"
     ],
     "FieldDef": [
       "rows=10 sha256=E0A04734017A3A57"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=4BD910646AA64AE5"
@@ -1717,6 +2659,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=6BEC6E7745F99DD4"
+    ],
+    "Param": [
+      "rows=2 sha256=7B9FF72CACA33C55"
     ],
     "TypeDef": [
       "rows=5 sha256=9E5DCF5FFBA7D7B8"
@@ -1730,11 +2675,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=25 sha256=DE3791AD7AD603FF"
     ],
     "FieldDef": [
       "rows=8 sha256=DEA0D9CCBA79E57D"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=13 sha256=5874ADCDB80BE5CE"
@@ -1744,6 +2701,9 @@
     ],
     "MethodDef": [
       "rows=19 sha256=DE42EB52E5801A1D"
+    ],
+    "Param": [
+      "rows=18 sha256=4D72DF9EFDD21E7B"
     ],
     "TypeDef": [
       "rows=4 sha256=0DAB918C08860C81"
@@ -1757,11 +2717,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=10 sha256=1E10881FCA04B8C3"
     ],
     "FieldDef": [
       "rows=4 sha256=C402C9A4C958C992"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=85575864FFA16059"
@@ -1771,6 +2743,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=6B9847653E5F8832"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=7 sha256=B5627F4807D421ED"
@@ -1784,11 +2759,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=D2F11161C61E0C74"
     ],
     "FieldDef": [
       "rows=3 sha256=799A9D668B4EDC92"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=10 sha256=D10341D8108961F4"
@@ -1798,6 +2785,9 @@
     ],
     "MethodDef": [
       "rows=10 sha256=1E8307A45AE7C800"
+    ],
+    "Param": [
+      "rows=4 sha256=833E061100B5685F"
     ],
     "TypeDef": [
       "rows=5 sha256=6E85F07B3E992071"
@@ -1811,11 +2801,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
     ],
     "FieldDef": [
       "rows=2 sha256=078627EED1AB18AE"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=BC34FAB6AE3EF8C6"
@@ -1825,6 +2827,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=711C87208E5AFFEE"
@@ -1838,11 +2843,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=D7EB7DD66F668A06"
     ],
     "FieldDef": [
       "rows=3 sha256=313382D22EA23D84"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=12 sha256=BD1222A1144E9AD7"
@@ -1852,6 +2869,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=615CAB33B46725EC"
@@ -1865,11 +2885,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=EF08538A42624005"
     ],
     "FieldDef": [
       "rows=3 sha256=00E861296E3698B9"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=4E7101CEFE0494DD"
@@ -1879,6 +2911,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=8E9FCA9B867C3507"
+    ],
+    "Param": [
+      "rows=2 sha256=8D440C8A9575A539"
     ],
     "TypeDef": [
       "rows=2 sha256=9CEA6B1A9AED55AD"
@@ -1892,11 +2927,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=CE4899658820C31D"
     ],
     "FieldDef": [
       "rows=1 sha256=7A4EF08644AE82B4"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=04027E7B853E9F16"
@@ -1906,6 +2953,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=92E48E6B1D3DA95A"
@@ -1919,11 +2969,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1A8273BE1984A9D2"
     ],
     "FieldDef": [
       "rows=9 sha256=073420EE9CD0F29A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=15 sha256=08DE7DC0B1E5AC26"
@@ -1933,6 +2995,9 @@
     ],
     "MethodDef": [
       "rows=10 sha256=84DCDA3D651299E2"
+    ],
+    "Param": [
+      "rows=9 sha256=55958AD3488BF303"
     ],
     "TypeDef": [
       "rows=2 sha256=08F163E8CABF1C65"
@@ -1948,11 +3013,23 @@
       "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=A2CBD0EFACB74439"
     ],
     "FieldDef": [
       "rows=3 sha256=BD1E9EB8BB4CE33E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=16 sha256=0D56C463BE6F91A7"
@@ -1962,6 +3039,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=42A418CD6FA1FDFE"
+    ],
+    "Param": [
+      "rows=5 sha256=986424AA69518C67"
     ],
     "TypeDef": [
       "rows=2 sha256=98E7FFA4BC3DA960"
@@ -1975,11 +3055,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
     ],
     "FieldDef": [
       "rows=1 sha256=2770AE9E92B50881"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=BC34FAB6AE3EF8C6"
@@ -1989,6 +3081,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=48A07BEC85F26380"
@@ -2003,11 +3098,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=7ECA3D191A139080"
     ],
     "FieldDef": [
       "rows=4 sha256=DA1F9FAF9CAEAB41"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=20 sha256=E2BB1A1B9F1AE6B6"
@@ -2017,6 +3124,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=63CFF0221AB42F51"
+    ],
+    "Param": [
+      "rows=3 sha256=C140BC5AB86D502A"
     ],
     "TypeDef": [
       "rows=2 sha256=6B96F8B5D86874F2"
@@ -2030,11 +3140,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=B9C09A5E297381B1"
     ],
     "FieldDef": [
       "rows=3 sha256=F2F3277982659B8C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=9B1DD42E55BB93C3"
@@ -2044,6 +3166,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=824C6E55C3F9730D"
+    ],
+    "Param": [
+      "rows=6 sha256=E000FB0A44D9B31C"
     ],
     "TypeDef": [
       "rows=2 sha256=40B86F962F609B18"
@@ -2057,11 +3182,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=4B24E865EADA1D3F"
     ],
     "FieldDef": [
       "rows=3 sha256=46630DF90F6562D8"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=5CEBB8AFFF0422DD"
@@ -2071,6 +3208,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=0F37AE8525322980"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=C90BE4DA9EF6BBBD"
@@ -2085,11 +3225,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=9B41022552A2D2F3"
     ],
     "FieldDef": [
       "rows=6 sha256=47CB122C604C0CA3"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=17 sha256=9F1C570D9E5A30D8"
@@ -2099,6 +3251,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=78385536F99CE962"
+    ],
+    "Param": [
+      "rows=5 sha256=D28D9C96243AAE3D"
     ],
     "TypeDef": [
       "rows=3 sha256=B60043A7A587DAB3"
@@ -2112,11 +3267,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=24 sha256=B7FA14DDB32A4EDE"
     ],
     "FieldDef": [
       "rows=13 sha256=D432841F2B0D2AD9"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=24 sha256=A4FBDE74F2DC0F3E"
@@ -2126,6 +3293,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=4B722482CA52FA21"
+    ],
+    "Param": [
+      "rows=5 sha256=9C9A927AA581BF42"
     ],
     "TypeDef": [
       "rows=10 sha256=73914B37AB712B61"
@@ -2139,11 +3309,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=CBFEAC27842665A0"
     ],
     "FieldDef": [
       "rows=4 sha256=382D71C12D24A9C8"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=949426BB5FCBAF22"
@@ -2153,6 +3335,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=3D04631AAEC7D43B"
+    ],
+    "Param": [
+      "rows=5 sha256=18653F3EC64A1CF7"
     ],
     "TypeDef": [
       "rows=3 sha256=54B60A647BDB8334"
@@ -2166,11 +3351,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=1658EB8519F7719E"
     ],
     "FieldDef": [
       "rows=2 sha256=B1956B3658494364"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=66374438D7DBB422"
@@ -2180,6 +3377,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=E18F06FEA963D924"
+    ],
+    "Param": [
+      "rows=11 sha256=B6B4CFEDB06AB96D"
     ],
     "TypeDef": [
       "rows=4 sha256=08C3C879A51CB099"
@@ -2193,11 +3393,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=EC93D2D0A1C8B98E"
     ],
     "FieldDef": [
       "rows=5 sha256=DDCC3CA2ADFA72BC"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=18 sha256=E25ECE3897FD636A"
@@ -2207,6 +3419,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=401F70F6F0CC9D61"
+    ],
+    "Param": [
+      "rows=4 sha256=6DD83EAE3D2B6EA0"
     ],
     "TypeDef": [
       "rows=2 sha256=DD1E7D39D3C0E871"
@@ -2221,11 +3436,23 @@
       "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=6D4A288AE41F7F93"
     ],
     "FieldDef": [
       "rows=2 sha256=6C5DC09FD69C17BE"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=10 sha256=C539328571C28BC1"
@@ -2235,6 +3462,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=4F9EC7E0B4E1A7D9"
+    ],
+    "Param": [
+      "rows=4 sha256=28710D1D7248E0E8"
     ],
     "TypeDef": [
       "rows=3 sha256=D2594B16A19C1DF7"
@@ -2249,11 +3479,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=4BE9C4F1F4535BEA"
     ],
     "FieldDef": [
       "rows=6 sha256=B5CED5E23900D5F2"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=17 sha256=105AAA6E85BEC55B"
@@ -2263,6 +3505,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=B50116256D1B5A9B"
@@ -2276,11 +3521,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=5869AD21BAD6DC8D"
     ],
     "FieldDef": [
       "rows=6 sha256=25310F205A27844A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=13 sha256=03A2E61992402C3F"
@@ -2290,6 +3547,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=5DB72F485463988D"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=0983CB7FFF21A2B7"
@@ -2304,11 +3564,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=46C34A176754158B"
     ],
     "FieldDef": [
       "rows=1 sha256=611AFB3315A813B2"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=12 sha256=F5858D667FC07C78"
@@ -2318,6 +3590,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=D65996E8FB823767"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=C9B94DE93AEB9B38"
@@ -2331,11 +3606,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=D86A76F02D6D1438"
     ],
     "FieldDef": [
       "rows=2 sha256=8DA85BB1ACEF48C0"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=AA2908B3A0358C25"
@@ -2345,6 +3632,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=7F732BAC9501AB75"
@@ -2358,11 +3648,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=44148B3EFC9A3699"
     ],
     "FieldDef": [
       "rows=6 sha256=A130B73B87EBF7DA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=782CF18876927AA6"
@@ -2372,6 +3674,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=3ED3464E46EB3905"
+    ],
+    "Param": [
+      "rows=8 sha256=8146FBBB54F33E9C"
     ],
     "TypeDef": [
       "rows=3 sha256=7698CEFD10D21022"
@@ -2387,11 +3692,23 @@
       "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=D42CE41BE0717114"
     ],
     "FieldDef": [
       "rows=2 sha256=59E2DBEF36704949"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=15 sha256=88BA94F0C3B8E74C"
@@ -2401,6 +3718,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=5281E2F490C91E51"
+    ],
+    "Param": [
+      "rows=2 sha256=DB51E6A06E583D29"
     ],
     "TypeDef": [
       "rows=2 sha256=B49797BB2211E8D1"
@@ -2414,11 +3734,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=1 sha256=96900D8D79F1B8AC"
     ],
     "MemberRef": [
       "rows=4 sha256=7A5C700711267901"
@@ -2428,6 +3760,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=2F15CBD63F5A5F45"
+    ],
+    "Param": [
+      "rows=2 sha256=2638ACDF4D51337B"
     ],
     "TypeDef": [
       "rows=2 sha256=9F4A0145A00EF1AE"
@@ -2442,11 +3777,23 @@
       "System.Runtime.InteropServices, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=70629615680E24F1"
     ],
     "FieldDef": [
       "rows=3 sha256=C9A641ECB294B56F"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=2 sha256=391C16976E155814"
     ],
     "MemberRef": [
       "rows=11 sha256=A5A94298E785270A"
@@ -2456,6 +3803,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=BAD0AF1DE98C9648"
+    ],
+    "Param": [
+      "rows=14 sha256=C69498C04D1E8438"
     ],
     "TypeDef": [
       "rows=3 sha256=81DE1D5B515BA73C"
@@ -2470,11 +3820,23 @@
       "System.Runtime.InteropServices, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=D601D95D1980C5AF"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=1 sha256=31C0C672BB2337AD"
     ],
     "MemberRef": [
       "rows=6 sha256=A0BB03EDC2CFD0BA"
@@ -2484,6 +3846,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=8A26B36F7B7D10F8"
+    ],
+    "Param": [
+      "rows=3 sha256=8E59B3A3114341C9"
     ],
     "TypeDef": [
       "rows=2 sha256=2590A00FB8CA0BF6"
@@ -2498,11 +3863,23 @@
       "System.Runtime.InteropServices, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=064D0AE25E8F780C"
     ],
     "FieldDef": [
       "rows=1 sha256=B66D1FF11CA79F12"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=2 sha256=CECC17BE553B4BB7"
     ],
     "MemberRef": [
       "rows=7 sha256=63C246A6FA23DE9F"
@@ -2512,6 +3889,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=6028F9CCDFFD5C54"
+    ],
+    "Param": [
+      "rows=9 sha256=BD388F487B175F33"
     ],
     "TypeDef": [
       "rows=2 sha256=346F713019C59D91"
@@ -2525,11 +3905,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
       "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=3 sha256=112FD2C2146C79D3"
+    ],
+    "ImplMap": [
+      "rows=3 sha256=8CE6CB388F2ABF06"
     ],
     "MemberRef": [
       "rows=4 sha256=E3866B127E98CF67"
@@ -2539,6 +3931,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=C5FB38948820CD0F"
+    ],
+    "Param": [
+      "rows=6 sha256=62B4148ED84F37C2"
     ],
     "TypeDef": [
       "rows=2 sha256=A88D005E46948840"
@@ -2552,11 +3947,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=F4D482725C2D5A9F"
     ],
     "FieldDef": [
       "rows=6 sha256=E565996F236CAA65"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=2 sha256=00550B476D9722A2"
     ],
     "MemberRef": [
       "rows=5 sha256=74ABB11FA66F0D7B"
@@ -2566,6 +3973,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=1D1395170743C86E"
+    ],
+    "Param": [
+      "rows=4 sha256=6647CC0C821FAA86"
     ],
     "TypeDef": [
       "rows=3 sha256=CEF14A2438687488"
@@ -2579,11 +3989,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=1 sha256=FB27FA75E65D2E4E"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=AC29098DA9B5CF65"
     ],
     "FieldDef": [
       "rows=7 sha256=DEA0154EFA5C8943"
+    ],
+    "FieldLayout": [
+      "rows=3 sha256=295DA2B2D450C006"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=75B15BA988AAB674"
@@ -2593,6 +4015,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=A22BE19658A9C5FC"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=4 sha256=C29DDCD8C901A411"
@@ -2606,11 +4031,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6016328CBDC99B7D"
     ],
     "FieldDef": [
       "rows=4 sha256=9A2EEC3C01BC3E77"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=E173E602E765A5CA"
@@ -2620,6 +4057,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=3F98E7D8EDAC10B0"
@@ -2634,11 +4074,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=20 sha256=0452D1ED2E910F01"
     ],
     "FieldDef": [
       "rows=5 sha256=0D7F5786CDCBAEA2"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=17 sha256=E235D92B0EE4CCBC"
@@ -2648,6 +4100,9 @@
     ],
     "MethodDef": [
       "rows=18 sha256=C40F73A836A2A7E9"
+    ],
+    "Param": [
+      "rows=14 sha256=0E2E83B4362066F4"
     ],
     "TypeDef": [
       "rows=6 sha256=30AA8ED819A6EB5E"
@@ -2661,11 +4116,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6016328CBDC99B7D"
     ],
     "FieldDef": [
       "rows=4 sha256=75618A53FC91197E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=EF33753B181BA6CA"
@@ -2675,6 +4142,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=B59EE197D3397D48"
@@ -2690,11 +4160,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=13 sha256=BA75274E27D2440F"
     ],
     "FieldDef": [
       "rows=25 sha256=17A7629216B9B03A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=38 sha256=9D23A421B7DC2CDF"
@@ -2704,6 +4186,9 @@
     ],
     "MethodDef": [
       "rows=12 sha256=292E52C5EFF49676"
+    ],
+    "Param": [
+      "rows=7 sha256=A801DA0CFE6EE5E9"
     ],
     "TypeDef": [
       "rows=6 sha256=95CC9B34189A001A"
@@ -2720,11 +4205,23 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Thread, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=11 sha256=6BB2F19B201CAFAE"
     ],
     "FieldDef": [
       "rows=19 sha256=E089F9EE82D19C79"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=36 sha256=D8CD577721B84416"
@@ -2734,6 +4231,9 @@
     ],
     "MethodDef": [
       "rows=13 sha256=5ECFC39E55F65927"
+    ],
+    "Param": [
+      "rows=4 sha256=8E7FE38C734A01ED"
     ],
     "TypeDef": [
       "rows=7 sha256=F5192922507CD130"
@@ -2748,11 +4248,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=45 sha256=8983CE9054844BD0"
     ],
     "FieldDef": [
       "rows=14 sha256=F6064DD17146AC07"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=29 sha256=968E21E7791E5960"
@@ -2762,6 +4274,9 @@
     ],
     "MethodDef": [
       "rows=30 sha256=BB2AF4A81A4D3160"
+    ],
+    "Param": [
+      "rows=27 sha256=4266DAB863511020"
     ],
     "TypeDef": [
       "rows=6 sha256=461C3B34D380C3A6"
@@ -2775,11 +4290,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=A080499503CCFAF8"
     ],
     "FieldDef": [
       "rows=2 sha256=A29374C5E2C02BEB"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=5CEBB8AFFF0422DD"
@@ -2789,6 +4316,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=075672BED55E880D"
+    ],
+    "Param": [
+      "rows=5 sha256=986424AA69518C67"
     ],
     "TypeDef": [
       "rows=5 sha256=0770D30DC54922B9"
@@ -2802,10 +4332,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -2816,6 +4358,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=EA81F1572933831E"
@@ -2830,11 +4375,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=999328CC9DB8DF18"
     ],
     "FieldDef": [
       "rows=6 sha256=475CFC8A87A7C07A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=14 sha256=0F89C2B2846FF2F8"
@@ -2844,6 +4401,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=2DAB5D457A8DB2BE"
+    ],
+    "Param": [
+      "rows=10 sha256=ADE9300DAB3B065D"
     ],
     "TypeDef": [
       "rows=3 sha256=B5022FF7186BB28B"
@@ -2857,11 +4417,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6EF3EE7D925C65EA"
     ],
     "FieldDef": [
       "rows=1 sha256=7A4EF08644AE82B4"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=4BD910646AA64AE5"
@@ -2871,6 +4443,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=B5F9E362D9C1D93A"
+    ],
+    "Param": [
+      "rows=3 sha256=475109F7492EB5A0"
     ],
     "TypeDef": [
       "rows=2 sha256=32B78BD82709A258"
@@ -2884,11 +4459,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=7 sha256=21149A31C784AAFF"
     ],
     "FieldDef": [
       "rows=1 sha256=C71ADE01A1D3F1F6"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=C4650A7E8D44564E"
@@ -2898,6 +4485,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=E268275B8C22BA7A"
+    ],
+    "Param": [
+      "rows=1 sha256=DA73AC74A498AC17"
     ],
     "TypeDef": [
       "rows=3 sha256=1B6282675DBD1604"
@@ -2912,10 +4502,22 @@
       "System.Memory, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=5D4DE3B6A4D3E30B"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -2926,6 +4528,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=DC2839D1BD38558F"
+    ],
+    "Param": [
+      "rows=3 sha256=EC4669F87FE24D0D"
     ],
     "TypeDef": [
       "rows=2 sha256=FEE155BA95128E2F"
@@ -2940,11 +4545,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=29 sha256=8FCC5A9A574EF73A"
     ],
     "FieldDef": [
       "rows=9 sha256=CB004FA27ED39B6E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=36 sha256=975A51925B65DFD5"
@@ -2954,6 +4571,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=F5CD4D3FCDCC6900"
+    ],
+    "Param": [
+      "rows=12 sha256=8CF65500584E7EF1"
     ],
     "TypeDef": [
       "rows=4 sha256=CE47CCFE186DA90B"
@@ -2969,11 +4589,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=3091B6F5BEA948B6"
     ],
     "FieldDef": [
       "rows=30 sha256=1B5C5FEF605266F5"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=51 sha256=A798ABADC30E7A42"
@@ -2983,6 +4615,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=687FBAB08478B57F"
+    ],
+    "Param": [
+      "rows=8 sha256=04DCC91B85C97456"
     ],
     "TypeDef": [
       "rows=7 sha256=267A936757874F38"
@@ -2996,11 +4631,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=496428E2339E7F61"
     ],
     "FieldDef": [
       "rows=4 sha256=FBDF8E49A01E785C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=FD27F965444FB52A"
@@ -3010,6 +4657,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=5387263787DBD941"
+    ],
+    "Param": [
+      "rows=2 sha256=85028945A319DE63"
     ],
     "TypeDef": [
       "rows=5 sha256=96EFED11887A24AA"
@@ -3026,11 +4676,23 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Threading.Thread, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=8F6D99B9EE07A1B6"
     ],
     "FieldDef": [
       "rows=12 sha256=EA629FA6B4079C0E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=41 sha256=9E921FD47CBB8A84"
@@ -3040,6 +4702,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=58BE7B87451B6E19"
+    ],
+    "Param": [
+      "rows=3 sha256=D1297E1CD53D5B0A"
     ],
     "TypeDef": [
       "rows=4 sha256=65B295743EC48C6A"
@@ -3055,11 +4720,23 @@
       "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=3371B7BA4FE1405E"
     ],
     "FieldDef": [
       "rows=5 sha256=B89EE1B0D55C133F"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=31 sha256=3F81F3F94179FC12"
@@ -3069,6 +4746,9 @@
     ],
     "MethodDef": [
       "rows=20 sha256=DCD2961A3FD57820"
+    ],
+    "Param": [
+      "rows=18 sha256=F0EDFC0650CC23F3"
     ],
     "TypeDef": [
       "rows=3 sha256=893A49DE4A62DFEF"
@@ -3082,10 +4762,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=6016328CBDC99B7D"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3096,6 +4788,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=E9AAD7FD6F09CFA3"
+    ],
+    "Param": [
+      "rows=5 sha256=FB88CF4F18C97D02"
     ],
     "TypeDef": [
       "rows=2 sha256=B8AF780795104B74"
@@ -3110,11 +4805,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=8394B463081FCD5D"
     ],
     "FieldDef": [
       "rows=4 sha256=8A1641ED36D29664"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=14 sha256=0DEAF38ECE450817"
@@ -3124,6 +4831,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=30C66D6DA3FF2FCC"
@@ -3137,11 +4847,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=39C6AF1532B24DAD"
     ],
     "FieldDef": [
       "rows=3 sha256=31CFA13C53D5C362"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=85575864FFA16059"
@@ -3151,6 +4873,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=9F3DFE6771DFE69C"
+    ],
+    "Param": [
+      "rows=6 sha256=137B25042DCA7178"
     ],
     "TypeDef": [
       "rows=5 sha256=93EA8A0D7F067B80"
@@ -3164,11 +4889,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=12C6A5F225F9CA2A"
     ],
     "FieldDef": [
       "rows=3 sha256=31CFA13C53D5C362"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=BECABB43728ACEC4"
@@ -3178,6 +4915,9 @@
     ],
     "MethodDef": [
       "rows=14 sha256=E5303BAEAAD35472"
+    ],
+    "Param": [
+      "rows=6 sha256=F1CB3928DA22A595"
     ],
     "TypeDef": [
       "rows=5 sha256=F12FB2C3A7309478"
@@ -3191,10 +4931,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=BB710D101CA1FE4C"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3205,6 +4957,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=32A87DB74DC53246"
+    ],
+    "Param": [
+      "rows=2 sha256=16F569370A31847F"
     ],
     "TypeDef": [
       "rows=2 sha256=5545F0D56CD7CBDE"
@@ -3218,10 +4973,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1FB851082472A7FA"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3232,6 +4999,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=F6149E0F4F0CF6B1"
+    ],
+    "Param": [
+      "rows=3 sha256=B3FC0D8100770424"
     ],
     "TypeDef": [
       "rows=2 sha256=10C6DFFD8A7DC5BC"
@@ -3245,10 +5015,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=A080499503CCFAF8"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3259,6 +5041,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=73349C9793156625"
+    ],
+    "Param": [
+      "rows=11 sha256=F3A505742A957428"
     ],
     "TypeDef": [
       "rows=5 sha256=263295516D983C15"
@@ -3272,11 +5057,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=D6A5175AA28172A8"
     ],
     "FieldDef": [
       "rows=5 sha256=A232E203DF3A73CB"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=4BD910646AA64AE5"
@@ -3286,6 +5083,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=B138DB8332F66D4A"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=D81E6E84295B73DB"
@@ -3300,11 +5100,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=20 sha256=715AE2B5D45EA1A7"
     ],
     "FieldDef": [
       "rows=10 sha256=7BCEE9D9122D1559"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=18 sha256=84F59241ABC68202"
@@ -3314,6 +5126,9 @@
     ],
     "MethodDef": [
       "rows=15 sha256=8332A7832DBD116D"
+    ],
+    "Param": [
+      "rows=11 sha256=BFA598F14CEF2A44"
     ],
     "TypeDef": [
       "rows=6 sha256=80C07B856402C00B"
@@ -3327,11 +5142,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=012C8D505752315C"
     ],
     "FieldDef": [
       "rows=2 sha256=7EF020F471879A8A"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=CFB162A20503F8AE"
@@ -3341,6 +5168,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=46D3A105C1C86780"
+    ],
+    "Param": [
+      "rows=2 sha256=A0D3FE7D7E324C65"
     ],
     "TypeDef": [
       "rows=2 sha256=2F2BBE0FFD1C3A2E"
@@ -3354,11 +5184,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=11 sha256=5279E1FBE5754C6C"
     ],
     "FieldDef": [
       "rows=11 sha256=99250FF3006659C1"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=24 sha256=14D8EF247436DF45"
@@ -3368,6 +5210,9 @@
     ],
     "MethodDef": [
       "rows=12 sha256=6ADD9C8AEB728498"
+    ],
+    "Param": [
+      "rows=8 sha256=EDB12543466E4DE5"
     ],
     "TypeDef": [
       "rows=2 sha256=C06857CED2E5CC6E"
@@ -3381,11 +5226,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=3277690B518230A5"
     ],
     "FieldDef": [
       "rows=4 sha256=99BEA94A0BB7A8F6"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=23 sha256=3737093468A976F9"
@@ -3395,6 +5252,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=8ECA181DC0D41201"
+    ],
+    "Param": [
+      "rows=7 sha256=D462934038E70590"
     ],
     "TypeDef": [
       "rows=3 sha256=B59EF825EE428D87"
@@ -3408,11 +5268,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=17 sha256=BADE00B62B00FA94"
     ],
     "FieldDef": [
       "rows=19 sha256=1E7F7F05459E5E99"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=57 sha256=E578943EF22B76EF"
@@ -3422,6 +5294,9 @@
     ],
     "MethodDef": [
       "rows=21 sha256=C0BEB3E07AAC07C4"
+    ],
+    "Param": [
+      "rows=9 sha256=E7FC32EB02722D92"
     ],
     "TypeDef": [
       "rows=5 sha256=E54204D18FEB9256"
@@ -3435,11 +5310,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=73B711D665417D23"
     ],
     "FieldDef": [
       "rows=3 sha256=4BD4DA59D0845D98"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=194D26DEC870792B"
@@ -3449,6 +5336,9 @@
     ],
     "MethodDef": [
       "rows=6 sha256=DE22C85F9B1FE184"
+    ],
+    "Param": [
+      "rows=4 sha256=791796DCB6FBD7C1"
     ],
     "TypeDef": [
       "rows=4 sha256=CB1787E0708327FA"
@@ -3462,11 +5352,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=4F364FF67368AAD1"
     ],
     "FieldDef": [
       "rows=5 sha256=62168CA051C785DE"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=10 sha256=FF791B7D0D3C5A38"
@@ -3476,6 +5378,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=98DB277F21F3E784"
@@ -3489,11 +5394,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=C80BDD3179915BB3"
     ],
     "FieldDef": [
       "rows=3 sha256=FE9FA3171FE35EA1"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=9CCA896C2102156B"
@@ -3503,6 +5420,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=70B20868A6D410FE"
+    ],
+    "Param": [
+      "rows=3 sha256=796621CCD02C5DCF"
     ],
     "TypeDef": [
       "rows=2 sha256=9594732CC410F61B"
@@ -3517,10 +5437,22 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=0E091CA26CA61BE4"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3531,6 +5463,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=AB43CC77A9266348"
+    ],
+    "Param": [
+      "rows=5 sha256=50B3A57D35A1CE82"
     ],
     "TypeDef": [
       "rows=2 sha256=BBEECB148B2BDFE3"
@@ -3544,11 +5479,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=19059D4925F86726"
     ],
     "FieldDef": [
       "rows=1 sha256=3936FB503565973E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=F51B4120A5F2BB32"
@@ -3558,6 +5505,9 @@
     ],
     "MethodDef": [
       "rows=5 sha256=05183E3211322EA8"
+    ],
+    "Param": [
+      "rows=7 sha256=712E6BC7DF5D634D"
     ],
     "TypeDef": [
       "rows=3 sha256=8F2CC3FC6218DB74"
@@ -3571,11 +5521,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=19 sha256=F3E7A1F03A276EE8"
     ],
     "FieldDef": [
       "rows=12 sha256=420651FCBADA4460"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=11 sha256=D1F51BC851C1B5DC"
@@ -3585,6 +5547,9 @@
     ],
     "MethodDef": [
       "rows=12 sha256=C130D0CEE04A8D09"
+    ],
+    "Param": [
+      "rows=8 sha256=25BD4C531F1A8993"
     ],
     "TypeDef": [
       "rows=7 sha256=797902598B9B0D16"
@@ -3598,11 +5563,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=668891165734E5A8"
     ],
     "FieldDef": [
       "rows=2 sha256=7FFCC6D7602BC9B9"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=1C298DF6C7B3B89C"
@@ -3612,6 +5589,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=12CC0727983A8B6F"
@@ -3627,11 +5607,23 @@
       "System.Threading.Channels, 11.0.0.0, CC7B13FFCD2DDD51, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=7EC419D6DC820C77"
     ],
     "FieldDef": [
       "rows=11 sha256=C1D9ED486D156E9C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=25 sha256=89171939ABCBF4FB"
@@ -3641,6 +5633,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=C1023BCF8D798716"
+    ],
+    "Param": [
+      "rows=4 sha256=254B3A6828BD0D3C"
     ],
     "TypeDef": [
       "rows=5 sha256=3BCD25422ACC0A43"
@@ -3655,11 +5650,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=24 sha256=7914BCD60BB55D53"
     ],
     "FieldDef": [
       "rows=4 sha256=945BF3E98F83737D"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=20 sha256=97F2F5C3624CADC8"
@@ -3669,6 +5676,9 @@
     ],
     "MethodDef": [
       "rows=18 sha256=A3A1B3D69861482E"
+    ],
+    "Param": [
+      "rows=15 sha256=1237693B34295B6E"
     ],
     "TypeDef": [
       "rows=3 sha256=10F2B62D0AD7681D"
@@ -3682,10 +5692,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=0A92E2E8886C8580"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3696,6 +5718,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=6EA9F46AD2813E9A"
+    ],
+    "Param": [
+      "rows=2 sha256=7B9FF72CACA33C55"
     ],
     "TypeDef": [
       "rows=2 sha256=23B3D2934D596595"
@@ -3709,11 +5734,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=26E764BB001DBD34"
     ],
     "FieldDef": [
       "rows=4 sha256=1622FB83DFE5A1FD"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=0BA0FDC95E4B9D11"
@@ -3723,6 +5760,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=BFC50BE33F29F1EE"
+    ],
+    "Param": [
+      "rows=4 sha256=ECBC3BB85B124591"
     ],
     "TypeDef": [
       "rows=3 sha256=BA217B4A0C32B4F4"
@@ -3737,11 +5777,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=30 sha256=605A6CE23F8B7168"
     ],
     "FieldDef": [
       "rows=4 sha256=734A8A433314CCCA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=19 sha256=FD24EBB35549B267"
@@ -3751,6 +5803,9 @@
     ],
     "MethodDef": [
       "rows=19 sha256=1B005478F7A6C2AC"
+    ],
+    "Param": [
+      "rows=16 sha256=A9512CB554556645"
     ],
     "TypeDef": [
       "rows=3 sha256=FB490937D2088E5D"
@@ -3766,11 +5821,23 @@
       "System.Linq, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=E886F13B20F5DC31"
     ],
     "FieldDef": [
       "rows=2 sha256=EA98DA15C21C4774"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=11 sha256=2857D83B5E3DC0BA"
@@ -3780,6 +5847,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=9B44107EB09AF59D"
+    ],
+    "Param": [
+      "rows=3 sha256=7B4FB42B767CD94F"
     ],
     "TypeDef": [
       "rows=2 sha256=45CEF73074F48F64"
@@ -3794,11 +5864,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=25 sha256=5D9064A146599DEB"
     ],
     "FieldDef": [
       "rows=4 sha256=622A39F24309CED9"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=24 sha256=89A71E1C6C5F0010"
@@ -3808,6 +5890,9 @@
     ],
     "MethodDef": [
       "rows=19 sha256=A69CD5B2209A4CB5"
+    ],
+    "Param": [
+      "rows=16 sha256=0CF6517AECE58165"
     ],
     "TypeDef": [
       "rows=3 sha256=5460810A849E9555"
@@ -3822,11 +5907,23 @@
       "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=F47A4A1E8B1DA5C7"
     ],
     "FieldDef": [
       "rows=3 sha256=E1B2430CD824A642"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=07DF4ECFEBA01AA4"
@@ -3836,6 +5933,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=D5D68B8B01D43DB9"
@@ -3849,10 +5949,22 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=74F7E68227CACFA9"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -3863,6 +5975,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=7931CC795E829813"
+    ],
+    "Param": [
+      "rows=2 sha256=8F1FA6226AB8954F"
     ],
     "TypeDef": [
       "rows=2 sha256=F3911C1451EE20C4"
@@ -3878,11 +5993,23 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "Gsharp.Extensions, 0.6.174.0, , flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=361F12E08BE64AC2"
     ],
     "FieldDef": [
       "rows=6 sha256=C4FD0CA23D368D1C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=26 sha256=AA850B4908E13159"
@@ -3892,6 +6019,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=4E569C404F702A50"
+    ],
+    "Param": [
+      "rows=10 sha256=B913D68366ECE5B9"
     ],
     "TypeDef": [
       "rows=4 sha256=70064533CF274B89"
@@ -3906,11 +6036,23 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=488946AEAAAE5C10"
     ],
     "FieldDef": [
       "rows=4 sha256=08912E7C988DD285"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=21 sha256=14877EFB70159A78"
@@ -3920,6 +6062,9 @@
     ],
     "MethodDef": [
       "rows=12 sha256=70852EE561F24844"
+    ],
+    "Param": [
+      "rows=11 sha256=879EDECA66B8F40D"
     ],
     "TypeDef": [
       "rows=3 sha256=0702FD1A465495BF"
@@ -3933,11 +6078,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
     ],
     "FieldDef": [
       "rows=4 sha256=BE267BD582EC796C"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=BC34FAB6AE3EF8C6"
@@ -3947,6 +6104,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=E22FC9B3DAAF69AE"
@@ -3962,11 +6122,23 @@
       "Gsharp.Runtime.Channels, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=8 sha256=0CE8E7C440A5FC03"
     ],
     "FieldDef": [
       "rows=23 sha256=78130D3DE2F2A255"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=36 sha256=6A6A6D50139723F4"
@@ -3976,6 +6148,9 @@
     ],
     "MethodDef": [
       "rows=7 sha256=0F7E75EFE03A2720"
+    ],
+    "Param": [
+      "rows=5 sha256=7B7536C6B381DE19"
     ],
     "TypeDef": [
       "rows=4 sha256=C349CD2A4F74D226"
@@ -3989,11 +6164,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=1AEB186D12AE1153"
     ],
     "FieldDef": [
       "rows=3 sha256=3EEBA9B462BC0E16"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=BC34FAB6AE3EF8C6"
@@ -4003,6 +6190,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=1048EA946BC88A83"
@@ -4016,11 +6206,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=11 sha256=641A23B6C29D8E6D"
     ],
     "FieldDef": [
       "rows=9 sha256=2BB8666F01F6E14E"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=22 sha256=5933461E23A5416D"
@@ -4030,6 +6232,9 @@
     ],
     "MethodDef": [
       "rows=9 sha256=E5E7CD245A8872AB"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=5 sha256=68AC7ED788BBFEC2"
@@ -4043,11 +6248,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=8BD4A9EB197F4420"
     ],
     "FieldDef": [
       "rows=11 sha256=9D80A2C58202FD40"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=21 sha256=112ED726962E7018"
@@ -4057,6 +6274,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=40C4D8559539691F"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=4 sha256=EBAA6EE928CA6E54"
@@ -4070,11 +6290,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=9 sha256=6FB2FC24BBEFF7CD"
     ],
     "FieldDef": [
       "rows=8 sha256=6C3F8540BA48BA38"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=21 sha256=E6EEA55A2BAE6356"
@@ -4084,6 +6316,9 @@
     ],
     "MethodDef": [
       "rows=8 sha256=40C4D8559539691F"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=4 sha256=9019551BB7A94330"
@@ -4097,11 +6332,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=0F3DC4B6EEB18ECE"
     ],
     "FieldDef": [
       "rows=3 sha256=E6EA4BD1C56B2A64"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=4 sha256=720FDDB4E18F6682"
@@ -4111,6 +6358,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=BCDBDBC4CD3403DF"
@@ -4125,10 +6375,22 @@
       "System.Collections, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=F340F4BB165B8B62"
     ],
     "FieldDef": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
       "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
@@ -4139,6 +6401,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=78C6A121EEBEBD47"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=03515FD043779318"
@@ -4152,11 +6417,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=5 sha256=4B8FBE2A4559CA65"
     ],
     "FieldDef": [
       "rows=3 sha256=B794E61DDEA18AEA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=9 sha256=9DA7EDD9B1893C63"
@@ -4166,6 +6443,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=E7BEC0BA637A511A"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=56CF35FA8F9F4748"
@@ -4179,11 +6459,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=3F361145DB8A8CAA"
     ],
     "FieldDef": [
       "rows=1 sha256=23A46168D442B022"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=8 sha256=F7F9114725732717"
@@ -4193,6 +6485,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=C327519A3817ACEF"
@@ -4206,11 +6501,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=B121E8FEE178C09B"
     ],
     "FieldDef": [
       "rows=2 sha256=0F870B97F564D1AB"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=10 sha256=082D9A686EC13278"
@@ -4220,6 +6527,9 @@
     ],
     "MethodDef": [
       "rows=2 sha256=286959625C15E956"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=14E03AD81077F84B"
@@ -4233,11 +6543,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=14 sha256=AD5D208EB12F1CF5"
     ],
     "FieldDef": [
       "rows=2 sha256=23BC4B60C857065B"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=12 sha256=E4856DBD9B087FB6"
@@ -4247,6 +6569,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=8CBE2E29FE1D2B16"
+    ],
+    "Param": [
+      "rows=10 sha256=246F5A8AE3478EA8"
     ],
     "TypeDef": [
       "rows=3 sha256=A923DD2A2C005857"
@@ -4260,11 +6585,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=6 sha256=6DCB6C730688E476"
     ],
     "FieldDef": [
       "rows=1 sha256=9D10D6B502E1F090"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=6 sha256=7121DEFEC6BE00D0"
@@ -4274,6 +6611,9 @@
     ],
     "MethodDef": [
       "rows=4 sha256=E8CD105A7CBB2A90"
+    ],
+    "Param": [
+      "rows=3 sha256=11EFC1AF215DDE2D"
     ],
     "TypeDef": [
       "rows=3 sha256=356E945693462DF3"
@@ -4287,11 +6627,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=789A71C9EFACE8F6"
     ],
     "FieldDef": [
       "rows=1 sha256=5579EC743EC78BCA"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=7 sha256=1A01F20F3DA83F0B"
@@ -4301,6 +6653,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=50756C5344A5383B"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=5286EA4B6FAEFB9D"
@@ -4314,11 +6669,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=CA6AE7C7491F70CB"
     ],
     "FieldDef": [
       "rows=3 sha256=2212C0B3270D3103"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=41713A8969287CC7"
@@ -4328,6 +6695,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=E19B36294678012B"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=886463049B2BAC7D"
@@ -4341,11 +6711,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=3 sha256=CA6AE7C7491F70CB"
     ],
     "FieldDef": [
       "rows=3 sha256=2212C0B3270D3103"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=5 sha256=41713A8969287CC7"
@@ -4355,6 +6737,9 @@
     ],
     "MethodDef": [
       "rows=3 sha256=E19B36294678012B"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=2 sha256=E818439A5D1BE6EF"
@@ -4368,11 +6753,23 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
+    "ClassLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
     "CustomAttribute": [
       "rows=4 sha256=656CAF84AB1DB858"
     ],
     "FieldDef": [
       "rows=3 sha256=2232BDBE2240E555"
+    ],
+    "FieldLayout": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "FieldMarshal": [
+      "rows=0 sha256=E3B0C44298FC1C14"
+    ],
+    "ImplMap": [
+      "rows=0 sha256=E3B0C44298FC1C14"
     ],
     "MemberRef": [
       "rows=12 sha256=775844464651ABEB"
@@ -4382,6 +6779,9 @@
     ],
     "MethodDef": [
       "rows=11 sha256=34BA3A13E7383AAD"
+    ],
+    "Param": [
+      "rows=1 sha256=E2B902B6792593C1"
     ],
     "TypeDef": [
       "rows=3 sha256=25B3D98AB90D57A6"

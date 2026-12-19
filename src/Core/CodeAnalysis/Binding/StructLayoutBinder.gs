@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
+import System.Linq
 import System.Runtime.InteropServices
 
 /// Helpers for validating and extracting `@StructLayout(LayoutKind.…)`
@@ -44,7 +45,7 @@ internal shared class StructLayoutBinder {
         // @FieldOffset placements.
         let isExplicit = metadata?.Layout == LayoutKind.Explicit
         for field in structSymbol.Fields {
-            if field.Attributes.IsDefaultOrEmpty {
+            if KnownAttributes.GetFieldMarshallingAttributes(field).IsDefaultOrEmpty {
                 if isExplicit {
                     // Every field of an Explicit-layout struct or class must carry
                     // a @FieldOffset annotation; missing offsets are GS0347.
@@ -56,7 +57,9 @@ internal shared class StructLayoutBinder {
                 }
                 continue
             }
-            let fieldOffsetAttr BoundAttribute? = KnownAttributes.FindFieldOffset(field.Attributes)
+            let fieldOffsetAttr BoundAttribute? = KnownAttributes.FindFieldOffset(
+                KnownAttributes.GetFieldMarshallingAttributes(field)
+            )
             if fieldOffsetAttr == nil {
                 if isExplicit {
                     diagnostics.ReportFieldOffsetRequiredOnExplicitLayout(
@@ -87,6 +90,48 @@ internal shared class StructLayoutBinder {
                 continue
             }
             field.SetExplicitOffset(offset)
+        }
+    }
+
+    internal func BindBackingFieldAttributes(
+        field FieldSymbol?,
+        attributes ImmutableArray[BoundAttribute],
+        diagnostics DiagnosticBag
+    ) {
+        if attributes.IsDefaultOrEmpty {
+            return
+        }
+        let fieldAttributes = attributes.Where((a BoundAttribute) -> a.Target == AttributeTargetKind.Field)
+            .ToImmutableArray()
+        if field == nil {
+            for attribute in fieldAttributes {
+                if KnownAttributes.IsPseudoCustomAttribute(attribute) {
+                    diagnostics.ReportAttributeTargetInvalidForPosition(
+                        attribute.Syntax.Target?.KindIdentifier.Location ?? attribute.Syntax.Location,
+                        "field",
+                        "a member without a backing field"
+                    )
+                }
+            }
+            return
+        }
+        if !fieldAttributes.IsDefaultOrEmpty {
+            field.SetAttributes(field.Attributes.AddRange(fieldAttributes))
+        }
+    }
+
+    internal func BindFieldMarshalAs(field FieldSymbol, diagnostics DiagnosticBag) {
+        let attr = KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field))
+        if attr != nil && field.Type != TypeSymbol.Error {
+            field.MarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
+                attr,
+                field.Type,
+                field.Name,
+                attr.Syntax.Location,
+                false,
+                true,
+                diagnostics
+            )
         }
     }
 
@@ -242,25 +287,50 @@ internal shared class StructLayoutBinder {
                 return nil
             }
         }
-        // 2) Optional named arguments. Pack and Size are typed as int32 on
-        //    the CLR attribute; only positive (or zero) packings are
-        //    meaningful but we accept whatever the user supplies so the
-        //    runtime gets the matching diagnostic if it is invalid.
+        // 2) Optional named arguments.
         var pack int32? = nil
         var size int32? = nil
         for named in attribute.NamedArguments {
             switch named.Name {
                 case "Pack" {
-                    if TryConvertToInt32(named.Value, out var packValue) {
+                    if TryConvertToInt32(named.Value, out var packValue) &&
+                        (packValue is 0 or 1 or 2 or 4 or 8 or 16 or 32 or 64 or 128) {
                         pack = packValue
+                    } else {
+                        diagnostics.ReportStructLayoutInvalidNamedArgument(
+                            attribute.Syntax.Location,
+                            "Pack",
+                            named.Value?.ToString() ?? "<null>"
+                        )
+                        return nil
                     }
                 }
                 case "Size" {
-                    if TryConvertToInt32(named.Value, out var sizeValue) {
+                    if TryConvertToInt32(named.Value, out var sizeValue) && sizeValue >= 0 {
                         size = sizeValue
+                    } else {
+                        diagnostics.ReportStructLayoutInvalidNamedArgument(
+                            attribute.Syntax.Location,
+                            "Size",
+                            named.Value?.ToString() ?? "<null>"
+                        )
+                        return nil
                     }
                 }
-                case "CharSet" { }
+                case "CharSet" {
+                    if !(
+                        named.Value is {} value && KnownAttributes.TryConvertAttributeEnum[CharSet](
+                            value,
+                            out var parsed
+                        ) &&
+                            Enum.IsDefined(typeof(CharSet), parsed)
+                    ) {
+                        diagnostics.ReportDllImportInvalidCharSet(
+                            attribute.Syntax.Location,
+                            named.Value?.ToString() ?? "<null>"
+                        )
+                    }
+                }
                 default { }
             }
         }

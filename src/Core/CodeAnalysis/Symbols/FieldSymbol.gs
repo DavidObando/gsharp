@@ -156,6 +156,11 @@ class FieldSymbol : Symbol {
         private set;
     }
 
+    internal prop MarshalAsMetadata MarshalAsMetadata? {
+        get;
+        set;
+    }
+
     /// Gets the explicit byte offset declared via `@FieldOffset(N)`
     /// (ADR-0093 / issue #759), or `null` when the field uses the
     /// default sequential layout. Only valid on fields of types declared

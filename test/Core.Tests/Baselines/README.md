@@ -1,3 +1,17 @@
+The #6597 marshalling metadata correction changes only `samples/PInvokeMarshalAs.gs`
+out of the 165-entry inventory. The shared descriptor emitter moves three
+`FieldMarshal` blob references and their blob-heap placement. Descriptor values,
+parameter flags, imports, and complete method bodies remain unchanged. Restoring
+the previous descriptor insertion order reproduces the committed pre-fix hash
+`50DB6835ED76C4460085734D311F0F75226C239A820E9762C1E0C7C68D505560` exactly.
+The corrected hash is
+`A5AE074343CDB7DDDF512F0074E4D2571678B13CFCB52C6FF1EA392059D78067`.
+The digest now tracks `Param`, `FieldMarshal`, `ClassLayout`, `FieldLayout`,
+and `ImplMap`. `FieldMarshal` includes blob offsets and descriptor bytes, so
+this relocation no longer appears as an unattributed digest gap. All previously
+tracked table digests remain unchanged. The inventory and hashing policy remain
+unchanged. Regenerate under `.NET 11` with `DOTNET_ROLL_FORWARD=LatestMajor`.
+
 The #6423 `using`/`await using` interface-dispatch fix changes only
 `samples/Defer.gs` out of the 163-entry sample inventory. Its
 `using let writer = StringWriter()` cleanup now dispatches through

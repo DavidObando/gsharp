@@ -174,10 +174,9 @@ func native_sum_buf(
 package P
 import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "inline")
-func native_inline(@MarshalAs(UnmanagedType.ByValArray, SizeConst: 16) buf []uint8) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValArray, SizeConst: 16) var buf []uint8 }
 `
-        let blob = ReadMarshalAsBlob(source, functionName: "native_inline", parameterName: "buf")
+        let blob = ReadFieldMarshalAsBlob(source, "buf")
         Assert.Equal(0x1e, int32(blob[0])) // NATIVE_TYPE_FIXEDARRAY
         Assert.Equal(0x10, int32(blob[1])) // compressed SizeConst = 16
         Assert.Equal(2, blob.Length)
@@ -189,10 +188,9 @@ func native_inline(@MarshalAs(UnmanagedType.ByValArray, SizeConst: 16) buf []uin
 package P
 import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "take_str")
-func native_take_str(@MarshalAs(UnmanagedType.ByValTStr, SizeConst: 8) s string) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValTStr, SizeConst: 8) var s string }
 `
-        let blob = ReadMarshalAsBlob(source, functionName: "native_take_str", parameterName: "s")
+        let blob = ReadFieldMarshalAsBlob(source, "s")
         Assert.Equal(0x17, int32(blob[0])) // NATIVE_TYPE_FIXEDSYSSTRING
         Assert.Equal(0x08, int32(blob[1])) // compressed SizeConst = 8
         Assert.Equal(2, blob.Length)
@@ -375,6 +373,28 @@ Marshal.FreeHGlobal(dest)`
                     return md.GetBlobBytes(marshallingHandle)
                 }
                 throw InvalidOperationException("parameter '$parameterName' not found on '$functionName'")
+            } finally {
+                try {
+                    Directory.Delete(tempDir, recursive: true)
+                } catch { }
+            }
+        }
+
+        private func ReadFieldMarshalAsBlob(source string, fieldName string)[]uint8 {
+            let tempDir = Directory.CreateTempSubdirectory("gs_762_field_blob_").FullName
+            try {
+                let (srcPath, outPath) = WriteAndCompile(tempDir, source)
+                IlVerifier.Verify(outPath)
+                using let pe = PEReader(File.OpenRead(outPath))
+                let md = pe.GetMetadataReader()
+                for handle in md.FieldDefinitions {
+                    let field = md.GetFieldDefinition(handle)
+                    if md.GetString(field.Name) == fieldName {
+                        Assert.True((field.Attributes & FieldAttributes.HasFieldMarshal) != 0)
+                        return md.GetBlobBytes(field.GetMarshallingDescriptor())
+                    }
+                }
+                throw InvalidOperationException("field '$fieldName' not found")
             } finally {
                 try {
                     Directory.Delete(tempDir, recursive: true)

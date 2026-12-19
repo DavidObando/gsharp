@@ -157,6 +157,7 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
         for type in[]string{
             "Managed",
             "NestedManaged",
+            "Narrowed",
             "Auto",
             "Bool",
             "Char",
@@ -224,7 +225,7 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
             .Matches(rejected.Diagnostics, "Consumer\\.gs\\([0-9]+,[0-9]+,[0-9]+,[0-9]+\\): error GS[0-9]+:")
             .Select((match Match) -> match.Value)
             .ToArray()
-        Assert.Equal(69, diagnostics.Length)
+        Assert.Equal(expected.Count, diagnostics.Length)
         Assert.Equal(expected.ToArray(), diagnostics)
     }
 
@@ -338,6 +339,7 @@ namespace Contracts {
     public struct Plain { public uint Value; }
     public struct Managed { private string value; }
     public struct NestedManaged { public Managed Value; }
+    public struct Narrowed { [MarshalAs(UnmanagedType.U1)] public int Value; }
     [StructLayout(LayoutKind.Auto)] public struct Auto { public uint Value; }
     public struct Bool { public bool Value; }
     public struct Char { public char Value; }

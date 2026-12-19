@@ -8739,6 +8739,13 @@ partial class Binder {
             // must override every inherited abstract method.
             binder.declarations.VerifyAbstractMethodImplementations()
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
+            // Layouts, backing storage, and inferred constant types are final here.
+            // Validate interop once, never against a partially populated type shell.
+            binder.declarations.ValidateInteropDeclarations(
+                binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
+                binder.$scope.GetDeclaredStructs(),
+                binder.$scope.GetDeclaredInterfaces()
+            )
             // ADR-0066 §2 (deferred decision D7): sort the contributing syntax
             // trees by source path before concatenating top-level statements
             // across files, so cross-file TLS ordering is identical regardless
@@ -8930,32 +8937,6 @@ partial class Binder {
             let structs = binder.$scope.GetDeclaredStructs()
             let interfaces = binder.$scope.GetDeclaredInterfaces()
             let enums = binder.$scope.GetDeclaredEnums()
-            // Validate after all declarations so struct fields are complete regardless of source order.
-            let callbackDetector = BlittableDetector()
-            let checkedCallbacks = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
-            for function in functions {
-                if checkedCallbacks.Add(function) {
-                    binder.declarations.ValidateUnmanagedCallersOnly(function, callbackDetector)
-                }
-            }
-            for owner in structs {
-                for function in owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods) {
-                    if checkedCallbacks.Add(function) {
-                        binder.declarations.ValidateUnmanagedCallersOnly(function, callbackDetector)
-                    }
-                }
-            }
-            for owner in interfaces {
-                for function in owner
-                    .Methods
-                    .AddRange(owner.StaticMethods)
-                    .AddRange(owner.PrivateMethods)
-                    .AddRange(owner.StaticPrivateMethods) {
-                    if checkedCallbacks.Add(function) {
-                        binder.declarations.ValidateUnmanagedCallersOnly(function, callbackDetector)
-                    }
-                }
-            }
             // Entry-point package: the package owning the top-level statements
             // (if any) or the package owning explicit Main (if any) or, lacking
             // both, the first declared package. This becomes Package — the

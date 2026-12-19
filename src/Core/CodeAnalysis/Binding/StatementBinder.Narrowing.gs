@@ -10744,6 +10744,26 @@ internal partial class StatementBinder {
             let boundAttrs = bindVariableDeclarationAttributes(syntax.Annotations, positionDescription)
             if !binderCtx.IsPreservedTopLevelGlobal(variable) {
                 variable.SetAttributes(boundAttrs)
+                let marshal = KnownAttributes.FindMarshalAs(boundAttrs)
+                if marshal != nil {
+                    if variable is GlobalVariableSymbol global && !global.RequiresEntryPointLocalStorage {
+                        global.MarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
+                            marshal,
+                            global.Type,
+                            global.Name,
+                            marshal.Syntax.Location,
+                            false,
+                            true,
+                            Diagnostics
+                        )
+                    } else {
+                        Diagnostics.ReportMarshalAsRejected(
+                            marshal.Syntax.Location,
+                            variable.Name,
+                            "local variables have no CLR marshalling descriptor"
+                        )
+                    }
+                }
             }
         }
         let declaredVariable = Invariant.Required(
