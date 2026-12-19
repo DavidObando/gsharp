@@ -156,7 +156,7 @@ The annotation goes on each method, property, field, constructor, event or final
 
 ### Nullable-disabled arguments to imported parameters
 
-`CS2GS-IMPORTED-NONNULL-BRIDGE` warns when a nullable-disabled C# argument may be null and cs2gs inserts `!!` for an imported non-null parameter. C# passes the null; the translated call throws. For expanded `params`, it checks each element; for an implicit user-defined conversion, it checks the converted result. The warning identifies the argument and parameter in `translate.log` and standard error. Review the call and choose an explicit null-handling policy before migration. The bridge and generated G# are unchanged. This warning is non-fatal and does not change the gap ledger or `summary.json`. The migration command has no suppression or warning-as-error option for translation warnings.
+`CS2GS-IMPORTED-NONNULL-BRIDGE` warns when a nullable-disabled C# argument may be null and cs2gs inserts `!!` for an imported non-null parameter. C# passes the null; the translated call throws. For expanded `params`, it checks each element; for an implicit user-defined conversion, it checks the converted result and any assertion on an imported operator parameter. The warning identifies the argument and parameter in `translate.log` and standard error. Review the call and choose an explicit null-handling policy before migration. The bridge and generated G# are unchanged. This warning is non-fatal and does not change the gap ledger or `summary.json`. The migration command has no suppression or warning-as-error option for translation warnings.
 
 To fail a shell gate on this warning, capture standard error and check the warning ID. Preserve the migration exit code too:
 
@@ -167,7 +167,7 @@ else
   status=$?
 fi
 cat cs2gs-warnings.log >&2
-if grep -Fq 'CS2GS-IMPORTED-NONNULL-BRIDGE (non-fatal)' cs2gs-warnings.log; then
+if [ "$status" -eq 0 ] && grep -Fq 'CS2GS-IMPORTED-NONNULL-BRIDGE (non-fatal)' cs2gs-warnings.log; then
   exit 1
 fi
 exit "$status"

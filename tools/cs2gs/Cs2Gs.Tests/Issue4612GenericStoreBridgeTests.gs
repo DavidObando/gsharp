@@ -518,6 +518,10 @@ public sealed class SafeBox
 {
     public static implicit operator SafeBox(string value) => new();
 }
+public sealed class NullableInputBox
+{
+    public static implicit operator NullableInputBox(string? value) => new();
+}
 public static class Api
 {
     public static void Expanded(params string[]? values) { }
@@ -525,6 +529,7 @@ public static class Api
     public static void RequiredArray(params string[] values) { }
     public static void Converted(Box value) { }
     public static void SafeConversion(SafeBox value) { }
+    public static void NullableInput(NullableInputBox value) { }
     public static void AcceptObject(object value) { }
     public static bool Check(string value) => true;
     public static bool CheckObject(object value) => true;
@@ -549,6 +554,10 @@ public sealed class ConversionTrap
     public static implicit operator int(ConversionTrap? value) => 1;
 }
 public sealed class Holder { public ConversionTrap? Item => null; }
+public sealed class SourceBox
+{
+    public static implicit operator SourceBox(string value) => new();
+}
 public static class C
 {
     private static Holder? HolderValue() => null;
@@ -558,6 +567,7 @@ public static class C
     private static string[]? ArrayValue() => null;
     private static string[]? RequiredArrayValue() => null;
     private static void SourceSink(string value) { }
+    private static void SourceBoxSink(SourceBox value) { }
 #nullable disable
     public static void Run()
     {
@@ -573,6 +583,9 @@ public static class C
         Api.Converted("nil");
         Api.Converted("asserted operand"!);
         Api.SafeConversion("safe");
+        Api.SafeConversion(ExpandedValue());
+        Api.NullableInput(ExpandedValue());
+        SourceBoxSink(ExpandedValue());
         SourceSink(ExpandedValue());
         var guarded = ExpandedValue();
         if (guarded != null) Api.Expanded("safe", guarded);
@@ -603,6 +616,7 @@ public static class C
                 "RequiredArrayValue()",
                 "\"nil\"",
                 "\"asserted operand\"!",
+                "ExpandedValue()",
                 "nullCheck",
                 "changed",
                 "victim"
@@ -622,6 +636,7 @@ public static class C
                 Expected(source, "RequiredArrayValue());"),
                 Expected(source, "\"nil\""),
                 Expected(source, "\"asserted operand\"!"),
+                Expected(source, "ExpandedValue());\n        Api.NullableInput"),
                 Expected(source, "nullCheck))"),
                 Expected(source, "changed))"),
                 Expected(source, "victim))")
@@ -630,6 +645,8 @@ public static class C
         )
         Assert.Contains("parameter 'values'", sites[0].Message, StringComparison.Ordinal)
         Assert.Contains("parameter 'value'", sites[4].Message, StringComparison.Ordinal)
+        Assert.Contains("SafeBox", sites[6].Message, StringComparison.Ordinal)
+        Assert.Contains("parameter 'value'", sites[6].Message, StringComparison.Ordinal)
         Assert.Contains("ExpandedValue()!!", printed)
         Assert.Contains("CollectionValue()!!", printed)
         Assert.Contains("GenericValue()!!", printed)

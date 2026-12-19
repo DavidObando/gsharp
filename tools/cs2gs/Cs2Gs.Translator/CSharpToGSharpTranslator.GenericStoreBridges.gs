@@ -85,8 +85,15 @@ partial class CSharpToGSharpTranslator {
                     operatorInput = true
                 }
             }
-            if !operatorInput && projection == nil && targetSymbol is IParameterSymbol parameter {
-                this.ReportImportedNonNullBridge(value, original, parameter, knownSlotType, nullableConversionResult)
+            if projection == nil && targetSymbol is IParameterSymbol parameter {
+                this.ReportImportedNonNullBridge(
+                    value,
+                    original,
+                    parameter,
+                    knownSlotType,
+                    nullableConversionResult,
+                    operatorInput
+                )
             }
             if !operatorInput {
                 let (finalStore, resolvedSlotType) = this.ResolveFinalStore(value)
@@ -123,7 +130,8 @@ partial class CSharpToGSharpTranslator {
             original GExpression?,
             parameter IParameterSymbol,
             knownSlotType ITypeSymbol?,
-            nullableConversionResult bool
+            nullableConversionResult bool,
+            operatorInput bool
         ) {
             let nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
             if nullableContext.HasFlag(NullableContext.AnnotationsEnabled) || nullableContext.HasFlag(
@@ -172,7 +180,7 @@ partial class CSharpToGSharpTranslator {
             ) ||
                 !NullabilityImportAdapter.IsDeclaredNonNull(declaredSlotType) ||
                 NullabilityImportAdapter.IsDeclaredNullable(effectiveSlotType) ||
-                !SymbolEqualityComparer.Default.Equals(store, parameter) {
+                (!operatorInput && !SymbolEqualityComparer.Default.Equals(store, parameter)) {
                 return
             }
             if !nullableConversionResult &&
