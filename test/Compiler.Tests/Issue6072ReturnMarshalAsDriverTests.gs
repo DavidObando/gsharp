@@ -14,6 +14,281 @@ import Xunit
 
 class Issue6072ReturnMarshalAsDriverTests {
     @Theory
+    @InlineData("R4")
+    @InlineData("R8")
+    @InlineData("Currency")
+    @InlineData("Error")
+    @InlineData("FunctionPtr")
+    @InlineData("AsAny")
+    @InlineData("Interface")
+    @InlineData("IUnknown")
+    @InlineData("IDispatch")
+    @InlineData("IInspectable")
+    @InlineData("HString")
+    @InlineData("LPStruct")
+    func StringNonStringNative_ReportsLocatedDiagnostic(form string) {
+        for position in[]string{"field", "parameter", "return"} {
+            using let fixture = NativeSliceLanguageTests.Fixture()
+            let annotation = "@" +
+                (
+                if position == "return" {
+                    "return:"
+                } else {
+                    ""
+                }
+            ) +
+                "MarshalAs(UnmanagedType." +
+                form +
+                ")"
+            let body = if position == "field" {
+                "public struct Payload { " + annotation + " public var Value string }"
+            } else if position == "parameter" {
+                "public func Probe(" + annotation + " value string) {}"
+            } else {
+                annotation + " public func Probe() string -> \"hello\""
+            }
+            let (code, output) = fixture.TryCompile(
+                "import System.Runtime.InteropServices\n" + body,
+                "stringCompatibility6597",
+                false
+            )
+            Assert.NotEqual(0, code)
+            let column = body.IndexOf(annotation, StringComparison.Ordinal) + 1
+            let diagnostics = Regex
+                .Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
+                .Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value)
+                .ToArray()
+            Assert.Equal(
+                []string{"GS0358@2," + column.ToString() + ",2," + (column + annotation.Length).ToString()},
+                diagnostics
+            )
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "stringCompatibility6597.dll")))
+        }
+    }
+
+    @Fact
+    func RoslynStringR8_CompilesButClrRejectsTheNativeCall() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = if OperatingSystem.IsWindows() {
+            "kernel32.dll"
+        } else {
+            "libc"
+        }
+        let entry = if OperatingSystem.IsWindows() {
+            "GetCurrentProcessId"
+        } else {
+            "getpid"
+        }
+        let dll = fixture.CompileCSharp(
+            "using System.Runtime.InteropServices; public class NativeControl { [DllImport(\"" +
+                library +
+                "\", EntryPoint=\"" +
+                entry +
+                "\")] public static extern int Probe([MarshalAs(UnmanagedType.R8)] string value); }",
+            "stringR8Clr6597"
+        )
+        let method = EmittedFixture.Load(dll).GetType("NativeControl")!!.GetMethod("Probe")!!
+        let exception = Assert.Throws[TargetInvocationException](() -> method.Invoke(nil, []object? {"hello"}))
+        Assert.IsType[MarshalDirectiveException](exception.InnerException)
+    }
+
+    @Theory
+    @InlineData("[]int32", "LPArray")
+    @InlineData("[4]int32", "LPArray")
+    @InlineData("[,]int32", "LPArray")
+    @InlineData("[]int32", "SafeArray")
+    @InlineData("[4]int32", "SafeArray")
+    @InlineData("[,]int32", "SafeArray")
+    func ArrayParameterDescriptors_MatchRoslynAndNativeCall(type string, form string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = if OperatingSystem.IsWindows() {
+            "msvcrt"
+        } else {
+            "libc"
+        }
+        let csharpType = if type == "[,]int32" {
+            "int[,]"
+        } else {
+            "int[]"
+        }
+        let operands = if form == "LPArray" {
+            ", SizeConst=4, ArraySubType=UnmanagedType.I4"
+        } else {
+            ", SafeArraySubType=VarEnum.VT_I4"
+        }
+        let gsOperands = operands.Replace("=", ": ")
+        let native = fixture.CompileCSharp(
+            "using System; using System.Runtime.InteropServices; public class NativeControl { [DllImport(\"" +
+                library +
+                "\", EntryPoint=\"memcmp\")] public static extern int Probe([MarshalAs(UnmanagedType." +
+                form +
+                operands +
+                ")] " +
+                csharpType +
+                " left, [MarshalAs(UnmanagedType." +
+                form +
+                operands +
+                ")] " +
+                csharpType +
+                " right, UIntPtr count); }",
+            "arrayParameter6597cs"
+        )
+        let emitted = fixture.Compile(
+            "import System.Runtime.InteropServices\n@DllImport(\"" +
+                library +
+                "\", EntryPoint: \"memcmp\") public func Probe(@MarshalAs(UnmanagedType." +
+                form +
+                gsOperands +
+                ") left " +
+                type +
+                ", @MarshalAs(UnmanagedType." +
+                form +
+                gsOperands +
+                ") right " +
+                type +
+                ", count nuint) int32;",
+            "arrayParameter6597gs",
+            false
+        )
+        IlVerifier.Verify(emitted)
+        using let nativeStream = File.OpenRead(native)
+        using let emittedStream = File.OpenRead(emitted)
+        using let nativePe = PEReader(nativeStream)
+        using let emittedPe = PEReader(emittedStream)
+        let nativeMd = nativePe.GetMetadataReader()
+        let emittedMd = emittedPe.GetMetadataReader()
+        let nativeMethod = nativeMd
+            .MethodDefinitions
+            .Select(nativeMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> nativeMd.GetString(m.Name) == "Probe")
+        let emittedMethod = emittedMd
+            .MethodDefinitions
+            .Select(emittedMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> emittedMd.GetString(m.Name) == "Probe")
+        let nativeRows = nativeMethod.GetParameters().Select(nativeMd.GetParameter).ToArray()
+        let emittedRows = emittedMethod.GetParameters().Select(emittedMd.GetParameter).ToArray()
+        Assert.Equal(3, nativeRows.Length)
+        Assert.Equal(3, emittedRows.Length)
+        for var i = 0; i < 2; i++ {
+            AssertMarshal(emittedMd, emittedRows[i], nativeMd.GetBlobBytes(nativeRows[i].GetMarshallingDescriptor()))
+        }
+        if form == "LPArray" {
+            let values = Array.CreateInstance(
+                typeof(int32),
+                if type == "[,]int32" {
+                    []int32{2, 2}
+                } else {
+                    []int32{4}
+                }
+            )
+            for path in[]string{native, emitted} {
+                let method = EmittedFixture
+                    .Load(path)
+                    .GetTypes()
+                    .SelectMany((t Type) -> t.GetMethods())
+                    .Single((m MethodInfo) -> m.Name == "Probe")
+                Assert.Equal(0, method.Invoke(nil, []object? {values, values, UIntPtr(uint32(16))}))
+            }
+        }
+    }
+
+    @Theory
+    @InlineData("[]int32")
+    @InlineData("[4]int32")
+    @InlineData("[,]int32")
+    func ByValArrayField_RoundTripsLikeRoslyn(type string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let csharpType = if type == "[,]int32" {
+            "int[,]"
+        } else {
+            "int[]"
+        }
+        let native = fixture.CompileCSharp(
+            "using System.Runtime.InteropServices; public struct Payload { [MarshalAs(UnmanagedType.ByValArray, SizeConst=4, ArraySubType=UnmanagedType.I4)] public " +
+                csharpType +
+                " Data; }",
+            "inlineArray6597cs"
+        )
+        let emitted = fixture.Compile(
+            "import System.Runtime.InteropServices\npublic struct Payload { @MarshalAs(UnmanagedType.ByValArray, SizeConst: 4, ArraySubType: UnmanagedType.I4) public var Data " +
+                type +
+                " }",
+            "inlineArray6597gs",
+            false
+        )
+        IlVerifier.Verify(emitted)
+        for path in[]string{native, emitted} {
+            let payload = EmittedFixture.Load(path).GetTypes().Single((t Type) -> t.Name == "Payload")
+            Assert.Equal(16, Marshal.SizeOf(payload))
+            let value = Activator.CreateInstance(payload)!!
+            let values = Array.CreateInstance(
+                typeof(int32),
+                if type == "[,]int32" {
+                    []int32{2, 2}
+                } else {
+                    []int32{4}
+                }
+            )
+            for var i = 0; i < 4; i++ {
+                if type == "[,]int32" {
+                    values.SetValue(i + 1, i / 2, i % 2)
+                } else {
+                    values.SetValue(i + 1, i)
+                }
+            }
+            payload.GetField("Data")!!.SetValue(value, values)
+            let buffer = Marshal.AllocHGlobal(16)
+            try {
+                Marshal.StructureToPtr(value, buffer, false)
+                let actual = []int32{0, 0, 0, 0}
+                Marshal.Copy(buffer, actual, 0, 4)
+                Assert.Equal([]int32{1, 2, 3, 4}, actual)
+            } finally {
+                Marshal.FreeHGlobal(buffer)
+            }
+        }
+    }
+
+    @Fact
+    func FixedBufferMarshalAs_IsRejectedRatherThanDropped() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        using let control = CSharpFixture(
+            "using System.Runtime.InteropServices; public unsafe struct Payload { [MarshalAs(UnmanagedType.ByValArray, SizeConst=4)] public fixed int Data[4]; }",
+            allowUnsafe: true
+        )
+        let nativeType = EmittedFixture.Load(control.AssemblyPath).GetType("Payload")!!
+        Assert.Equal(
+            UnmanagedType.ByValArray,
+            nativeType.GetField("Data")!!.GetCustomAttribute[MarshalAsAttribute]().Value
+        )
+        Assert.Throws[ArgumentException](() -> Marshal.SizeOf(nativeType))
+        let annotation = "@MarshalAs(UnmanagedType.ByValArray, SizeConst: 4)"
+        let body = "public unsafe struct Payload { " + annotation + " public fixed Data [4]int32 }"
+        let (code, output) = fixture.TryCompile(
+            "import System.Runtime.InteropServices\n" + body,
+            "fixedMarshal6597",
+            false
+        )
+        Assert.NotEqual(0, code)
+        let column = body.IndexOf(annotation, StringComparison.Ordinal) + 1
+        let diagnostics = Regex
+            .Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
+            .Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value)
+            .ToArray()
+        Assert.Equal(
+            []string{"GS0358@2," + column.ToString() + ",2," + (column + annotation.Length).ToString()},
+            diagnostics
+        )
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "fixedMarshal6597.dll")))
+        let valid = fixture.Compile(
+            "public unsafe struct Payload { public fixed Data [4]int32 }",
+            "fixedPlain6597",
+            false
+        )
+        Assert.Equal(16, Marshal.SizeOf(EmittedFixture.Load(valid).GetTypes().Single((t Type) -> t.Name == "Payload")))
+    }
+
+    @Theory
     @InlineData(false, false, false, "value")
     @InlineData(true, false, false, "value")
     @InlineData(false, true, false, "value")
@@ -559,6 +834,25 @@ public struct Payload {
     @InlineData("int[]", "[]int32", "ByValArray", "ByValArray")
     @InlineData(
         "int[]",
+        "[4]int32",
+        "ByValArray, SizeConst = 4, ArraySubType = UnmanagedType.I4",
+        "ByValArray, SizeConst: 4, ArraySubType: UnmanagedType.I4"
+    )
+    @InlineData(
+        "int[,]",
+        "[,]int32",
+        "ByValArray, SizeConst = 4, ArraySubType = UnmanagedType.I4",
+        "ByValArray, SizeConst: 4, ArraySubType: UnmanagedType.I4"
+    )
+    @InlineData("int[]", "[4]int32", "LPArray, SizeConst = 4", "LPArray, SizeConst: 4")
+    @InlineData(
+        "int[]",
+        "[4]int32",
+        "SafeArray, SafeArraySubType = VarEnum.VT_I4",
+        "SafeArray, SafeArraySubType: VarEnum.VT_I4"
+    )
+    @InlineData(
+        "int[]",
         "[]int32",
         "ByValArray, SizeConst = 3, ArraySubType = UnmanagedType.I4",
         "ByValArray, SizeConst: 3, ArraySubType: UnmanagedType.I4"
@@ -874,6 +1168,12 @@ Console.Write(type.GetMethod("Managed")!!.ReturnParameter.GetCustomAttribute[May
 
     @Theory
     @InlineData("DllImport", "LPWStr", "string", "15")
+    @InlineData("DllImport", "LPStr", "string", "14")
+    @InlineData("DllImport", "LPTStr", "string", "16")
+    @InlineData("DllImport", "LPUTF8Str", "string", "30")
+    @InlineData("DllImport", "BStr", "string", "13")
+    @InlineData("DllImport", "AnsiBStr", "string", "23")
+    @InlineData("DllImport", "TBStr", "string", "24")
     @InlineData("DllImport", "LPArray, ArraySubType: UnmanagedType.I4, SizeConst: 3", "[]int32", "2A07000300")
     @InlineData("LibraryImport", "LPArray, SizeParamIndex: 1", "[]int32", "2A5001")
     @InlineData("DllImport", "SafeArray, SafeArraySubType: VarEnum.VT_I4", "[]int32", "1D03")

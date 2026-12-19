@@ -720,6 +720,10 @@ func native_set_flag(@MarshalAs(UnmanagedType.I4) on bool) int32;
 
 The compiler encodes `UnmanagedType` values and their marshalling descriptors. `ByValArray` and `ByValTStr` are valid only on fields; `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. Array size, array subtype, safe-array subtype, and interface IID parameter index settings are preserved. Invalid type combinations report GS0358.
 
+String overrides require a string native representation or a custom marshaler. Numeric, interface, and function-pointer representations on `string` report GS0358.
+
+`[]T`, `[N]T`, and rectangular arrays have CLR array signatures and support array descriptors. `ByValArray` with `SizeConst` gives an array field inline unmanaged storage. A `fixed name [N]T` buffer instead uses an inline value-type backing field; it needs no `ByValArray` annotation. Applying that array-only override to a fixed buffer reports GS0358.
+
 The annotation is a CLR *pseudo-custom* attribute: the binder validates the combination, the emitter writes a `FieldMarshal` table row (ECMA-335 II.23.4) plus `HasFieldMarshal` on the Field or Param row, and no `CustomAttribute` row is added. This matches C#'s `[MarshalAs]` shape exactly and round-trips through `ildasm` / ILSpy.
 
 Managed methods, local function literals, and arrow lambdas use the same parameter descriptor encoding. Use `@field:MarshalAs(...)` on an auto-property or field-like event to annotate its backing field. A field-targeted pseudo-attribute on a member without backing storage reports GS0201. Instance backing fields participate in callback and P/Invoke classification. P/Invoke classification also checks source and imported base-class layouts, including constructed generic bases. Constant-field annotations are validated after the compiler infers the constant type, including constants in shared blocks and interfaces.

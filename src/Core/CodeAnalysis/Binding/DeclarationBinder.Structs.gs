@@ -941,6 +941,13 @@ internal partial class DeclarationBinder {
                 continue
             }
             let fieldAccessibility = resolveAccessibility(fieldSyntax.AccessibilityModifier)
+            let fieldAttributes = BindAttributes(
+                fieldSyntax.Annotations,
+                AttributeTargetKind.Field,
+                Binder.FieldDeclarationAllowedTargets,
+                "a field declaration",
+                AttributeTargets.Field
+            )
             // ADR-0122 §10 / issue #1035: a fixed-size buffer field
             // `fixed name [N]T` lays out N inline elements and decays to a
             // `*T` to the first element. It is only legal inside an unsafe
@@ -986,6 +993,7 @@ internal partial class DeclarationBinder {
                     declaration: fieldSyntax
                 )
                 fbFieldSymbol.SetFixedBuffer(fbElement, fbLength)
+                fbFieldSymbol.SetAttributes(fieldAttributes)
                 Binder.AttachDocumentation(fbFieldSymbol, fieldSyntax)
                 fields.Add(fbFieldSymbol)
                 continue
@@ -1011,17 +1019,7 @@ internal partial class DeclarationBinder {
                     declaration: fieldSyntax
                 )
                 Binder.AttachDocumentation(constFieldSymbol, fieldSyntax)
-                if !fieldSyntax.Annotations.IsDefaultOrEmpty {
-                    constFieldSymbol.SetAttributes(
-                        BindAttributes(
-                            fieldSyntax.Annotations,
-                            AttributeTargetKind.Field,
-                            Binder.FieldDeclarationAllowedTargets,
-                            "a field declaration",
-                            AttributeTargets.Field
-                        )
-                    )
-                }
+                constFieldSymbol.SetAttributes(fieldAttributes)
                 if fieldSyntax.Initializer == nil {
                     Diagnostics.ReportConstFieldRequiresInitializer(fieldSyntax.Identifier.Location, fieldName)
                 } else {
@@ -1043,17 +1041,7 @@ internal partial class DeclarationBinder {
             // use-site diagnostics (e.g. `@Obsolete`) fire on field reads
             // and writes, and #170-style `CustomAttribute` rows are emitted
             // onto the FieldDef.
-            if !fieldSyntax.Annotations.IsDefaultOrEmpty {
-                fieldSymbol.SetAttributes(
-                    BindAttributes(
-                        fieldSyntax.Annotations,
-                        AttributeTargetKind.Field,
-                        Binder.FieldDeclarationAllowedTargets,
-                        "a field declaration",
-                        AttributeTargets.Field
-                    )
-                )
-            }
+            fieldSymbol.SetAttributes(fieldAttributes)
             // Issue #640: remember the initializer syntax for binding after
             // the struct symbol is created (we need the struct in scope for
             // type-correct binding, and the field symbol is needed for keying).

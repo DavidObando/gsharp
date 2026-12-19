@@ -356,6 +356,12 @@ internal shared class PInvokeBinder {
         if type is SliceTypeSymbol slice {
             return IsSupportedPrimitive(slice.ElementType)
         }
+        if type is ArrayTypeSymbol array {
+            return IsSupportedPrimitive(array.ElementType)
+        }
+        if type is RectangularArrayTypeSymbol rectangular {
+            return IsSupportedPrimitive(rectangular.ElementType)
+        }
         return false
     }
 
@@ -903,6 +909,23 @@ internal shared class PInvokeBinder {
             return true // already reported as a separate diagnostic
 
         }
+        if paramType == TypeSymbol.String {
+            switch unmanagedType {
+                case UnmanagedType.LPStr,
+                UnmanagedType.LPWStr,
+                UnmanagedType.LPTStr,
+                UnmanagedType.LPUTF8Str,
+                UnmanagedType.BStr,
+                UnmanagedType.ByValTStr,
+                UnmanagedType.CustomMarshaler {
+                    return true
+                }
+                default {
+                    // Preserve legacy string descriptors without referencing obsolete enum members.
+                    return unmanagedType.ToString() is "AnsiBStr" or "TBStr" or "VBByRefStr"
+                }
+            }
+        }
         switch unmanagedType {
             case UnmanagedType.LPStr,
             UnmanagedType.LPWStr,
@@ -938,7 +961,7 @@ internal shared class PInvokeBinder {
                 return IsStructMarshallingType(paramType)
             }
             case UnmanagedType.LPArray, UnmanagedType.SafeArray, UnmanagedType.ByValArray {
-                return paramType is SliceTypeSymbol
+                return paramType is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol
             }
             default {
                 return paramType != TypeSymbol.Void
