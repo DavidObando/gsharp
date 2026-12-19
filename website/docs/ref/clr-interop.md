@@ -547,6 +547,8 @@ Every primitive integer (`int8`/`16`/`32`/`64`, `uint8`/`16`/`32`/`64`), `nint`/
 
 The modern `@LibraryImport(...)` attribute is the source-generator-shaped sibling of `@DllImport`. The syntax is identical (`;`-bodied `func`, attribute on the declaration), but the emitter generates an explicit managed marshalling stub (outer wrapper) that calls a hidden blittable inner P/Invoke. The runtime never auto-marshals at the unmanaged boundary, which makes the resulting assemblies AOT-friendly and verifiable under `ilverify`.
 
+Unlike C#, G# does not use a Roslyn-generated partial method to implement `@LibraryImport`. Declare the `;`-bodied method **without** `partial`, including inside a `shared` block of a class. A C#-style `partial func` with no implementing part reports GS0609 and tells you to remove `partial`.
+
 ```gsharp
 package P
 import System
@@ -603,7 +605,7 @@ struct LargeInteger {
 func AcceptPoint(p Point) int32;
 ```
 
-Supported `LayoutKind` values: `Sequential` (default for blittable structs) and `Explicit`. `LayoutKind.Auto` is rejected (GS0346) because the CLR may reorder fields, which breaks the bit-for-bit ABI contract. `Pack` and `Size` are accepted as named arguments and forwarded to the `ClassLayout` row when present. `CharSet` selects the type's CLR string-format flags for both structs and classes. `Pack` must be 0, 1, 2, 4, 8, 16, 32, 64, or 128; `Size` must be non-negative (GS0648).
+Supported `LayoutKind` values: `Sequential` (default for blittable structs) and `Explicit`. `LayoutKind.Auto` is rejected (GS0346) because the CLR may reorder fields, which breaks the bit-for-bit ABI contract. `Pack` and `Size` are accepted as named arguments and forwarded to the `ClassLayout` row when present. `CharSet` selects the type's CLR string-format flags for both structs and classes. `Pack` must be 0, 1, 2, 4, 8, 16, 32, 64, or 128; `Size` must be non-negative (GS0649).
 
 A struct or class appearing in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder reports GS0349 with the offending type's name. Field marshalling metadata does not make a non-blittable type blittable.
 

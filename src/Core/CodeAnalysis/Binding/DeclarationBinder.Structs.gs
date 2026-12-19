@@ -765,6 +765,11 @@ internal partial class DeclarationBinder {
         BindStructFinalMembers(syntax, $package, structSymbol, baseBinding, bindNestedTypes)
     }
 
+    internal func ReportDeferredPartialMemberDiagnostics() ->
+    Diagnostics.ReportDeferredPartialMethodImplementationDiagnostics(
+        sourceStructDeclarationOrder.SelectMany((symbol StructSymbol) -> symbol.Methods.Concat(symbol.StaticMethods))
+    )
+
     private func BindStructFieldsAndPrimaryConstructor(
         syntax StructDeclarationSyntax,
         $package PackageSymbol,

@@ -11,6 +11,8 @@ description: "Run Roslyn source generators and translate generated C# into G# pa
 
 1. `gsgen` discovers Roslyn incremental and source generators in the supplied `/analyzer:` assemblies (loading each in a collectible assembly load context).
 2. If no generators and no `/csfile:` inputs are present, `gsgen` cleans stale orphan files, writes an empty manifest, and exits immediately without parsing G# source or loading references.
+
+The host pins Roslyn 5.12 for .NET 11 targeting-pack generators, which reference Roslyn 5.11. All generator packages still need a Roslyn API version no newer than the host. A loader failure reports GS9203 with the analyzer path, Roslyn failure code, and exception detail when available. Loading does not imply every generator can see its trigger: method bodies in the declaration projection are elided. Invocation-driven generators such as ASP.NET Core RequestDelegateGenerator cannot intercept `MapGet` yet (see [#6605](https://github.com/DavidObando/gsharp/issues/6605)); NativeAOT reports IL2026 and IL3050 for that later stage.
 3. Otherwise, `gsgen` binds the supplied `.gs` declarations, projects them into C# stubs, runs the Roslyn generator driver with any `/additionalfile:` and `/globaloption:` inputs, and translates the generated C# sources back to G#.
 4. Generated `.g.gs` files are written deterministically into `/out:<dir>`, orphan files from previous runs are removed, and an optional `/manifest:<path>` records the owned output list.
 

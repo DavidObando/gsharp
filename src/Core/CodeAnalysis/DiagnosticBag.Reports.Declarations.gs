@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -13,6 +14,11 @@ import System.Collections.Immutable
 import System.Linq
 
 partial class DiagnosticBag : IEnumerable[Diagnostic] {
+    private let pendingPartialImplementations Dictionary[
+        FunctionDeclarationSyntax,
+        (Order int32, NeedsRemainder bool)
+    ] = Dictionary[FunctionDeclarationSyntax, (Order int32, NeedsRemainder bool)]()
+
     /// Reports GS0644 when an imported CLR symbol requires an unsupported compiler feature (#6331).
     /// @param location The source location referencing the symbol.
     /// @param symbolName The display name of the imported symbol.
@@ -1172,10 +1178,64 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (ADR-0086 §1 / GS0325).
     /// @param location The source location of the declaring part's identifier.
     /// @param name The method name.
-    func ReportPartialMethodHasNoImplementation(location TextLocation, name string) -> Report(
+    func ReportPartialMethodHasNoImplementation(location TextLocation, name string) ->
+    ReportPartialMethodHasNoImplementation(location, name, false)
+
+    internal func DeferPartialMethodImplementationDiagnostic(syntax FunctionDeclarationSyntax) {
+        let order = if pendingPartialImplementations.TryGetValue(syntax, out var existing) {
+            existing.Order
+        } else {
+            pendingPartialImplementations.Count
+        }
+        pendingPartialImplementations[syntax] = (
+            order,
+            PrefixBindingContext.Current?.Remainder == PrefixRemainder.Nothing
+        )
+    }
+
+    internal func ReportDeferredPartialMethodImplementationDiagnostics(methods IEnumerable[FunctionSymbol]) {
+        if pendingPartialImplementations.Count == 0 {
+            return
+        }
+        let boundMethods = Dictionary[FunctionDeclarationSyntax, FunctionSymbol]()
+        for method in methods {
+            if method.Declaration is {} syntax && pendingPartialImplementations.ContainsKey(syntax) {
+                boundMethods.TryAdd(syntax, method)
+            }
+        }
+        for pending in pendingPartialImplementations.OrderBy(
+            (entry KeyValuePair[FunctionDeclarationSyntax, (Order int32, NeedsRemainder bool)]) -> entry.Value.Order
+        ) {
+            let syntax = pending.Key
+            let method FunctionSymbol? = if boundMethods.TryGetValue(syntax, out var boundMethod) {
+                boundMethod
+            } else {
+                nil
+            }
+            let pushed = PushPremiseIf(pending.Value.NeedsRemainder, PrefixPremise.RestOfType)
+            ReportPartialMethodHasNoImplementation(
+                syntax.Identifier.Location,
+                method?.Name ?? syntax.Identifier.ValueText,
+                method != nil && KnownAttributes.FindLibraryImport(method.Attributes) != nil
+            )
+            PopPremiseIf(pushed)
+        }
+        pendingPartialImplementations.Clear()
+    }
+
+    internal func ReportPartialMethodHasNoImplementation(
+        location TextLocation,
+        name string,
+        isLibraryImport bool
+    ) -> Report(
         location,
         DiagnosticDescriptors.PartialMethodHasNoImplementation,
-        name
+        name,
+        if isLibraryImport {
+            " Remove 'partial': G# lowers @LibraryImport directly without a generated implementing part."
+        } else {
+            string.Empty
+        }
     )
 
     /// ADR-0192 / issue #4301: GS0610 — the parts of a partial method do not

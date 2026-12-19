@@ -8249,6 +8249,7 @@ partial class Binder {
             // Issue #987: verify the abstract-member contract — a concrete class
             // must override every inherited abstract method.
             binder.declarations.VerifyAbstractMethodImplementations()
+            binder.declarations.ReportDeferredPartialMemberDiagnostics()
             // ADR-0066 §2 (deferred decision D7): sort the contributing syntax
             // trees by source path before concatenating top-level statements
             // across files, so cross-file TLS ordering is identical regardless
