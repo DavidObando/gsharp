@@ -2204,7 +2204,12 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             for other in enclosingNode.DescendantNodes().OfType[ArgumentSyntax]() {
-                if object.ReferenceEquals(argument, other) {
+                if object.ReferenceEquals(argument, other) ||
+                    (
+                    IsNameOfArgument(other) &&
+                        other.Parent?.Parent is InvocationExpressionSyntax nameOf &&
+                        this.context.SemanticModel.GetConstantValue(nameOf) is {HasValue: true, Value: string}
+                ) {
                     continue
                 }
                 let parameter = this.GetArgumentParameter(other)
@@ -5333,6 +5338,29 @@ partial class CSharpToGSharpTranslator {
             return callable.WasProjected
         }
 
+        // Operand capture can query the same projection before the call is emitted.
+        // Re-analysis may see a new overlay epoch but must not duplicate an identical report.
+        private func ReportManagedReferenceProjectionUnsupported(
+            call Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            message string
+        ) {
+            if this
+                .context
+                .Diagnostics
+                .Any(
+                (diagnostic TranslationDiagnostic) ->
+                diagnostic.Severity == TranslationSeverity.Unsupported &&
+                    diagnostic.Message == message &&
+                    diagnostic.Location is {} location &&
+                    object.ReferenceEquals(location.SourceTree, call.SyntaxTree) && location.SourceSpan.Equals(
+                    call.Span
+                )
+            ) {
+                return
+            }
+            this.context.ReportUnsupported(call, message)
+        }
+
         private func TryGetManagedReferenceArrayProjectedMethodCore(
             call Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             out projected IMethodSymbol?
@@ -5991,7 +6019,7 @@ partial class CSharpToGSharpTranslator {
                 return Complete(false)
             }
             if conflictingParameter != nil {
-                this.context.ReportUnsupported(
+                this.ReportManagedReferenceProjectionUnsupported(
                     call,
                     "managed-reference array widening found conflicting argument types for type parameter '${conflictingParameter.Name}'; no exact G# translation exists."
                 )
@@ -6000,7 +6028,7 @@ partial class CSharpToGSharpTranslator {
             if blockedParameter != nil {
                 let message = "managed-reference array widening requires nullable type parameter '${blockedParameter.Name}', " +
                     "but its translated constraints do not admit nullable type arguments; no exact G# translation exists."
-                this.context.ReportUnsupported(call, message)
+                this.ReportManagedReferenceProjectionUnsupported(call, message)
                 return Complete(false)
             }
             var projectedContainingType INamedTypeSymbol? = projectedReceiver
@@ -6023,7 +6051,7 @@ partial class CSharpToGSharpTranslator {
                     if this.context.IsSuppressingDiagnostics {
                         this.effectiveTypes.RemoveProjectedMethodByCall(call)
                     }
-                    this.context.ReportUnsupported(
+                    this.ReportManagedReferenceProjectionUnsupported(
                         call,
                         "could not project member '${method.Name}' through translated containing type '$projectedContainingType'."
                     )
@@ -6045,7 +6073,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let message = "managed-reference array widening changes callback return storage for parameter " +
                     "'${incompatibleCallableParameter!!.Name}', but its delegate return type is fixed; no exact G# translation exists."
-                this.context.ReportUnsupported(call, message)
+                this.ReportManagedReferenceProjectionUnsupported(call, message)
                 return Complete(false)
             }
             if !this.ProjectedByRefArgumentsMatch(call, projectedMethod, out var incompatibleByRefParameter) {
@@ -6055,7 +6083,7 @@ partial class CSharpToGSharpTranslator {
                 let message = "managed-reference array widening changes by-reference storage for parameter " +
                     "'${incompatibleByRefParameter!!.Name}', but the caller cannot adopt " +
                     "the projected nullable type; no exact G# translation exists."
-                this.context.ReportUnsupported(call, message)
+                this.ReportManagedReferenceProjectionUnsupported(call, message)
                 return Complete(false)
             }
             let originalResultType ITypeSymbol? = if call is BaseObjectCreationExpressionSyntax {
@@ -6080,7 +6108,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let message = "managed-reference array widening cannot change fixed destination storage " +
                     "'$destinationType'; no exact G# translation exists."
-                this.context.ReportUnsupported(call, message)
+                this.ReportManagedReferenceProjectionUnsupported(call, message)
                 return Complete(false)
             }
             if fixedStorageNeedsNullableArgument {
@@ -6096,7 +6124,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let message = "managed-reference array widening cannot change fixed $storageKind storage " +
                     "'${method.ContainingType}'; a nil argument has no exact G# translation."
-                this.context.ReportUnsupported(call, message)
+                this.ReportManagedReferenceProjectionUnsupported(call, message)
                 return Complete(false)
             }
             if projectedContainingType != nil || projectedMethodArguments.HasAnyValue {
@@ -12640,20 +12668,14 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func CallRequiresDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
-            if this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation op ||
+            if this.IsWithinExpressionTreeLambda(invocation) ||
+                this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation op ||
                 op.TargetMethod.IsStatic ||
                 op.TargetMethod.IsExtensionMethod ||
                 op.TargetMethod.MethodKind == MethodKind.LocalFunction {
                 return false
             }
-            let receiver = if op.TargetMethod.MethodKind == MethodKind.DelegateInvoke &&
-                invocation.Expression is not MemberAccessExpressionSyntax {
-                invocation.Expression
-            } else if invocation.Expression is MemberAccessExpressionSyntax member {
-                member.Expression
-            } else {
-                default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
-            }
+            let receiver = this.GetInvocationReceiverSyntax(invocation, op.TargetMethod)
             if receiver == nil {
                 return false
             }
@@ -12688,6 +12710,31 @@ partial class CSharpToGSharpTranslator {
             default: false
         }
 
+        private func GetInvocationReceiverSyntax(invocation InvocationExpressionSyntax, method IMethodSymbol) Microsoft
+            .CodeAnalysis
+            .CSharp
+            .Syntax
+            .ExpressionSyntax? {
+            if method.MethodKind == MethodKind.DelegateInvoke {
+                if invocation.Expression is MemberAccessExpressionSyntax member &&
+                    member.Name.Identifier.ValueText == "Invoke" {
+                    return member.Expression
+                }
+                return if invocation.Expression is not MemberBindingExpressionSyntax {
+                    invocation.Expression
+                } else {
+                    default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                }
+            }
+            return if !method.IsStatic &&
+                method.MethodKind != MethodKind.LocalFunction &&
+                invocation.Expression is MemberAccessExpressionSyntax member {
+                member.Expression
+            } else {
+                default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+            }
+        }
+
         private func TryGetCoordinatedInvocationCall(
             invocation InvocationExpressionSyntax,
             out operationArguments ImmutableArray[IArgumentOperation],
@@ -12713,20 +12760,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 return true
             }
-            if targetMethod.MethodKind == MethodKind.DelegateInvoke {
-                if invocation.Expression is MemberAccessExpressionSyntax invokeMember &&
-                    invokeMember.Name.Identifier.ValueText == "Invoke" {
-                    receiverSyntax = invokeMember.Expression
-                } else if invocation.Expression is not MemberBindingExpressionSyntax {
-                    receiverSyntax = invocation.Expression
-                }
-                return true
-            }
-            if !targetMethod.IsStatic &&
-                targetMethod.MethodKind != MethodKind.LocalFunction &&
-                invocation.Expression is MemberAccessExpressionSyntax member {
-                receiverSyntax = member.Expression
-            }
+            receiverSyntax = this.GetInvocationReceiverSyntax(invocation, targetMethod)
             return true
         }
 

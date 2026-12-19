@@ -184,6 +184,49 @@ PRAGMA_WARNING restore CS8601
     }
 
     @Fact
+    func NameOfOperand_DoesNotBlockByReferenceSuppression() {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private static void Use(ref string key, string name) { }
+    public void Go() { Use(ref key!, nameof(key)); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Fact
+    func MethodNamedNameof_DoesNotHideAnotherByReferenceMismatch() {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? other;
+    private static string nameof(ref string value) => "name";
+    private static void Use(ref string key, string name) { }
+    public void Go() { Use(ref key!, nameof(ref other)); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "GS0612"
+            ) == true
+        )
+    }
+
+    @Fact
     func AnotherByReferenceMismatch_IsNotHidden() {
         let source = `
 #nullable enable

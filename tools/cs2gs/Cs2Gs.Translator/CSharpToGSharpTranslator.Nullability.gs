@@ -1621,6 +1621,13 @@ partial class CSharpToGSharpTranslator {
                 NullabilityImportAdapter.IsDeclaredNullable(declaredType!!) {
                 return type
             }
+            if symbol is IPropertySymbol && ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return type
+            }
             return if this.ShouldPromoteToNullableReference(symbol) || this.IsNullableInitializer(initializer) {
                 MakeNullable(type)
             } else {
@@ -2705,6 +2712,15 @@ partial class CSharpToGSharpTranslator {
             // the DECLARATION alone, exactly like `[AllowNull]` above.
             if ObliviousNullabilityAnalyzer.HasNullDataRowArgument(symbol) {
                 return true
+            }
+            if symbol is IParameterSymbol or
+                IPropertySymbol &&
+                ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return false
             }
             // Issue #5508: a call that passes the author's own `null` / `null!`
             // into a parameter the C# declares non-nullable — and the slots that

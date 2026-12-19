@@ -251,6 +251,26 @@ public static class Demo {
         Assert.Contains("node!!.Touch(1)", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func NullableDelegateMember_ArgumentEffectsPrecedeTheNullFailure() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Holder { public Action<int>? Callback; }
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "m"; return 1; }
+    public static string Run() {
+        var holder = new Holder();
+        try { holder.Callback(Mark()); } catch (NullReferenceException) { trace += "!"; }
+        try { holder.Callback.Invoke(Mark()); } catch (NullReferenceException) { trace += "!"; }
+        return trace;
+    }
+}
+`, strictIl: true, expectedOutput: "m!m!")
+    }
+
     @Theory
     @InlineData("key == null", "if (!Wrap(ref key)) return \"\";", "Nullable`1", true)
     @InlineData("key == null", "if (Look(in key).Length == 0) return \"\";", "Int32", true)
