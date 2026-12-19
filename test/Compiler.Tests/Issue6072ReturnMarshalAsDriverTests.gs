@@ -130,6 +130,296 @@ public struct Payload {
     }
 
     @Theory
+    @InlineData("let f = func (@MarshalAs(UnmanagedType.U1) value int32) int32 { return value }\nreturn f(1)")
+    @InlineData("let f = (@MarshalAs(UnmanagedType.U1) value int32) -> value\nreturn f(1)")
+    @InlineData(
+        "let seed = 1\nlet f = func (@MarshalAs(UnmanagedType.U1) value int32) int32 { return value + seed }\nreturn f(0)"
+    )
+    func NestedCallableMarshalAs_ReachesGeneratedParameter(body string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let emitted = fixture.Compile(
+            "import System.Runtime.InteropServices\npublic func Probe() int32 {\n" + body + "\n}",
+            "nestedMarshal6597",
+            false
+        )
+        IlVerifier.Verify(emitted)
+        using let stream = File.OpenRead(emitted)
+        using let pe = PEReader(stream)
+        let md = pe.GetMetadataReader()
+        let rows = md
+            .MethodDefinitions
+            .SelectMany((h MethodDefinitionHandle) -> md.GetMethodDefinition(h).GetParameters())
+            .Select(md.GetParameter)
+            .Where((p Parameter) -> md.GetString(p.Name) == "value")
+            .ToArray()
+        Assert.NotEmpty(rows)
+        for row in rows {
+            AssertMarshal(md, row, []uint8{uint8(UnmanagedType.U1)})
+        }
+        let reflected = EmittedFixture
+            .Load(emitted)
+            .GetTypes()
+            .SelectMany((t Type) -> t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            .Single((m MethodInfo) -> m.Name == "Probe")
+        Assert.Equal(1, reflected.Invoke(nil, nil))
+    }
+
+    @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
+    func AutoPropertyFieldMarshal_IsEmitted(sharedProperty bool, generic bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let property = "@field:MarshalAs(UnmanagedType.U1) public prop Value int32 { get; set; }"
+        let source = "import System.Runtime.InteropServices\npublic struct Payload" +
+            (
+            if generic {
+                "[T]"
+            } else {
+                ""
+            }
+        ) +
+            " {\n" +
+            (
+            if sharedProperty {
+                "shared {\n" + property + "\n}"
+            } else {
+                property
+            }
+        ) +
+            "\n}"
+        let emitted = fixture.Compile(source, "propertyMarshal6597", false)
+        IlVerifier.Verify(emitted)
+        using let stream = File.OpenRead(emitted)
+        using let pe = PEReader(stream)
+        let md = pe.GetMetadataReader()
+        let field = md
+            .FieldDefinitions
+            .Select(md.GetFieldDefinition)
+            .Single((f FieldDefinition) -> md.GetString(f.Name).Contains("Value"))
+        Assert.True((field.Attributes & FieldAttributes.HasFieldMarshal) != 0)
+        Assert.Equal([]uint8{uint8(UnmanagedType.U1)}, md.GetBlobBytes(field.GetMarshallingDescriptor()))
+        AssertNoMarshalAttribute(md, field.GetCustomAttributes())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func EventBackingFieldMarshal_IsEmitted(sharedEvent bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let eventDeclaration = "@field:MarshalAs(UnmanagedType.FunctionPtr) public event Changed Action?"
+        let source = "import System\nimport System.Runtime.InteropServices\npublic class Payload {\n" +
+            (
+            if sharedEvent {
+                "shared {\n" + eventDeclaration + "\n}"
+            } else {
+                eventDeclaration
+            }
+        ) +
+            "\n}"
+        let emitted = fixture.Compile(source, "eventMarshal6597", false)
+        IlVerifier.Verify(emitted)
+        using let stream = File.OpenRead(emitted)
+        using let pe = PEReader(stream)
+        let md = pe.GetMetadataReader()
+        let field = md
+            .FieldDefinitions
+            .Select(md.GetFieldDefinition)
+            .Single((f FieldDefinition) -> md.GetString(f.Name).Contains("Changed"))
+        Assert.True((field.Attributes & FieldAttributes.HasFieldMarshal) != 0)
+        Assert.Equal([]uint8{uint8(UnmanagedType.FunctionPtr)}, md.GetBlobBytes(field.GetMarshallingDescriptor()))
+        AssertNoMarshalAttribute(md, field.GetCustomAttributes())
+    }
+
+    @Theory
+    @InlineData("struct Payload {", "}")
+    @InlineData("struct Payload { shared {", "} }")
+    @InlineData("class Payload { shared {", "} }")
+    @InlineData("interface Payload { shared {", "} }")
+    func InferredConstantMarshalAs_ReportsLocatedDiagnostic(prefix string, suffix string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let annotation = "@MarshalAs(UnmanagedType.LPWStr)"
+        let (code, output) = fixture.TryCompile(
+            "import System.Runtime.InteropServices\n" + prefix + "\n" + annotation + " const Value = 1 + 1\n" + suffix,
+            "inferredConstant6597",
+            false
+        )
+        Assert.NotEqual(0, code)
+        let diagnostics = Regex
+            .Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
+            .Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value)
+            .ToArray()
+        Assert.Equal([]string{"GS0358@3,1,3," + (annotation.Length + 1).ToString()}, diagnostics)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "inferredConstant6597.dll")))
+    }
+
+    @Theory
+    @InlineData(false, false, false)
+    @InlineData(true, false, false)
+    @InlineData(false, true, false)
+    @InlineData(true, true, false)
+    @InlineData(false, false, true)
+    @InlineData(true, false, true)
+    @InlineData(false, true, true)
+    @InlineData(true, true, true)
+    func InheritedFieldMarshal_PInvokeChecksBaseLayout(decorated bool, generic bool, imported bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let reference = fixture.CompileCSharp(
+            "using System.Runtime.InteropServices; namespace Contracts { " +
+                "[StructLayout(LayoutKind.Sequential)] public class Base" +
+                (
+                if generic {
+                    "<T>"
+                } else {
+                    ""
+                }
+            ) +
+                " { " +
+                (
+                if decorated {
+                    "[MarshalAs(UnmanagedType.U1)] "
+                } else {
+                    ""
+                }
+            ) +
+                "public " +
+                (
+                if generic {
+                    "T"
+                } else {
+                    "int"
+                }
+            ) +
+                " Value; } }",
+            "base6597cs"
+        )
+        let source = "import System.Runtime.InteropServices\n" +
+            (
+            if imported {
+                ""
+            } else {
+                "@StructLayout(LayoutKind.Sequential) open class Base" +
+                    (
+                    if generic {
+                        "[T]"
+                    } else {
+                        ""
+                    }
+                ) +
+                    " {\n" +
+                    (
+                    if decorated {
+                        "@MarshalAs(UnmanagedType.U1) "
+                    } else {
+                        ""
+                    }
+                ) +
+                    "public var Value " +
+                    (
+                    if generic {
+                        "T"
+                    } else {
+                        "int32"
+                    }
+                ) +
+                    "\n}\n"
+            }
+        ) +
+            "@StructLayout(LayoutKind.Sequential) class Derived : " +
+            (
+            if imported {
+                "Contracts."
+            } else {
+                ""
+            }
+        ) +
+            "Base" +
+            (
+            if generic {
+                "[int32]"
+            } else {
+                ""
+            }
+        ) +
+            " {}\n" +
+            "@DllImport(\"native\") func Probe(value Derived) int32;"
+        let (code, output) = fixture.TryCompile(source, "inheritedMarshal6597", false, "/r:" + reference)
+        if decorated {
+            Assert.NotEqual(0, code)
+            Assert.Contains("error GS0349:", output)
+            Assert.Equal(1, Regex.Matches(output, "error GS[0-9]+:").Count)
+        } else {
+            Assert.True(code == 0, output)
+        }
+    }
+
+    @Theory
+    @InlineData(false, "int32", false, false)
+    @InlineData(true, "int32", false, false)
+    @InlineData(true, "float64", true, false)
+    @InlineData(false, "int32", false, true)
+    @InlineData(true, "int32", false, true)
+    @InlineData(true, "float64", true, true)
+    func AutoPropertyFieldMarshal_InteropChecksBackingField(callback bool, type string, accepted bool, inside bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let signature = if callback {
+            "@UnmanagedCallersOnly func Probe(value Payload) int32 { return 7 }"
+        } else {
+            "@DllImport(\"native\") func Probe(value Payload) int32;"
+        }
+        let source = "import System.Runtime.InteropServices\nstruct Payload {\n" +
+            "@field:MarshalAs(UnmanagedType.R8) prop Value " +
+            type +
+            " { get; set; }\n" +
+            (
+            if inside {
+                "shared {\n" + signature + "\n}\n}"
+            } else {
+                "}\n" + signature
+            }
+        )
+        let (code, output) = fixture.TryCompile(source, "propertyInterop6597", false)
+        if accepted {
+            Assert.True(code == 0, output)
+        } else {
+            Assert.NotEqual(0, code)
+            Assert.Contains(
+                if callback {
+                    "error GS0648:"
+                } else {
+                    "error GS0349:"
+                },
+                output
+            )
+            Assert.Equal(1, Regex.Matches(output, "error GS[0-9]+:").Count)
+        }
+    }
+
+    @Theory
+    @InlineData("class Payload {", "prop Value int32 { get { return 1 } }")
+    @InlineData("interface Payload {", "prop Value int32 { get; }")
+    @InlineData("interface Payload {", "event Changed System.Action?")
+    func FieldMarshalWithoutBackingStorage_ReportsLocatedDiagnostic(prefix string, declaration string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(
+            "import System.Runtime.InteropServices\n" +
+                prefix +
+                "\n@field:MarshalAs(UnmanagedType.U1) " +
+                declaration +
+                "\n}",
+            "missingStorage6597",
+            false
+        )
+        Assert.NotEqual(0, code)
+        let diagnostics = Regex
+            .Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
+            .Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value)
+            .ToArray()
+        Assert.Equal([]string{"GS0201@3,2,3,7"}, diagnostics)
+    }
+
+    @Theory
     @InlineData("int[]", "[]?int32", "LPArray", "LPArray")
     @InlineData("string", "string?", "LPWStr", "LPWStr")
     @InlineData("System.DayOfWeek", "System.DayOfWeek", "I4", "I4")

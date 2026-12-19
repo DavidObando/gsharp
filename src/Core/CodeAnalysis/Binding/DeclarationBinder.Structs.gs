@@ -744,7 +744,21 @@ internal partial class DeclarationBinder {
         BindStructProperties(syntax, $package, structSymbol, memberBinding)
         StructLayoutBinder.ValidateExplicitLayoutAutoProperties(structSymbol, Diagnostics)
         BindStructEvents(syntax, $package, structSymbol, baseBinding, memberBinding)
+        for property in structSymbol.Properties {
+            if property.OwnsBackingField(structSymbol) {
+                StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
+            }
+        }
+        for eventSymbol in structSymbol.Events {
+            StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
+        }
         BindStructSharedBlock(syntax, $package, structSymbol, fieldBinding, memberBinding)
+        for property in structSymbol.StaticProperties {
+            StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
+        }
+        for eventSymbol in structSymbol.StaticEvents {
+            StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
+        }
         RegisterStructConversionOperators($package, structSymbol, memberBinding.PendingConversionOperators)
         RegisterStructDeferredInitializers($package, structSymbol, fieldBinding)
         RegisterStructInterfaceChecks(syntax, structSymbol, baseBinding)
@@ -1344,9 +1358,6 @@ internal partial class DeclarationBinder {
         // the right CLR TypeAttributes flag and emit the matching
         // ClassLayout / FieldLayout rows.
         StructLayoutBinder.ResolveLayoutAndFieldOffsets(structSymbol, Diagnostics)
-        for field in constFieldsBuilder {
-            StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
-        }
         // Header completion includes nested bases. Validate constructor contracts against that resolved identity.
         if structSymbol.DerivesFromSystemAttribute() {
             ValidateAttributeConstructorParameterTypes(primaryCtorParameters, syntax.Identifier.Location)
@@ -3339,9 +3350,6 @@ internal partial class DeclarationBinder {
             for field in staticFieldsBuilder {
                 StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
             }
-            for field in sharedConstFieldsBuilder {
-                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
-            }
             structSymbol.SetStaticFields(staticFieldsBuilder.ToImmutable())
             // Issue #948: merge any const fields declared inside the shared block
             // with the body-level const fields already installed on the symbol.
@@ -4970,6 +4978,11 @@ internal partial class DeclarationBinder {
         }
         pendingCrossTypeConstFolds.AddRange(unfoldedBoundItems)
         FoldCrossTypeConstInitializers(reportUnfolded)
+        for batch in batches {
+            for item in batch.Items {
+                StructLayoutBinder.BindFieldMarshalAs(item.Field, Diagnostics)
+            }
+        }
     }
 
     internal func RegisterPendingConstInitializerBatch(

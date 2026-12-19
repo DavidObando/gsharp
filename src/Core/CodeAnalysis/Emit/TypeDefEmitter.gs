@@ -302,6 +302,13 @@ internal class TypeDefEmitter {
         }
     }
 
+    private func WithFieldMarshalling(field FieldSymbol, attributes FieldAttributes) FieldAttributes ->
+    if (field.OriginalDefinition ?? field).MarshalAsMetadata != nil {
+        attributes | FieldAttributes.HasFieldMarshal
+    } else {
+        attributes
+    }
+
     private func EmitStructAutoPropertyBackingFields(structSym StructSymbol, ref firstField FieldDefinitionHandle) {
         // ADR-0051 Phase 6: emit backing FieldDefs for auto-properties.
         for prop in structSym.Properties {
@@ -320,6 +327,7 @@ internal class TypeDefEmitter {
             if prop.BackingField!!.IsReadOnly {
                 attributes |= FieldAttributes.InitOnly
             }
+            attributes = WithFieldMarshalling(prop.BackingField!!, attributes)
             let backingHandle = this
                 .emitCtx
                 .Metadata
@@ -332,6 +340,7 @@ internal class TypeDefEmitter {
                 firstField = backingHandle
             }
             this.cache.StructFieldDefs[prop.BackingField!!] = backingHandle
+            this.emitUserAttributes(backingHandle, prop.BackingField!!, AttributeTargetKind.Field)
             // Issue #4988: a backing field carries its property's nullability,
             // as csc's does.
             this.emitNullableAttributeOnField(backingHandle, prop.Type)
@@ -359,7 +368,7 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: FieldAttributes.Family,
+                attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Family),
                 name: this.emitCtx.Metadata.GetOrAddString(ev.BackingField!!.Name),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
             )
@@ -367,6 +376,7 @@ internal class TypeDefEmitter {
                 firstField = backingHandle
             }
             this.cache.StructFieldDefs[ev.BackingField!!] = backingHandle
+            this.emitUserAttributes(backingHandle, ev.BackingField!!, AttributeTargetKind.Field)
             // Issue #4988: the `family` backing field is visible to a derived
             // type in another assembly, which reads the handler's nullability
             // from it.
@@ -457,7 +467,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: FieldAttributes.Assembly | FieldAttributes.Static,
+                attributes: WithFieldMarshalling(
+                    prop.BackingField!!,
+                    FieldAttributes.Assembly | FieldAttributes.Static
+                ),
                 name: this.emitCtx.Metadata.GetOrAddString(backingName),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
             )
@@ -465,6 +478,7 @@ internal class TypeDefEmitter {
                 firstField = backingHandle
             }
             this.cache.StructFieldDefs[prop.BackingField!!] = backingHandle
+            this.emitUserAttributes(backingHandle, prop.BackingField!!, AttributeTargetKind.Field)
             this.emitNullableAttributeOnField(backingHandle, prop.Type)
         }
     }
@@ -482,7 +496,7 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: FieldAttributes.Private | FieldAttributes.Static,
+                attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Private | FieldAttributes.Static),
                 name: this.emitCtx.Metadata.GetOrAddString(backingName),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
             )
@@ -490,6 +504,7 @@ internal class TypeDefEmitter {
                 firstField = backingHandle
             }
             this.cache.StructFieldDefs[ev.BackingField!!] = backingHandle
+            this.emitUserAttributes(backingHandle, ev.BackingField!!, AttributeTargetKind.Field)
             this.emitNullableAttributeOnField(backingHandle, ev.Type)
         }
     }

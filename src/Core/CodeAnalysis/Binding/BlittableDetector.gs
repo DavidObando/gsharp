@@ -237,7 +237,7 @@ internal class BlittableDetector {
             if unmanaged || callback {
                 return false
             }
-            let layout StructLayoutMetadata? = structSym.LayoutMetadata
+            let layout StructLayoutMetadata? = structSym.LayoutMetadata ?? structSym.Definition?.LayoutMetadata
             if layout == nil {
                 return false
             }
@@ -253,6 +253,12 @@ internal class BlittableDetector {
             return false
         }
         try {
+            if structSym.BaseClass is {} baseClass && !IsBlittableBaseLayout(baseClass, visiting) {
+                return false
+            }
+            if structSym.ImportedBaseType is {} importedBase && !IsBlittableBaseLayout(importedBase, visiting) {
+                return false
+            }
             for field in structSym.Fields {
                 if callback && (field.IsStatic || field.IsConst) {
                     continue
@@ -281,11 +287,26 @@ internal class BlittableDetector {
                     if !property.IsStatic &&
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
-                        if callback && MetadataStructLayout.ClassifyUnmanagedCallbackField(
-                            property.Type,
-                            -1,
-                            KnownAttributes.GetSourceStructCharSet(structSym)
-                        ) is {} result {
+                        let backingField = property.BackingField
+                        if !unmanaged && !callback && backingField != nil && KnownAttributes.FindMarshalAs(
+                            KnownAttributes.GetFieldMarshallingAttributes(backingField)
+                        ) != nil {
+                            return false
+                        }
+                        let classification = if backingField != nil {
+                            MetadataStructLayout.ClassifyUnmanagedCallbackSourceField(
+                                backingField,
+                                property.Type,
+                                KnownAttributes.GetSourceStructCharSet(structSym)
+                            )
+                        } else {
+                            MetadataStructLayout.ClassifyUnmanagedCallbackField(
+                                property.Type,
+                                -1,
+                                KnownAttributes.GetSourceStructCharSet(structSym)
+                            )
+                        }
+                        if callback && classification is {} result {
                             if !result {
                                 return false
                             }
@@ -311,16 +332,33 @@ internal class BlittableDetector {
         }
     }
 
+    internal func IsBlittableBaseLayout(type TypeSymbol, visiting HashSet[TypeSymbol]) bool {
+        if MetadataStructLayout.GetBuiltInSpecialType(type) == SpecialType.Object {
+            return true
+        }
+        if visiting.Count > 64 {
+            return false
+        }
+        if type is MetadataTypeSymbol or ConstructedMetadataTypeSymbol {
+            return MetadataStructLayout.ClassifyHandleBackedBaseClass(type, visiting)
+        }
+        if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clr) {
+            return IsImportedValueType(type, clr, visiting, false, false, allowClassLayout: true)
+        }
+        return type is StructSymbol && IsBlittableImpl(type, visiting, false, false)
+    }
+
     private func IsImportedValueType(
         symbol TypeSymbol,
         type Type,
         visiting HashSet[TypeSymbol],
         unmanaged bool,
-        callback bool = false
+        callback bool = false,
+        allowClassLayout bool = false
     ) bool {
         var added = false
         try {
-            if !type.IsValueType ||
+            if (!type.IsValueType && !allowClassLayout) ||
                 type.IsByRef ||
                 type.IsGenericParameter ||
                 (
@@ -339,7 +377,12 @@ internal class BlittableDetector {
             if !added {
                 return false
             }
-            let fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            if allowClassLayout && symbol.BaseType is {} baseType && !IsBlittableBaseLayout(baseType, visiting) {
+                return false
+            }
+            let fields = type.GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+            )
             for field in fields {
                 if (!unmanaged && !callback && (field.Attributes & FieldAttributes.HasFieldMarshal) != 0) ||
                     (callback && field.FieldType.IsByRef) {

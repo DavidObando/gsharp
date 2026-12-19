@@ -720,6 +720,8 @@ The compiler encodes `UnmanagedType` values and their marshalling descriptors. `
 
 The annotation is a CLR *pseudo-custom* attribute: the binder validates the combination, the emitter writes a `FieldMarshal` table row (ECMA-335 II.23.4) plus `HasFieldMarshal` on the Field or Param row, and no `CustomAttribute` row is added. This matches C#'s `[MarshalAs]` shape exactly and round-trips through `ildasm` / ILSpy.
 
+Managed methods, local function literals, and arrow lambdas use the same parameter descriptor encoding. Use `@field:MarshalAs(...)` on an auto-property or field-like event to annotate its backing field. A field-targeted pseudo-attribute on a member without backing storage reports GS0201. Instance backing fields participate in callback and P/Invoke classification. P/Invoke classification also checks source and imported base-class layouts, including constructed generic bases. Constant-field annotations are validated after the compiler infers the constant type, including constants in shared blocks and interfaces.
+
 **Interaction with `@LibraryImport`.** `@MarshalAs` on a non-string `@LibraryImport` parameter is honoured by writing FieldMarshal rows on both the outer wrapper and the inner P/Invoke parameters. `@MarshalAs` on a `@LibraryImport` *string* parameter is rejected with GS0360 — the function-wide `StringMarshalling:` knob is the canonical per-call lever for string encoding under the source-generator-shaped P/Invoke.
 
 ### Return `@MarshalAs` overrides

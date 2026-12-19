@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
+import System.Linq
 import System.Runtime.InteropServices
 
 /// Helpers for validating and extracting `@StructLayout(LayoutKind.…)`
@@ -93,9 +94,37 @@ internal shared class StructLayoutBinder {
         }
     }
 
+    internal func BindBackingFieldAttributes(
+        field FieldSymbol?,
+        attributes ImmutableArray[BoundAttribute],
+        diagnostics DiagnosticBag
+    ) {
+        if attributes.IsDefaultOrEmpty {
+            return
+        }
+        let fieldAttributes = attributes.Where((a BoundAttribute) -> a.Target == AttributeTargetKind.Field)
+            .ToImmutableArray()
+        if field == nil {
+            for attribute in fieldAttributes {
+                if KnownAttributes.IsPseudoCustomAttribute(attribute) {
+                    diagnostics.ReportAttributeTargetInvalidForPosition(
+                        attribute.Syntax.Target?.KindIdentifier.Location ?? attribute.Syntax.Location,
+                        "field",
+                        "a member without a backing field"
+                    )
+                }
+            }
+            return
+        }
+        if !fieldAttributes.IsDefaultOrEmpty {
+            field.SetAttributes(field.Attributes.AddRange(fieldAttributes))
+            BindFieldMarshalAs(field, diagnostics)
+        }
+    }
+
     internal func BindFieldMarshalAs(field FieldSymbol, diagnostics DiagnosticBag) {
         let attr = KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field))
-        if attr != nil {
+        if attr != nil && field.Type != TypeSymbol.Error {
             field.MarshalAsMetadata = PInvokeBinder.BindMarshalAsMetadata(
                 attr,
                 field.Type,
