@@ -642,7 +642,10 @@ shared class SpillSequenceSpiller {
                     pinnedSource,
                     fixedBody,
                     fixedStatement.SourceVariable
-                )
+                ){
+                    PinnableMethod = fixedStatement.PinnableMethod,
+                    MetadataPinnableMethod = fixedStatement.MetadataPinnableMethod
+                }
             }
             builder.Add(rebuilt)
             return rebuilt != fixedStatement

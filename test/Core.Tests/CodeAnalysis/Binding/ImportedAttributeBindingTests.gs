@@ -10,8 +10,12 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests.Fixtures
+import GSharp.Tests
+import System
 import System.Collections.Immutable
+import System.IO
 import System.Linq
+import System.Text
 import Xunit
 
 /// Regression tests for issue #288: applying an attribute defined in a
@@ -454,7 +458,10 @@ func Match(target Target) int32 -> switch target { case { Value: > 0, Old: > 0 }
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = CSharpFixture(`using System.Diagnostics.CodeAnalysis;
 namespace BaseAttributes {
-public class MarkedBase { [Experimental("BASE")] public MarkedBase() {} }
+public class MarkedBase {
+    public MarkedBase(int unused) {}
+    [Experimental("BASE")] public MarkedBase() {}
+}
 public class ArgumentBase { public ArgumentBase(int seed) {} }
 public static class Seeds { [Experimental("BASE")] public static int Next() => 0; }
 }`)
@@ -463,31 +470,61 @@ public static class Seeds { [Experimental("BASE")] public static int Next() => 0
             "import System.Diagnostics.CodeAnalysis\nimport BaseAttributes\n"
         } else {
             `import System.Diagnostics.CodeAnalysis
-open class MarkedBase { @Experimental("BASE") init() {} }
+open class MarkedBase {
+    init(unused int32) {}
+    @Experimental("BASE") init() {}
+}
 open class ArgumentBase(seed int32) {}
 class Seeds { shared { @Experimental("BASE") func Next() int32 -> 0 } }
 `
         }
         let source = prefix + `class Explicit : MarkedBase { init() : base() {} }
 class Primary(value int32) : ArgumentBase(Seeds.Next()) {}
+class Implicit : MarkedBase {}
+class ImplicitPrimary(value int32) : MarkedBase {}
+class ExplicitBody : MarkedBase { init() {} }
+class Delegating {
+    @Experimental("BASE") init(value int32) {}
+    convenience init() { init(1) }
+}
 @Experimental("BASE")
-class Allowed : MarkedBase { init() : base() {} }
+class Allowed : MarkedBase {}
 `
         let tree = SyntaxTree.Parse(SourceText.From(source))
         let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
         let program = Binder.BindProgram(declarations, resolver)
         let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
         let reports = diagnostics.Where((item Diagnostic) -> item.Id == "BASE").ToArray()
-        Assert.Equal(2, reports.Length)
-        Assert.Contains(
-            reports,
-            (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("base()", source.IndexOf("class Explicit"))
-        )
-        Assert.Contains(
-            reports,
-            (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("Next()", source.IndexOf("class Primary"))
-        )
+        let uses = [](Context string, Anchor string){
+            ("class Explicit", "base()"),
+            ("class Primary", "Next()"),
+            ("class Implicit :", "MarkedBase"),
+            ("class ImplicitPrimary", "MarkedBase"),
+            ("class ExplicitBody", "init()"),
+            ("convenience init()", "init(1)")
+        }
+        Assert.Equal(uses.Length, reports.Length)
+        for (context, anchor) in uses {
+            let start = source.IndexOf(anchor, source.IndexOf(context))
+            Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == start)
+        }
         Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "BASE")
+    }
+
+    @Fact
+    func BaseInitializers_EmitTheSelectedParameterlessOverload() {
+        let result = EmittedOracle.Evaluate(`open class Base {
+    var result int32
+    init(wrong int32) { result = wrong }
+    init() { result = 21 }
+    func Read() int32 -> result
+}
+class DefaultDerived : Base {}
+class PrimaryDerived(value int32) : Base {}
+DefaultDerived().Read() + PrimaryDerived(0).Read()`)
+        Assert.DoesNotContain(result.Diagnostics, (item Diagnostic) -> item.IsError)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(42, result.Value)
     }
 
     @Theory
@@ -573,6 +610,24 @@ public class RangeTarget {
     [Experimental("RANGE_INDEX")] public int this[int index] => 0;
     [Experimental("RANGE_SLICE")] public RangeTarget Slice(int start, int length) => this;
 }
+public class CountTarget {
+    [Experimental("COUNT")] public int Count => 1;
+    [Experimental("COUNT_INDEX")] public int this[int index] { get => 0; set {} }
+    [Experimental("COUNT_SLICE")] public CountTarget Slice(int start, int length) => this;
+}
+public struct Pinned<T> {
+    private static T storage;
+    [Experimental("PIN"), RequiresUnreferencedCode("pin")]
+    public ref T GetPinnableReference() => ref storage;
+}
+public class CloneTarget {
+    public CloneTarget() {}
+    protected CloneTarget(CloneTarget other) { Value = other.Value; }
+    protected Type EqualityContract => typeof(CloneTarget);
+    protected bool PrintMembers(System.Text.StringBuilder _) => false;
+    public int Value { get; set; }
+    [Experimental("CLONE")] public CloneTarget CloneFor() => new(this);
+}
 public class Pair {
     [Experimental("DECONSTRUCT")] public void Deconstruct(out int a, out int b) { a = 1; b = 2; }
 }
@@ -606,13 +661,40 @@ public struct Handler {
     [Experimental("HANDLER_FORMATTED")] public void AppendFormatted<T>(T value) {}
 }
 public static class Host { public static void Log(Handler handler) {} }
+public class QuerySource {
+    [Experimental("WHERE")] public QuerySource Where(Func<int, bool> predicate) => this;
+    [Experimental("SELECT")] public QuerySource Select(Func<int, int> selector) => this;
+}
 }`)
+        // C# cannot spell the clone name recognized by native and imported G# records.
+        let image = File.ReadAllBytes(fixture.AssemblyPath)
+        let name = Encoding.ASCII.GetBytes("CloneFor\0")
+        let offset = image.AsSpan().IndexOf(name)
+        Assert.True(offset >= 0)
+        Assert.Equal(-1, image.AsSpan(offset + name.Length).IndexOf(name))
+        Encoding.ASCII.GetBytes("<Clone>$$\0").CopyTo(image, offset)
+        File.WriteAllBytes(fixture.AssemblyPath, image)
         using let resolver = fixture.RuntimeReferences()
         let cases = [](Source string, Ids[]string){
             ("func Run() { using let value = Resource() }", []string{"SYNC_DISPOSE"}),
             ("async func Run() { await using let value = Resource() }", []string{"ASYNC_DISPOSE"}),
             ("func Run(value RangeTarget) bool -> value is [1]", []string{"RANGE_LENGTH", "RANGE_INDEX"}),
             ("func Run(value RangeTarget) { let slice = value[0..^0] }", []string{"RANGE_LENGTH", "RANGE_SLICE"}),
+            ("func Run(value CountTarget) int32 -> value[^1]", []string{"COUNT", "COUNT_INDEX"}),
+            ("func Run(value CountTarget) { value[^1] = 4 }", []string{"COUNT", "COUNT_INDEX"}),
+            (
+                "func Run(value CountTarget, bounds System.Range) { let slice = value[bounds] }",
+                []string{"COUNT", "COUNT_SLICE"}
+            ),
+            ("func Run(value CloneTarget) CloneTarget -> value with { Value = 7 }", []string{"CLONE"}),
+            ("func Run(value Pinned[int32]) { unsafe { fixed p *int32 = value { *p = 1 } } }", []string{"PIN"}),
+            (`@Experimental("PIN")
+@RequiresUnreferencedCode("pin")
+func Run(value Pinned[int32]) { unsafe { fixed p *int32 = value { *p = 1 } } }`, []string{}),
+            (
+                "func Run(value QuerySource) QuerySource -> value.Where((x int32) -> x > 0).Select((x int32) -> x)",
+                []string{"WHERE", "SELECT"}
+            ),
             ("func Run(value Pair) { let (a, b) = value }", []string{"DECONSTRUCT"}),
             ("func Run() { let bag = Bag(){1} }", []string{"BAG_ADD"}),
             ("func Run(value ConversionInput) { let result ConversionResult = value }", []string{"CONVERSION"}),
@@ -630,10 +712,24 @@ public static class Host { public static void Log(Handler handler) {} }
             )
         }
         for entry in cases {
-            let tree = SyntaxTree.Parse(SourceText.From("import ImplicitContracts\n" + entry.Source))
+            let source = "import System.Diagnostics.CodeAnalysis\nimport ImplicitContracts\n" + entry.Source
+            let tree = SyntaxTree.Parse(SourceText.From(source))
             let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
-            let program = Binder.BindProgram(declarations, resolver)
+            let program = Binder.BindProgram(
+                declarations,
+                resolver,
+                BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true)
+            )
             let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+            if entry.Ids.Contains("PIN") {
+                let expectedLocation = source.IndexOf("value { *p")
+                for id in[]string{"PIN", "IL2026"} {
+                    let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == id)
+                    Assert.Equal(expectedLocation, report.Location.Span.Start)
+                }
+            } else {
+                Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.Id == "IL2026")
+            }
             let actual = diagnostics
                 .Where((item Diagnostic) -> item.IsError)
                 .Select((item Diagnostic) -> item.Id)

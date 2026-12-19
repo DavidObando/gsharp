@@ -16,6 +16,7 @@ The high-value Roslyn rules reported by trim, AOT, and API-preview scenarios are
 Register resolved uses during binding and apply the shared policy after declarations are complete.
 The expression and call binding funnels publish the selected operation, not the candidates rejected by overload selection.
 Implicit protocol bindings publish their selections through the same recorder.
+Implicit base calls and fixed statements retain their selected target for emission. A parameterless base selection does not change the derived class’s synthesized constructor shape.
 Compilation supplies diagnostic policy separately from incremental body-cache options, including native-protocol passes.
 Synthetic functions retain their enclosing function for lexical annotation and suppression queries.
 Lexical declaration contexts also supply annotation and suppression information for signature uses.

@@ -1862,7 +1862,10 @@ class Lowerer : BoundTreeRewriter {
                             fixedStmt.PinnedSource,
                             flatFixedBody,
                             fixedStmt.SourceVariable
-                        )
+                        ){
+                            PinnableMethod = fixedStmt.PinnableMethod,
+                            MetadataPinnableMethod = fixedStmt.MetadataPinnableMethod
+                        }
                     )
                 } else if current is BoundPatternSwitchStatement ps {
                     let flatArms = ImmutableArray.CreateBuilder[BoundPatternSwitchArm](ps.Arms.Length)

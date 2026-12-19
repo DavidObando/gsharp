@@ -158,8 +158,12 @@ internal partial class DeclarationBinder {
         } else {
             return
         }
-        if initializer != nil && initializer.Arguments.IsEmpty == false {
-            structSymbol.SetBaseConstructorInitializer(initializer)
+        if initializer != nil {
+            if initializer.Arguments.IsEmpty {
+                structSymbol.ImplicitParameterlessBaseInitializer = initializer
+            } else {
+                structSymbol.SetBaseConstructorInitializer(initializer)
+            }
             binderCtx.UseSiteSelections(syntax.BaseTypeIdentifier?.Location ?? location).BaseConstructor(initializer)
         }
     }
