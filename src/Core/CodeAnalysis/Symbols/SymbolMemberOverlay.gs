@@ -2143,7 +2143,8 @@ internal class SymbolMemberOverlay {
                 return node
             }
             return BoundConstructorCallExpression(node.Syntax, structType, args, ctor){
-                ConstructorGroup = node.ConstructorGroup
+                ConstructorGroup = node.ConstructorGroup,
+                RichObjectPlan = node.RichObjectPlan
             }
         }
 
@@ -3124,7 +3125,8 @@ internal class SymbolMemberOverlay {
                 node.IterationKind,
                 body,
                 node.BreakLabel,
-                node.ContinueLabel
+                node.ContinueLabel,
+                node.EnumerationWithCollection(collection)
             )
         }
 
@@ -3156,7 +3158,10 @@ internal class SymbolMemberOverlay {
                 object.ReferenceEquals(body, node.Body) {
                 return node
             }
-            return BoundFixedStatement(node.Syntax, node.PinKind, pinnedVar, ptrVar, source, body, sourceVar)
+            return BoundFixedStatement(node.Syntax, node.PinKind, pinnedVar, ptrVar, source, body, sourceVar){
+                PinnableMethod = node.PinnableMethod,
+                MetadataPinnableMethod = node.MetadataPinnableMethod
+            }
         }
 
         protected override func RewriteTryStatement(node BoundTryStatement) BoundStatement {

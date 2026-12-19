@@ -5263,7 +5263,7 @@ internal partial class ExpressionBinder {
             propertyType,
             ImmutableArray[BoundExpression].Empty,
             isNonVirtualBaseCall: true
-        )
+        ){AssociatedProperty = clrProp}
         return true
     }
 
@@ -5334,7 +5334,7 @@ internal partial class ExpressionBinder {
             TypeSymbol.Void,
             ImmutableArray.Create(converted),
             isNonVirtualBaseCall: true
-        )
+        ){AssociatedProperty = clrProp, AssociatedPropertyLocation = memberLocation}
         return true
     }
 

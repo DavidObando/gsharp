@@ -30,6 +30,10 @@ import System.Reflection
 /// Constructor calls are excluded by design — Roslyn models those as
 /// `ObjectCreation`, not `Invocation`.
 abstract class BoundCallOperationExpression : BoundExpression {
+    internal open override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(CalledFunction)
+    }
+
     /// Initializes a new instance of the (cref:BoundCallOperationExpression) class.
     /// @param syntax The originating syntax.
     internal init(syntax SyntaxNode?) : base(syntax) { }

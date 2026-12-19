@@ -567,6 +567,7 @@ internal class LambdaBinder {
         Scope = BoundScope(outerScope)
         synthetic.CallerMemberName = CallerInfo.GetCallerMemberName(outerFunction)
         setCurrentFunction(synthetic)
+        synthetic.LexicalEnclosingFunction = outerFunction
         synthetic.LexicalEnclosingType = ResolveLexicalEnclosingType(outerFunction)
         for ps in synthetic.Parameters {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
@@ -1723,6 +1724,7 @@ internal class LambdaBinder {
         Scope = BoundScope(outerScope)
         placeholder.CallerMemberName = CallerInfo.GetCallerMemberName(outerFunction)
         setCurrentFunction(placeholder)
+        placeholder.LexicalEnclosingFunction = outerFunction
         placeholder.LexicalEnclosingType = ResolveLexicalEnclosingType(outerFunction)
         for ps in placeholder.Parameters {
             // Issue #1262: discard parameters (`_`) are non-referenceable —
@@ -1960,6 +1962,7 @@ internal class LambdaBinder {
         let synthetic = FunctionSymbol(syntheticName, placeholder.Parameters, returnType)
         synthetic.IsAsync = isAsync
         synthetic.AsyncReturnsValueTask = asyncReturnsValueTask
+        synthetic.LexicalEnclosingFunction = placeholder.LexicalEnclosingFunction
         synthetic.LexicalEnclosingType = placeholder.LexicalEnclosingType
         // Synthesize the lambda's BoundBlockStatement body: for void bodies, an
         // ExpressionStatement; for value bodies, a ReturnStatement.
@@ -2159,6 +2162,7 @@ internal class LambdaBinder {
                 adapterParameter.SetExplicitDefaultValue(original.ExplicitDefaultValue)
             }
             adapterParameter.SetAttributes(original.Attributes)
+            PInvokeBinder.BindParameterMarshalAs(adapterParameter, Diagnostics)
             adapterParameters.Add(adapterParameter)
             observableParameters.Add(adapterParameter)
             let adapterRead = BoundVariableExpression(nil, adapterParameter)
@@ -2268,6 +2272,7 @@ internal class LambdaBinder {
         // domain — an adapter that (like the original literal) reads a
         // `private`/`protected` member of that type then produces an
         // unverifiable FieldAccess/MethodAccess IL site.
+        adapterFunction.LexicalEnclosingFunction = literal.Function
         adapterFunction.LexicalEnclosingType = literal.Function.LexicalEnclosingType
         if adapterFunction.LexicalEnclosingType == nil {
             var erasedNeedsOwner = TypeSymbolRequiresLexicalOwner(adapterFunctionType) ||
@@ -3275,6 +3280,7 @@ internal class LambdaBinder {
             functionType.ReturnType,
             $package: getCurrentFunction()?.Package
         ){
+            LexicalEnclosingFunction = getCurrentFunction(),
             LexicalEnclosingType = getCurrentFunction()?.LexicalEnclosingType ?? getCurrentFunction()?.ReceiverType ??
                 getCurrentFunction()?.StaticOwnerType
         }
@@ -3446,6 +3452,7 @@ internal class LambdaBinder {
         let attributes = bindParameterAttributes(syntax)
         if !attributes.IsDefaultOrEmpty {
             parameter.SetAttributes(attributes)
+            PInvokeBinder.BindParameterMarshalAs(parameter, Diagnostics)
             let annotation BoundAttribute? = attributes.FirstOrDefault(KnownAttributes.IsUnscopedRef)
             if annotation == nil {
                 return

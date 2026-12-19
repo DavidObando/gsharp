@@ -14676,7 +14676,8 @@ internal shared class ObliviousNullabilityAnalyzer {
     internal func NullGuardDominatingRead(
         value ExpressionSyntax?,
         model SemanticModel,
-        activeSwitchLabel((SwitchSectionSyntax) -> SwitchLabelSyntax?)? = nil
+        activeSwitchLabel((SwitchSectionSyntax) -> SwitchLabelSyntax?)? = nil,
+        includeConditionalValueTests bool = false
     ) ExpressionSyntax? {
         var stripped ExpressionSyntax? = value
         while stripped is ParenthesizedExpressionSyntax paren {
@@ -14709,19 +14710,32 @@ internal shared class ObliviousNullabilityAnalyzer {
                     binary.Left,
                     symbol,
                     model,
-                    whenTrueIsNull: binary.IsKind(SyntaxKind.LogicalOrExpression)
+                    whenTrueIsNull: binary.IsKind(SyntaxKind.LogicalOrExpression),
+                    includeConditionalValueTests: includeConditionalValueTests
                 ) is {} guardTest &&
                     GuardValueRemainsUnchanged(binary.Left, node, stripped, symbol, model) {
                     return guardTest
                 }
                 case elseClause is ElseClauseSyntax when elseClause.Parent is IfStatementSyntax elseIf &&
                     node == elseClause.Statement &&
-                    NullTestOf(elseIf.Condition, symbol, model, whenTrueIsNull: true) is {} guardTest &&
+                    NullTestOf(
+                    elseIf.Condition,
+                    symbol,
+                    model,
+                    whenTrueIsNull: true,
+                    includeConditionalValueTests: includeConditionalValueTests
+                ) is {} guardTest &&
                     GuardValueRemainsUnchanged(elseIf.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
                 case ifStatement is IfStatementSyntax when node == ifStatement.Statement &&
-                    NullTestOf(ifStatement.Condition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                    NullTestOf(
+                    ifStatement.Condition,
+                    symbol,
+                    model,
+                    whenTrueIsNull: false,
+                    includeConditionalValueTests: includeConditionalValueTests
+                ) is {} guardTest &&
                     GuardValueRemainsUnchanged(ifStatement.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
@@ -14731,25 +14745,44 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ternary.Condition,
                     symbol,
                     model,
-                    whenTrueIsNull: node == ternary.WhenFalse
+                    whenTrueIsNull: node == ternary.WhenFalse,
+                    includeConditionalValueTests: includeConditionalValueTests
                 ) is {} guardTest &&
                     GuardValueRemainsUnchanged(ternary.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
                 case whileStatement is WhileStatementSyntax when node == whileStatement.Statement &&
-                    NullTestOf(whileStatement.Condition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                    NullTestOf(
+                    whileStatement.Condition,
+                    symbol,
+                    model,
+                    whenTrueIsNull: false,
+                    includeConditionalValueTests: includeConditionalValueTests
+                ) is {} guardTest &&
                     GuardValueRemainsUnchanged(whileStatement.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
                 case forStatement is ForStatementSyntax when node == forStatement.Statement &&
                     forStatement.Condition is {} forCondition &&
-                    NullTestOf(forCondition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                    NullTestOf(
+                    forCondition,
+                    symbol,
+                    model,
+                    whenTrueIsNull: false,
+                    includeConditionalValueTests: includeConditionalValueTests
+                ) is {} guardTest &&
                     GuardValueRemainsUnchanged(forCondition, node, stripped, symbol, model) {
                     return guardTest
                 }
                 case arm is SwitchExpressionArmSyntax when node == arm.Expression &&
                     arm.WhenClause is {} whenClause &&
-                    NullTestOf(whenClause.Condition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                    NullTestOf(
+                    whenClause.Condition,
+                    symbol,
+                    model,
+                    whenTrueIsNull: false,
+                    includeConditionalValueTests: includeConditionalValueTests
+                ) is {} guardTest &&
                     GuardValueRemainsUnchanged(whenClause.Condition, node, stripped, symbol, model) {
                     return guardTest
                 }
@@ -14763,7 +14796,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                         default(SwitchLabelSyntax?)
                     }
                     if activeLabel is CasePatternSwitchLabelSyntax{WhenClause: {} whenClause} &&
-                        NullTestOf(whenClause.Condition, symbol, model, whenTrueIsNull: false) is {} guardTest &&
+                        NullTestOf(
+                        whenClause.Condition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: false,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
                         GuardValueRemainsUnchanged(whenClause.Condition, section, stripped, symbol, model) {
                         return guardTest
                     }
@@ -14776,7 +14815,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                 for var i = 0; i < index; i++ {
                     if block.Statements[i] is IfStatementSyntax guard_ &&
                         guard_.Else == nil &&
-                        NullTestOf(guard_.Condition, symbol, model, whenTrueIsNull: true) is {} guardTest &&
+                        NullTestOf(
+                        guard_.Condition,
+                        symbol,
+                        model,
+                        whenTrueIsNull: true,
+                        includeConditionalValueTests: includeConditionalValueTests
+                    ) is {} guardTest &&
                         AlwaysExits(guard_.Statement) &&
                         GuardValueRemainsUnchanged(guard_, block, stripped, symbol, model) {
                         return guardTest
@@ -15069,7 +15114,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         condition ExpressionSyntax,
         symbol ISymbol?,
         model SemanticModel,
-        whenTrueIsNull bool
+        whenTrueIsNull bool,
+        includeConditionalValueTests bool = false
     ) ExpressionSyntax? {
         var condition = condition
         while condition is ParenthesizedExpressionSyntax paren {
@@ -15139,7 +15185,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         switch condition {
             case unary is PrefixUnaryExpressionSyntax when unary.IsKind(SyntaxKind.LogicalNotExpression) {
-                return NullTestOf(unary.Operand, symbol, model, !whenTrueIsNull)
+                return NullTestOf(unary.Operand, symbol, model, !whenTrueIsNull, includeConditionalValueTests)
             }
             case conjunction is BinaryExpressionSyntax when conjunction.IsKind(
                 if whenTrueIsNull {
@@ -15149,8 +15195,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             ) &&
                 IsBuiltInBooleanOperation(conjunction, model) {
-                return NullTestOf(conjunction.Right, symbol, model, whenTrueIsNull) ??
-                    NullTestOf(conjunction.Left, symbol, model, whenTrueIsNull)
+                return NullTestOf(conjunction.Right, symbol, model, whenTrueIsNull, includeConditionalValueTests) ??
+                    NullTestOf(conjunction.Left, symbol, model, whenTrueIsNull, includeConditionalValueTests)
             }
             case invocation is InvocationExpressionSyntax when whenTrueIsNull &&
                 IsBuiltInStringNullGuard(invocation, symbol, model) {
@@ -15186,6 +15232,51 @@ internal shared class ObliviousNullabilityAnalyzer {
                     SyntaxKind.EqualsExpression
                 }
             ) {
+                if includeConditionalValueTests &&
+                    !(symbol is IParameterSymbol parameter && parameter.RefKind != RefKind.None) &&
+                    IsBuiltInBooleanOperation(binary, model) &&
+                    model
+                    .GetOperation(binary)
+                    ?.DescendantsAndSelf()
+                    .Any((operation IOperation) -> operation is IConversionOperation{OperatorMethod: {}}) != true {
+                    let IsBuiltinValueAccess = func (expression ExpressionSyntax) bool {
+                        if !IsSymbolConditionalAccess(expression, symbol) {
+                            return false
+                        }
+                        var unwrapped = expression
+                        while unwrapped is ParenthesizedExpressionSyntax parenthesized {
+                            unwrapped = parenthesized.Expression
+                        }
+                        let access = cast[ConditionalAccessExpressionSyntax](unwrapped)
+                        let underlying = TranslationContext.GetRawCSharpExpressionType(
+                            model,
+                            access.WhenNotNull,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                        return underlying?.TypeKind == TypeKind.Enum || switch underlying?.SpecialType {
+                            case SpecialType.System_Boolean or
+                                SpecialType.System_Char or
+                                SpecialType.System_SByte or
+                                SpecialType.System_Byte or
+                                SpecialType.System_Int16 or
+                                SpecialType.System_UInt16 or
+                                SpecialType.System_Int32 or
+                                SpecialType.System_UInt32 or
+                                SpecialType.System_Int64 or
+                                SpecialType.System_UInt64 or
+                                SpecialType.System_Single or
+                                SpecialType.System_Double or
+                                SpecialType.System_Decimal: true
+                            default: false
+                        }
+                    }
+                    let left = model.GetConstantValue(binary.Left)
+                    let right = model.GetConstantValue(binary.Right)
+                    if (IsBuiltinValueAccess(binary.Left) && right.HasValue && right.Value != nil) ||
+                        (IsBuiltinValueAccess(binary.Right) && left.HasValue && left.Value != nil) {
+                        return condition
+                    }
+                }
                 if symbol is IFieldSymbol &&
                     IsBuiltInBooleanOperation(binary, model) &&
                     (

@@ -17,7 +17,7 @@ import Xunit
 /// diagnostics (GS0357–GS0360) for invalid declarations remain.
 open class Issue762MarshalAsInterpreterTests {
     @Fact
-    func MarshalAs_UnsupportedUnmanagedType_ReportsGS0357InRepl() {
+    func MarshalAs_CustomMarshalerWithoutType_ReportsGS0359InRepl() {
         let source = `import System.Runtime.InteropServices
 
 @DllImport("libfoo", EntryPoint: "x")
@@ -25,7 +25,7 @@ func native_x(@MarshalAs(UnmanagedType.CustomMarshaler) p int32) void;
 
 Console.WriteLine("unreachable")`
         let output = RunSubmission(source)
-        Assert.Contains("GS0357", output)
+        Assert.Contains("GS0359", output)
     }
 
     @Fact
@@ -44,8 +44,7 @@ Console.WriteLine("unreachable")`
     func MarshalAs_ByValTStr_WithoutSizeConst_ReportsGS0359InRepl() {
         let source = `import System.Runtime.InteropServices
 
-@DllImport("libfoo", EntryPoint: "x")
-func native_x(@MarshalAs(UnmanagedType.ByValTStr) s string) void;
+struct Payload { @MarshalAs(UnmanagedType.ByValTStr) var s string }
 
 Console.WriteLine("unreachable")`
         let output = RunSubmission(source)
@@ -65,7 +64,7 @@ Console.WriteLine("unreachable")`
     }
 
     @Fact
-    func MarshalAs_OnNonPInvokeFunction_ReportsGS0360InRepl() {
+    func MarshalAs_OnNonPInvokeFunction_IsAcceptedInRepl() {
         let source = `import System.Runtime.InteropServices
 
 func managed(@MarshalAs(UnmanagedType.LPWStr) s string) void {
@@ -73,7 +72,7 @@ func managed(@MarshalAs(UnmanagedType.LPWStr) s string) void {
 
 Console.WriteLine("unreachable")`
         let output = RunSubmission(source)
-        Assert.Contains("GS0360", output)
+        Assert.Contains("unreachable", output)
     }
 
     shared {

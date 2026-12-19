@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -30,6 +31,14 @@ import System.Reflection
 /// specific; moves in PR-B-8), and the static readonly attribute-target
 /// hashsets (they are constants).
 internal class BinderContext {
+    internal var RecordAttributeApplication((BoundAttribute) -> void)?
+    internal var RecordUseSiteSelection((TextLocation, object?, string?) -> void)?
+    internal var CompleteUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
+    internal var RecordImplicitUseSiteExpression((SyntaxNode, BoundExpression) -> void)?
+
+    internal func UseSiteSelections(location TextLocation) UseSiteSelectionRecorder ->
+    UseSiteSelectionRecorder(location, RecordUseSiteSelection, RootScope.References)
+
     /// Counter used to allocate unique (cref:BoundLabel) identifiers.
     /// Mutated in place by callers (sometimes via
     /// (cref:System.Threading.Interlocked.Increment(ref int))), so it
@@ -287,8 +296,11 @@ internal class BinderContext {
         receiverSyntax SyntaxNode? = nil,
         call CallExpressionSyntax? = nil
     ) {
-        if call != nil && callCallees is {Count: > 0} {
-            CompleteCallee(call, bound)
+        if call != nil {
+            CompleteUseSiteExpression?(call, bound)
+            if callCallees is {Count: > 0} {
+                CompleteCallee(call, bound)
+            }
         }
         var failed ImmutableArray[BoundExpression].Builder? = nil
         let error = BoundErrorExpression.FindFailedCall(bound)
@@ -1736,6 +1748,42 @@ internal class BinderContext {
                 return declaredType.IsValueTypeNullable
             }
             return !MemberLookupHandleQueries.HaveSameRuntimeClrType(declaredType, narrowedType)
+        }
+    }
+}
+
+internal data struct UseSiteSelectionRecorder(
+    Location TextLocation,
+    Record((TextLocation, object?, string?) -> void)?,
+    References ReferenceResolver?
+) {
+    internal func At(location TextLocation) UseSiteSelectionRecorder -> UseSiteSelectionRecorder(
+        location,
+        Record,
+        References
+    )
+
+    internal func Member(member object?, displayName string? = nil) {
+        if member != nil {
+            Record?(Location, member, displayName)
+        }
+    }
+
+    internal func Property(property object?, write bool = false) {
+        Member(property)
+        Member(KnownAttributes.GetUseSitePropertyAccessor(property, write))
+    }
+
+    internal func BaseConstructor(initializer BaseConstructorInitializer?) {
+        Member(initializer?.ClrConstructor)
+        Member(initializer?.GSharpConstructor?.Function)
+    }
+
+    internal func Awaitable(shape AwaitableShape?) {
+        if shape != nil {
+            Member(shape.GetAwaiterMethod)
+            Property(shape.IsCompletedProperty)
+            Member(shape.GetResultMethod)
         }
     }
 }

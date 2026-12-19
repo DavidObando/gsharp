@@ -9,6 +9,10 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Represents a read access to a user-defined property (ADR-0051).
 class BoundPropertyAccessExpression : BoundPropertyReferenceOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Property(Property)
+    }
+
     convenience init(syntax SyntaxNode?, receiver BoundExpression?, structType StructSymbol?, property PropertySymbol) {
         init(syntax, receiver, structType, property, nil, nil)
     }

@@ -12,7 +12,7 @@ import System.Globalization
 import System.Linq
 import System.Text
 
-/// Projects static calls independently of executable bodies. See ADR-0234.
+/// Projects static calls independently of executable bodies. See ADR-0235.
 internal class InvocationProjection : BoundTreeWalker {
     private let calls List[BoundImportedCallExpression] = List[BoundImportedCallExpression]()
 

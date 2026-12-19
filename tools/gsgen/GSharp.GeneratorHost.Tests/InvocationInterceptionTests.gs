@@ -89,7 +89,7 @@ shared class Program {
         if stale || wrongSignature {
             let diagnostic = Assert.Single(
                 emitted.Diagnostics.Where(
-                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0649" && item.IsError
+                    (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0650" && item.IsError
                 )
             )
             Assert.Contains(
@@ -263,7 +263,7 @@ class InterceptsLocationAttribute : Attribute {
             return
         }
         Assert.True(
-            result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0649"),
+            result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650"),
             string.Join("\n", result.Diagnostics)
         )
         if kind.StartsWith("nullable-", StringComparison.Ordinal) || kind.StartsWith(
@@ -272,7 +272,7 @@ class InterceptsLocationAttribute : Attribute {
         ) {
             Assert.DoesNotContain(
                 result.Diagnostics,
-                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError && diagnostic.Id != "GS0649"
+                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError && diagnostic.Id != "GS0650"
             )
         }
         Assert.Equal(0, image.Length)
@@ -586,7 +586,7 @@ Console.WriteLine(string.Concat(Console.ReadLine(), Console.ReadLine()))
         using let image = MemoryStream()
         let emitted = combined.Emit(image)
         let error = Assert.Single(
-            emitted.Diagnostics.Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0649" && item.IsError)
+            emitted.Diagnostics.Where((item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0650" && item.IsError)
         )
         Assert.Contains("more than one call", error.Message, StringComparison.Ordinal)
         Assert.Equal(0, image.Length)

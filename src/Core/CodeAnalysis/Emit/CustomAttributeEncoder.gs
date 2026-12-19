@@ -643,10 +643,32 @@ internal class CustomAttributeEncoder {
     /// @param symbol The symbol carrying the bound annotation list.
     /// @param filter Only attributes whose (cref:BoundAttribute.Target) equals this kind are emitted.
     func EmitUserAttributes(parent EntityHandle, symbol Symbol, filter AttributeTargetKind) {
-        if symbol?.Attributes.IsDefaultOrEmpty != false {
+        let attributes = if symbol is FieldSymbol sourceField {
+            KnownAttributes.GetFieldMarshallingAttributes(sourceField)
+        } else {
+            symbol.Attributes
+        }
+        if attributes.IsDefaultOrEmpty {
             return
         }
-        for attr in symbol.Attributes {
+        var marshal MarshalAsMetadata? = nil
+        if filter == AttributeTargetKind.Field && symbol is FieldSymbol field {
+            marshal = (field.OriginalDefinition ?? field).MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Field && symbol is GlobalVariableSymbol global {
+            marshal = global.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Field && symbol is EnumMemberSymbol member {
+            marshal = member.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Param && symbol is ParameterSymbol parameter {
+            marshal = parameter.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Return && symbol is FunctionSymbol function {
+            marshal = function.ReturnMarshalAsMetadata
+        } else if filter == AttributeTargetKind.Return && symbol is DelegateTypeSymbol delegateType {
+            marshal = delegateType.ReturnMarshalAsMetadata
+        }
+        if marshal != nil {
+            this.EmitMarshalDescriptor(parent, marshal, KnownAttributes.FindMarshalAs(attributes))
+        }
+        for attr in attributes {
             if attr.Target != filter {
                 continue
             }
@@ -655,6 +677,31 @@ internal class CustomAttributeEncoder {
             }
             this.EmitBoundAttribute(parent, attr)
         }
+    }
+
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata) ->
+    this.EmitMarshalDescriptor(parent, metadata, nil)
+
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata, attribute BoundAttribute?) {
+        let marshalType = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalType") as string
+        let marshalTypeRef = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalTypeRef")
+        let safeArrayType = KnownAttributes.GetMarshallingNamedArgument(attribute, "SafeArrayUserDefinedSubType")
+        let cookie = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalCookie") as string
+        let iid = KnownAttributes.GetMarshallingNamedArgument(attribute, "IidParameterIndex")
+        let blob = BlobBuilder()
+        blob.WriteBytes(
+            metadata.EncodeFieldMarshalBlob(
+                marshalType ?? this.GetMarshallingTypeName(marshalTypeRef),
+                this.GetMarshallingTypeName(safeArrayType),
+                cookie,
+                if iid != nil {
+                    Convert.ToInt32(iid)
+                } else {
+                    default(int32?)
+                }
+            )
+        )
+        this.emitCtx.Metadata.AddMarshallingDescriptor(parent, this.emitCtx.Metadata.GetOrAddBlob(blob))
     }
 
     /// Variant of (cref:EmitUserAttributes) that skips any attribute
@@ -1898,99 +1945,24 @@ internal class CustomAttributeEncoder {
         paramTypes = nil
         effectiveArguments = nil
         unsupportedParameter = nil
-        var sawProjectableCandidate = false
-        var positionalConflict BoundAttributeArgument? = nil
         ValidateUniqueNamedConstructorArguments(attr)
         ValidateUserNamedAttributeMembers(this, attributeType, attr)
-        let constructorCandidates = List[(Constructor ConstructorSymbol?, Parameters ImmutableArray[ParameterSymbol])]()
-        if attributeType.HasPrimaryConstructor &&
-            this.resolvePrimaryCtorToken != nil &&
-            !attributeType.EffectiveExplicitConstructors.Any(
-            (ctor ConstructorSymbol) -> ctor.IsSynthesizedFromPrimaryConstructor
-        ) {
-            constructorCandidates.Add((nil, attributeType.PrimaryConstructorParameters))
+        let winner = FindUserAttributeConstructor(
+            attributeType,
+            attr,
+            this.resolvePrimaryCtorToken != nil,
+            this.resolveExplicitCtorToken != nil,
+            out var ambiguous,
+            out var positionalConflict,
+            out unsupportedParameter
+        )
+        if ambiguous {
+            EmitDiagnosticException.Throw(
+                attr.Syntax,
+                "Ambiguous constructor for attribute '${attributeType.Name}': more than one 'init(...)' overload accepts the given arguments. Add an explicit conversion or change the argument types to disambiguate."
+            )
         }
-        if this.resolveExplicitCtorToken != nil {
-            for ctor in attributeType.EffectiveExplicitConstructors {
-                constructorCandidates.Add((ctor, GetSubstitutedConstructorParameters(attributeType, ctor)))
-            }
-        }
-        let candidates = List[UserAttributeConstructorCandidate]()
-        for (ctor, parameters) in constructorCandidates {
-            for desiredForm in Enum.GetValues[AttributeConstructorArgumentForm]() {
-                if !TryMapUserAttributeConstructorArgumentSlots(
-                    parameters,
-                    attr,
-                    desiredForm,
-                    out var slots,
-                    out var expandedTail,
-                    out var argumentSlotIndices,
-                    out var conflict
-                ) {
-                    positionalConflict ??= conflict
-                    continue
-                }
-                if !TryGetClrParameterTypes(parameters, out var candidateParamTypes, out var offending) {
-                    unsupportedParameter ??= offending
-                    break
-                }
-                sawProjectableCandidate = true
-                if !TryBuildUserAttributeConstructorArguments(
-                    slots,
-                    expandedTail,
-                    argumentSlotIndices,
-                    parameters,
-                    candidateParamTypes,
-                    desiredForm,
-                    out var candidateArguments,
-                    out var candidateConversions
-                ) {
-                    continue
-                }
-                candidates.Add(
-                    UserAttributeConstructorCandidate(
-                        ctor,
-                        desiredForm,
-                        candidateParamTypes,
-                        candidateArguments,
-                        candidateConversions
-                    )
-                )
-                break
-            }
-        }
-        if candidates.Count > 0 {
-            var bestIndex = -1
-            for var i = 0; i < candidates.Count; i++ {
-                var beatsAll = true
-                for var j = 0; j < candidates.Count; j++ {
-                    if i == j {
-                        continue
-                    }
-                    if !IsBetterAttributeConstructorCandidate(
-                        candidates[i].Conversions,
-                        candidates[i].Form,
-                        candidates[i].ParamTypes.Length,
-                        candidates[j].Conversions,
-                        candidates[j].Form,
-                        candidates[j].ParamTypes.Length
-                    ) {
-                        beatsAll = false
-                        break
-                    }
-                }
-                if beatsAll {
-                    bestIndex = i
-                    break
-                }
-            }
-            if bestIndex < 0 {
-                EmitDiagnosticException.Throw(
-                    attr.Syntax,
-                    "Ambiguous constructor for attribute '${attributeType.Name}': more than one 'init(...)' overload accepts the given arguments. Add an explicit conversion or change the argument types to disambiguate."
-                )
-            }
-            let winner = candidates[bestIndex]
+        if winner != nil {
             ctorToken = if winner.Constructor == nil ||
                 (winner.Constructor.IsSynthesizedFromPrimaryConstructor && this.resolvePrimaryCtorToken != nil) {
                 this.resolvePrimaryCtorToken!!(attributeType)
@@ -2000,17 +1972,6 @@ internal class CustomAttributeEncoder {
             paramTypes = winner.ParamTypes
             effectiveArguments = winner.EffectiveArguments
             return true
-        }
-        if sawProjectableCandidate {
-            // Review feedback on PR #4137: an unprojectable parameter was
-            // recorded before applicability was settled. If some other
-            // layout-applicable constructor projected fine and the argument
-            // types simply did not match it, the author's problem is the
-            // arguments (GS0583), not a parameter type on a constructor that
-            // was never going to be chosen (GS0584). Clearing the record here
-            // keeps GS0584 when every layout-applicable candidate failed to
-            // project.
-            unsupportedParameter = nil
         }
         if positionalConflict != nil {
             EmitDiagnosticException.ThrowDiagnostic(
@@ -2265,6 +2226,23 @@ internal class CustomAttributeEncoder {
     internal func GetSerializedTypeName(type TypeSymbol) string {
         let (name, assembly) = this.GetSerializedTypeParts(type)
         return name + ", " + assembly
+    }
+
+    /// Resolves a marshalling descriptor type name.
+    /// @param value The attribute type value.
+    /// @returns The serialized type name, or null.
+    internal func GetMarshallingTypeName(value object?) string? {
+        if value is TypeSymbol symbol {
+            let (name, assembly) = this.GetSerializedTypeParts(symbol)
+            if assembly == this.CompilationAssemblyName() {
+                return name
+            }
+            return name + ", " + assembly
+        }
+        if value is Type clrType {
+            return GetSerializedTypeName(clrType)
+        }
+        return nil
     }
 
     /// Splits a symbolic type's serialised form into its name and its declaring
@@ -2672,6 +2650,7 @@ internal class CustomAttributeEncoder {
             out var writeType,
             out var isProperty,
             out var name,
+            out _,
             out _
         ) {
             throw InvalidOperationException("Named attribute members must be validated before encoding.")
@@ -3242,7 +3221,8 @@ internal class CustomAttributeEncoder {
                     out var writeType,
                     out _,
                     out var metadataName,
-                    out var hasInvalidMemberType
+                    out var hasInvalidMemberType,
+                    out _
                 ) {
                     if hasInvalidMemberType {
                         EmitDiagnosticException.ThrowDiagnostic(
@@ -3319,16 +3299,178 @@ internal class CustomAttributeEncoder {
             )
         }
 
+        private func FindUserAttributeConstructor(
+            attributeType StructSymbol,
+            attr BoundAttribute,
+            allowPrimary bool,
+            allowExplicit bool,
+            out ambiguous bool,
+            out positionalConflict BoundAttributeArgument?,
+            out unsupportedParameter ParameterSymbol?
+        ) UserAttributeConstructorCandidate? {
+            ambiguous = false
+            positionalConflict = nil
+            unsupportedParameter = nil
+            var sawProjectableCandidate = false
+            let constructorCandidates = List[
+                (Constructor ConstructorSymbol?, Parameters ImmutableArray[ParameterSymbol])
+            ]()
+            if attributeType.HasPrimaryConstructor && allowPrimary && !attributeType.EffectiveExplicitConstructors.Any(
+                (ctor ConstructorSymbol) -> ctor.IsSynthesizedFromPrimaryConstructor
+            ) {
+                constructorCandidates.Add((nil, attributeType.PrimaryConstructorParameters))
+            }
+            if allowExplicit {
+                for ctor in attributeType.EffectiveExplicitConstructors {
+                    constructorCandidates.Add((ctor, GetSubstitutedConstructorParameters(attributeType, ctor)))
+                }
+            }
+            let candidates = List[UserAttributeConstructorCandidate]()
+            for (ctor, parameters) in constructorCandidates {
+                for desiredForm in Enum.GetValues[AttributeConstructorArgumentForm]() {
+                    if !TryMapUserAttributeConstructorArgumentSlots(
+                        parameters,
+                        attr,
+                        desiredForm,
+                        out var slots,
+                        out var expandedTail,
+                        out var argumentSlotIndices,
+                        out var conflict
+                    ) {
+                        positionalConflict ??= conflict
+                        continue
+                    }
+                    if !TryGetClrParameterTypes(parameters, out var candidateParamTypes, out var offending) {
+                        unsupportedParameter ??= offending
+                        break
+                    }
+                    sawProjectableCandidate = true
+                    if !TryBuildUserAttributeConstructorArguments(
+                        slots,
+                        expandedTail,
+                        argumentSlotIndices,
+                        parameters,
+                        candidateParamTypes,
+                        desiredForm,
+                        out var candidateArguments,
+                        out var candidateConversions
+                    ) {
+                        continue
+                    }
+                    candidates.Add(
+                        UserAttributeConstructorCandidate(
+                            ctor,
+                            desiredForm,
+                            candidateParamTypes,
+                            candidateArguments,
+                            candidateConversions
+                        )
+                    )
+                    break
+                }
+            }
+            if candidates.Count > 0 {
+                var bestIndex = -1
+                for var i = 0; i < candidates.Count; i++ {
+                    var beatsAll = true
+                    for var j = 0; j < candidates.Count; j++ {
+                        if i == j {
+                            continue
+                        }
+                        if !IsBetterAttributeConstructorCandidate(
+                            candidates[i].Conversions,
+                            candidates[i].Form,
+                            candidates[i].ParamTypes.Length,
+                            candidates[j].Conversions,
+                            candidates[j].Form,
+                            candidates[j].ParamTypes.Length
+                        ) {
+                            beatsAll = false
+                            break
+                        }
+                    }
+                    if beatsAll {
+                        bestIndex = i
+                        break
+                    }
+                }
+                ambiguous = bestIndex < 0
+                return if ambiguous {
+                    nil
+                } else {
+                    candidates[bestIndex]
+                }
+            }
+            if sawProjectableCandidate {
+                // Review feedback on PR #4137: an unprojectable parameter was
+                // recorded before applicability was settled. If some other
+                // layout-applicable constructor projected fine and the argument
+                // types simply did not match it, the author's problem is the
+                // arguments (GS0583), not a parameter type on a constructor that
+                // was never going to be chosen (GS0584). Clearing the record here
+                // keeps GS0584 when every layout-applicable candidate failed to
+                // project.
+                unsupportedParameter = nil
+            }
+            return nil
+        }
+
+        internal func SelectSourceAttributeConstructor(
+            aggregate StructSymbol,
+            attribute BoundAttribute
+        ) FunctionSymbol? ->
+        FindUserAttributeConstructor(aggregate, attribute, true, true, out _, out _, out _)?.Constructor?.Function
+
+        internal func SelectAttributeNamedMember(type TypeSymbol, argument BoundAttributeArgument) object? {
+            if argument.Name is not{} name {
+                return nil
+            }
+            if DeclarationBinderHandleQueries.TryGetMetadataDefinition(type, out var definition) {
+                let set = definition.Module.Set
+                return MetadataCustomAttributeEncoder.SelectImportedNamedMember(
+                    set,
+                    MetadataTypeSymbolQueries.GetOrCreateImportContext(set, type),
+                    type,
+                    name,
+                    out _
+                )
+            }
+            if MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var clrType) {
+                return if TryResolveNamedMember(clrType, argument, out var member, out _) {
+                    member
+                } else {
+                    nil
+                }
+            }
+            if type is StructSymbol aggregate &&
+                TryResolveUserNamedMember(
+                nil,
+                aggregate,
+                argument,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _,
+                out var selected
+            ) {
+                return selected
+            }
+            return nil
+        }
+
         private func TryResolveUserNamedMember(
-            owner CustomAttributeEncoder,
+            owner CustomAttributeEncoder?,
             attributeType StructSymbol,
             argument BoundAttributeArgument,
             out memberType TypeSymbol?,
             out writeType Type?,
             out isProperty bool,
             out metadataName string?,
-            out hasInvalidMemberType bool
+            out hasInvalidMemberType bool,
+            out selected object?
         ) bool {
+            selected = nil
             memberType = nil
             writeType = nil
             isProperty = false
@@ -3371,6 +3513,7 @@ internal class CustomAttributeEncoder {
                     memberType = resolvedType
                     isProperty = true
                     metadataName = property.Name
+                    selected = property
                     if !TryGetAttributeParameterWriteType(resolvedType, out writeType) {
                         hasInvalidMemberType = true
                         return false
@@ -3391,6 +3534,7 @@ internal class CustomAttributeEncoder {
                     memberType = resolvedType
                     isProperty = false
                     metadataName = field.Name
+                    selected = field
                     if !TryGetAttributeParameterWriteType(resolvedType, out writeType) {
                         hasInvalidMemberType = true
                         return false
@@ -3398,22 +3542,31 @@ internal class CustomAttributeEncoder {
                     return true
                 }
                 if current.ImportedBaseType is {} importedBaseType {
-                    if MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBaseType, out var baseDef, out _) &&
-                        owner.GetOrCreateMetadataAttributeEncoder(baseDef.Module.Set).TryResolveImportedNamedMember(
-                        importedBaseType,
-                        emittedName,
-                        out memberType,
-                        out isProperty,
-                        out metadataName
-                    ) {
-                        if !TryGetAttributeParameterWriteType(memberType, out writeType) {
-                            hasInvalidMemberType = true
-                            return false
+                    if MetadataSymbolEmitter.TryGetHandleBackedDefinition(importedBaseType, out var baseDef, out _) {
+                        let set = baseDef.Module.Set
+                        let context = owner?.emitCtx.ImportContext ??
+                            MetadataTypeSymbolQueries.GetOrCreateImportContext(set, importedBaseType)
+                        let member = MetadataCustomAttributeEncoder.SelectImportedNamedMember(
+                            set,
+                            context,
+                            importedBaseType,
+                            emittedName,
+                            out memberType
+                        )
+                        if member != nil {
+                            selected = member
+                            isProperty = member is MetadataPropertySymbol
+                            metadataName = member.Name
+                            if !TryGetAttributeParameterWriteType(memberType, out writeType) {
+                                hasInvalidMemberType = true
+                                return false
+                            }
+                            return true
                         }
-                        return true
                     }
                     if MetadataTypeSymbolQueries.TryGetLegacyClrType(importedBaseType, out var importedBaseClr) &&
                         TryResolveNamedMember(importedBaseClr, argument, out var clrMember, out metadataName) {
+                        selected = clrMember
                         if clrMember is PropertyInfo clrProperty {
                             isProperty = true
                             memberType = MemberLookup.GetClrPropertyTypeSymbol(importedBaseType, clrProperty)

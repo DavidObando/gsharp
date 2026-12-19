@@ -9,6 +9,12 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Bound unary expression.
 class BoundUnaryExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if PlatformCheckMessage != nil {
+            Operand.RecordSelectedUseSites(recorder)
+        }
+    }
+
     /// Initializes a new instance of the (cref:BoundUnaryExpression) class.
     /// @param syntax The originating syntax.
     /// @param op The bound unary operator.

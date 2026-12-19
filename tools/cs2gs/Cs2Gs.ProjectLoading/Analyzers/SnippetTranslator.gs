@@ -221,7 +221,10 @@ shared class SnippetTranslator {
                         StringComparison.Ordinal
                     ) &&
                         (
-                        reported.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId ||
+                        (
+                            reported.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                                reported.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+                        ) ||
                             (
                             existing.DiagnosticId == reported.DiagnosticId && object.Equals(
                                 existing.Location,

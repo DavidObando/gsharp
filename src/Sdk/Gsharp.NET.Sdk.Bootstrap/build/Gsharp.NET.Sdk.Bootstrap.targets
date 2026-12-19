@@ -93,6 +93,9 @@
       <_GsharpCoreCompileInputsToHash Include="$(Optimize)" />
       <_GsharpCoreCompileInputsToHash Include="GSharpRuntimeAsync=$(GSharpRuntimeAsync)" />
       <_GsharpCoreCompileInputsToHash Include="Features=$(Features)" />
+      <_GsharpCoreCompileInputsToHash Include="EnableTrimAnalyzer=$(EnableTrimAnalyzer)" />
+      <_GsharpCoreCompileInputsToHash Include="EnableAotAnalyzer=$(EnableAotAnalyzer)" />
+      <_GsharpCoreCompileInputsToHash Include="EnableSingleFileAnalyzer=$(EnableSingleFileAnalyzer)" />
       <_GsharpCoreCompileInputsToHash Include="$(SourceLink)" />
       <_GsharpCoreCompileInputsToHash Include="$(EmbedAllSources)" />
       <_GsharpCoreCompileInputsToHash Include="$(ProduceReferenceAssembly)" />
@@ -144,6 +147,9 @@
         Optimization="$(Optimize)"
         RuntimeAsync="$(GSharpRuntimeAsync)"
         Features="$(Features)"
+        EnableTrimAnalyzer="$(EnableTrimAnalyzer)"
+        EnableAotAnalyzer="$(EnableAotAnalyzer)"
+        EnableSingleFileAnalyzer="$(EnableSingleFileAnalyzer)"
         DebugType="$(DebugType)"
         PdbFile="@(_DebugSymbolsIntermediatePath)"
         DocumentationFile="$(DocumentationFile)"

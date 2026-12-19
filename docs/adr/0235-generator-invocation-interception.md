@@ -1,4 +1,4 @@
-# ADR-0234: Project invocations and honor generator interceptors
+# ADR-0235: Project invocations and honor generator interceptors
 
 - **Status**: Implemented
 - **Date**: 2026-12-18
@@ -23,7 +23,7 @@ Before execution lowering, gsc validates mapped `System.Runtime.CompilerServices
 It substitutes a compatible static interceptor for the original static call and preserves argument evaluation order.
 Interceptor parameters must accept the original parameter contracts, and interceptor results must satisfy the original return contract; no extra platform nil check is inserted.
 Methods with conditional nullability or other code-analysis flow-contract attributes are rejected because substitution does not yet preserve those contracts.
-It reports GS0649 for duplicate, stale, unsupported, or incompatible mappings.
+It reports GS0650 for duplicate, stale, unsupported, or incompatible mappings.
 The host reports GS9210 when it cannot map an intercepted projected location.
 The current implementation supports only the call and signature shapes that it validates; it does not claim general C# interceptor compatibility.
 It omits delegate witnesses for method groups, open types, unrecoverable handlers, or handlers with parameter attributes or defaults, or variant delegate aliases, rather than projecting a different handler contract.

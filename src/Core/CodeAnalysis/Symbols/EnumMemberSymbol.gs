@@ -4,6 +4,8 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Syntax
+
 /// Represents a member declared by a user-defined enum.
 class EnumMemberSymbol : Symbol {
     /// Initializes a new instance of the (cref:EnumMemberSymbol) class.
@@ -20,6 +22,11 @@ class EnumMemberSymbol : Symbol {
     /// ```
     override prop Kind SymbolKind -> SymbolKind.EnumMember
 
+    internal prop MarshalAsMetadata MarshalAsMetadata? {
+        get;
+        set;
+    }
+
     /// Gets the owning enum type.
     prop EnumType EnumSymbol {
         get;
@@ -29,6 +36,11 @@ class EnumMemberSymbol : Symbol {
     /// Gets the auto-numbered integer value.
     prop Value int32 {
         get;
+    }
+
+    internal prop Declaration EnumMemberSyntax? {
+        get;
+        set;
     }
 
     internal func CloneForForkView(overlay SymbolMemberOverlay) EnumMemberSymbol {

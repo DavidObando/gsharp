@@ -12,7 +12,7 @@ import System
 /// renders the C# stub and invocation witnesses the generator host feeds to Roslyn.
 ///
 /// Projection tolerates unresolved references in bodies and initializers.
-/// See ADR-0234 for invocation projection.
+/// See ADR-0235 for invocation projection.
 shared class GsToCSharpProjection {
     /// Projects the user-declared types of [`compilation`](paramref) to a
     /// single C# stub compilation unit with invocation witnesses.

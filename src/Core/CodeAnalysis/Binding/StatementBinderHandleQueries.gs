@@ -789,8 +789,17 @@ internal shared class StatementBinderHandleQueries {
     internal func TryResolvePinnableElementType(
         sourceType TypeSymbol?,
         @NotNullWhen(true) out elementType TypeSymbol?
+    ) bool -> TryResolvePinnableElementType(sourceType, out elementType, out _, out _)
+
+    internal func TryResolvePinnableElementType(
+        sourceType TypeSymbol?,
+        @NotNullWhen(true) out elementType TypeSymbol?,
+        out clrMethod MethodInfo?,
+        out metadataMethod MetadataMethodInType?
     ) bool {
         elementType = nil
+        clrMethod = nil
+        metadataMethod = nil
         if sourceType == nil {
             return false
         }
@@ -836,6 +845,7 @@ internal shared class StatementBinderHandleQueries {
             let returnType = MetadataModifiers.Strip(sig.ReturnType)
             if returnType is ByRefTypeSymbol byRef {
                 elementType = MetadataModifiers.Strip(byRef.PointeeType)
+                metadataMethod = matched
                 return true
             }
             return false
@@ -883,11 +893,13 @@ internal shared class StatementBinderHandleQueries {
                 imported.TypeArguments
             ) is ByRefTypeSymbol pinned {
                 elementType = pinned.PointeeType
+                clrMethod = found
                 return true
             }
         }
         if ClrNullability.GetReturnTypeSymbol(found) is ByRefTypeSymbol closedPinned {
             elementType = closedPinned.PointeeType.StripToBareShape()
+            clrMethod = found
             return true
         }
         return false

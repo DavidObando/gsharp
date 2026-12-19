@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
@@ -14,6 +15,16 @@ import System.Reflection
 /// Bound call expression for an instance method invoked on a value whose type
 /// originates from a CLR (cref:System.Type).
 class BoundImportedInstanceCallExpression : BoundCallOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        let selection = if AssociatedPropertyLocation is {} location {
+            recorder.At(location)
+        } else {
+            recorder
+        }
+        base.RecordSelectedUseSites(selection)
+        selection.Member(AssociatedProperty)
+    }
+
     private var calledFunction ImportedFunctionSymbol?
     private var signatureReturnType TypeSymbol
 
@@ -191,7 +202,12 @@ class BoundImportedInstanceCallExpression : BoundCallOperationExpression {
         init;
     }
 
-    /// Gets the backing CLR property when this call lowers an explicit `base[IClrIface].Prop` access.
+    internal prop AssociatedPropertyLocation TextLocation? {
+        get;
+        init;
+    }
+
+    /// Gets the CLR property selected by a base property access.
     internal prop AssociatedProperty PropertyInfo? {
         get;
         init;

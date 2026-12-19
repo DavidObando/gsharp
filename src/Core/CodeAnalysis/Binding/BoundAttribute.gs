@@ -72,6 +72,32 @@ class BoundAttribute : BoundNode {
         get;
     }
 
+    internal prop SelectedConstructor object? {
+        get;
+        set;
+    }
+
+    internal prop SelectedNamedMembers ImmutableArray[(Argument BoundAttributeArgument, Member object)] {
+        get;
+        private set;
+    }
+
+    internal func BindUseSiteSelection() {
+        if !SelectedNamedMembers.IsDefault {
+            return
+        }
+        if AttributeType is StructSymbol aggregate && !MetadataTypeSymbolQueries.IsImportedAggregate(aggregate) {
+            SelectedConstructor = CustomAttributeEncoder.SelectSourceAttributeConstructor(aggregate, this)
+        }
+        let members = ImmutableArray.CreateBuilder[(Argument BoundAttributeArgument, Member object)]()
+        for argument in NamedArguments {
+            if CustomAttributeEncoder.SelectAttributeNamedMember(AttributeType, argument) is {} member {
+                members.Add((argument, member))
+            }
+        }
+        SelectedNamedMembers = members.ToImmutable()
+    }
+
     /// Gets a constructor argument by its resolved parameter position/name.
     /// @param position The zero-based constructor parameter position.
     /// @param parameterName The CLR constructor parameter name.

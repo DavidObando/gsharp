@@ -85,6 +85,103 @@ namespace Demo
         Assert.DoesNotContain("SyntaxKind.SimpleMemberAccessExpression", printed)
     }
 
+    @Theory
+    @InlineData(
+        "System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.CSharp.SyntaxKind>",
+        "ConditionalAccessExpression"
+    )
+    @InlineData("System.ReadOnlySpan<Microsoft.CodeAnalysis.CSharp.SyntaxKind>", "SimpleMemberAccessExpression")
+    @InlineData(
+        "System.Collections.Generic.IEnumerable<Microsoft.CodeAnalysis.CSharp.SyntaxKind>",
+        "ConditionalAccessExpression"
+    )
+    func ParamsCollectionRegistration_IsGuardedAndBinds(carrier string, kind string) {
+        let stub = `using System;
+namespace Microsoft.CodeAnalysis.CSharp {
+    public enum SyntaxKind { ConditionalAccessExpression, SimpleMemberAccessExpression, InvocationExpression }
+}
+namespace Microsoft.CodeAnalysis.Diagnostics {
+    public struct SyntaxNodeAnalysisContext { }
+    public class AnalysisContext {
+        public void RegisterSyntaxNodeAction(Action<SyntaxNodeAnalysisContext> action, params CARRIER kinds) { }
+    }
+}`.Replace("CARRIER", carrier)
+        let references = CSharpProjectLoader
+            .RuntimeReferences()
+            .Where(
+            (r MetadataReference) -> Path.GetFileName(r.Display) is not(
+                "Microsoft.CodeAnalysis.dll" or "Microsoft.CodeAnalysis.CSharp.dll"
+            )
+        )
+            .ToList()
+        let contract = CSharpProjectLoader.LoadInMemory([](string, source string){("Contract.cs", stub)}, references)
+        using let image = MemoryStream()
+        let emit = contract.Compilation.Emit(image)
+        Assert.True(emit.Success, string.Join("\n", emit.Diagnostics))
+        references.Add(MetadataReference.CreateFromImage(ImmutableArray.CreateRange(image.ToArray())))
+        let source = `using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+public class Probe {
+    public void Initialize(AnalysisContext context) => context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.KIND);
+    private static void Analyze(SyntaxNodeAnalysisContext context) { }
+}`.Replace("KIND", kind)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Analyzer.cs", source)}, references)
+        Assert.True(project.BoundWithoutErrors, string.Join("\n", project.ErrorDiagnostics))
+        let document = project.Documents.Single((d LoadedDocument) -> Path.GetFileName(d.FilePath) == "Analyzer.cs")
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator(analyzerApiMode: true).TranslateDocument(document, context)
+        )
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-ANALYZER-SHAPE")
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        AssertBinds(printed)
+        let mixedSource = source.Replace(
+            "SyntaxKind." + kind,
+            "SyntaxKind." + kind + ", SyntaxKind.InvocationExpression"
+        )
+        let mixedProject = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("Analyzer.cs", mixedSource)},
+            references
+        )
+        Assert.True(mixedProject.BoundWithoutErrors, string.Join("\n", mixedProject.ErrorDiagnostics))
+        let mixedDocument = mixedProject.Documents.Single(
+            (d LoadedDocument) -> Path.GetFileName(d.FilePath) == "Analyzer.cs"
+        )
+        let mixedContext = TranslationContext(
+            mixedProject.Compilation,
+            mixedDocument.SemanticModel,
+            mixedDocument.FilePath
+        )
+        CSharpToGSharpTranslator(analyzerApiMode: true).TranslateDocument(mixedDocument, mixedContext)
+        Assert.Contains(mixedContext.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-GAP")
+    }
+
+    @Fact
+    func RegistrationHandlerFactory_IsEvaluatedOnceBeforeDispatch() {
+        let source = NullConditionalAnalyzerSource
+            .Replace("using System.Collections.Immutable;", "using System;\nusing System.Collections.Immutable;")
+            .Replace("RegisterSyntaxNodeAction(Analyze,", "RegisterSyntaxNodeAction(GetHandler(),")
+            .Replace(
+            "private static void Analyze(SyntaxNodeAnalysisContext context)",
+            "private static int calls; private static Action<SyntaxNodeAnalysisContext> GetHandler() { calls++; return Analyze; }\n" +
+                "private static void Analyze(SyntaxNodeAnalysisContext context)"
+        )
+            .Replace(
+            "if (context.Node is ConditionalAccessExpressionSyntax conditional)",
+            "if (calls == 1 && context.Node is ConditionalAccessExpressionSyntax conditional)"
+        )
+        let analyzer = CompileTranslatedAnalyzerFromSource(workDirectory.FullName, source, "HandlerFactoryAnalyzer")
+        let diagnostics = RunGsAnalyzer(analyzer, `package sample
+class Leaf(Value string) { }
+class Box(Next Box?, Leaf Leaf?) { }
+func Get(box Box?) Leaf? { return box?.Next?.Leaf }
+`)
+        Assert.Equal(2, diagnostics.Length)
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```

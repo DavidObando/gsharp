@@ -1884,13 +1884,9 @@ partial class CSharpToGSharpTranslator {
             let kindArguments = List[ArgumentSyntax]()
             for argument in invocation.ArgumentList.Arguments {
                 let parameter IParameterSymbol? = DetermineParameter(argument, this.context)
+                // The converted type distinguishes expanded elements from collection arguments.
                 let parameterType ITypeSymbol? = if parameter?.IsParams == true {
-                    (
-                        TranslationContext.GetRawCSharpParameterType(
-                            parameter,
-                            RawRoslynTypeReason.InteropMetadata
-                        ) as IArrayTypeSymbol
-                    )?.ElementType
+                    this.context.GetRawCSharpConvertedType(argument.Expression, RawRoslynTypeReason.InteropMetadata)
                 } else {
                     TranslationContext.GetRawCSharpSymbolType(parameter, RawRoslynTypeReason.InteropMetadata)
                 }
@@ -1977,16 +1973,54 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            let handlerCall GExpression = InvocationExpression(
-                this.TranslateExpression(handlerArgument.Expression),
-                List[GExpression]{context}
+            let handler = this.TranslateExpression(handlerArgument.Expression)
+            if handler == nil {
+                return false
+            }
+            let handlerSyntax = Unparenthesize(handlerArgument.Expression)
+            let handlerSymbol = this.context.GetSymbolInfo(handlerSyntax).Symbol
+            let isInvariantHandler = handler is LambdaExpression ||
+                (
+                handlerSymbol is IMethodSymbol method &&
+                    (
+                    handlerSyntax is SimpleNameSyntax ||
+                        (
+                        handlerSyntax is MemberAccessExpressionSyntax member &&
+                            (
+                            method.IsStatic ||
+                                Unparenthesize(member.Expression) is ThisExpressionSyntax or
+                                BaseExpressionSyntax
+                        )
+                    )
+                )
             )
+            let capturedName = if isInvariantHandler {
+                default(string?)
+            } else {
+                this.AllocateSynthesizedLocalName("handler", invocation)
+            }
+            let callable GExpression = if capturedName != nil {
+                IdentifierExpression(capturedName)
+            } else {
+                handler
+            }
+            let handlerCall GExpression = InvocationExpression(callable, List[GExpression]{context})
             let guardedBody = BlockStatement(
                 List[GStatement]{
                     IfStatement(guardTest, BlockStatement(List[GStatement]{ExpressionStatement(handlerCall)}))
                 }
             )
-            let wrapperLambda = LambdaExpression(List[Parameter]{contextParameter}, blockBody: guardedBody)
+            var wrapperLambda GExpression = LambdaExpression(List[Parameter]{contextParameter}, blockBody: guardedBody)
+            if capturedName != nil {
+                let capturedType = ArrowTypeReference(
+                    List[GTypeReference]{NamedTypeReference("SyntaxNodeAnalysisContext")},
+                    List[GTypeReference]()
+                )
+                wrapperLambda = BlockExpression(
+                    List[GStatement]{LocalDeclarationStatement(BindingKind.Let, capturedName, capturedType, handler)},
+                    wrapperLambda
+                )
+            }
             let registeredKinds = List[GExpression]{
                 MemberAccessExpression(IdentifierExpression("SyntaxKind"), "AccessorExpression", isArrow: false)
             }

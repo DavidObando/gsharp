@@ -88,7 +88,15 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
     /// emitter, which wraps it in a (cref:BlobBuilder) and feeds
     /// it to `MetadataBuilder.AddMarshallingDescriptor`.
     /// @returns The encoded blob bytes (always at least one byte).
-    func EncodeFieldMarshalBlob()[]uint8 {
+    func EncodeFieldMarshalBlob()[]uint8 -> EncodeFieldMarshalBlob(nil, nil, nil, nil)
+
+    // Keep supplemental operands out of this public data class's synthesized Deconstruct contract.
+    internal func EncodeFieldMarshalBlob(
+        marshalTypeName string?,
+        safeArrayUserTypeName string?,
+        marshalCookie string?,
+        iidParameterIndex int32?
+    )[]uint8 {
         let bb = BlobBuilder()
         bb.WriteByte(uint8(UnmanagedType))
         switch UnmanagedType {
@@ -103,6 +111,7 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
                 if (SizeParamIndex != nil) && (SizeConst != nil) {
                     bb.WriteCompressedInteger(SizeParamIndex)
                     bb.WriteCompressedInteger(SizeConst!!)
+                    bb.WriteCompressedInteger(1)
                 } else if (SizeParamIndex != nil) {
                     bb.WriteCompressedInteger(SizeParamIndex)
                 } else if (SizeConst != nil) {
@@ -110,16 +119,14 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
                     // NumElem from the next compressed-int slot.
                     bb.WriteCompressedInteger(0)
                     bb.WriteCompressedInteger(SizeConst!!)
+                    bb.WriteCompressedInteger(0)
                 }
             }
             case UnmanagedType.ByValArray {
                 // ECMA-335 II.23.4 — NATIVE_TYPE_FIXEDARRAY:
                 //   <NumElem> [<ArrayElemType>]
-                // SizeConst is mandatory at the binder layer
-                // (validated by GS0358); the encoder writes 0 as a
-                // defensive fallback when invariants are broken
-                // upstream.
-                bb.WriteCompressedInteger(SizeConst ?? 0)
+                // Roslyn uses one element when SizeConst is omitted.
+                bb.WriteCompressedInteger(SizeConst ?? 1)
                 if (ArraySubType != nil) {
                     bb.WriteByte(uint8(ArraySubType))
                 }
@@ -132,8 +139,22 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
             case UnmanagedType.SafeArray {
                 // ECMA-335 II.23.4 — NATIVE_TYPE_SAFEARRAY:
                 //   [<VarType>]
-                if (SafeArraySubType != nil) {
-                    bb.WriteCompressedInteger(int32(SafeArraySubType))
+                if SafeArraySubType != nil || safeArrayUserTypeName != nil {
+                    bb.WriteCompressedInteger(int32((SafeArraySubType ?? VarEnum.VT_EMPTY)))
+                }
+                if safeArrayUserTypeName != nil {
+                    bb.WriteSerializedString(safeArrayUserTypeName)
+                }
+            }
+            case UnmanagedType.CustomMarshaler {
+                bb.WriteSerializedString("")
+                bb.WriteSerializedString("")
+                bb.WriteSerializedString(marshalTypeName ?? "")
+                bb.WriteSerializedString(marshalCookie ?? "")
+            }
+            case UnmanagedType.Interface, UnmanagedType.IUnknown, UnmanagedType.IDispatch {
+                if iidParameterIndex is int32 index {
+                    bb.WriteCompressedInteger(index)
                 }
             }
             default { }

@@ -8,7 +8,7 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 
-/// Validates and replaces mapped static calls before execution lowering. See ADR-0234.
+/// Validates and replaces mapped static calls before execution lowering. See ADR-0235.
 internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
     private let targets Dictionary[string, FunctionSymbol] = Dictionary[string, FunctionSymbol](StringComparer.Ordinal)
     private let attributes Dictionary[string, BoundAttribute] = Dictionary[string, BoundAttribute](
@@ -19,7 +19,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
     private let diagnostics ImmutableArray[Diagnostic].Builder = ImmutableArray.CreateBuilder[Diagnostic]()
 
     private func Error(attribute BoundAttribute, message string) {
-        diagnostics.Add(Diagnostic(attribute.Syntax.Location, "GS0649", DiagnosticSeverity.Error, message))
+        diagnostics.Add(Diagnostic(attribute.Syntax.Location, "GS0650", DiagnosticSeverity.Error, message))
     }
 
     override func RewriteExpression(node BoundExpression) BoundExpression {

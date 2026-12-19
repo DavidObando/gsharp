@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.ComponentModel
+import System.Diagnostics.CodeAnalysis
 import System.Globalization
 import System.Reflection
 import System.Reflection.Metadata
@@ -71,6 +72,21 @@ internal class MetadataParameterDefault {
     internal prop IsNullDefault bool
 }
 
+/// Decoded compiler-recognised use-site attribute metadata.
+internal class MetadataUseSiteAttribute {
+    internal init(diagnosticId string?, message string?, urlFormat string?) {
+        DiagnosticId = diagnosticId
+        Message = message
+        UrlFormat = urlFormat
+    }
+
+    internal prop DiagnosticId string?
+
+    internal prop Message string?
+
+    internal prop UrlFormat string?
+}
+
 /// Handle-backed custom-attribute, constant-table, and layout readers (ADR-0209 Q9, Q16, Q19, Q20).
 /// @remarks Attributes are matched by namespace and name and decoded from their blobs directly; no attribute type is
 /// ever constructed or loaded through reflection.
@@ -83,6 +99,8 @@ internal shared class MetadataAttributes {
     internal const InteropServicesNamespace string = "System.Runtime.InteropServices"
 
     internal const ObsoleteName string = "ObsoleteAttribute"
+    internal const ByRefLikeObsoleteMessage string =
+    "Types with embedded references are not supported in this version of your compiler."
     internal const AllowNullName string = "AllowNullAttribute"
     internal const ParamArrayName string = "ParamArrayAttribute"
     internal const ExtensionName string = "ExtensionAttribute"
@@ -96,6 +114,10 @@ internal shared class MetadataAttributes {
     internal const DefaultParameterValueName string = "DefaultParameterValueAttribute"
     internal const InternalsVisibleToName string = "InternalsVisibleToAttribute"
     internal const AssemblyMetadataName string = "AssemblyMetadataAttribute"
+    internal const ExperimentalName string = "ExperimentalAttribute"
+    internal const RequiresUnreferencedCodeName string = "RequiresUnreferencedCodeAttribute"
+    internal const RequiresDynamicCodeName string = "RequiresDynamicCodeAttribute"
+    internal const RequiresAssemblyFilesName string = "RequiresAssemblyFilesAttribute"
 
     /// Tells whether a custom attribute names a top-level attribute type by namespace and name.
     internal func IsAttribute(
@@ -628,6 +650,89 @@ internal shared class MetadataAttributes {
             }
         }
     }
+
+    /// Reads a compiler-recognised use-site attribute without loading its CLR type.
+    internal func TryReadUseSiteAttribute(
+        reader MetadataReader,
+        entity EntityHandle,
+        attributeNamespace string,
+        attributeName string,
+        expectedParameters int32,
+        @NotNullWhen(true) out info MetadataUseSiteAttribute?
+    ) bool {
+        info = nil
+        if !TryFindAttribute(reader, entity, attributeNamespace, attributeName, out var attribute) {
+            return false
+        }
+        let parameterCount = MethodSignatureParameterCount(reader, ConstructorSignature(reader, attribute.Constructor))
+        if parameterCount != expectedParameters &&
+            !(attributeName == RequiresAssemblyFilesName && parameterCount == 1) {
+            return false
+        }
+        var blob = reader.GetBlobReader(attribute.Value)
+        if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+            return false
+        }
+        var first string? = nil
+        if parameterCount == 1 {
+            if blob.RemainingBytes < 1 {
+                return false
+            }
+            first = blob.ReadSerializedString()
+        }
+        var diagnosticId string? = nil
+        var message string? = first
+        var urlFormat string? = nil
+        if blob.RemainingBytes >= 2 {
+            let namedCount = blob.ReadUInt16()
+            for var i = 0; i < int32(namedCount); i++ {
+                if blob.RemainingBytes < 2 {
+                    break
+                }
+                let kind = blob.ReadByte()
+                let argType = blob.ReadByte()
+                if (kind != 0x53 && kind != 0x54) || argType != 0x0E || blob.RemainingBytes < 1 {
+                    break
+                }
+                let argName = blob.ReadSerializedString()
+                if blob.RemainingBytes < 1 {
+                    break
+                }
+                let argValue = blob.ReadSerializedString()
+                if argName == "UrlFormat" {
+                    urlFormat = argValue
+                } else if argName == "Url" {
+                    urlFormat = argValue
+                } else if argName == "DiagnosticId" {
+                    diagnosticId = argValue
+                } else if argName == "Message" {
+                    message = argValue
+                }
+            }
+        }
+        if attributeName == ExperimentalName {
+            diagnosticId = first
+            message = nil
+        }
+        info = MetadataUseSiteAttribute(diagnosticId, message, urlFormat)
+        return true
+    }
+
+    /// Reads an assembly or module use-site attribute without loading its CLR type.
+    internal func TryReadUseSiteAttribute(
+        module MetadataModule,
+        attributeNamespace string,
+        attributeName string,
+        expectedParameters int32,
+        @NotNullWhen(true) out info MetadataUseSiteAttribute?
+    ) bool -> TryReadUseSiteAttribute(
+        module.Reader,
+        EntityHandle.AssemblyDefinition,
+        attributeNamespace,
+        attributeName,
+        expectedParameters,
+        out info
+    )
 
     /// Reads `[ObsoleteAttribute]` on a type or member without constructing the attribute type.
     internal func TryReadObsolete(reader MetadataReader, entity EntityHandle) MetadataObsoleteInfo? {

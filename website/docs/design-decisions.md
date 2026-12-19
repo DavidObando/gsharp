@@ -281,6 +281,8 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0225](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0225-prefix-bind-diagnostic-finality.md) | Proposed | Prefix bind an incomplete tree and classify diagnostic finality | Proposes binding incomplete syntax trees and classifying each diagnostic as final or future-dependent for interactive tooling. |
 | [0229](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0229-speculative-statement-diagnostics.md) | Proposed | Speculative statement diagnostics | Defines `GetSpeculativeStatementDiagnostics` semantics as matching the diagnostics of the source text with the statement inserted. |
 | [0233](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0233-cs2gs-effective-type-funnel.md) | Accepted | `cs2gs` effective-type funnel and `GSA0010` enforcement | Establishes a single canonical `EffectiveTypeResolver` funnel in `Cs2Gs.Translator` enforced by analyzer `GSA0010`. |
+| [0234](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0234-attribute-driven-use-site-analysis.md) | Accepted | Attribute-driven use-site analysis | Reports experimental and obsolete API use and gates trim, AOT, and single-file diagnostics through the SDK. |
+| [0235](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0235-generator-invocation-interception.md) | Implemented | Project invocations and honor generator interceptors | Maps generated interceptor locations to supported G# call sites. |
 
 ## Build and source identity
 

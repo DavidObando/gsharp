@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.Reflection
 
 /// ADR-0125 / issue #1026: the kind of managed buffer a `fixed` statement
 /// pins, which selects the element-0 pointer-derivation pattern emitted.
@@ -87,6 +88,9 @@ class BoundFixedStatement : BoundStatement {
     prop SourceVariable VariableSymbol? {
         get;
     }
+
+    internal var PinnableMethod MethodInfo?
+    internal var MetadataPinnableMethod MetadataMethodInType?
 
     /// Gets the block over which the pin is held.
     prop Body BoundStatement {

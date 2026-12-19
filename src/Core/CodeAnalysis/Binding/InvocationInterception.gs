@@ -9,7 +9,7 @@ import System.Security.Cryptography
 import System.Runtime.CompilerServices
 import System.Text
 
-/// Source identities shared by gsgen and the compiler. See ADR-0234.
+/// Source identities shared by gsgen and the compiler. See ADR-0235.
 internal shared class InvocationInterception {
     const AttributeName string = "System.Runtime.CompilerServices.InterceptsLocationAttribute"
     private let identities ConditionalWeakTable[SourceText, string] = ConditionalWeakTable[SourceText, string]()

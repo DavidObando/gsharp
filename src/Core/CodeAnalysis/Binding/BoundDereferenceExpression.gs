@@ -10,6 +10,10 @@ import GSharp.Core.CodeAnalysis.Syntax
 /// Bound expression representing the dereference operator `*expr`.
 /// The operand must have type `*T` ((cref:ByRefTypeSymbol)); the result type is `T`.
 class BoundDereferenceExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        Operand.RecordSelectedUseSites(recorder)
+    }
+
     /// Initializes a new instance of the (cref:BoundDereferenceExpression) class.
     /// @param syntax The originating syntax.
     /// @param operand The pointer expression to dereference.

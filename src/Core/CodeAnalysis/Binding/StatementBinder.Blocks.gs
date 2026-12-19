@@ -5,7 +5,9 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Lowering
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -1151,6 +1153,7 @@ internal partial class StatementBinder {
         if disposeCall == nil {
             return (nil, declaration, nil, nil, BindErrorStatement())
         }
+        binderCtx.RecordImplicitUseSiteExpression?(syntax, disposeCall)
         let initialized = LocalVariableSymbol(
             "<>usingInitialized" + usingInitializationFlagCount++.ToString(),
             isReadOnly: false,
@@ -1232,6 +1235,7 @@ internal partial class StatementBinder {
         if disposeAsyncCall == nil {
             return (nil, declaration, nil, nil, BindErrorStatement())
         }
+        binderCtx.RecordImplicitUseSiteExpression?(syntax, disposeAsyncCall)
         let initialized = LocalVariableSymbol(
             "<>usingInitialized" + usingInitializationFlagCount++.ToString(),
             isReadOnly: false,
@@ -2891,6 +2895,8 @@ internal partial class StatementBinder {
             var pinKind FixedPinKind
             var elementType TypeSymbol
             var pinnedUnderlying TypeSymbol
+            var pinnableMethod MethodInfo? = nil
+            var metadataPinnableMethod MetadataMethodInType? = nil
             if ExpressionBinder.TryGetFixedBufferFieldAccess(source, out var bufferAccess) {
                 // ADR-0125 amendment / issue #4378: a fixed-size buffer field
                 // (ADR-0122 §10). Every reference to the field decays to a `*T`,
@@ -2920,14 +2926,24 @@ internal partial class StatementBinder {
                 elementType = arrayElement
                 pinnedUnderlying = source.Type
             } else if source.Type == TypeSymbol.String {
-                // String-pin form: pin the `string` reference itself
-                // (`string pinned`) and derive the char-data pointer via
-                // `RuntimeHelpers.OffsetToStringData` (the classic lowering),
-                // which avoids a `modreq`-bearing `GetPinnableReference` ref.
                 pinKind = FixedPinKind.String
                 elementType = TypeSymbol.Char
                 pinnedUnderlying = TypeSymbol.String
-            } else if StatementBinderHandleQueries.TryResolvePinnableElementType(source.Type, out var pinnableElement) {
+                var stringType = typeof(string)
+                if $scope.References is {} references && references.TryResolveType(
+                    "System.String",
+                    requireExternalVisibility: false,
+                    out var targetString
+                ) {
+                    stringType = targetString
+                }
+                let _ = PinningShapes.TryGetStringGetPinnableReference(stringType, out pinnableMethod)
+            } else if StatementBinderHandleQueries.TryResolvePinnableElementType(
+                source.Type,
+                out var pinnableElement,
+                out pinnableMethod,
+                out metadataPinnableMethod
+            ) {
                 // ADR-0125 / issue #1043: span-like pin form — any type exposing a
                 // public instance `ref T GetPinnableReference()` (canonically
                 // `System.Span[T]` / `System.ReadOnlySpan[T]`). Pin the `T&`
@@ -3005,7 +3021,13 @@ internal partial class StatementBinder {
                 "a fixed statement has a bound body",
                 expression: "BindStatement(syntax.Body)"
             )
-            return BoundFixedStatement(syntax, pinKind, pinnedVariable, pointerVariable, source, body, sourceVariable)
+            let selection = binderCtx.UseSiteSelections(syntax.PinnedSource.Location)
+            selection.Member(pinnableMethod)
+            selection.Member(metadataPinnableMethod?.Method)
+            return BoundFixedStatement(syntax, pinKind, pinnedVariable, pointerVariable, source, body, sourceVariable){
+                PinnableMethod = pinnableMethod,
+                MetadataPinnableMethod = metadataPinnableMethod
+            }
         } finally {
             $scope = $scope.Pop()
         }
@@ -3105,6 +3127,17 @@ internal partial class StatementBinder {
             body = BoundBlockStatement(originatingSyntax, ImmutableArray.Create(typedVariablePrelude, body))
         }
         $scope = $scope.Pop()
+        if MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol, $scope.References) {
+            let selection = binderCtx.UseSiteSelections(originatingSyntax.Location)
+            selection.Member(protocol.GetAsyncEnumerator)
+            selection.Member(protocol.MoveNextAsync)
+            selection.Property(protocol.CurrentMember)
+            selection.Member(protocol.DisposeAsync)
+            selection.Awaitable(AwaitableShape.Resolve(protocol.MoveNextAsync.ReturnType))
+            if protocol.DisposeAsync is {} dispose {
+                selection.Awaitable(AwaitableShape.Resolve(dispose.ReturnType))
+            }
+        }
         return BoundAwaitForRangeStatement(originatingSyntax, variable, stream, body, breakLabel, continueLabel)
     }
 

@@ -60,9 +60,9 @@ class DiagnosticSuppressionMap {
 
     /// ADR-0175 amendment (issue #4422): drops the compiler's own (`GS####`)
     /// diagnostics that a source `@SuppressDiagnostic` scope covers.
-    /// Only a diagnostic whose severity is below
-    /// (cref:DiagnosticSeverity.Error) can be suppressed: like C#'s
-    /// `#pragma warning disable`, a scope cannot hide a compiler error.
+    /// Ordinary compiler errors cannot be suppressed. Attribute-driven
+    /// error diagnostics may be suppressed because their attributes define
+    /// the caller's use-site contract.
     /// The severity tested is the descriptor's, before any
     /// `/gsdiag`/`/warnaserror` promotion, so a suppressed warning
     /// stays suppressed under warnings-as-errors.
@@ -75,7 +75,8 @@ class DiagnosticSuppressionMap {
         var kept ImmutableArray[Diagnostic].Builder? = nil
         for var i = 0; i < diagnostics.Length; i++ {
             let diagnostic = diagnostics[i]
-            let suppressed = !diagnostic.IsError && IsSuppressed(diagnostic)
+            let suppressed = (!diagnostic.IsError || diagnostic.Descriptor?.Category == "AttributeUseSite") &&
+                IsSuppressed(diagnostic)
             if suppressed && kept == nil {
                 kept = ImmutableArray.CreateBuilder[Diagnostic](diagnostics.Length)
                 for var j = 0; j < i; j++ {

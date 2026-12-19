@@ -17,6 +17,11 @@ import System.Collections.Immutable
 /// directly to the interface method body without re-entering the
 /// implementer's v-table.
 class BoundBaseInterfaceCallExpression : BoundCallOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        base.RecordSelectedUseSites(recorder)
+        recorder.Property(Property, IsSetterAccessor)
+    }
+
     private let returnTypeOverride TypeSymbol?
 
     /// Initializes a new instance of the (cref:BoundBaseInterfaceCallExpression) class.

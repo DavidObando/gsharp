@@ -645,17 +645,6 @@ internal partial class DeclarationBinder {
                     defaultSystemTarget
                 )
                 if bound != nil {
-                    // Delegate Invoke has no FieldMarshal return emitter (issue #5967).
-                    if defaultSystemTarget == AttributeTargets.Delegate &&
-                        bound.Target == AttributeTargetKind.Return &&
-                        KnownAttributes.IsMarshalAs(bound) {
-                        Diagnostics.ReportMarshalAsRejected(
-                            annotation.Location,
-                            "Invoke return",
-                            "delegate return marshalling is not implemented"
-                        )
-                        continue
-                    }
                     let key = (bound.AttributeType, bound.Target)
                     if applications.TryGetValue(key, out var count) {
                         ValidateAttributeUsageWhenReady(
@@ -682,6 +671,7 @@ internal partial class DeclarationBinder {
                         applications[key] = 1
                     }
                     builder.Add(bound)
+                    binderCtx.RecordAttributeApplication?(bound)
                 }
             } finally {
                 bindingScope.SetCurrentReferencingSyntaxTree(previousTree)
@@ -896,6 +886,7 @@ internal partial class DeclarationBinder {
                 )
                 return nil
             }
+            bound.SelectedConstructor = resolvedCtor
             if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
                 attrType,
                 out var unsupportedAttrType
@@ -2205,7 +2196,11 @@ internal partial class DeclarationBinder {
                     return AttributeTargets.ReturnValue
                 }
                 case AttributeTargetKind.Method {
-                    return AttributeTargets.Method
+                    return if typePositionFallback == AttributeTargets.Constructor {
+                        AttributeTargets.Constructor
+                    } else {
+                        AttributeTargets.Method
+                    }
                 }
                 case AttributeTargetKind.Property {
                     return AttributeTargets.Property

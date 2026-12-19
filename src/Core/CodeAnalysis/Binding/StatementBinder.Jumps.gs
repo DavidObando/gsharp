@@ -263,7 +263,8 @@ internal partial class StatementBinder {
                     ForRangeKind.Enumerable,
                     BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
                     breakLabelValue,
-                    continueLabelValue
+                    continueLabelValue,
+                    nil
                 )
                 BindWithinSynthesizedCleanup(enumeratorCleanup, BindBodyCore)
             } else {

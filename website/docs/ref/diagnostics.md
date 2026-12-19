@@ -14,7 +14,7 @@ Every diagnostic emitted by `gsc` carries a stable `GS####` identifier, a severi
 
 ## Imported attribute support gaps
 
-Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. For example, source `@Obsolete` can produce GS0204, but an imported `[Obsolete]` does not. Imported symbols do not populate the source-bound `Symbol.Attributes` collection; separate metadata readers provide selected attribute support.
+Attributes on referenced CLR types and members do not necessarily receive the same treatment as attributes on G# source declarations. Imported symbols do not populate the source-bound `Symbol.Attributes` collection, so separate metadata readers provide selected attribute support. G# now enforces source and imported `Obsolete`, `Experimental`, `RequiresUnreferencedCode`, `RequiresDynamicCode`, and `RequiresAssemblyFiles` use sites through that shared query path.
 
 The following inventory accounts for the twelve families in [#5177](https://github.com/DavidObando/gsharp/issues/5177). These are acknowledged gaps, intentionally deferred during imported-metadata parity work, not new compatibility decisions. See the [canonical support inventory](https://github.com/DavidObando/gsharp/blob/main/docs/diagnostics.md#imported-attribute-support-gaps) for the accepted deferral and implementation references. This documentation does not enable them.
 
@@ -22,20 +22,31 @@ Attribute names below omit the `Attribute` suffix.
 
 | Imported attribute | Current support and gap |
 | --- | --- |
-| `Obsolete` | No imported obsolete-use warning or error, including the attribute's error form. Source obsolete-use diagnostics remain supported. |
+| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. The compiler-generated compatibility marker on imported by-ref-like types is not a deprecation. |
 | `RequiredMember` | Imported required fields and properties do not cause missing-initialization diagnostics when constructing their type. |
 | `SetsRequiredMembers` | Imported constructor annotations do not participate in required-member validation; that imported validation is itself missing. |
 | `CompilerFeatureRequired` | Enforced across imported CLR types, constructors, and members: non-optional features outside `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` (such as C# 15 `ClosedClasses` or `RequiredMembers`) report GS0644; attributes with `IsOptional = true` are ignored. |
 | `Dynamic` | The imported marker does not enable C# dynamic binding; the underlying CLR signature remains available. |
 | `ParamCollection` | Partial: an overload-check guard recognizes the imported marker, but CLR variadic expansion still requires a one-dimensional array marked `ParamArray`. Imported non-array params collections do not gain element expansion. |
 | `InlineArray` | The imported marker does not supply C# inline-array indexing or conversions. Ordinary CLR member access is separate. |
-| `Experimental` | No imported experimental-use diagnostics are produced from this marker. |
+| `Experimental` | Source and imported use sites report the attribute `DiagnosticId`. A matching declaration annotation suppresses the use site. |
 | `OverloadResolutionPriority` | The imported priority does not affect overload selection. Other overload rules still apply. |
 | `CallerMemberName`, `CallerFilePath`, `CallerLineNumber`, `CallerArgumentExpression` | Omitting an optional imported argument uses its declared default, not the caller's member, path, line, or argument expression. |
 | `CollectionBuilder` | The imported marker does not select a custom collection builder. Other collection construction paths are separate. |
 | `DefaultMember` | The imported name does not select indexers. Indexed CLR properties are discovered separately, so imported indexers are not generally unsupported. |
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
+
+## Attribute-driven use-site diagnostics
+
+| ID | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| Attribute `DiagnosticId` | Error | Use of a source or imported declaration marked `ExperimentalAttribute`. | Replace the experimental API, or use it only from a declaration with the same experimental `DiagnosticId`; `NoWarn`, editorconfig, and scoped suppression also apply. |
+| IL2026 | Warning | A `RequiresUnreferencedCodeAttribute` member was used while trim analysis is enabled. | Avoid the member or place the call in a similarly annotated or `UnconditionalSuppressMessage`-suppressed scope. |
+| IL3050 | Warning | A `RequiresDynamicCodeAttribute` member was used while AOT analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
+| IL3002 | Warning | A `RequiresAssemblyFilesAttribute` member was used while single-file analysis is enabled. | Avoid the member or place the call in a similarly annotated or suppressed scope. |
+
+The attribute-driven IDs use normal diagnostic configuration. `EnableTrimAnalyzer`, `EnableAotAnalyzer`, and `EnableSingleFileAnalyzer` control the IL warnings and infer the same defaults as C# from `PublishTrimmed`, `PublishAot`, `IsTrimmable`, `IsAotCompatible`, and `PublishSingleFile`.
 
 ## Unmanaged callbacks
 
@@ -47,7 +58,7 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
-| GS0649 | Error | An interceptor location is stale, unsupported, duplicated, or has an incompatible signature, nullability, flow, or escape contract. | Regenerate the source and use a supported static interceptor. |
+| GS0650 | Error | An interceptor location is stale, unsupported, duplicated, or has an incompatible signature, nullability, flow, or escape contract. | Regenerate the source and use a supported static interceptor. |
 
 ## Fixed-array ABI imports
 
@@ -121,7 +132,7 @@ value lowering of ordinary source `[N]T`.
 
 | Flag | MSBuild property | Effect |
 |------|-----------------|--------|
-| `/nowarn:<ids>` | `<NoWarn>` | Suppress the listed warning IDs. Errors cannot be suppressed. |
+| `/nowarn:<ids>` | `<NoWarn>` | Suppress the listed IDs. Ordinary compiler errors cannot be suppressed; attribute-driven error IDs such as Experimental diagnostics can be disabled. |
 | `/warnaserror` | `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` | Promote every warning to an error. |
 | `/warnaserror-` | — | Disable global promotion. The last global enable or disable option wins; selected-ID settings remain unchanged. |
 | `/warnaserror+:<ids>` | `<WarningsAsErrors>` | Promote only the listed IDs to errors. |
@@ -343,7 +354,7 @@ Kotlin-style attribute syntax (`@Foo(...)`) and the `@Attribute` declaration sug
 | GS0201 | Error | Attribute target is not valid at this position. | `@field:Obsolete func Foo() {}` — `field` is not allowed on a function. |
 | GS0202 | Error | Attribute arguments must be compile-time constants. | `@Trace(myVar)` — argument is not a primitive, string, `typeof`, enum, or 1-D array thereof. |
 | GS0203 | Error | Class tagged `@Attribute` cannot also declare an explicit base class. | `@Attribute class Trace : Other {}` — the `@Attribute` sugar implies `: System.Attribute`. |
-| GS0204 | **Warning** (Error if `IsError=true`) | Reference to a symbol marked `[Obsolete]`. | Calling a function, instantiating a class (`Old(5)`), writing a struct literal (`Old{}`), naming a struct/class/interface/enum in a type clause, reading an obsolete parameter, reading/writing an obsolete `var`/`let`/`const`, reading an obsolete enum member (`Color.Red`), or reading/writing an obsolete struct/class field (`p.Old`) — all declared with `@Obsolete("use Bar")`. Severity is promoted to error when the attribute's second argument is `true`. |
+| GS0204 | **Warning** (Error if `IsError=true`) | Reference to a symbol marked `[Obsolete]`. | Calling a function, instantiating a class (`Old(5)`), writing a struct literal (`Old{}`), naming a struct/class/interface/enum in a type clause, reading an obsolete parameter, reading/writing an obsolete `var`/`let`/`const`, reading an obsolete enum member (`Color.Red`), or reading/writing an obsolete struct/class field (`p.Old`) — all declared with `@Obsolete("use Bar")`. Severity is promoted to error when the attribute's second argument is `true`. Source and imported attributes honor custom `DiagnosticId` and `UrlFormat` values. |
 | GS0205 | Error | Attribute is reserved for compiler synthesis. | `@CompilerGenerated`, `@Extension`, `@AsyncStateMachine`, `@Nullable`, or `@NullableContext` written in user source. |
 | GS0206 | Error | An annotation appears on an unsupported statement or accessor. | `@Obsolete\nreturn` inside a function body. Ordinary annotations on property/event accessors are also rejected rather than silently discarded; compiler-only scoped symbol annotations remain supported. |
 | GS0207 | Error | Parameter `{name}` is annotated `@EnumeratorCancellation` but has type `{type}`; only `System.Threading.CancellationToken` parameters can carry this annotation. | `@EnumeratorCancellation` placed on a `string` parameter. |
@@ -1456,7 +1467,7 @@ blanket-rejection at GS0211 has been retired.
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
-| GS0327 | Error | `@DllImport` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
+| GS0327 | Error | `@DllImport` or `@StructLayout` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
 | GS0328 | Error | `@DllImport` `CallingConvention` value `{value}` is not recognised; valid values are `CallingConvention.Winapi`, `Cdecl`, `StdCall`, `ThisCall`, and `FastCall`. | `@DllImport("libc", CallingConvention: "MyCall")`. |
 | GS0329 | Error | `@DllImport` `EntryPoint` must be a non-empty string. | `@DllImport("libc", EntryPoint: "")`. |
 
@@ -1913,7 +1924,7 @@ Cause/fix:
   type is blittable iff every field is a primitive integer / float, a
   pointer (`*T`), or a blittable nested struct. `bool`, `char`,
   `string`, `decimal`, slices, sequences, and unannotated classes are
-  non-blittable in v1. Per-field `[MarshalAs]` is not supported in this release.
+  non-blittable. Fields with `@MarshalAs` are conservatively treated as non-blittable; formatted aggregate runtime marshalling is not yet supported.
 - **GS0350** — `@FieldOffset` accepts a non-negative `int32` literal
   (typically `0`, `4`, `8`, …); other forms (negative, non-integer,
   expression) are rejected.
@@ -2023,52 +2034,31 @@ field and call `GC.KeepAlive(<delegate>)` at the end of the scope.
 
 ## P/Invoke `@MarshalAs` parameter override diagnostics (GS0357 – GS0360)
 
-G# now honours `@MarshalAs(UnmanagedType.…)`
-on a P/Invoke parameter (`@DllImport` or `@LibraryImport`), emitting a
-CLR `FieldMarshal` table row per ECMA-335 II.23.4 so the runtime
-marshaller picks up the explicit override at the unmanaged boundary.
-The v1 supported `UnmanagedType` set is: `LPStr`, `LPWStr`,
-`LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`,
-`I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`,
-`Struct`, `ByValTStr`, `ByValArray`. Anything else (`CustomMarshaler`,
-`IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is
-rejected.
+G# encodes `@MarshalAs(UnmanagedType.…)` on fields, parameters and returns as CLR `FieldMarshal` metadata (ECMA-335 II.23.4). The annotation can also describe managed method and delegate signatures.
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| GS0357 | Error | `@MarshalAs` UnmanagedType `{value}` is not in the v1 supported set. Supported values: `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr`, `ByValArray`. |
+| GS0357 | Error | The `@MarshalAs` unmanaged type is not a defined `UnmanagedType` value. |
 | GS0358 | Error | `@MarshalAs(UnmanagedType.{X})` is not valid on parameter `{name}` of type `{T}`. The per-UnmanagedType type-compatibility table defines which G# types each marshaller accepts. |
-| GS0359 | Error | `@MarshalAs(UnmanagedType.{X})` on parameter `{name}` requires the `{arg}` named argument. `ByValTStr` and `ByValArray` require `SizeConst:`; `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. |
-| GS0360 | Error | `@MarshalAs` on parameter `{name}` is not supported: `{reason}`. Two reasons fire today — the enclosing function is not a P/Invoke declaration, or the parameter is a `string` on a `@LibraryImport` (use the function-wide `StringMarshalling:` knob instead). |
+| GS0359 | Error | `@MarshalAs(UnmanagedType.{X})` requires `{arg}`. `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. |
+| GS0360 | Error | `@MarshalAs` is not supported for this combination, such as a `@LibraryImport` string override or inline-field marshalling on a parameter or return. |
 
 Cause/fix:
 
-- **GS0357 — unsupported UnmanagedType.** Pick a value from the v1
-  supported set above. `CustomMarshaler` and `IUnknown`-style COM
-  interop are deliberately deferred; raw function pointers already
- Have first-class syntax (`unmanaged[CC] (...) -> R`,).
+- **GS0357 — unsupported UnmanagedType.** Use a defined `UnmanagedType` value.
 - **GS0358 — type mismatch.** Each `UnmanagedType` only accepts a
   narrow set of G# parameter types — strings for `LPStr` /
   `LPWStr` / `LPUTF8Str` / `BStr` / `ByValTStr`; integers (or
-  `bool` / `char`) for `I1`…`U8`; slices for `LPArray` /
+  `bool` / `char` / enums) for `I1`…`U8`; slices for `LPArray` /
   `SafeArray` / `ByValArray`; struct values for `Struct`. Either
   change the parameter type to match the marshaller, or drop the
  `@MarshalAs` and let the default marshalling rule apply.
-- **GS0359 — missing required knob.** Inline / sized forms need a
-  compile-time element count. `ByValTStr(SizeConst: N)`,
-  `ByValArray(SizeConst: N)`, `LPArray(SizeConst: N)` or
-  `LPArray(SizeParamIndex: i)`.
-- **GS0360 — rejected combination.** `@MarshalAs` has no meaning on
-  a managed (non-P/Invoke) function — the runtime never reads
-  `FieldMarshal` rows for managed methods. On `@LibraryImport`
-  string parameters, the function-wide `StringMarshalling:` knob is
-  the only lever — `@LibraryImport(StringMarshalling:
-  StringMarshalling.Utf8)` (or `Utf16`) replaces a per-parameter
-  `@MarshalAs(UnmanagedType.LPUTF8Str)` / `LPWStr`.
+- **GS0359 — missing required knob.** Specify `SizeConst` for `ByValTStr`, or `MarshalType` or `MarshalTypeRef` for `CustomMarshaler`.
+- **GS0360 — rejected combination.** Use the function-wide `StringMarshalling` setting for a `@LibraryImport` string. Inline field forms cannot describe parameters or returns.
 
 Pseudo-custom attribute: `@MarshalAs` is encoded
 exclusively as a `FieldMarshal` table row + the `HasFieldMarshal`
-flag on the Param row. The emitter does *not* also write a
+flag on the Field or Param row. The emitter does *not* also write a
 `CustomAttribute` row for it — this matches C#'s `[MarshalAs]`
 treatment and keeps the metadata byte-for-byte interoperable with
 `ildasm`, ILSpy, and decompilers.
@@ -2458,6 +2448,7 @@ above retain their longer explanations and examples.
 | GS0645 | Error | Runtime Async emission (`/runtime-async+`, `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>`, or `<Features>runtime-async=on</Features>`) was explicitly enabled against a target framework whose core libraries do not expose `System.Runtime.CompilerServices.AsyncHelpers` (with all 10 required suspension entry points) and `MethodImplOptions.Async` (`0x2000`), such as `net10.0` or earlier. | Target `.NET 11` (`net11.0`) or newer, or disable `/runtime-async+`. |
 | GS0646 | Error | User source manually applied `@MethodImpl(MethodImplOptions.Async)` (or raw bit `0x2000`). Only the compiler's Runtime Async emitter may set `MethodImplAttributes.Async` (`0x2000`). | Remove `MethodImplOptions.Async` (and bit `0x2000`) from `@MethodImpl`; opt into Runtime Async emission with `/runtime-async+` or `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>` instead. |
 | GS0647 | Error | An imported type, base class, interface, constraint, or member signature depends on a type defined in an assembly that is not referenced by the compilation (C# spells the same rule CS0012). | Add a reference (`/r:`, `<Reference>`, or `<PackageReference>`) to the assembly named in the diagnostic. |
+| GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

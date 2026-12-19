@@ -108,7 +108,8 @@ partial class CSharpToGSharpTranslator {
                 if inner.Severity == TranslationSeverity.Info {
                     continue
                 }
-                if inner.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId {
+                if inner.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId ||
+                    inner.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId {
                     this.context.Report(inner)
                     continue
                 }
