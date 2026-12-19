@@ -2,7 +2,7 @@
 
 > G# is a statically typed .NET language compiled directly to ECMA-335 IL and Portable PDBs via `gsc` and `Gsharp.NET.Sdk`. It combines Go-inspired clarity, Kotlin/Swift-style null safety and data models, structured concurrency (`scope`, `go`, `chan`, `select`), and first-class .NET/CLR interoperability.
 
-- Published SDK & templates: `Gsharp.NET.Sdk` `0.6.85` / `Gsharp.Templates` `0.6.85` (.NET 10 SDK)
+- Published SDK & templates: `Gsharp.NET.Sdk/0.6.85` / `Gsharp.Templates::0.6.85` (.NET 10 SDK)
 - Docs site: https://davidobando.github.io/gsharp/
 - Repository: https://github.com/DavidObando/gsharp
 
