@@ -22,6 +22,11 @@ class EnumMemberSymbol : Symbol {
     /// ```
     override prop Kind SymbolKind -> SymbolKind.EnumMember
 
+    internal prop MarshalAsMetadata MarshalAsMetadata? {
+        get;
+        set;
+    }
+
     /// Gets the owning enum type.
     prop EnumType EnumSymbol {
         get;

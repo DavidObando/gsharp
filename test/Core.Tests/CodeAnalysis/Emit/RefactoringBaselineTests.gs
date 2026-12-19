@@ -157,6 +157,59 @@ open class RefactoringBaselineTests {
         Assert.StartsWith(MetadataTableDigest.CustomAttribute + ":", line, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData(
+        "FieldMarshal",
+        "struct Payload { @MarshalAs(UnmanagedType.U1) var Value int32 }",
+        "struct Payload { @MarshalAs(UnmanagedType.U4) var Value int32 }"
+    )
+    @InlineData(
+        "ClassLayout",
+        "@StructLayout(LayoutKind.Sequential, Pack: 1) struct Payload { var Value int32 }",
+        "@StructLayout(LayoutKind.Sequential, Pack: 2) struct Payload { var Value int32 }"
+    )
+    @InlineData(
+        "FieldLayout",
+        "@StructLayout(LayoutKind.Explicit, Size: 8) struct Payload { @FieldOffset(0) var Value int32 }",
+        "@StructLayout(LayoutKind.Explicit, Size: 8) struct Payload { @FieldOffset(4) var Value int32 }"
+    )
+    @InlineData(
+        "ImplMap",
+        "@DllImport(\"native\", EntryPoint: \"alpha\") func Probe();",
+        "@DllImport(\"native\", EntryPoint: \"beta\") func Probe();"
+    )
+    @InlineData("Param", "func Probe(value int32) {}", "func Probe(other int32) {}")
+    func MetadataTableDigest_TracksInteropRows(table string, first string, second string) {
+        using let references = SampleReferences.CreateResolver()
+        let Emit = func (declaration string)[]uint8 {
+            let tree = SyntaxTree.Parse(
+                SourceText.From("import System.Runtime.InteropServices\n" + declaration, "InteropDigest.gs")
+            )
+            let compilation = Compilation(references, tree){
+                IsLibrary = true,
+                DebugInformation = DebugInformationOptions{Deterministic: true}
+            }
+            using let stream = MemoryStream()
+            let result = compilation.Emit(
+                peStream: stream,
+                pdbStream: nil,
+                refStream: nil,
+                assemblyName: "InteropDigest",
+                assemblyVersion: "1.0.0.0"
+            )
+            Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.Message)))
+            return stream.ToArray()
+        }
+        let before = MetadataTableDigest.Compute(Emit(first))
+        let after = MetadataTableDigest.Compute(Emit(second))
+        Assert.NotEmpty(before[table])
+        Assert.NotEqual(before[table], after[table])
+        Assert.Contains(
+            MetadataTableDigest.Diff(before, after),
+            (line string) -> line.StartsWith(table + ":", StringComparison.Ordinal)
+        )
+    }
+
     /// The sample compilations must not see which assemblies the test host
     /// loaded: the resolver has to be the ref pack plus the bundled G# runtime,
     /// with none of the host's test-only assemblies in it.
