@@ -72,6 +72,48 @@ public static class Library {
     }
 
     @Fact
+    func SuppressedLiteral_ForwardedHandlerArgument_ConvertsOnce() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using HandlerLib;
+public static class Demo {
+    public static string Run() {
+        Api.Write("first"!, $"hello");
+        Api.Write("nil"!, $"hello");
+        Api.Write("last", $"hello");
+        return Api.Result;
+    }
+}
+`, `
+#nullable enable
+using System.Runtime.CompilerServices;
+namespace HandlerLib;
+public sealed class Box {
+    public static int Count;
+    public static implicit operator Box?(string value) {
+        Count++;
+        return value == "nil" ? null : new Box();
+    }
+}
+[InterpolatedStringHandler]
+public struct Handler {
+    public readonly Box? Value;
+    public Handler(int literalLength, int formattedCount, Box? value) { Value = value; }
+    public void AppendLiteral(string value) { }
+}
+public static class Api {
+    public static string Result = "";
+    public static void Write(Box? value, [InterpolatedStringHandlerArgument("value")] Handler handler) {
+        Result += object.ReferenceEquals(value, handler.Value) ? "same|" : "different|";
+        Result += value is null ? "null|" : "box|";
+        Result += Box.Count + ";";
+    }
+}
+`, strictIl: true, expectedOutput: "same|box|1;same|null|2;same|box|3;")
+        Assert.DoesNotContain("Handler(5, 0, nil)", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
     func InHandler_WidenedForwarded_AlignmentFormat_AndConditionalBranch_RunLikeCSharp() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;

@@ -626,6 +626,7 @@ public static class C
         Api.Write(ExpandedValue(), $"hello");
         Api.Write(input, $"hello");
         Api.WriteBox("nil", $"hello");
+        Api.WriteBox("asserted"!, $"hello");
         Api.WriteSafe("safe", $"hello");
     }
 }
@@ -653,7 +654,8 @@ public static class C
                 "victim",
                 "ExpandedValue()",
                 "input",
-                "\"nil\""
+                "\"nil\"",
+                "\"asserted\"!"
             },
             sites.Select(
                 (site TranslationDiagnostic) -> source.Substring(
@@ -676,7 +678,8 @@ public static class C
                 Expected(source, "victim))"),
                 Expected(source, "ExpandedValue(), $\"hello\""),
                 Expected(source, "input, $\"hello\""),
-                Expected(source, "\"nil\", $\"hello\"")
+                Expected(source, "\"nil\", $\"hello\""),
+                Expected(source, "\"asserted\"!, $\"hello\"")
             },
             sites.Select((site TranslationDiagnostic) -> Position(site))
         )
@@ -694,6 +697,7 @@ public static class C
         Assert.Contains("Handler(5, 0, __handler0!!)", printed)
         Assert.Contains("Handler(5, 0, __handler2!!)", printed)
         Assert.Contains("BoxHandler(5, 0, __handler4!!)", printed)
+        Assert.Contains("BoxHandler(5, 0, __handler6!!)", printed)
         Assert.Contains("if guarded?.Length == 1 && Api.Check(guarded!!) {", printed)
         Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity))
         let quietProject = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)}, references)
