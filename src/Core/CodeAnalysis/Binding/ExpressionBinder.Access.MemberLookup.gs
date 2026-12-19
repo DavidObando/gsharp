@@ -4375,6 +4375,7 @@ internal partial class ExpressionBinder {
                     return error
                 }
             }
+            binderCtx.UseSiteSelections(diagnosticLocation).Property(indexer, write: true)
             return if useLiveNativeTarget {
                 BoundClrIndexAssignmentExpression.WithExpressionTarget(
                     nil,
@@ -4435,6 +4436,7 @@ internal partial class ExpressionBinder {
                 trailingDefaults.Insert(0, indexRead).Add(resultRead)
             )
             statements.Add(BoundVariableDeclaration(nil, result, value))
+            call.RecordSelectedUseSites(binderCtx.UseSiteSelections(diagnosticLocation))
             statements.Add(BoundExpressionStatement(nil, call))
             return BoundBlockExpression(nil, statements.ToImmutable(), resultRead)
         }
@@ -11810,6 +11812,9 @@ internal partial class ExpressionBinder {
         if lengthReported {
             return BoundErrorExpression(nil)
         }
+        let selection = binderCtx.UseSiteSelections($range.Location)
+        selection.Property(lengthMember)
+        selection.Member(sliceMethod)
         let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(target.Type, sliceMethod)
         let call = BoundImportedInstanceCallExpression(
             nil,

@@ -9,6 +9,10 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Bound conversion expression.
 class BoundConversionExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        Expression.RecordSelectedUseSites(recorder)
+    }
+
     /// Initializes a new instance of the (cref:BoundConversionExpression) class.
     /// @param syntax The originating syntax.
     /// @param type The type symbol.

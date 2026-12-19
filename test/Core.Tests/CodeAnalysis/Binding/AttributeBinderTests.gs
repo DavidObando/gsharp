@@ -432,6 +432,19 @@ func Use() {
     }
 
     @Fact
+    func Obsolete_ContextualMethodGroupChecksOnlyTheSelectedOverload() {
+        let source = `@Obsolete("do not select")
+func Pick(value object) int32 -> 0
+func Pick(value int32) int32 -> value
+func Test() { let callback (int32) -> int32 = Pick }
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError || item.Id == "GS0204")
+    }
+
+    @Fact
     func Obsolete_ConstructorErrorIsNotHiddenByTypeWarning() {
         let source = `@Obsolete("type warning")
 class Target {
@@ -450,6 +463,28 @@ func Use() { let x = Target() }
         )
             .ToArray()
         Assert.Contains(reports, (item Diagnostic) -> item.IsError && item.Message.Contains("constructor error"))
+    }
+
+    @Theory
+    @InlineData("func Test() { @Preview let value = 0 }")
+    @InlineData("func Test() { let f = (@Preview value int32) -> value }")
+    @InlineData("delegate Callback(@Preview value int32);")
+    @InlineData("class Holder(@Preview value int32) {}")
+    @InlineData("class Holder { prop this[@Preview index int32] int32 { get { return 0 } } }")
+    func Experimental_AttributeBindingRegistersAllApplications(use string) {
+        let source = `import System
+import System.Diagnostics.CodeAnalysis
+class PreviewAttribute : Attribute {
+    @Experimental("ANNOTATED_CTOR") init() {}
+}
+` + use
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let reports = diagnostics.Where((item Diagnostic) -> item.Id == "ANNOTATED_CTOR").ToArray()
+        Assert.True(reports.Length == 1, use + "\n" + string.Join("\n", diagnostics))
+        Assert.Equal(source.LastIndexOf("@Preview"), reports[0].Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "ANNOTATED_CTOR")
     }
 
     @Fact

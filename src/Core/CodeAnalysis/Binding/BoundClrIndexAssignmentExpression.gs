@@ -17,6 +17,10 @@ import System.Reflection
 /// The target is either a simple variable reference or, after closure-boxing
 /// lowering, an arbitrary expression (issue #618).
 class BoundClrIndexAssignmentExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Property(Indexer, write: true)
+    }
+
     init(
         syntax SyntaxNode?,
         target VariableSymbol,

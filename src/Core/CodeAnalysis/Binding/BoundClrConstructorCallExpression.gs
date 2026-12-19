@@ -15,6 +15,11 @@ import System.Reflection
 /// closed generic imports (`List[int]()`, `Dictionary[string, int]()`).
 /// Interpreter-only: the evaluator calls `Constructor.Invoke(args)`.
 class BoundClrConstructorCallExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(ClrType)
+        recorder.Member(Constructor)
+    }
+
     init(
         syntax SyntaxNode?,
         clrType Type,

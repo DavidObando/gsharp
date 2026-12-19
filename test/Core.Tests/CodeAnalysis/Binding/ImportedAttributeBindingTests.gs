@@ -305,6 +305,45 @@ func Invalid(value Retired) {}`
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func UseSiteBinding_RegistersQualifierConstructionAndBaseProperty(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+namespace BindingContracts {
+[Experimental("QUALIFIER")] public static class Preview { public static void Run() {} public static int Field; }
+[Experimental("CONSTRUCTION")] public class PreviewClass { public PreviewClass() {} }
+[Obsolete("retired type")] public class RetiredClass { public RetiredClass() {} }
+public class Base { [Experimental("BASE_PROPERTY")] public virtual int Value { get; set; } }
+public interface IMarked { [Experimental("INTERFACE_PROPERTY")] int Value { get => 0; set {} } }
+}`)
+        using let resolver = fixture.RuntimeReferences()
+        let prefix = "import BindingContracts\n"
+        let cases = [](Source string, Id string, Anchor string){
+            ("func Run() { Preview.Run() }", "QUALIFIER", "Preview"),
+            ("func Run() int32 -> Preview.Field", "QUALIFIER", "Preview"),
+            ("func Run() { let value = PreviewClass() }", "CONSTRUCTION", "PreviewClass"),
+            ("func Run() { let value = RetiredClass() }", "GS0204", "RetiredClass"),
+            ("class Derived : Base { func Run() int32 -> base.Value }", "BASE_PROPERTY", "Value"),
+            ("class Derived : Base { func Run() { base.Value = 1 } }", "BASE_PROPERTY", "Value"),
+            ("class Derived : IMarked { func Run() int32 -> base[IMarked].Value }", "INTERFACE_PROPERTY", "Value"),
+            ("class Derived : IMarked { func Run() { base[IMarked].Value = 1 } }", "INTERFACE_PROPERTY", "Value")
+        }
+        for entry in cases {
+            let source = prefix + entry.Source
+            let tree = SyntaxTree.Parse(SourceText.From(source))
+            let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+            let program = Binder.BindProgram(declarations, resolver)
+            let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+            let reports = diagnostics.Where((item Diagnostic) -> item.Id == entry.Id).ToArray()
+            Assert.True(reports.Length == 1, entry.Source + "\n" + string.Join("\n", diagnostics))
+            Assert.Equal(source.LastIndexOf(entry.Anchor), reports[0].Location.Span.Start)
+            Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != entry.Id)
+        }
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func SelectedAccessors_KeepRequirementsAndLiteralMessages(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = CSharpFixture(`using System;

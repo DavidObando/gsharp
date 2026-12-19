@@ -535,6 +535,15 @@ internal class ConversionClassifier {
             // An identity conversion returns its operand. Its conversion was checked where it was bound,
             // in its own checked or unchecked context.
             ReportOutOfRangeFloatingConstantConversion(diagnosticLocation, result)
+            if result is BoundClrConversionCallExpression {
+                result.RecordSelectedUseSites(binderCtx.UseSiteSelections(diagnosticLocation))
+            } else if result is BoundMethodReferenceOperationExpression or BoundFunctionPointerFromMethodExpression {
+                if (result.Syntax ?? expression.Syntax) is {} selectedSyntax {
+                    binderCtx.RecordImplicitUseSiteExpression?(selectedSyntax, result)
+                } else {
+                    result.RecordSelectedUseSites(binderCtx.UseSiteSelections(diagnosticLocation))
+                }
+            }
         }
         onConversionBound?.Invoke(expression, result, beforeVersion)
         recordConvertedArgument?(expression, result)

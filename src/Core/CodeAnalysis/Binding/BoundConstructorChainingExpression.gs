@@ -14,6 +14,10 @@ import System.Collections.Immutable
 /// same class. The expression is value-less (type (cref:TypeSymbol.Void))
 /// and is normally wrapped in a (cref:BoundExpressionStatement).
 class BoundConstructorChainingExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(SelectedConstructor.Function)
+    }
+
     init(syntax SyntaxNode?, selectedConstructor ConstructorSymbol, arguments ImmutableArray[BoundExpression]) : base(
         syntax
     ) {

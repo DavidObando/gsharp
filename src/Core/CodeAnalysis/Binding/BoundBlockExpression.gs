@@ -10,6 +10,12 @@ import System.Collections.Immutable
 
 /// An expression that evaluates synthetic statements before yielding a final expression value.
 class BoundBlockExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if Expression.Syntax == nil || IsSyntheticCapture {
+            Expression.RecordSelectedUseSites(recorder)
+        }
+    }
+
     /// Initializes a new instance of the (cref:BoundBlockExpression) class.
     /// @param syntax The originating syntax.
     /// @param statements The synthetic prefix statements.

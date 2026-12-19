@@ -13,6 +13,10 @@ import System.Reflection
 /// `op_UnaryPlus`, `op_LogicalNot`, `op_OnesComplement`).
 /// Stream C companion to (cref:BoundClrBinaryOperatorExpression).
 class BoundClrUnaryOperatorExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Method)
+    }
+
     init(
         syntax SyntaxNode?,
         operatorKind SyntaxKind,

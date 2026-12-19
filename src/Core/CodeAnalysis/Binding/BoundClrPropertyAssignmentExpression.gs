@@ -15,6 +15,10 @@ import System.Reflection
 /// the receiver. Stream B parity for imported-type member writes; mirrors the
 /// read-only (cref:BoundClrPropertyAccessExpression).
 class BoundClrPropertyAssignmentExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Property(Member, write: true)
+    }
+
     init(
         syntax SyntaxNode?,
         receiver BoundExpression?,

@@ -9,6 +9,12 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Bound variable expression.
 class BoundVariableExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if !Variable.Attributes.IsDefaultOrEmpty {
+            recorder.Member(Variable)
+        }
+    }
+
     /// Initializes a new instance of the (cref:BoundVariableExpression) class.
     /// @param syntax The originating syntax.
     /// @param variable The variable symbol.

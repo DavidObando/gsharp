@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Lowering
+import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -1151,6 +1152,7 @@ internal partial class StatementBinder {
         if disposeCall == nil {
             return (nil, declaration, nil, nil, BindErrorStatement())
         }
+        binderCtx.RecordImplicitUseSiteExpression?(syntax, disposeCall)
         let initialized = LocalVariableSymbol(
             "<>usingInitialized" + usingInitializationFlagCount++.ToString(),
             isReadOnly: false,
@@ -1232,6 +1234,7 @@ internal partial class StatementBinder {
         if disposeAsyncCall == nil {
             return (nil, declaration, nil, nil, BindErrorStatement())
         }
+        binderCtx.RecordImplicitUseSiteExpression?(syntax, disposeAsyncCall)
         let initialized = LocalVariableSymbol(
             "<>usingInitialized" + usingInitializationFlagCount++.ToString(),
             isReadOnly: false,
@@ -3105,6 +3108,17 @@ internal partial class StatementBinder {
             body = BoundBlockStatement(originatingSyntax, ImmutableArray.Create(typedVariablePrelude, body))
         }
         $scope = $scope.Pop()
+        if MemberLookup.TryResolveClrAsyncEnumerableProtocol(stream.Type, out var protocol, $scope.References) {
+            let selection = binderCtx.UseSiteSelections(originatingSyntax.Location)
+            selection.Member(protocol.GetAsyncEnumerator)
+            selection.Member(protocol.MoveNextAsync)
+            selection.Property(protocol.CurrentMember)
+            selection.Member(protocol.DisposeAsync)
+            selection.Awaitable(AwaitableShape.Resolve(protocol.MoveNextAsync.ReturnType))
+            if protocol.DisposeAsync is {} dispose {
+                selection.Awaitable(AwaitableShape.Resolve(dispose.ReturnType))
+            }
+        }
         return BoundAwaitForRangeStatement(originatingSyntax, variable, stream, body, breakLabel, continueLabel)
     }
 

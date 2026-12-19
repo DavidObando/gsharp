@@ -12,6 +12,18 @@ import GSharp.Core.CodeAnalysis.Syntax
 /// closure-boxing lowering, an arbitrary expression (e.g. `boxLocal.Value`
 /// for a boxed reference-type captured variable — issue #567).
 class BoundFieldAssignmentExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        let member = KnownAttributes.GetUseSiteField(Field, StructType)
+        recorder.Member(
+            member,
+            if StructType != nil {
+                "${StructType.Name}.${member.Name}"
+            } else {
+                nil
+            }
+        )
+    }
+
     /// Initializes a new instance of the (cref:BoundFieldAssignmentExpression)
     /// class for a field write through a variable receiver, or through no
     /// receiver at all when the field is static (issue #263 lowers a static

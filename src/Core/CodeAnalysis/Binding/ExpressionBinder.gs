@@ -1440,6 +1440,7 @@ internal partial class ExpressionBinder {
             binderCtx.ExpectCallSyntax(syntax)
             let result = BindExpressionWithTargetTypeCore(syntax, targetType)
             binderCtx.CompleteCallSyntax(syntax, result)
+            binderCtx.CompleteUseSiteExpression?(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)
             expressionBindStep++
             let exitStep = expressionBindStep
@@ -1653,6 +1654,7 @@ internal partial class ExpressionBinder {
             binderCtx.ExpectCallSyntax(syntax)
             let result = BindExpressionWithConditionalElision(syntax, canBeVoid)
             binderCtx.CompleteCallSyntax(syntax, result)
+            binderCtx.CompleteUseSiteExpression?(syntax, result)
             binderCtx.RecordCallArgument(syntax, result)
             if !canBeVoid && result.Type == TypeSymbol.Void {
                 Diagnostics.ReportExpressionMustHaveValue(syntax.Location)

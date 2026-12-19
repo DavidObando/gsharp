@@ -17,6 +17,34 @@ import System.Reflection
 
 /// A struct composite literal: `Point{X: 1, Y: 2}` (Phase 3.B.1).
 class BoundStructLiteralExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if Syntax is not StructLiteralExpressionSyntax syntax {
+            return
+        }
+        recorder.Member(GetSelectedConstructor())
+        for initializer in Initializers {
+            if initializer.IsDeclarationInitializer {
+                continue
+            }
+            if (CallsDataConstructor || CallsPrimaryConstructor) &&
+                GetPrimaryMember(StructType, initializer.MemberName) is {} primary &&
+                (initializer.Field == primary || initializer.Property == primary) {
+                continue
+            }
+            let memberSyntax = syntax.Initializers.FirstOrDefault(
+                (entry FieldInitializerSyntax) -> entry.FieldIdentifier.ValueText == initializer.MemberName
+            )
+            if memberSyntax == nil {
+                continue
+            }
+            let memberRecorder = recorder.At(memberSyntax.FieldIdentifier.Location)
+            if initializer.Field is {} field {
+                memberRecorder.Member(KnownAttributes.GetUseSiteField(field, StructType))
+            }
+            memberRecorder.Property(initializer.Property, write: true)
+        }
+    }
+
     convenience init(syntax SyntaxNode?, structType StructSymbol, initializers ImmutableArray[BoundFieldInitializer]) {
         init(syntax, structType, initializers, nil)
     }

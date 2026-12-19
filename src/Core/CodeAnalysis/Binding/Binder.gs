@@ -152,6 +152,10 @@ partial class Binder {
             )
         }
         binderCtx = BinderContext(parent)
+        binderCtx.RecordAttributeApplication = RecordAttributeApplication
+        binderCtx.RecordUseSiteSelection = RecordUseSiteSelection
+        binderCtx.CompleteUseSiteExpression = CompleteUseSiteExpression
+        binderCtx.RecordImplicitUseSiteExpression = RecordResolvedExpression
         useSiteAssemblyAttributes = binderCtx.Services.AttributeUseSiteAssemblyAttributes
         useSiteModuleAttributes = binderCtx.Services.AttributeUseSiteModuleAttributes
         // Declaration binding captures lexical unsafe context. Metadata ownership does not establish that context.
@@ -1281,7 +1285,8 @@ partial class Binder {
             )
             child.statements.FinalizeUserLabels()
             child.Diagnostics.PopPremiseIf(labelsPushed)
-            UseSiteWalker(child).VisitStatement(body)
+            child.CollectAttributeUseSites()
+            child.CollectExpressionUseSites()
             methodUseSites.AddRange(child.pendingUseSites)
             var lowered = Lowerer.Lower(body, classSymbol, $scope.References)
             StatementBinder.ValidateRefReturnEscapes(
@@ -7104,6 +7109,51 @@ partial class Binder {
     ) { }
 
     private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
+    private let attributeApplications List[(Attribute BoundAttribute, Context FunctionSymbol?, Owner TypeSymbol?)] =
+    List[(BoundAttribute, FunctionSymbol?, TypeSymbol?)]()
+    private let expressionUseSites Dictionary[SyntaxNode, (Sites ImmutableArray[PendingUseSite], Order int32)] =
+    Dictionary[SyntaxNode, (ImmutableArray[PendingUseSite], int32)](ReferenceEqualityComparer.Instance)
+    private var expressionSelectionOrder int32
+    private var recordingExpressionSites ImmutableArray[PendingUseSite].Builder?
+    private var recordingExpressionSelection bool
+
+    private func RecordAttributeApplication(attribute BoundAttribute) {
+        attributeApplications.Add((attribute, function, binderCtx.CurrentContainingType))
+    }
+
+    private func CollectAttributeUseSites() {
+        let savedFunction = function
+        let savedOwner = binderCtx.CurrentContainingType
+        try {
+            for (attribute, context, owner) in attributeApplications {
+                function = context
+                binderCtx.CurrentContainingType = owner
+                attribute.BindUseSiteSelection()
+                if attribute.Syntax is {} syntax {
+                    RecordUseSiteSelection(syntax.Location, attribute.AttributeType, nil)
+                    RecordUseSiteSelection(syntax.Location, attribute.SelectedConstructor, nil)
+                    for (argument, member) in attribute.SelectedNamedMembers {
+                        if argument.Syntax is {} argumentSyntax {
+                            binderCtx.UseSiteSelections(argumentSyntax.Location).Property(member, write: true)
+                        }
+                    }
+                }
+            }
+        } finally {
+            attributeApplications.Clear()
+            function = savedFunction
+            binderCtx.CurrentContainingType = savedOwner
+        }
+    }
+
+    private func CollectExpressionUseSites() {
+        for entry in expressionUseSites.Values.OrderBy(
+            (entry(Sites ImmutableArray[PendingUseSite], Order int32)) -> entry.Order
+        ) {
+            pendingUseSites.AddRange(entry.Sites)
+        }
+        expressionUseSites.Clear()
+    }
     private prop useSiteContexts Dictionary[SyntaxNode, Symbol] -> binderCtx.Services.AttributeUseSiteContexts
     private var useSitePremises Dictionary[(TextLocation, object), PrefixPremise]?
     private var useSitePremise PrefixPremise?
@@ -7434,12 +7484,25 @@ partial class Binder {
             nil
         }
 
-        pendingUseSites.Add(
-            PendingUseSite(location, target, displayName, function, binderCtx.CurrentContainingType, captured)
+        let selection = PendingUseSite(
+            location,
+            target,
+            displayName,
+            function,
+            binderCtx.CurrentContainingType,
+            captured
         )
+        if recordingExpressionSelection {
+            recordingExpressionSites ??= ImmutableArray.CreateBuilder[PendingUseSite]()
+            recordingExpressionSites!!.Add(selection)
+        } else {
+            pendingUseSites.Add(selection)
+        }
     }
 
     private func FlushPendingUseSites() {
+        CollectAttributeUseSites()
+        CollectExpressionUseSites()
         processingUseSiteChecks = true
         let previousFunction = function
         let previousOwner = binderCtx.CurrentContainingType
@@ -7497,392 +7560,78 @@ partial class Binder {
         }
     }
 
-    private func AnalyzeUseSites(body BoundStatement) {
-        UseSiteWalker(this).VisitStatement(body)
-        FlushPendingUseSites()
+    private func UseLocation(syntax SyntaxNode) TextLocation {
+        return switch syntax {
+            case call is CallExpressionSyntax: call.Identifier.Location
+            case name is NameExpressionSyntax: name.IdentifierToken.Location
+            case access is AccessorExpressionSyntax: UseLocation(access.RightPart)
+            case assignment is FieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
+            case assignment is MemberFieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
+            case subscription is EventSubscriptionExpressionSyntax: UseLocation(subscription.LeftHandSide)
+            case call is BaseInterfaceCallExpressionSyntax: call.MethodIdentifier.Location
+            case call is BaseClassCallExpressionSyntax: call.Call.Identifier.Location
+            case field is PropertyPatternFieldSyntax: field.Identifier.Location
+            case field is FieldInitializerSyntax: field.FieldIdentifier.Location
+            case argument is NamedArgumentExpressionSyntax: argument.NameToken.Location
+            case literal is StructLiteralExpressionSyntax: literal.TypeIdentifier.Location
+            case constructor is ConstructorDeclarationSyntax: constructor.BaseKeyword?.Location ??
+                constructor.InitKeyword.Location
+            case owner is StructDeclarationSyntax: owner.BaseTypeIdentifier?.Location ?? owner.Identifier.Location
+            default: syntax.Location
+        }
     }
 
-    private class UseSiteWalker : BoundSemanticTreeWalker {
-        private let binder Binder
-        private var currentAnchor SyntaxNode?
-        internal init(binder Binder) {
-            this.binder = binder
+    private func RecordUseSiteSelection(location TextLocation, target object?, displayName string?) {
+        if target == nil {
+            return
         }
-
-        private func UseLocation(syntax SyntaxNode) TextLocation {
-            return switch syntax {
-                case call is CallExpressionSyntax: call.Identifier.Location
-                case name is NameExpressionSyntax: name.IdentifierToken.Location
-                case access is AccessorExpressionSyntax: UseLocation(access.RightPart)
-                case assignment is FieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
-                case assignment is MemberFieldAssignmentExpressionSyntax: assignment.FieldIdentifier.Location
-                case subscription is EventSubscriptionExpressionSyntax: UseLocation(subscription.LeftHandSide)
-                case call is BaseInterfaceCallExpressionSyntax: call.MethodIdentifier.Location
-                case call is BaseClassCallExpressionSyntax: call.Call.Identifier.Location
-                case field is PropertyPatternFieldSyntax: field.Identifier.Location
-                case field is FieldInitializerSyntax: field.FieldIdentifier.Location
-                case argument is NamedArgumentExpressionSyntax: argument.NameToken.Location
-                case literal is StructLiteralExpressionSyntax: literal.TypeIdentifier.Location
-                case constructor is ConstructorDeclarationSyntax: constructor.BaseKeyword?.Location ??
-                    constructor.InitKeyword.Location
-                case owner is StructDeclarationSyntax: owner.BaseTypeIdentifier?.Location ?? owner.Identifier.Location
-                default: syntax.Location
-            }
+        let name = switch target {
+            case symbol is Symbol: symbol.Name
+            case member is MemberInfo: member.Name
+            default: string.Empty
         }
-
-        private func Check(node BoundNode?, target object?, anchor SyntaxNode? = nil) {
-            let syntax = anchor ?? node?.Syntax ?? currentAnchor
-            if target == nil || syntax == nil {
-                return
-            }
-            if target is FunctionSymbol selected &&
-                (selected.ReceiverType ?? selected.StaticOwnerType) is StructSymbol owner {
-                for property in owner.Properties.AddRange(owner.StaticProperties) {
-                    if object.ReferenceEquals(property.GetterSymbol, selected) || object.ReferenceEquals(
-                        property.SetterSymbol,
-                        selected
-                    ) {
-                        Check(node, property, syntax)
-                    }
-                }
-            }
-            let name = switch target {
-                case symbol is Symbol: symbol.Name
-                case member is MemberInfo: member.Name
-                default: string.Empty
-            }
-            let displayName = switch node {
-                case field is BoundFieldAccessExpression when field.StructType != nil: "${field.StructType.Name}.${name}"
-                case field is BoundFieldAssignmentExpression when field.StructType != nil: "${field.StructType.Name}.${name}"
-                default: name
-            }
-            binder.QueueUseSite(UseLocation(syntax), target, displayName)
-        }
-
-        internal func VisitAttributeApplications(attributes ImmutableArray[BoundAttribute]) {
-            for attribute in attributes {
-                attribute.BindUseSiteSelection()
-                Check(attribute, attribute.AttributeType)
-                Check(attribute, attribute.SelectedConstructor)
-                for (argument, member) in attribute.SelectedNamedMembers {
-                    CheckProperty(attribute, member, write: true, anchor: argument.Syntax)
-                }
-            }
-        }
-
-        internal func VisitBaseInitializer(initializer BaseConstructorInitializer?, syntax SyntaxNode?) {
-            if initializer == nil {
-                return
-            }
-            let saved = currentAnchor
-            currentAnchor = syntax
-            try {
-                Check(nil, initializer.ClrConstructor)
-                Check(nil, initializer.GSharpConstructor?.Function)
-                for argument in initializer.Arguments {
-                    VisitExpression(argument)
-                }
-            } finally {
-                currentAnchor = saved
-            }
-        }
-
-        protected override func VisitPropertyPattern(node BoundPropertyPattern) {
-            for field in node.Fields {
-                Check(field, field.Field)
-                CheckProperty(field, field.Property)
-                CheckProperty(field, field.ClrMember)
-            }
-            base.VisitPropertyPattern(node)
-        }
-
-        private func CheckProperty(node BoundNode, property object?, write bool = false, anchor SyntaxNode? = nil) {
-            Check(node, property, anchor)
-            Check(node, KnownAttributes.GetUseSitePropertyAccessor(property, write), anchor)
-        }
-
-        private func CheckAwaitable(node BoundNode, shape AwaitableShape?) {
-            if shape == nil {
-                return
-            }
-            Check(node, shape.GetAwaiterMethod)
-            CheckProperty(node, shape.IsCompletedProperty)
-            Check(node, shape.GetResultMethod)
-        }
-
-        private func CheckHandler(node BoundInterpolatedStringExpression, handler InterpolatedStringHandlerInfo) {
-            Check(node, handler.Constructor)
-            for part in node.Parts {
-                if part.IsLiteral {
-                    if part.Literal is {Length: > 0} && InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
-                        handler.HandlerClrType,
-                        out var appendLiteral
-                    ) {
-                        Check(node, appendLiteral)
-                    }
-                } else if part.Value is {} hole && InterpolatedStringHandlerInfo.TryResolveAppendFormatted(
-                    handler.HandlerClrType,
-                    part,
-                    hole.Type,
-                    out var appendFormatted,
-                    out _
+        QueueUseSite(location, target, displayName ?? name)
+        if target is FunctionSymbol selected &&
+            (selected.ReceiverType ?? selected.StaticOwnerType) is StructSymbol owner {
+            for property in owner.Properties.AddRange(owner.StaticProperties) {
+                if object.ReferenceEquals(property.GetterSymbol, selected) || object.ReferenceEquals(
+                    property.SetterSymbol,
+                    selected
                 ) {
-                    Check(node, appendFormatted, part.HoleSyntax)
+                    QueueUseSite(location, property, property.Name)
                 }
             }
         }
+    }
 
-        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
-            if node.Enumeration is {} enumeration {
-                for operation in[]BoundExpression? {
-                    enumeration.GetEnumerator,
-                    enumeration.MoveNext,
-                    enumeration.Current,
-                    enumeration.Dispose
-                } {
-                    if operation != nil {
-                        CheckSelection(operation, node)
-                    }
-                }
+    // A contextual rebind replaces the previous selection of the same expression.
+    private func CompleteUseSiteExpression(syntax SyntaxNode, expression BoundExpression) {
+        let previous = recordingExpressionSites
+        let wasRecording = recordingExpressionSelection
+        recordingExpressionSelection = true
+        recordingExpressionSites = nil
+        try {
+            RecordResolvedExpression(expression.Syntax ?? syntax, expression)
+            if recordingExpressionSites is {Count: > 0} sites {
+                expressionUseSites[syntax] = (sites.ToImmutable(), expressionSelectionOrder++)
+            } else {
+                let _ = expressionUseSites.Remove(syntax)
             }
-            base.VisitForRangeStatement(node)
+        } finally {
+            recordingExpressionSites = previous
+            recordingExpressionSelection = wasRecording
         }
+    }
 
-        protected override func VisitAwaitForRangeStatement(node BoundAwaitForRangeStatement) {
-            if MemberLookup.TryResolveClrAsyncEnumerableProtocol(
-                node.Stream.Type,
-                out var protocol,
-                binder.$scope.References
-            ) {
-                Check(node, protocol.GetAsyncEnumerator)
-                Check(node, protocol.MoveNextAsync)
-                CheckProperty(node, protocol.CurrentMember)
-                Check(node, protocol.DisposeAsync)
-                CheckAwaitable(node, AwaitableShape.Resolve(protocol.MoveNextAsync.ReturnType))
-                if protocol.DisposeAsync is {} dispose {
-                    CheckAwaitable(node, AwaitableShape.Resolve(dispose.ReturnType))
-                }
-            }
-            base.VisitAwaitForRangeStatement(node)
+    private func RecordResolvedExpression(syntax SyntaxNode, expression BoundExpression) {
+        let location = UseLocation(syntax)
+        expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
+        if expression.StaticQualifierType is {} qualifier && expression.StaticQualifierSyntax is {} qualifierSyntax {
+            RecordUseSiteSelection(qualifierSyntax.Location, qualifier, nil)
         }
-
-        protected override func VisitListPattern(node BoundListPattern) {
-            CheckProperty(node, node.LengthProperty)
-            if node.Elements.Any(
-                (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
-            ) {
-                CheckProperty(node, node.IndexerProperty)
-            }
-            base.VisitListPattern(node)
-        }
-
-        protected override func VisitStructLiteralExpression(node BoundStructLiteralExpression) {
-            if node.Syntax is StructLiteralExpressionSyntax syntax {
-                Check(node, node.GetSelectedConstructor())
-                for initializer in node.Initializers {
-                    if initializer.IsDeclarationInitializer {
-                        continue
-                    }
-                    if (node.CallsDataConstructor || node.CallsPrimaryConstructor) &&
-                        BoundStructLiteralExpression.GetPrimaryMember(
-                        node.StructType,
-                        initializer.MemberName
-                    ) is {} primary &&
-                        (initializer.Field == primary || initializer.Property == primary) {
-                        continue
-                    }
-                    let memberSyntax = syntax.Initializers.FirstOrDefault(
-                        (entry FieldInitializerSyntax) -> entry.FieldIdentifier.ValueText == initializer.MemberName
-                    )
-                    if memberSyntax == nil {
-                        continue
-                    }
-                    if initializer.Field is {} field {
-                        Check(node, KnownAttributes.GetUseSiteField(field, node.StructType), memberSyntax)
-                    }
-                    CheckProperty(node, initializer.Property, write: true, anchor: memberSyntax)
-                }
-            }
-            base.VisitStructLiteralExpression(node)
-        }
-
-        override func VisitStatement(node BoundStatement?) {
-            if node == nil {
-                return
-            }
-            let saved = currentAnchor
-            currentAnchor = node.Syntax ?? currentAnchor
-            try {
-                base.VisitStatement(node)
-            } finally {
-                currentAnchor = saved
-            }
-        }
-
-        override func VisitExpression(node BoundExpression?) {
-            if node == nil {
-                return
-            }
-            let saved = currentAnchor
-            currentAnchor = node.Syntax ?? currentAnchor
-            try {
-                VisitResolvedExpression(node)
-            } finally {
-                currentAnchor = saved
-            }
-        }
-
-        private func VisitResolvedExpression(node BoundExpression) {
-            if node is BoundFunctionLiteralExpression literal {
-                let previous = binder.function
-                binder.function = literal.Function
-                try {
-                    VisitStatement(literal.Body)
-                } finally {
-                    binder.function = previous
-                }
-                VisitExpression(literal.ClosedFirstArgument)
-                return
-            }
-            CheckSelection(node, node)
-            switch node {
-                case ctor is BoundConstructorCallExpression {
-                    if ctor.RichObjectPlan is {} plan {
-                        binder.pendingUseSites.AddRange(plan.MethodUseSites)
-                        let baseInitializer = ctor.StructType.BaseConstructorInitializer
-                        Check(node, baseInitializer?.ClrConstructor)
-                        Check(node, baseInitializer?.GSharpConstructor?.Function)
-                    }
-                }
-                case awaitExpression is BoundAwaitExpression {
-                    CheckAwaitable(
-                        node,
-                        AwaitableShape.Resolve(awaitExpression.Expression.Type, binder.$scope.References)
-                    )
-                }
-                case interpolation is BoundInterpolatedStringExpression {
-                    if interpolation.Handler is {} handler {
-                        CheckHandler(interpolation, handler)
-                    }
-                }
-                default { }
-            }
-            base.VisitExpression(node)
-        }
-
-        private func CheckSelection(operation BoundExpression, site BoundNode) {
-            var selected = operation
-            if !object.ReferenceEquals(operation, site) {
-                while true {
-                    let operand = switch selected {
-                        case unary is BoundUnaryExpression when unary.PlatformCheckMessage != nil: unary.Operand
-                        case converted is BoundConversionExpression: converted.Expression
-                        case dereference is BoundDereferenceExpression: dereference.Operand
-                        default: default(BoundExpression?)
-                    }
-                    if operand == nil {
-                        break
-                    }
-                    selected = operand
-                }
-            }
-            if selected is BoundCallOperationExpression call {
-                Check(site, call.CalledFunction)
-            }
-            switch selected {
-                case variable is BoundVariableExpression {
-                    Check(site, variable.Variable)
-                }
-                case assignment is BoundAssignmentExpression {
-                    Check(site, assignment.Variable)
-                }
-                case access is BoundPropertyAccessExpression {
-                    CheckProperty(site, access.Property)
-                }
-                case write is BoundPropertyAssignmentExpression {
-                    CheckProperty(site, write.Property, write: true)
-                }
-                case access is BoundFieldAccessExpression {
-                    Check(site, KnownAttributes.GetUseSiteField(access.Field, access.StructType))
-                }
-                case write is BoundFieldAssignmentExpression {
-                    Check(site, KnownAttributes.GetUseSiteField(write.Field, write.StructType))
-                }
-                case ctor is BoundConstructorCallExpression {
-                    Check(site, ctor.SelectedConstructor?.Function)
-                    Check(site, ctor.StructType)
-                }
-                case ctor is BoundConstructorChainingExpression {
-                    Check(site, ctor.SelectedConstructor.Function)
-                }
-                case ctor is BoundClrConstructorCallExpression {
-                    Check(site, ctor.Constructor)
-                }
-                case access is BoundClrPropertyAccessExpression {
-                    CheckProperty(site, access.Member)
-                }
-                case write is BoundClrPropertyAssignmentExpression {
-                    CheckProperty(site, write.Member, write: true)
-                }
-                case index is BoundClrIndexExpression {
-                    CheckProperty(site, index.Indexer)
-                }
-                case index is BoundClrIndexAssignmentExpression {
-                    CheckProperty(site, index.Indexer, write: true)
-                }
-                case eventUse is BoundEventSubscriptionExpression {
-                    Check(site, eventUse.Event)
-                    Check(
-                        site,
-                        if eventUse.IsAdd {
-                            eventUse.Event.AddMethodSymbol
-                        } else {
-                            eventUse.Event.RemoveMethodSymbol
-                        }
-                    )
-                }
-                case eventUse is BoundClrEventSubscriptionExpression {
-                    Check(site, eventUse.Event)
-                    Check(
-                        site,
-                        if eventUse.IsAdd {
-                            eventUse.Event.AddMethod
-                        } else {
-                            eventUse.Event.RemoveMethod
-                        }
-                    )
-                }
-                case group is BoundMethodGroupExpression {
-                    Check(site, group.Function)
-                }
-                case group is BoundClrMethodGroupExpression {
-                    Check(site, group.ResolvedMethod)
-                }
-                case pointer is BoundFunctionPointerFromMethodExpression {
-                    Check(site, pointer.Method)
-                }
-                case op is BoundClrBinaryOperatorExpression {
-                    Check(site, op.Method)
-                }
-                case op is BoundClrUnaryOperatorExpression {
-                    Check(site, op.Method)
-                }
-                case conversion is BoundClrConversionCallExpression {
-                    Check(site, conversion.Method)
-                    Check(site, conversion.Function)
-                }
-                case baseCall is BoundBaseInterfaceCallExpression {
-                    CheckProperty(site, baseCall.Property)
-                }
-                case baseCall is BoundBaseClassCallExpression {
-                    Check(site, baseCall.Method)
-                    CheckProperty(site, baseCall.Property)
-                }
-                case literal is BoundLiteralExpression {
-                    Check(site, literal.ImportedConstantField)
-                }
-                default { }
-            }
+        if expression is BoundConstructorCallExpression{RichObjectPlan: {} plan} {
+            recordingExpressionSites ??= ImmutableArray.CreateBuilder[PendingUseSite]()
+            recordingExpressionSites!!.AddRange(plan.MethodUseSites)
         }
     }
 
@@ -9161,7 +8910,9 @@ partial class Binder {
                     }
                 }
                 CaptureTrailingCellValue(binder.$scope, statements)
+                tlsBinder.CollectExpressionUseSites()
                 binder.pendingUseSites.AddRange(tlsBinder.pendingUseSites)
+                binder.attributeApplications.AddRange(tlsBinder.attributeApplications)
             }
             let imports = binder.$scope.GetOwnDeclaredImports()
             var functions = binder.$scope.GetDeclaredFunctions()
@@ -9284,52 +9035,6 @@ partial class Binder {
                 enums,
                 variables
             )
-            let declarationUses = UseSiteWalker(binder)
-            for owner in structs {
-                binder.binderCtx.CurrentContainingType = owner
-                for field in owner.Fields {
-                    if owner.InstanceFieldInitializers.TryGetValue(field, out var initializer) {
-                        declarationUses.VisitExpression(initializer)
-                    }
-                }
-                for field in owner.StaticFields {
-                    if owner.StaticFieldInitializers.TryGetValue(field, out var initializer) {
-                        declarationUses.VisitExpression(initializer)
-                    }
-                }
-                declarationUses.VisitBaseInitializer(owner.BaseConstructorInitializer, owner.Declaration)
-                for constructor in owner.ExplicitConstructors {
-                    binder.function = constructor.Function
-                    declarationUses.VisitBaseInitializer(constructor.BaseInitializer, constructor.Declaration)
-                }
-                binder.function = nil
-            }
-            for owner in interfaces {
-                binder.binderCtx.CurrentContainingType = owner
-                for field in owner.StaticFields {
-                    if owner.StaticFieldInitializers.TryGetValue(field, out var initializer) {
-                        declarationUses.VisitExpression(initializer)
-                    }
-                }
-            }
-            binder.binderCtx.CurrentContainingType = nil
-            for entry in binder
-                .useSiteContexts
-                .OrderBy(
-                (entry KeyValuePair[SyntaxNode, Symbol]) -> entry.Key.SyntaxTree.Text.FileName,
-                StringComparer.Ordinal
-            )
-                .ThenBy((entry KeyValuePair[SyntaxNode, Symbol]) -> entry.Key.Span.Start) {
-                let context = entry.Value
-                if context is FunctionSymbol method {
-                    for parameter in method.Parameters {
-                        declarationUses.VisitAttributeApplications(parameter.Attributes)
-                    }
-                }
-                declarationUses.VisitAttributeApplications(context.Attributes)
-            }
-            declarationUses.VisitAttributeApplications(boundFileAttributes)
-            UseSiteWalker(binder).VisitStatement(topLevelBlock)
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
             // Issue #3501 A2: synthesized ref-kind delegates (see
@@ -11101,7 +10806,7 @@ partial class Binder {
                 if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
                     VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
                 }
-                binder.AnalyzeUseSites(body)
+                binder.FlushPendingUseSites()
                 let lowered = if owner == nil {
                     Lowerer.Lower(body, binder.$scope.References)
                 } else {

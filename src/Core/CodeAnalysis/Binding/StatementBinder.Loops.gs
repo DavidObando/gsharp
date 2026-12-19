@@ -537,6 +537,23 @@ internal partial class StatementBinder {
             body = BoundBlockStatement(originatingSyntax, prelude.Add(body))
         }
         $scope = $scope.Pop()
+        let enumeration = if iterationKind != ForRangeKind.Indexed {
+            Lowerer.BindRangeEnumeration(originatingSyntax, collection, binderCtx.References)
+        } else {
+            nil
+        }
+        if enumeration != nil {
+            for operation in[]BoundExpression? {
+                enumeration.GetEnumerator,
+                enumeration.MoveNext,
+                enumeration.Current,
+                enumeration.Dispose
+            } {
+                if operation != nil {
+                    binderCtx.RecordImplicitUseSiteExpression?(originatingSyntax, operation)
+                }
+            }
+        }
         return BoundForRangeStatement(
             originatingSyntax,
             keyVariable,
@@ -546,11 +563,7 @@ internal partial class StatementBinder {
             body,
             breakLabel,
             continueLabel,
-            if iterationKind != ForRangeKind.Indexed {
-                Lowerer.BindRangeEnumeration(originatingSyntax, collection, binderCtx.References)
-            } else {
-                nil
-            }
+            enumeration
         )
     }
 

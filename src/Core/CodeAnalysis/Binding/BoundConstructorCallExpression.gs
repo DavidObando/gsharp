@@ -17,6 +17,14 @@ import System.Collections.Immutable
 /// the specific overload picked by call-site overload resolution. Primary-ctor
 /// and parameterless paths leave it `null`.
 class BoundConstructorCallExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(StructType)
+        recorder.Member(SelectedConstructor?.Function)
+        if RichObjectPlan != nil {
+            recorder.BaseConstructor(StructType.BaseConstructorInitializer)
+        }
+    }
+
     convenience init(syntax SyntaxNode?, structType StructSymbol, arguments ImmutableArray[BoundExpression]) {
         init(syntax, structType, arguments, nil)
     }

@@ -985,7 +985,9 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         let receiver = BoundVariableExpression(anchor, receiverLocal)
         let addCall = SynthesizeInstanceCall(anchor, "Add", arguments)
-        return BindAccessorCall(receiver, classSymbol: nil, addCall)
+        let result = BindAccessorCall(receiver, classSymbol: nil, addCall)
+        binderCtx.CompleteUseSiteExpression?(addCall, result)
+        return result
     }
 
     /// Issue #479 / ADR-0117: builds a synthetic instance-call syntax node

@@ -12,6 +12,10 @@ import System.Reflection
 
 /// Bound literal expression.
 class BoundLiteralExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(ImportedConstantField)
+    }
+
     /// Initializes a new instance of the (cref:BoundLiteralExpression) class.
     /// @param syntax The originating syntax.
     /// @param value The value, or `null` for the `nil` literal.

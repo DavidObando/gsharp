@@ -682,6 +682,7 @@ internal partial class DeclarationBinder {
                         applications[key] = 1
                     }
                     builder.Add(bound)
+                    binderCtx.RecordAttributeApplication?(bound)
                 }
             } finally {
                 bindingScope.SetCurrentReferencingSyntaxTree(previousTree)

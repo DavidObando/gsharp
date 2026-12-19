@@ -382,4 +382,6 @@ abstract class BoundExpression : BoundNode {
     /// when the expression has no compile-time constant; a constant null
     /// literal reports `HasValue` true with a null `Value`.
     open prop ConstantValue OptionalValue -> default(OptionalValue)
+
+    internal open func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) { }
 }

@@ -13,18 +13,16 @@ The high-value Roslyn rules reported by trim, AOT, and API-preview scenarios are
 
 ## Decision
 
-Use one semantic bound-tree walker to inspect each finalized member selection before lowering.
-Declaration type uses remain deferred until attributes and lexical declaration contexts are complete.
-Both paths share attribute decoding, suppression, severity, and deterministic reporting.
+Register resolved uses during binding and apply the shared policy after declarations are complete.
+The expression and call binding funnels publish the selected operation, not the candidates rejected by overload selection.
+Implicit protocol bindings publish their selections through the same recorder.
 Compilation supplies diagnostic policy separately from incremental body-cache options, including native-protocol passes.
 Synthetic functions retain their enclosing function for lexical annotation and suppression queries.
-Declaration contexts are built by one shared collector and installed in every body-pass scope, including property and event accessors, delegates, enums, and enum members.
-Rich anonymous-object methods run the same walk and retain the results with their cached bodies.
-The walker inspects retained members for patterns, range loops, composite construction and stores, default-interface accesses, and both base-initializer representations.
-Using, deconstruction, collection population, imported clones, conversions, and index or range access already bind their selected member operations.
-For custom awaiters, asynchronous enumeration, and interpolated-string handlers, the walker uses the same member queries as lowering.
+Lexical declaration contexts also supply annotation and suppression information for signature uses.
+Rich anonymous-object methods retain recorded selections with their cached bodies.
 Range rewrites retain the selected enumeration operations and replace the bound receiver if it changes.
-Deferred attribute applications retain the constructor and named members, including setters and file-level applications.
+The shared attribute binder registers every application, including file-level applications.
+The deferred check uses the application's selected constructor and named members, including setters.
 Use-site selection follows imported projections and resolves event backing fields to their events for reads and writes.
 Deferred use-site reports preserve the selected candidate's incremental binding premise.
 Attribute decoding follows substituted fields, methods, and properties to their original definitions.
@@ -72,4 +70,4 @@ Rejected by ADR-0027. It would couple the compiler to one Roslyn version and sti
 ### Add checks to each overload-resolution branch
 
 Rejected. Independent source, imported, constrained, and accessor paths can miss individual callbacks.
-The shared semantic walker observes finalized selections without repeating overload resolution.
+The shared binding recorder observes finalized selections without repeating overload resolution.
