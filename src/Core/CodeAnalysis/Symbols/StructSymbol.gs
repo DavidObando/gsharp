@@ -907,6 +907,9 @@ class StructSymbol : TypeSymbol {
         private set;
     }
 
+    // Keep the selected zero-argument target without switching the generated constructor shape.
+    internal var ImplicitParameterlessBaseInitializer BaseConstructorInitializer?
+
     /// Gets the resolved (cref:StructLayoutMetadata) derived from a
     /// `@StructLayout(LayoutKind.…)` annotation on the declaration, or
     /// `null` when no annotation was supplied. ADR-0093 / issue #759:

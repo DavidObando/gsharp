@@ -1149,7 +1149,7 @@ abstract class BoundTreeRewriter {
             source,
             body,
             node.SourceVariable
-        )
+        ){PinnableMethod = node.PinnableMethod, MetadataPinnableMethod = node.MetadataPinnableMethod}
     }
 
     /// Rewrites a bound `await for v := range stream` statement (Phase 5.8).

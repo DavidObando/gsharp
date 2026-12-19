@@ -7591,9 +7591,13 @@ partial class Binder {
             default: string.Empty
         }
         QueueUseSite(location, target, displayName ?? name)
-        if target is FunctionSymbol selected &&
-            (selected.ReceiverType ?? selected.StaticOwnerType) is StructSymbol owner {
-            for property in owner.Properties.AddRange(owner.StaticProperties) {
+        if target is FunctionSymbol selected {
+            let properties = switch (selected.ReceiverType ?? selected.StaticOwnerType) {
+                case owner is StructSymbol: owner.Properties.AddRange(owner.StaticProperties)
+                case owner is InterfaceSymbol: owner.Properties
+                default: ImmutableArray[PropertySymbol].Empty
+            }
+            for property in properties {
                 if object.ReferenceEquals(property.GetterSymbol, selected) || object.ReferenceEquals(
                     property.SetterSymbol,
                     selected

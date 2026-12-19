@@ -5683,7 +5683,12 @@ internal partial class ExpressionBinder {
                 ) {
                     return BoundErrorExpression(nil)
                 }
-                let idx = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                let idx = BuildSystemIndexOffset(
+                    indexValue,
+                    lengthExpr,
+                    statements,
+                    indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
+                )
                 let resultType = ResolveIndexerElementType(target.Type, intIndexer)
                 let indexLocation = indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
                 let convertedIntArgs = BindClrIndexerArguments(
@@ -5765,7 +5770,12 @@ internal partial class ExpressionBinder {
                         }
                         lengthExpr = clrLengthExpr
                     }
-                    let idx = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                    let idx = BuildSystemIndexOffset(
+                        indexValue,
+                        lengthExpr,
+                        statements,
+                        indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
+                    )
                     if srcIntUser is {} siu {
                         let boundIntIdx = siu.Indexer
                         let userRead = BindUserIndexerRead(
@@ -6221,7 +6231,7 @@ internal partial class ExpressionBinder {
                     ) {
                         return BoundErrorExpression(nil)
                     }
-                    offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                    offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements, diagnosticLocation)
                 }
                 arguments = BindClrIndexerArguments(
                     targetType,
@@ -6431,7 +6441,7 @@ internal partial class ExpressionBinder {
                             }
                             lengthExpr = clrWriteLengthExpr
                         }
-                        offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                        offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements, diagnosticLocation)
                     }
                     if srcWriteIntUser is {} swiu {
                         let srcWriteIdx = swiu.Indexer
@@ -8861,7 +8871,7 @@ internal partial class ExpressionBinder {
                     alreadyCaptured: capturedReceiverAddress != nil
                 )
                 let lengthExpr = BuildConstrainedCountExpression(tp, srcRef, userCount, clrCount)
-                let offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                let offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements, indexLocation)
                 if intUser is {} iu {
                     let boundIntIndexer = iu.Indexer
                     let read = BindUserIndexerRead(
@@ -9252,7 +9262,7 @@ internal partial class ExpressionBinder {
                         } else {
                             let lengthExpr = BuildConstrainedCountExpression(tp, capturedTarget, userCount, clrCount)
                             ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, lengthExpr)
-                            BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                            BuildSystemIndexOffset(indexValue, lengthExpr, statements, diagnosticLocation)
                         }
                         let offsetLocal = DeclareRangeTemp("offset", TypeSymbol.Int32, rawOffset, statements)
                         let intParamType = SubstituteIndexerType(boundUserIntIndexer.Parameters[0].Type, iu.Sub)
@@ -9426,7 +9436,7 @@ internal partial class ExpressionBinder {
                 } else {
                     let lengthExpr = BuildConstrainedCountExpression(tp, capturedTarget, userCount, clrCount)
                     ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, lengthExpr)
-                    BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                    BuildSystemIndexOffset(indexValue, lengthExpr, statements, diagnosticLocation)
                 }
                 let idxOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(ic.Symbol, intIndexer)
                 let convertedIntArgs = BindClrIndexerArguments(
@@ -9818,7 +9828,8 @@ internal partial class ExpressionBinder {
                     rangeValue,
                     (src BoundExpression) -> BuildConstrainedCountExpression(tp, src, userCount, clrCount),
                     statements,
-                    reuseCapturedTarget: true
+                    reuseCapturedTarget: true,
+                    location: indexLocation
                 )
                 let call BoundExpression = if userSlice is {} us {
                     BoundUserInstanceCallExpression(
@@ -11301,8 +11312,12 @@ internal partial class ExpressionBinder {
     private func BuildSystemIndexOffset(
         indexValue BoundExpression,
         length BoundExpression,
-        statements ImmutableArray[BoundStatement].Builder
+        statements ImmutableArray[BoundStatement].Builder,
+        location TextLocation? = nil
     ) BoundExpression {
+        if (location ?? indexValue.Syntax?.Location) is {} selectedLocation {
+            length.RecordSelectedUseSites(binderCtx.UseSiteSelections(selectedLocation))
+        }
         if TryGetNonNegativeConstantFromEndIndex(indexValue, out var constantOffset) {
             let subtractOp = BoundBinaryOperator.Bind(SyntaxKind.MinusToken, TypeSymbol.Int32, TypeSymbol.Int32)!!
             return BoundBinaryExpression(nil, length, subtractOp, BoundLiteralExpression(nil, constantOffset))
@@ -11669,7 +11684,9 @@ internal partial class ExpressionBinder {
         // Compute the source length once after the receiver and written bounds;
         // required for open upper bounds and for any from-end (`^n`) bound, and
         // harmless otherwise.
-        let srcLenLocal = DeclareRangeTemp("srclen", TypeSymbol.Int32, lengthOf(SrcRef()), statements)
+        let length = lengthOf(SrcRef())
+        length.RecordSelectedUseSites(binderCtx.UseSiteSelections($range.Location))
+        let srcLenLocal = DeclareRangeTemp("srclen", TypeSymbol.Int32, length, statements)
         let SrcLenRef = func () BoundExpression {
             return BoundVariableExpression(nil, srcLenLocal)
         }
@@ -11812,9 +11829,7 @@ internal partial class ExpressionBinder {
         if lengthReported {
             return BoundErrorExpression(nil)
         }
-        let selection = binderCtx.UseSiteSelections($range.Location)
-        selection.Property(lengthMember)
-        selection.Member(sliceMethod)
+        binderCtx.UseSiteSelections($range.Location).Member(sliceMethod)
         let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(target.Type, sliceMethod)
         let call = BoundImportedInstanceCallExpression(
             nil,
@@ -12103,7 +12118,13 @@ internal partial class ExpressionBinder {
                     lengthReported = true
                     return BoundLiteralExpression(nil, 0)
                 }
-                let (srcRef, startRef, lenRef) = BuildRangeValueBounds(target, rangeValue, lengthOf, statements)
+                let (srcRef, startRef, lenRef) = BuildRangeValueBounds(
+                    target,
+                    rangeValue,
+                    lengthOf,
+                    statements,
+                    location: sliceSyntax?.Location ?? targetLocation
+                )
                 if lengthReported {
                     return BoundErrorExpression(nil)
                 }
@@ -12186,7 +12207,8 @@ internal partial class ExpressionBinder {
                         rangeValue,
                         lengthOf,
                         statements,
-                        reuseCapturedTarget: true
+                        reuseCapturedTarget: true,
+                        location: rangeValLoc
                     )
                     if lengthReported {
                         return BoundErrorExpression.WithFailedOperands(target, rangeValue)
@@ -12272,7 +12294,8 @@ internal partial class ExpressionBinder {
         rangeValue BoundExpression,
         lengthOf(BoundExpression) -> BoundExpression,
         statements ImmutableArray[BoundStatement].Builder,
-        reuseCapturedTarget bool = false
+        reuseCapturedTarget bool = false,
+        location TextLocation? = nil
     )(Src BoundExpression, Start BoundExpression, Len BoundExpression) {
         let indexSym = TypeSymbol.FromClrTypeWithoutNullability(typeof(Index), NullabilityFreeReason.TypeLiteral)
         let startProp = typeof(Range).GetProperty("Start")!!
@@ -12291,7 +12314,11 @@ internal partial class ExpressionBinder {
         let RngRef = func () BoundExpression {
             return BoundVariableExpression(nil, rngLocal)
         }
-        let srcLenLocal = DeclareRangeTemp("srclen", TypeSymbol.Int32, lengthOf(SrcRef()), statements)
+        let length = lengthOf(SrcRef())
+        if (location ?? rangeValue.Syntax?.Location) is {} selectedLocation {
+            length.RecordSelectedUseSites(binderCtx.UseSiteSelections(selectedLocation))
+        }
+        let srcLenLocal = DeclareRangeTemp("srclen", TypeSymbol.Int32, length, statements)
         let SrcLenRef = func () BoundExpression {
             return BoundVariableExpression(nil, srcLenLocal)
         }

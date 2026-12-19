@@ -119,6 +119,7 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(nil)
             }
+            binderCtx.UseSiteSelections(diagnosticLocation).Member(cloneMethods[0])
             copy = BoundImportedInstanceCallExpression(
                 copySyntax,
                 captured,
@@ -127,6 +128,9 @@ internal partial class ExpressionBinder {
                 ImmutableArray[BoundExpression].Empty
             )
         } else {
+            if structType.IsClass {
+                binderCtx.UseSiteSelections(diagnosticLocation).Member(structType.DataClassCloneMethod)
+            }
             copy = BoundStructLiteralExpression(
                 copySyntax,
                 structType,
