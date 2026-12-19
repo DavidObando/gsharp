@@ -42,6 +42,7 @@ partial class CSharpToGSharpTranslator {
         /// @param knownSlotType The element type a collection-expression translation resolved, or `null`.
         /// @param projection The asserted synthesized member path, or null for the source value.
         /// @param targetIsForwardedParameter The target receives a captured argument rather than a direct source argument.
+        /// @param forwardedValueType The type of a captured argument before it reaches the forwarded parameter.
         /// @returns [`bridged`](paramref), unchanged.
         private func ReportStoreBridge(
             value ExpressionSyntax?,
@@ -50,7 +51,8 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?,
             knownSlotType ITypeSymbol? = nil,
             projection string? = nil,
-            targetIsForwardedParameter bool = false
+            targetIsForwardedParameter bool = false,
+            forwardedValueType ITypeSymbol? = nil
         ) GExpression? {
             var targetSymbol = targetSymbol
             var knownSlotType = knownSlotType
@@ -69,8 +71,20 @@ partial class CSharpToGSharpTranslator {
                     this.state.MaterializedConversionResults.ContainsKey(UnwrapTranslatedValue(original)!!)
             )
             // A nullable converted value, not the pre-conversion operand, is asserted here.
-            let nullableConversionResult = materializedResult &&
-                UnwrapTranslatedValue(assertion.Operand) is ConversionExpression{TargetType: {IsNullable: true}}
+            let nullableConversionResult = (
+                materializedResult &&
+                    UnwrapTranslatedValue(assertion.Operand) is ConversionExpression{TargetType: {IsNullable: true}}
+            ) ||
+                (
+                targetIsForwardedParameter && this.GetUserDefinedConversionInputOperator(
+                    value,
+                    forwardedValueType,
+                    out _
+                ) is {} forwardedOperator &&
+                    NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpReturnType(forwardedOperator, RawRoslynTypeReason.PrePassAnalysis)
+                )
+            )
             if !operatorInput && !targetIsForwardedParameter && !materializedResult && object.ReferenceEquals(
                 assertion.Operand,
                 original

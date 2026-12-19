@@ -14087,7 +14087,8 @@ partial class CSharpToGSharpTranslator {
                         result,
                         EnsureNonNullAssertion(result),
                         parameter,
-                        targetIsForwardedParameter: true
+                        targetIsForwardedParameter: true,
+                        forwardedValueType: sourceType
                     )!!
                 }
             }

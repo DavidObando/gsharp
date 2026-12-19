@@ -499,6 +499,18 @@ public static class C
 using System.Collections;
 using System.Runtime.CompilerServices;
 [InterpolatedStringHandler]
+public struct SafeBoxHandler
+{
+    public SafeBoxHandler(int literalLength, int formattedCount, SafeBox value) { }
+    public void AppendLiteral(string value) { }
+}
+[InterpolatedStringHandler]
+public struct BoxHandler
+{
+    public BoxHandler(int literalLength, int formattedCount, Box value) { }
+    public void AppendLiteral(string value) { }
+}
+[InterpolatedStringHandler]
 public struct Handler
 {
     public Handler(int literalLength, int formattedCount, string value) { }
@@ -538,6 +550,8 @@ public static class Api
     public static void SafeConversion(SafeBox value) { }
     public static void NullableInput(NullableInputBox value) { }
     public static void Write(string? value, [InterpolatedStringHandlerArgument("value")] Handler handler) { }
+    public static void WriteBox(Box? value, [InterpolatedStringHandlerArgument("value")] BoxHandler handler) { }
+    public static void WriteSafe(SafeBox? value, [InterpolatedStringHandlerArgument("value")] SafeBoxHandler handler) { }
     public static void AcceptObject(object value) { }
     public static bool Check(string value) => true;
     public static bool CheckObject(object value) => true;
@@ -611,6 +625,8 @@ public static class C
 #nullable disable
         Api.Write(ExpandedValue(), $"hello");
         Api.Write(input, $"hello");
+        Api.WriteBox("nil", $"hello");
+        Api.WriteSafe("safe", $"hello");
     }
 }
 `
@@ -636,7 +652,8 @@ public static class C
                 "changed",
                 "victim",
                 "ExpandedValue()",
-                "input"
+                "input",
+                "\"nil\""
             },
             sites.Select(
                 (site TranslationDiagnostic) -> source.Substring(
@@ -658,7 +675,8 @@ public static class C
                 Expected(source, "changed))"),
                 Expected(source, "victim))"),
                 Expected(source, "ExpandedValue(), $\"hello\""),
-                Expected(source, "input, $\"hello\"")
+                Expected(source, "input, $\"hello\""),
+                Expected(source, "\"nil\", $\"hello\"")
             },
             sites.Select((site TranslationDiagnostic) -> Position(site))
         )
@@ -669,11 +687,13 @@ public static class C
         Assert.Contains("Handler", sites[10].Message, StringComparison.Ordinal)
         Assert.Contains("parameter 'value'", sites[10].Message, StringComparison.Ordinal)
         Assert.Contains("Handler", sites[11].Message, StringComparison.Ordinal)
+        Assert.Contains("BoxHandler", sites[12].Message, StringComparison.Ordinal)
         Assert.Contains("ExpandedValue()!!", printed)
         Assert.Contains("CollectionValue()!!", printed)
         Assert.Contains("GenericValue()!!", printed)
         Assert.Contains("Handler(5, 0, __handler0!!)", printed)
         Assert.Contains("Handler(5, 0, __handler2!!)", printed)
+        Assert.Contains("BoxHandler(5, 0, __handler4!!)", printed)
         Assert.Contains("if guarded?.Length == 1 && Api.Check(guarded!!) {", printed)
         Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity))
         let quietProject = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)}, references)
