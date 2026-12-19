@@ -3125,7 +3125,8 @@ internal class SymbolMemberOverlay {
                 node.IterationKind,
                 body,
                 node.BreakLabel,
-                node.ContinueLabel
+                node.ContinueLabel,
+                node.EnumerationWithCollection(collection)
             )
         }
 

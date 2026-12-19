@@ -7521,6 +7521,7 @@ partial class Binder {
                 case call is BaseClassCallExpressionSyntax: call.Call.Identifier.Location
                 case field is PropertyPatternFieldSyntax: field.Identifier.Location
                 case field is FieldInitializerSyntax: field.FieldIdentifier.Location
+                case argument is NamedArgumentExpressionSyntax: argument.NameToken.Location
                 case literal is StructLiteralExpressionSyntax: literal.TypeIdentifier.Location
                 case constructor is ConstructorDeclarationSyntax: constructor.BaseKeyword?.Location ??
                     constructor.InitKeyword.Location
@@ -7545,17 +7546,6 @@ partial class Binder {
                     }
                 }
             }
-            if target is FieldSymbol{IsEventBackingField: true} backing &&
-                (node as BoundFieldAccessExpression)?.StructType is {} eventOwner {
-                let field = backing.OriginalDefinition ?? backing
-                let owner = eventOwner.Definition ?? eventOwner
-                for eventSymbol in owner.Events.AddRange(owner.StaticEvents) {
-                    if object.ReferenceEquals(field, eventSymbol.BackingField) {
-                        Check(node, eventSymbol, syntax)
-                        break
-                    }
-                }
-            }
             let name = switch target {
                 case symbol is Symbol: symbol.Name
                 case member is MemberInfo: member.Name
@@ -7567,6 +7557,17 @@ partial class Binder {
                 default: name
             }
             binder.QueueUseSite(UseLocation(syntax), target, displayName)
+        }
+
+        internal func VisitAttributeApplications(attributes ImmutableArray[BoundAttribute]) {
+            for attribute in attributes {
+                attribute.BindUseSiteSelection()
+                Check(attribute, attribute.AttributeType)
+                Check(attribute, attribute.SelectedConstructor)
+                for (argument, member) in attribute.SelectedNamedMembers {
+                    CheckProperty(attribute, member, write: true, anchor: argument.Syntax)
+                }
+            }
         }
 
         internal func VisitBaseInitializer(initializer BaseConstructorInitializer?, syntax SyntaxNode?) {
@@ -7589,19 +7590,15 @@ partial class Binder {
         protected override func VisitPropertyPattern(node BoundPropertyPattern) {
             for field in node.Fields {
                 Check(field, field.Field)
-                Check(field, field.Property)
-                Check(field, field.Property?.GetterSymbol)
-                Check(field, field.ClrMember)
-                if field.ClrMember is PropertyInfo property {
-                    Check(field, property.GetMethod)
-                }
+                CheckProperty(field, field.Property)
+                CheckProperty(field, field.ClrMember)
             }
             base.VisitPropertyPattern(node)
         }
 
-        private func CheckGetter(node BoundNode, member MemberInfo?) {
-            Check(node, member)
-            Check(node, (member as PropertyInfo)?.GetMethod)
+        private func CheckProperty(node BoundNode, property object?, write bool = false, anchor SyntaxNode? = nil) {
+            Check(node, property, anchor)
+            Check(node, KnownAttributes.GetUseSitePropertyAccessor(property, write), anchor)
         }
 
         private func CheckAwaitable(node BoundNode, shape AwaitableShape?) {
@@ -7609,7 +7606,7 @@ partial class Binder {
                 return
             }
             Check(node, shape.GetAwaiterMethod)
-            CheckGetter(node, shape.IsCompletedProperty)
+            CheckProperty(node, shape.IsCompletedProperty)
             Check(node, shape.GetResultMethod)
         }
 
@@ -7637,17 +7634,15 @@ partial class Binder {
 
         protected override func VisitForRangeStatement(node BoundForRangeStatement) {
             if node.Enumeration is {} enumeration {
-                Check(node, (enumeration.GetEnumerator as BoundCallOperationExpression)?.CalledFunction)
-                Check(node, (enumeration.MoveNext as BoundCallOperationExpression)?.CalledFunction)
-                Check(node, (enumeration.Dispose as BoundCallOperationExpression)?.CalledFunction)
-                let current = (enumeration.Current as BoundDereferenceExpression)?.Operand ?? enumeration.Current
-                if current is BoundClrPropertyAccessExpression access {
-                    CheckGetter(node, access.Member)
-                } else if current is BoundPropertyAccessExpression property {
-                    Check(node, property.Property)
-                    Check(node, property.Property.GetterSymbol)
-                } else if current is BoundFieldAccessExpression field {
-                    Check(node, field.Field)
+                for operation in[]BoundExpression? {
+                    enumeration.GetEnumerator,
+                    enumeration.MoveNext,
+                    enumeration.Current,
+                    enumeration.Dispose
+                } {
+                    if operation != nil {
+                        CheckSelection(operation, node)
+                    }
                 }
             }
             base.VisitForRangeStatement(node)
@@ -7661,7 +7656,7 @@ partial class Binder {
             ) {
                 Check(node, protocol.GetAsyncEnumerator)
                 Check(node, protocol.MoveNextAsync)
-                CheckGetter(node, protocol.CurrentMember)
+                CheckProperty(node, protocol.CurrentMember)
                 Check(node, protocol.DisposeAsync)
                 CheckAwaitable(node, AwaitableShape.Resolve(protocol.MoveNextAsync.ReturnType))
                 if protocol.DisposeAsync is {} dispose {
@@ -7672,11 +7667,11 @@ partial class Binder {
         }
 
         protected override func VisitListPattern(node BoundListPattern) {
-            CheckGetter(node, node.LengthProperty)
+            CheckProperty(node, node.LengthProperty)
             if node.Elements.Any(
                 (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
             ) {
-                CheckGetter(node, node.IndexerProperty)
+                CheckProperty(node, node.IndexerProperty)
             }
             base.VisitListPattern(node)
         }
@@ -7702,9 +7697,10 @@ partial class Binder {
                     if memberSyntax == nil {
                         continue
                     }
-                    Check(node, initializer.Field, memberSyntax)
-                    Check(node, initializer.Property, memberSyntax)
-                    Check(node, initializer.Property?.SetterSymbol, memberSyntax)
+                    if initializer.Field is {} field {
+                        Check(node, KnownAttributes.GetUseSiteField(field, node.StructType), memberSyntax)
+                    }
+                    CheckProperty(node, initializer.Property, write: true, anchor: memberSyntax)
                 }
             }
             base.VisitStructLiteralExpression(node)
@@ -7748,116 +7744,15 @@ partial class Binder {
                 VisitExpression(literal.ClosedFirstArgument)
                 return
             }
-            if node is BoundCallOperationExpression call {
-                Check(node, call.CalledFunction)
-            }
+            CheckSelection(node, node)
             switch node {
-                case variable is BoundVariableExpression {
-                    Check(node, variable.Variable)
-                }
-                case assignment is BoundAssignmentExpression {
-                    Check(node, assignment.Variable)
-                }
-                case access is BoundPropertyAccessExpression {
-                    Check(node, access.Property)
-                    Check(node, access.Property.GetterSymbol)
-                }
-                case write is BoundPropertyAssignmentExpression {
-                    Check(node, write.Property)
-                    Check(node, write.Property.SetterSymbol)
-                }
-                case access is BoundFieldAccessExpression {
-                    Check(node, access.Field)
-                }
-                case write is BoundFieldAssignmentExpression {
-                    Check(node, write.Field)
-                }
                 case ctor is BoundConstructorCallExpression {
-                    Check(node, ctor.SelectedConstructor?.Function)
-                    Check(node, ctor.StructType)
                     if ctor.RichObjectPlan is {} plan {
                         binder.pendingUseSites.AddRange(plan.MethodUseSites)
                         let baseInitializer = ctor.StructType.BaseConstructorInitializer
                         Check(node, baseInitializer?.ClrConstructor)
                         Check(node, baseInitializer?.GSharpConstructor?.Function)
                     }
-                }
-                case ctor is BoundConstructorChainingExpression {
-                    Check(node, ctor.SelectedConstructor.Function)
-                }
-                case ctor is BoundClrConstructorCallExpression {
-                    Check(node, ctor.Constructor)
-                }
-                case access is BoundClrPropertyAccessExpression {
-                    Check(node, access.Member)
-                    if access.Member is PropertyInfo property {
-                        Check(node, property.GetMethod)
-                    }
-                }
-                case write is BoundClrPropertyAssignmentExpression {
-                    Check(node, write.Member)
-                    if write.Member is PropertyInfo property {
-                        Check(node, property.SetMethod)
-                    }
-                }
-                case index is BoundClrIndexExpression {
-                    Check(node, index.Indexer)
-                    Check(node, index.Indexer.GetMethod)
-                }
-                case index is BoundClrIndexAssignmentExpression {
-                    Check(node, index.Indexer)
-                    Check(node, index.Indexer.SetMethod)
-                }
-                case eventUse is BoundEventSubscriptionExpression {
-                    Check(node, eventUse.Event)
-                    Check(
-                        node,
-                        if eventUse.IsAdd {
-                            eventUse.Event.AddMethodSymbol
-                        } else {
-                            eventUse.Event.RemoveMethodSymbol
-                        }
-                    )
-                }
-                case eventUse is BoundClrEventSubscriptionExpression {
-                    Check(node, eventUse.Event)
-                    Check(
-                        node,
-                        if eventUse.IsAdd {
-                            eventUse.Event.AddMethod
-                        } else {
-                            eventUse.Event.RemoveMethod
-                        }
-                    )
-                }
-                case group is BoundMethodGroupExpression {
-                    Check(node, group.Function)
-                }
-                case group is BoundClrMethodGroupExpression {
-                    Check(node, group.ResolvedMethod)
-                }
-                case pointer is BoundFunctionPointerFromMethodExpression {
-                    Check(node, pointer.Method)
-                }
-                case op is BoundClrBinaryOperatorExpression {
-                    Check(node, op.Method)
-                }
-                case op is BoundClrUnaryOperatorExpression {
-                    Check(node, op.Method)
-                }
-                case conversion is BoundClrConversionCallExpression {
-                    Check(node, conversion.Method)
-                    Check(node, conversion.Function)
-                }
-                case baseCall is BoundBaseInterfaceCallExpression {
-                    Check(node, baseCall.Property)
-                }
-                case baseCall is BoundBaseClassCallExpression {
-                    Check(node, baseCall.Method)
-                    Check(node, baseCall.Property)
-                }
-                case literal is BoundLiteralExpression {
-                    Check(node, literal.ImportedConstantField)
                 }
                 case awaitExpression is BoundAwaitExpression {
                     CheckAwaitable(
@@ -7873,6 +7768,121 @@ partial class Binder {
                 default { }
             }
             base.VisitExpression(node)
+        }
+
+        private func CheckSelection(operation BoundExpression, site BoundNode) {
+            var selected = operation
+            if !object.ReferenceEquals(operation, site) {
+                while true {
+                    let operand = switch selected {
+                        case unary is BoundUnaryExpression when unary.PlatformCheckMessage != nil: unary.Operand
+                        case converted is BoundConversionExpression: converted.Expression
+                        case dereference is BoundDereferenceExpression: dereference.Operand
+                        default: default(BoundExpression?)
+                    }
+                    if operand == nil {
+                        break
+                    }
+                    selected = operand
+                }
+            }
+            if selected is BoundCallOperationExpression call {
+                Check(site, call.CalledFunction)
+            }
+            switch selected {
+                case variable is BoundVariableExpression {
+                    Check(site, variable.Variable)
+                }
+                case assignment is BoundAssignmentExpression {
+                    Check(site, assignment.Variable)
+                }
+                case access is BoundPropertyAccessExpression {
+                    CheckProperty(site, access.Property)
+                }
+                case write is BoundPropertyAssignmentExpression {
+                    CheckProperty(site, write.Property, write: true)
+                }
+                case access is BoundFieldAccessExpression {
+                    Check(site, KnownAttributes.GetUseSiteField(access.Field, access.StructType))
+                }
+                case write is BoundFieldAssignmentExpression {
+                    Check(site, KnownAttributes.GetUseSiteField(write.Field, write.StructType))
+                }
+                case ctor is BoundConstructorCallExpression {
+                    Check(site, ctor.SelectedConstructor?.Function)
+                    Check(site, ctor.StructType)
+                }
+                case ctor is BoundConstructorChainingExpression {
+                    Check(site, ctor.SelectedConstructor.Function)
+                }
+                case ctor is BoundClrConstructorCallExpression {
+                    Check(site, ctor.Constructor)
+                }
+                case access is BoundClrPropertyAccessExpression {
+                    CheckProperty(site, access.Member)
+                }
+                case write is BoundClrPropertyAssignmentExpression {
+                    CheckProperty(site, write.Member, write: true)
+                }
+                case index is BoundClrIndexExpression {
+                    CheckProperty(site, index.Indexer)
+                }
+                case index is BoundClrIndexAssignmentExpression {
+                    CheckProperty(site, index.Indexer, write: true)
+                }
+                case eventUse is BoundEventSubscriptionExpression {
+                    Check(site, eventUse.Event)
+                    Check(
+                        site,
+                        if eventUse.IsAdd {
+                            eventUse.Event.AddMethodSymbol
+                        } else {
+                            eventUse.Event.RemoveMethodSymbol
+                        }
+                    )
+                }
+                case eventUse is BoundClrEventSubscriptionExpression {
+                    Check(site, eventUse.Event)
+                    Check(
+                        site,
+                        if eventUse.IsAdd {
+                            eventUse.Event.AddMethod
+                        } else {
+                            eventUse.Event.RemoveMethod
+                        }
+                    )
+                }
+                case group is BoundMethodGroupExpression {
+                    Check(site, group.Function)
+                }
+                case group is BoundClrMethodGroupExpression {
+                    Check(site, group.ResolvedMethod)
+                }
+                case pointer is BoundFunctionPointerFromMethodExpression {
+                    Check(site, pointer.Method)
+                }
+                case op is BoundClrBinaryOperatorExpression {
+                    Check(site, op.Method)
+                }
+                case op is BoundClrUnaryOperatorExpression {
+                    Check(site, op.Method)
+                }
+                case conversion is BoundClrConversionCallExpression {
+                    Check(site, conversion.Method)
+                    Check(site, conversion.Function)
+                }
+                case baseCall is BoundBaseInterfaceCallExpression {
+                    CheckProperty(site, baseCall.Property)
+                }
+                case baseCall is BoundBaseClassCallExpression {
+                    Check(site, baseCall.Method)
+                    CheckProperty(site, baseCall.Property)
+                }
+                case literal is BoundLiteralExpression {
+                    Check(site, literal.ImportedConstantField)
+                }
+                default { }
+            }
         }
     }
 
@@ -9313,23 +9323,12 @@ partial class Binder {
                 let context = entry.Value
                 if context is FunctionSymbol method {
                     for parameter in method.Parameters {
-                        for attribute in parameter.Attributes {
-                            binder.ReportObsoleteUseIfApplicable(
-                                attribute.Syntax.Location,
-                                attribute.AttributeType,
-                                attribute.AttributeType.Name
-                            )
-                        }
+                        declarationUses.VisitAttributeApplications(parameter.Attributes)
                     }
                 }
-                for attribute in context.Attributes {
-                    binder.ReportObsoleteUseIfApplicable(
-                        attribute.Syntax.Location,
-                        attribute.AttributeType,
-                        attribute.AttributeType.Name
-                    )
-                }
+                declarationUses.VisitAttributeApplications(context.Attributes)
             }
+            declarationUses.VisitAttributeApplications(boundFileAttributes)
             UseSiteWalker(binder).VisitStatement(topLevelBlock)
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()

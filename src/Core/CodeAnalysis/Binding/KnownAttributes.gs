@@ -93,6 +93,39 @@ internal shared class KnownAttributes {
         typeof(ObsoleteAttribute)
     )
 
+    internal func GetUseSiteField(field FieldSymbol, owner StructSymbol?) Symbol {
+        if field.IsEventBackingField && owner != nil {
+            let definition = owner.Definition ?? owner
+            let backing = field.OriginalDefinition ?? field
+            for eventSymbol in definition.Events.AddRange(definition.StaticEvents) {
+                if object.ReferenceEquals(backing, eventSymbol.BackingField) {
+                    return eventSymbol
+                }
+            }
+        }
+        return field
+    }
+
+    internal func GetUseSitePropertyAccessor(property object?, write bool) object? {
+        let projected = property as PropertySymbol
+        if (property as MetadataPropertySymbol ?? projected?.MetadataMember) is {} metadata {
+            let method = if write {
+                metadata.Setter
+            } else {
+                metadata.Getter
+            }
+            if !method.IsNil {
+                return metadata.Owner.Module.GetMethodSymbol(method)
+            }
+        }
+        let reflected = property as PropertyInfo ?? projected?.ImportedMember
+        return if write {
+            reflected?.SetMethod ?? cast[object?](projected?.SetterSymbol)
+        } else {
+            reflected?.GetMethod ?? cast[object?](projected?.GetterSymbol)
+        }
+    }
+
     /// Reads one compiler-recognised attribute from a source, CLR, or handle-backed symbol.
     func TryGetUseSiteAttribute(
         symbol Symbol?,
@@ -115,7 +148,13 @@ internal shared class KnownAttributes {
         if TryGetBoundUseSiteAttribute(symbol.Attributes, kind, out info) {
             return true
         }
-        if TryGetMetadataUseSiteAttribute(symbol, kind, out info) {
+        let metadata Symbol? = switch symbol {
+            case method is FunctionSymbol: method.MetadataMember
+            case field is FieldSymbol: field.MetadataMember
+            case property is PropertySymbol: property.MetadataMember
+            default: symbol
+        }
+        if metadata != nil && TryGetMetadataUseSiteAttribute(metadata, kind, out info) {
             return true
         }
         return TryGetClrUseSiteAttribute(symbol, kind, out info)
@@ -405,6 +444,9 @@ internal shared class KnownAttributes {
             case imported is ImportedConstructorSymbol: imported.Constructor
             case imported is ImportedClassSymbol: imported.ClassType
             case imported is ImportedTypeSymbol: imported.Type
+            case method is FunctionSymbol: method.ImportedMember
+            case field is FieldSymbol: field.ImportedMember
+            case property is PropertySymbol: property.ImportedMember
             case type is TypeSymbol: MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(type)
             default: nil
         }

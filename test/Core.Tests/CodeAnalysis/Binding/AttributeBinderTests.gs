@@ -504,20 +504,43 @@ class Container {
     }
 
     @Fact
-    func Experimental_EventBackingReadChecksTheEventDeclaration() {
+    func Experimental_EventBackingReadsAndWritesCheckTheEventDeclaration() {
         let source = `import System.Diagnostics.CodeAnalysis
 class Container {
     @Experimental("EVENT_READ")
     event Changed () -> void
     func Fire() { Changed?.Invoke() }
+    func Replace(handler () -> void) { Changed = handler }
 }
 `
         let declarations = BindSource(source)
         let program = Binder.BindProgram(declarations)
         let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
-        let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "EVENT_READ")
-        Assert.Equal(source.LastIndexOf("Changed"), report.Location.Span.Start)
+        let reports = diagnostics.Where((item Diagnostic) -> item.Id == "EVENT_READ").ToArray()
+        Assert.Equal(2, reports.Length)
+        Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("Changed?.Invoke"))
+        Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("Changed = handler"))
         Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "EVENT_READ")
+    }
+
+    @Theory
+    @InlineData("SetsRequiredMembers", false)
+    @InlineData("MethodOnly", true)
+    func ConstructorAttributesUseConstructorTargets(annotation string, rejects bool) {
+        let source = `import System
+import System.Diagnostics.CodeAnalysis
+@AttributeUsage(AttributeTargets.Method)
+class MethodOnlyAttribute : Attribute {}
+class Target {
+    @` + annotation + "\n    init() {}\n}"
+        let diagnostics = BindSource(source).Diagnostics
+        if rejects {
+            let report = Assert.Single(diagnostics, (item Diagnostic) -> item.IsError)
+            Assert.Equal("GS0209", report.Id)
+            Assert.Equal(source.LastIndexOf(annotation), report.Location.Span.Start)
+        } else {
+            Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError)
+        }
     }
 
     @Fact

@@ -212,7 +212,17 @@ func Invalid(value Retired) {}`
             "func Test(box FieldBox[int32]) int32 -> box.Value",
             "func Test(box FieldBox[int32]) { box.Value = 1 }",
             "func Test(box FieldBox[int32]) int32 -> box.Method(0)",
-            "func Test(box FieldBox[int32]) int32 -> box.Property"
+            "func Test(box FieldBox[int32]) int32 -> box.Property",
+            "func Test(box Projected) int32 -> box.Value",
+            "func Test(box Projected) { box.Value = 1 }",
+            "func Test(box Projected) int32 -> box.Run()",
+            "func Test(box Projected) int32 -> box.Property",
+            "func Test(box Projected) { box.Write = 1 }",
+            "@ConstructorMarker\nclass Marked {}",
+            "@MemberMarker(Field = 1)\nclass Marked {}",
+            "@MemberMarker(Property = 1)\nclass Marked {}",
+            "@assembly:ShapeMarker",
+            "@module:ShapeMarker"
         }
         let expectedAnchors = []string{
             "Static",
@@ -238,11 +248,34 @@ func Invalid(value Retired) {}`
             "Value",
             "Value",
             "Method",
-            "Property"
+            "Property",
+            "Value",
+            "Value",
+            "Run",
+            "Property",
+            "Write",
+            "@ConstructorMarker",
+            "Field",
+            "Property",
+            "@assembly:ShapeMarker",
+            "@module:ShapeMarker"
         }
         for var caseIndex = 0; caseIndex < cases.Length; caseIndex++ {
             let use = cases[caseIndex]
-            let tree = SyntaxTree.Parse(SourceText.From(prefix + "\n" + use))
+            let isFileAttribute = use.StartsWith("@assembly:") || use.StartsWith("@module:")
+            let start = if !isFileAttribute {
+                prefix.Length + 1
+            } else if imported {
+                prefix.Length
+            } else {
+                prefix.IndexOf("class UseTarget")
+            }
+            let source = if isFileAttribute {
+                prefix.Insert(start, use + "\n")
+            } else {
+                prefix + "\n" + use
+            }
+            let tree = SyntaxTree.Parse(SourceText.From(source))
             let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
             let program = Binder.BindProgram(declarations, resolver)
             let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
@@ -258,7 +291,7 @@ func Invalid(value Retired) {}`
                 reports,
                 (diagnostic Diagnostic) -> {
                     Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity)
-                    let expected = prefix.Length + 1 + use.LastIndexOf(expectedAnchors[caseIndex])
+                    let expected = start + use.LastIndexOf(expectedAnchors[caseIndex])
                     Assert.Equal(expected, diagnostic.Location.Span.Start)
                 }
             )
@@ -440,6 +473,7 @@ public class Enumerator {
             "import LoopContracts\n"
         } else {
             `import System.Diagnostics.CodeAnalysis
+@Oblivious
 class Iterable {
     @Experimental("GETENUM")
     func GetEnumerator() Enumerator -> Enumerator()
@@ -452,26 +486,33 @@ class Enumerator {
 }
 `
         }
-        let source = prefix + `func Consume(values Iterable) {
-    for value in values { }
-}
-`
-        let tree = SyntaxTree.Parse(SourceText.From(source))
-        let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
-        let program = Binder.BindProgram(
-            declarations,
-            resolver,
-            BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true, EnableAotAnalyzer: true)
-        )
-        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
-        for id in[]string{"GETENUM", "IL2026", "CURRENT"} {
-            let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == id)
-            Assert.Equal(source.LastIndexOf("for value"), report.Location.Span.Start)
+        for (body, anchor) in[](Body string, Anchor string){
+            ("for value in values { }", "for value"),
+            ("let result = List[int32](){ ...values }", "...values")
+        } {
+            let source = "import System.Collections.Generic\n" +
+                prefix +
+                "func Consume(values Iterable) {\n    " +
+                body +
+                "\n}\n"
+            let tree = SyntaxTree.Parse(SourceText.From(source))
+            let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+            let program = Binder.BindProgram(
+                declarations,
+                resolver,
+                BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true, EnableAotAnalyzer: true)
+            )
+            let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+            for id in[]string{"GETENUM", "IL2026", "CURRENT"} {
+                let reports = diagnostics.Where((item Diagnostic) -> item.Id == id).ToArray()
+                Assert.True(reports.Length == 1, source + "\n" + string.Join("\n", diagnostics))
+                Assert.Equal(source.LastIndexOf(anchor), reports[0].Location.Span.Start)
+            }
+            Assert.DoesNotContain(
+                diagnostics,
+                (item Diagnostic) -> item.IsError && item.Id != "GETENUM" && item.Id != "CURRENT"
+            )
         }
-        Assert.DoesNotContain(
-            diagnostics,
-            (item Diagnostic) -> item.IsError && item.Id != "GETENUM" && item.Id != "CURRENT"
-        )
     }
 
     @Theory
@@ -585,6 +626,19 @@ class FieldBox[T] {
     @Experimental("SHAPE") func Method(value T) T -> value
     @Experimental("SHAPE") prop Property T { get { return Value } }
 }
+class Projected {
+    @Experimental("SHAPE") var Value int32
+    @Experimental("SHAPE") func Run() int32 -> 0
+    @Experimental("SHAPE") prop Property int32 { get; set; }
+    @Experimental("SHAPE") prop Write int32 { get; set; }
+}
+class ConstructorMarkerAttribute : Attribute {
+    @Experimental("SHAPE") init() {}
+}
+class MemberMarkerAttribute : Attribute {
+    @Experimental("SHAPE") var Field int32
+    @Experimental("SHAPE") prop Property int32 { get; set; }
+}
 class CtorTarget {
     @Experimental("SHAPE")
     init() {}
@@ -619,6 +673,19 @@ public class FieldBox<T> {
     [Experimental("SHAPE")] public T Value;
     [Experimental("SHAPE")] public T Method(T value) => value;
     [Experimental("SHAPE")] public T Property => Value;
+}
+public record Projected {
+    [Experimental("SHAPE")] public int Value;
+    [Experimental("SHAPE")] public int Run() => 0;
+    public int Property { [Experimental("SHAPE")] get => 0; }
+    public int Write { get => 0; [Experimental("SHAPE")] set {} }
+}
+public class ConstructorMarkerAttribute : Attribute {
+    [Experimental("SHAPE")] public ConstructorMarkerAttribute() {}
+}
+public class MemberMarkerAttribute : Attribute {
+    [Experimental("SHAPE")] public int Field;
+    public int Property { get => 0; [Experimental("SHAPE")] set {} }
 }
 public class CtorTarget { [Experimental("SHAPE")] public CtorTarget() {} }
 public struct ValueCtorTarget { [Experimental("SHAPE")] public ValueCtorTarget() {} }

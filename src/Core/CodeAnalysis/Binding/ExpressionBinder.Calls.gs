@@ -853,7 +853,8 @@ internal partial class ExpressionBinder {
                 node.IterationKind,
                 BoundExpressionStatement(spread, add),
                 node.BreakLabel,
-                node.ContinueLabel
+                node.ContinueLabel,
+                node.Enumeration
             )
         }
     }

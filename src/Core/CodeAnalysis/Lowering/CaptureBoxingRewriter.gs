@@ -735,7 +735,8 @@ internal shared class CaptureBoxingRewriter {
                 node.IterationKind,
                 body,
                 node.BreakLabel,
-                node.ContinueLabel
+                node.ContinueLabel,
+                node.EnumerationWithCollection(collection)
             )
         }
 

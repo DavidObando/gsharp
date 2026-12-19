@@ -33,7 +33,7 @@ class BoundForRangeStatement : BoundLoopStatement {
     /// @param body The loop body.
     /// @param breakLabel The break label.
     /// @param continueLabel The continue label.
-    init(
+    convenience init(
         syntax SyntaxNode?,
         keyVariable VariableSymbol?,
         valueVariable VariableSymbol,
@@ -42,10 +42,25 @@ class BoundForRangeStatement : BoundLoopStatement {
         body BoundStatement,
         breakLabel BoundLabel,
         continueLabel BoundLabel
+    ) {
+        init(syntax, keyVariable, valueVariable, collection, kind, body, breakLabel, continueLabel, nil)
+    }
+
+    internal init(
+        syntax SyntaxNode?,
+        keyVariable VariableSymbol?,
+        valueVariable VariableSymbol,
+        collection BoundExpression,
+        kind ForRangeKind,
+        body BoundStatement,
+        breakLabel BoundLabel,
+        continueLabel BoundLabel,
+        enumeration Lowerer.RangeEnumeration?
     ) : base(syntax, breakLabel, continueLabel) {
         KeyVariable = keyVariable
         ValueVariable = valueVariable
         Collection = collection
+        Enumeration = enumeration
         IterationKind = kind
         Body = body
     }
@@ -93,8 +108,10 @@ class BoundForRangeStatement : BoundLoopStatement {
 
     internal prop Enumeration Lowerer.RangeEnumeration? {
         get;
-        set;
     }
+
+    internal func EnumerationWithCollection(collection BoundExpression) Lowerer.RangeEnumeration? ->
+    Enumeration?.WithCollection(Collection, collection)
 
     /// Gets the iteration strategy.
     prop IterationKind ForRangeKind {

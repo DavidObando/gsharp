@@ -537,7 +537,7 @@ internal partial class StatementBinder {
             body = BoundBlockStatement(originatingSyntax, prelude.Add(body))
         }
         $scope = $scope.Pop()
-        let loop = BoundForRangeStatement(
+        return BoundForRangeStatement(
             originatingSyntax,
             keyVariable,
             valueVariable,
@@ -545,12 +545,13 @@ internal partial class StatementBinder {
             iterationKind,
             body,
             breakLabel,
-            continueLabel
+            continueLabel,
+            if iterationKind != ForRangeKind.Indexed {
+                Lowerer.BindRangeEnumeration(originatingSyntax, collection, binderCtx.References)
+            } else {
+                nil
+            }
         )
-        if iterationKind != ForRangeKind.Indexed {
-            loop.Enumeration = Lowerer.BindRangeEnumeration(originatingSyntax, collection, binderCtx.References)
-        }
-        return loop
     }
 
     /// Issue #6140: a `for … in` whose collection cannot be iterated (the collection is already an error,

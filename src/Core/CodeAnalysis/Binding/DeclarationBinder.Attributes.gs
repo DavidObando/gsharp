@@ -896,6 +896,7 @@ internal partial class DeclarationBinder {
                 )
                 return nil
             }
+            bound.SelectedConstructor = resolvedCtor
             if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
                 attrType,
                 out var unsupportedAttrType
@@ -2205,7 +2206,11 @@ internal partial class DeclarationBinder {
                     return AttributeTargets.ReturnValue
                 }
                 case AttributeTargetKind.Method {
-                    return AttributeTargets.Method
+                    return if typePositionFallback == AttributeTargets.Constructor {
+                        AttributeTargets.Constructor
+                    } else {
+                        AttributeTargets.Method
+                    }
                 }
                 case AttributeTargetKind.Property {
                     return AttributeTargets.Property

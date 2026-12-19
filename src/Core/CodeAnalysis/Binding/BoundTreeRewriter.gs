@@ -208,7 +208,8 @@ abstract class BoundTreeRewriter {
             node.IterationKind,
             body,
             node.BreakLabel,
-            node.ContinueLabel
+            node.ContinueLabel,
+            node.EnumerationWithCollection(collection)
         )
     }
 

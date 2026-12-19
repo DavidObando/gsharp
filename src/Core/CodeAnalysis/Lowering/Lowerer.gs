@@ -919,6 +919,40 @@ class Lowerer : BoundTreeRewriter {
         internal prop Dispose BoundExpression? {
             get;
         }
+
+        internal func WithCollection(previous BoundExpression, collection BoundExpression) RangeEnumeration ->
+        if object.ReferenceEquals(previous, collection) {
+            this
+        } else {
+            RangeEnumeration(
+                Enumerator,
+                RangeReceiverRewriter(previous, collection).Replace(GetEnumerator),
+                MoveNext,
+                Current,
+                Dispose
+            )
+        }
+    }
+
+    private class RangeReceiverRewriter : BoundTreeRewriter {
+        private let previous BoundExpression
+        private let replacement BoundExpression
+
+        internal init(previous BoundExpression, replacement BoundExpression) {
+            this.previous = previous
+            this.replacement = replacement
+        }
+
+        internal func Replace(expression BoundExpression) BoundExpression -> RewriteExpression(expression)
+
+        protected override func RewriteExpression(node BoundExpression) BoundExpression -> if object.ReferenceEquals(
+            node,
+            previous
+        ) {
+            replacement
+        } else {
+            base.RewriteExpression(node)
+        }
     }
 
     private func LowerCollectionRange(node BoundForRangeStatement, isDictionary bool) BoundStatement {
