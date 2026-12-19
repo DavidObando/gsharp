@@ -27,6 +27,11 @@ Kotlin- and Swift-style semantics, Go- and Python-inspired syntax — on the CLR
 
 ---
 
+<!-- G# samples use a theme-aware ANSI palette inspired by Synthwave Light.
+     Keywords: ESC[35m. Types: ESC[36m. Strings: ESC[91m.
+     Numbers: ESC[32m. Comments: ESC[34m.
+     Use the literal ESC byte (0x1B). End each colored span with ESC[0m. -->
+
 ```ansi
 [35mpackage[0m hello
 
