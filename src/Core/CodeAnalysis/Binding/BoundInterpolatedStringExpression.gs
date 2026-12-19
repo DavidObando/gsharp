@@ -23,6 +23,35 @@ import System.Collections.Immutable
 /// Routing lowering late (rather than the legacy eager binder `+`-chain)
 /// also fixes the #366 memory-unsafe-IL crash class.
 class BoundInterpolatedStringExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        if Handler is not{} handler {
+            return
+        }
+        recorder.Member(handler.Constructor)
+        for part in Parts {
+            if part.IsLiteral {
+                if part.Literal is {Length: > 0} && InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
+                    handler.HandlerClrType,
+                    out var appendLiteral
+                ) {
+                    recorder.Member(appendLiteral)
+                }
+            } else if part.Value is {} hole && InterpolatedStringHandlerInfo.TryResolveAppendFormatted(
+                handler.HandlerClrType,
+                part,
+                hole.Type,
+                out var appendFormatted,
+                out _
+            ) {
+                if part.HoleSyntax is {} syntax {
+                    recorder.At(syntax.Location).Member(appendFormatted)
+                } else {
+                    recorder.Member(appendFormatted)
+                }
+            }
+        }
+    }
+
     /// Initializes a new instance of the (cref:BoundInterpolatedStringExpression) class.
     /// @param syntax The originating syntax.
     /// @param parts The ordered literal/hole parts.

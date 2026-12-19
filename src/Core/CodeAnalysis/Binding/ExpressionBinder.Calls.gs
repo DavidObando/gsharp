@@ -119,6 +119,7 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(nil)
             }
+            binderCtx.UseSiteSelections(diagnosticLocation).Member(cloneMethods[0])
             copy = BoundImportedInstanceCallExpression(
                 copySyntax,
                 captured,
@@ -127,6 +128,9 @@ internal partial class ExpressionBinder {
                 ImmutableArray[BoundExpression].Empty
             )
         } else {
+            if structType.IsClass {
+                binderCtx.UseSiteSelections(diagnosticLocation).Member(structType.DataClassCloneMethod)
+            }
             copy = BoundStructLiteralExpression(
                 copySyntax,
                 structType,
@@ -853,7 +857,8 @@ internal partial class ExpressionBinder {
                 node.IterationKind,
                 BoundExpressionStatement(spread, add),
                 node.BreakLabel,
-                node.ContinueLabel
+                node.ContinueLabel,
+                node.Enumeration
             )
         }
     }
@@ -984,7 +989,9 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         let receiver = BoundVariableExpression(anchor, receiverLocal)
         let addCall = SynthesizeInstanceCall(anchor, "Add", arguments)
-        return BindAccessorCall(receiver, classSymbol: nil, addCall)
+        let result = BindAccessorCall(receiver, classSymbol: nil, addCall)
+        binderCtx.CompleteUseSiteExpression?(addCall, result)
+        return result
     }
 
     /// Issue #479 / ADR-0117: builds a synthetic instance-call syntax node

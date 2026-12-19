@@ -23,6 +23,10 @@ import System.Reflection
 /// `[dup] ldftn/ldvirtftn` over the captured receiver (instance), followed
 /// by a `newobj` of the target delegate.
 class BoundClrMethodGroupExpression : BoundMethodReferenceOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(ResolvedMethod)
+    }
+
     /// Initializes a new instance of the (cref:BoundClrMethodGroupExpression)
     /// class in its <em>unresolved</em> form: a name-matched set of overload
     /// candidates awaiting overload selection against a target delegate type.

@@ -240,6 +240,14 @@ class DiagnosticSeverityOptions {
             report != ReportDiagnostic.Suppress
     }
 
+    /// Returns true when an attribute use-site diagnostic is disabled by global configuration.
+    internal func SuppressesAttributeUseSite(diagnosticId string) bool {
+        if SpecificDiagnosticOptions.TryGetValue(diagnosticId, out var report) && report == ReportDiagnostic.Suppress {
+            return true
+        }
+        return NoWarn.Contains(diagnosticId)
+    }
+
     /// Computes the effective severity of [`diagnostic`](paramref) under this configuration.
     /// Returns `null` when suppressed by `none` or `/nowarn:`.
     /// Returns (cref:DiagnosticSeverity.Hidden) for hidden diagnostics even when (cref:IncludeHidden) is `false`.
@@ -272,7 +280,8 @@ class DiagnosticSeverityOptions {
         if severity == DiagnosticSeverity.Hidden {
             return DiagnosticSeverity.Hidden
         }
-        if severity == DiagnosticSeverity.Warning && NoWarn.Contains(id) {
+        if NoWarn.Contains(id) &&
+            (severity == DiagnosticSeverity.Warning || diagnostic.Descriptor?.Category == "AttributeUseSite") {
             return nil
         }
         if severity == DiagnosticSeverity.Warning && WarningsAsErrors.Contains(id) {

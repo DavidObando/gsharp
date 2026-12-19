@@ -14,6 +14,10 @@ import System.Reflection
 /// `d["key"]` where `d` is a `Dictionary[string, int]`.
 /// Interpreter-only — the evaluator calls `Indexer.GetValue(target, args)`.
 class BoundClrIndexExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Property(Indexer)
+    }
+
     init(
         syntax SyntaxNode?,
         target BoundExpression,

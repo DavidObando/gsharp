@@ -154,6 +154,25 @@ The annotation goes on each method, property, field, constructor, event or final
 - A `sealed` C# class stays sealed, unless it declares a `protected` member that doesn't override a base member. G# allows that member only in an `open` class, so `cs2gs` emits the class as `open`.
 - A method, property or indexer gets `open` when it is `virtual` or an override, isn't `sealed`, and its class is `open`.
 
+### Nullable-disabled arguments to imported parameters
+
+`CS2GS-IMPORTED-NONNULL-BRIDGE` warns when a nullable-disabled C# argument may be null and cs2gs inserts `!!` for an imported non-null parameter. C# passes the null; the translated call throws. For expanded `params`, it checks each element; for an implicit user-defined conversion, it checks the converted result and any assertion on an imported operator parameter. It also covers captured arguments forwarded to imported interpolated-string handler constructors. The warning identifies the argument and parameter in `translate.log` and standard error. Review the call and choose an explicit null-handling policy before migration. The bridge and generated G# are unchanged. This warning is non-fatal and does not change the gap ledger or `summary.json`. The migration command has no suppression or warning-as-error option for translation warnings.
+
+To fail a shell gate on this warning, capture standard error and check the warning ID. Preserve the migration exit code too:
+
+```sh
+if cs2gs migrate --corpus path/to/csharp-repo --out path/to/gsharp-repo 2>cs2gs-warnings.log; then
+  status=0
+else
+  status=$?
+fi
+cat cs2gs-warnings.log >&2
+if [ "$status" -eq 0 ] && grep -Fq 'CS2GS-IMPORTED-NONNULL-BRIDGE (non-fatal)' cs2gs-warnings.log; then
+  exit 1
+fi
+exit "$status"
+```
+
 ### Cross-project task-envelope return contracts
 
 Each project in a migration emits its own member signatures independently. A downstream consumer cannot retroactively widen an upstream source project's already-emitted non-nullable `Task` or `Task[T]` return contract.

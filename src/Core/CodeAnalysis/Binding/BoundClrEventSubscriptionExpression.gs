@@ -14,6 +14,17 @@ import System.Reflection
 /// the event is static; otherwise it is dispatched against the receiver value.
 /// The expression evaluates to (cref:TypeSymbol.Void).
 class BoundClrEventSubscriptionExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Event)
+        recorder.Member(
+            if IsAdd {
+                Event.AddMethod
+            } else {
+                Event.RemoveMethod
+            }
+        )
+    }
+
     init(
         syntax SyntaxNode?,
         receiver BoundExpression?,

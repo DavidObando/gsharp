@@ -23,6 +23,95 @@ import Xunit
 /// MSBuild target — gets generator output.
 open class Issue2215AnalyzerFlagTests {
     @Fact
+    func Experimental_NoWarn_AllowsRealDriverEmit() {
+        let sample = WriteTempGs(`import System.Diagnostics.CodeAnalysis
+@Experimental("TEST0001")
+class PreviewType { }
+class Holder { var Value PreviewType? }
+func Signature(value PreviewType?) PreviewType? { return value }
+@Experimental("TEST0001")
+func Trial() {
+}
+func Main() {
+    Trial()
+}
+`)
+        let output = Path.ChangeExtension(sample, ".dll")
+        try {
+            Assert.Equal(0, Program.Main([]string{sample, "/target:exe", "/out:$output", "/nowarn:TEST0001"}))
+            Assert.True(File.Exists(output))
+        } finally {
+            File.Delete(sample)
+            File.Delete(output)
+        }
+    }
+
+    @Fact
+    func Experimental_SeverityOverride_AllowsWarningEmit() {
+        let sample = WriteTempGs(`import System.Diagnostics.CodeAnalysis
+@Experimental("TEST0001")
+class PreviewType { }
+class Holder { var Value PreviewType? }
+func Signature(value PreviewType?) PreviewType? { return value }
+@Experimental("TEST0001")
+func Trial() {
+}
+func Main() {
+    Trial()
+}
+`)
+        let output = Path.ChangeExtension(sample, ".dll")
+        try {
+            Assert.Equal(0, Program.Main([]string{sample, "/target:exe", "/out:$output", "/gsdiag:TEST0001=warning"}))
+            Assert.True(File.Exists(output))
+        } finally {
+            File.Delete(sample)
+            File.Delete(output)
+        }
+    }
+
+    @Theory
+    @InlineData("/nowarn:GS0204")
+    @InlineData("/gsdiag:GS0204=warning")
+    func Obsolete_SeverityPolicy_AppliesToDeclarationTypeUses(option string) {
+        let sample = WriteTempGs(`@Obsolete("use {SuggestedType}", true)
+class Retired {}
+func Forward(value Retired?) Retired? { return value }
+func Main() {}
+`)
+        let output = Path.ChangeExtension(sample, ".dll")
+        try {
+            Assert.Equal(0, Program.Main([]string{sample, "/target:exe", "/out:$output", option}))
+            Assert.True(File.Exists(output))
+        } finally {
+            File.Delete(sample)
+            File.Delete(output)
+        }
+    }
+
+    @Fact
+    func Experimental_ScopedSuppression_AllowsRealDriverEmit() {
+        let sample = WriteTempGs(`import System.Diagnostics.CodeAnalysis
+@Experimental("TEST0001")
+func Trial() {
+}
+func Main() {
+    @SuppressDiagnostic("TEST0001") {
+        Trial()
+    }
+}
+`)
+        let output = Path.ChangeExtension(sample, ".dll")
+        try {
+            Assert.Equal(0, Program.Main([]string{sample, "/target:exe", "/out:$output"}))
+            Assert.True(File.Exists(output))
+        } finally {
+            File.Delete(sample)
+            File.Delete(output)
+        }
+    }
+
+    @Fact
     func Analyzer_MissingValue_ReturnsError() {
         let sample = WriteTempGs("package P\n")
         using let err = StringWriter()

@@ -115,22 +115,8 @@ internal partial class MethodBodyEmitter {
         this.il.StoreLocal(pinnedSlot) // pinned = s
         this.il.Branch(ILOpCode.Brfalse, nullLabel)
         this.il.LoadLocal(pinnedSlot)
-        // Issue #3755: probe the TARGET framework's `System.String`, not the
-        // host's. `EmitContext.CoreStringType` is already resolved from the
-        // reference closure; only this member probe still read off the host —
-        // the #3705 shape, one arm of a pair updated and the other not.
-        //
-        // `String.GetPinnableReference()` is genuinely absent from
-        // NETStandard.Library.Ref/2.1.0 even though `System.String` is present,
-        // so the host probe used to succeed and emit a MemberRef naming a
-        // method the target does not declare: a MissingMethodException at the
-        // target's runtime, with no diagnostic at compile time. #3755 ranked
-        // this site as hygiene on the grounds that its TYPE is never absent,
-        // which is true and beside the point — the member is what varies.
-        if !PinningShapes.TryGetStringGetPinnableReference(
-            this.outer.emitCtx.CoreStringType,
-            out var getPinnableReference
-        ) {
+        let getPinnableReference = node.PinnableMethod
+        if getPinnableReference == nil {
             EmitDiagnosticException.ThrowTargetFrameworkMemberUnavailable(
                 node.Syntax,
                 PinningShapes.StringGetPinnableReferenceSignature
@@ -162,36 +148,18 @@ internal partial class MethodBodyEmitter {
         let sourceSlot = this.locals[sourceVariable]
         let sourceType = node.PinnedSource.Type ??
             throw InvalidOperationException("Span-like fixed source has no type.")
-        var getPinnableReferenceToken EntityHandle
-        if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(sourceType) &&
-            MethodBodyHandleQueries.TryFindMetadataMethod(
-            sourceType,
-            "GetPinnableReference",
-            paramCount: 0,
-            requirePublicInstance: true,
-            out var mdGetPinnableReference
-        ) {
-            getPinnableReferenceToken = this.GetMetadataTokenResolverFor(sourceType).ResolveMethodToken(
-                mdGetPinnableReference,
-                sourceType
+        let getPinnableReferenceToken = if node.MetadataPinnableMethod is {} selected {
+            this.GetMetadataTokenResolverFor(selected.DeclaringType).ResolveMethodToken(
+                selected.Method,
+                selected.DeclaringType
             )
         } else {
-            let sourceClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
-                sourceType,
-                this.outer.emitCtx.References,
-                "Span-like fixed source '${sourceType.Name}' has no CLR type."
+            let method = Invariant.Required(
+                node.PinnableMethod,
+                "the binder selects the pinning method for a span-like fixed source",
+                expression: "node.PinnableMethod"
             )
-            let getPinnableReference = sourceClr.GetMethod(
-                "GetPinnableReference",
-                BindingFlags.Public | BindingFlags.Instance,
-                binder: nil,
-                types: Type.EmptyTypes,
-                modifiers: nil
-            ) ??
-                throw InvalidOperationException(
-                "Type '${sourceClr.FullName}' has no public instance GetPinnableReference() method."
-            )
-            getPinnableReferenceToken = this.outer.memberRefs.GetMethodEntityHandle(getPinnableReference, sourceType)
+            this.outer.memberRefs.GetMethodEntityHandle(method, sourceType)
         }
         // Spill the source value to a local so its address can feed the
         // instance call (`this` of a value-type method is a managed pointer).

@@ -43,9 +43,9 @@ func Helper() {
         // The whole point of #835: the recogniser must return true regardless
         // of which reflection context produced the Type instance.
         Assert.True(KnownAttributes.IsObsolete(attr))
-        Assert.True(KnownAttributes.TryGetObsolete(helper.Attributes, out var message, out var isError))
-        Assert.Equal("use Bar instead", message)
-        Assert.False(isError)
+        Assert.True(KnownAttributes.TryGetUseSiteAttribute(helper, UseSiteAttributeKind.Obsolete, out var info))
+        Assert.Equal("use Bar instead", info.Message)
+        Assert.False(info.IsError)
     }
 
     @Fact
@@ -58,9 +58,9 @@ func Helper() {
 }`
         let globalScope = BindWithMlc(source)
         let helper = globalScope.Functions.Single((f FunctionSymbol) -> f.Name == "Helper")
-        Assert.True(KnownAttributes.TryGetObsolete(helper.Attributes, out var message, out var isError))
-        Assert.Equal("use Bar instead", message)
-        Assert.True(isError)
+        Assert.True(KnownAttributes.TryGetUseSiteAttribute(helper, UseSiteAttributeKind.Obsolete, out var info))
+        Assert.Equal("use Bar instead", info.Message)
+        Assert.True(info.IsError)
     }
 
     @Fact

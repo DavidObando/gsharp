@@ -9,6 +9,17 @@ import GSharp.Core.CodeAnalysis.Syntax
 
 /// Represents a += / -= subscription to a user-defined event (ADR-0052).
 class BoundEventSubscriptionExpression : BoundExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Event)
+        recorder.Member(
+            if IsAdd {
+                Event.AddMethodSymbol
+            } else {
+                Event.RemoveMethodSymbol
+            }
+        )
+    }
+
     init(
         syntax SyntaxNode?,
         receiver BoundExpression?,

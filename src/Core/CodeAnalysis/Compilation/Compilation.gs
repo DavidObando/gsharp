@@ -107,6 +107,10 @@ open class Compilation : IDisposable {
             isLibrary bool,
             optimize bool,
             runtimeAsync bool,
+            enableTrimAnalyzer bool,
+            enableAotAnalyzer bool,
+            enableSingleFileAnalyzer bool,
+            severityOptions DiagnosticSeverityOptions?,
             warnOnMissingDocumentation bool,
             submission SubmissionBindingOptions?,
             recordMemberGroups bool,
@@ -122,6 +126,10 @@ open class Compilation : IDisposable {
             IsLibrary = isLibrary
             Optimize = optimize
             RuntimeAsync = runtimeAsync
+            EnableTrimAnalyzer = enableTrimAnalyzer
+            EnableAotAnalyzer = enableAotAnalyzer
+            EnableSingleFileAnalyzer = enableSingleFileAnalyzer
+            SeverityOptions = severityOptions
             WarnOnMissingDocumentation = warnOnMissingDocumentation
             Submission = submission
             RecordMemberGroups = recordMemberGroups
@@ -152,6 +160,18 @@ open class Compilation : IDisposable {
             get;
         }
         internal prop RuntimeAsync bool {
+            get;
+        }
+        internal prop EnableTrimAnalyzer bool {
+            get;
+        }
+        internal prop EnableAotAnalyzer bool {
+            get;
+        }
+        internal prop EnableSingleFileAnalyzer bool {
+            get;
+        }
+        internal prop SeverityOptions DiagnosticSeverityOptions? {
             get;
         }
         internal prop WarnOnMissingDocumentation bool {
@@ -188,6 +208,10 @@ open class Compilation : IDisposable {
                 IsLibrary == target.IsLibrary &&
                 Optimize == target.Optimize &&
                 RuntimeAsync == target.RuntimeAsync &&
+                EnableTrimAnalyzer == target.EnableTrimAnalyzer &&
+                EnableAotAnalyzer == target.EnableAotAnalyzer &&
+                EnableSingleFileAnalyzer == target.EnableSingleFileAnalyzer &&
+                object.ReferenceEquals(SeverityOptions, target.SeverityOptions) &&
                 WarnOnMissingDocumentation == target.WarnOnMissingDocumentation &&
                 object.ReferenceEquals(Submission, target.Submission) &&
                 RecordMemberGroups == target.RecordMemberGroups &&
@@ -424,6 +448,18 @@ open class Compilation : IDisposable {
             _runtimeAsync = value
         }
     }
+
+    /// Gets or sets whether build-time trimming use-site diagnostics are enabled.
+    prop EnableTrimAnalyzer bool
+
+    /// Gets or sets whether build-time AOT use-site diagnostics are enabled.
+    prop EnableAotAnalyzer bool
+
+    /// Gets or sets whether build-time single-file use-site diagnostics are enabled.
+    prop EnableSingleFileAnalyzer bool
+
+    /// Gets or sets the diagnostic severity policy used before emit.
+    prop SeverityOptions DiagnosticSeverityOptions?
 
     /// Gets or sets the base symbols for scoped queries, inclusion, and conditional call-site elision (ADRs 0230 and 0231).
     /// A call to a function marked
@@ -857,7 +893,14 @@ open class Compilation : IDisposable {
                         reuseCounter,
                         IsBodyOnlyDelta: isBodyOnlyReuse,
                         DirtyMembersOnly: dirtyMembersOnly,
-                        RelocatedBodyDiagnostics: relocatedBodyDiagnostics
+                        RelocatedBodyDiagnostics: relocatedBodyDiagnostics,
+                        EnableTrimAnalyzer: EnableTrimAnalyzer,
+                        EnableAotAnalyzer: EnableAotAnalyzer,
+                        EnableSingleFileAnalyzer: EnableSingleFileAnalyzer,
+                        SeverityOptions: SeverityOptions,
+                        DiagnosticSuppressions: DiagnosticSuppressions,
+                        AssemblyAttributes: declarations.AssemblyAttributes,
+                        ModuleAttributes: declarations.ModuleAttributes
                     ),
                     WorkBudget
                 )
@@ -974,7 +1017,16 @@ open class Compilation : IDisposable {
                     IsLibrary,
                     Submission,
                     EffectiveConsumerAssemblyName,
-                    ConditionalCompilation
+                    ConditionalCompilation,
+                    BodyBindingOptions(
+                        nil,
+                        nil,
+                        EnableTrimAnalyzer: EnableTrimAnalyzer,
+                        EnableAotAnalyzer: EnableAotAnalyzer,
+                        EnableSingleFileAnalyzer: EnableSingleFileAnalyzer,
+                        SeverityOptions: SeverityOptions,
+                        DiagnosticSuppressions: DiagnosticSuppressions
+                    )
                 )
             } finally {
                 recordedFailedCalls = CallCandidateRecorder.EndBody(scopeFailedCalls)
@@ -2142,6 +2194,10 @@ open class Compilation : IDisposable {
         IsLibrary,
         Optimize,
         RuntimeAsync,
+        EnableTrimAnalyzer,
+        EnableAotAnalyzer,
+        EnableSingleFileAnalyzer,
+        SeverityOptions,
         WarnOnMissingDocumentation,
         Submission,
         RecordMemberGroups,
@@ -2209,6 +2265,10 @@ open class Compilation : IDisposable {
             bound.IsLibrary == IsLibrary &&
             bound.Optimize == Optimize &&
             bound.RuntimeAsync == RuntimeAsync &&
+            bound.EnableTrimAnalyzer == EnableTrimAnalyzer &&
+            bound.EnableAotAnalyzer == EnableAotAnalyzer &&
+            bound.EnableSingleFileAnalyzer == EnableSingleFileAnalyzer &&
+            object.ReferenceEquals(bound.SeverityOptions, SeverityOptions) &&
             bound.WarnOnMissingDocumentation == WarnOnMissingDocumentation &&
             bound.Submission == nil &&
             Submission == nil &&
@@ -2415,6 +2475,10 @@ open class Compilation : IDisposable {
         successor.IsLibrary = IsLibrary
         successor.Optimize = Optimize
         successor.RuntimeAsync = RuntimeAsync
+        successor.EnableTrimAnalyzer = EnableTrimAnalyzer
+        successor.EnableAotAnalyzer = EnableAotAnalyzer
+        successor.EnableSingleFileAnalyzer = EnableSingleFileAnalyzer
+        successor.SeverityOptions = SeverityOptions
         successor.PreprocessorSymbols = PreprocessorSymbols
         successor.DebugInformation = CloneDebugInformation(DebugInformation)
         successor.WarnOnMissingDocumentation = WarnOnMissingDocumentation
@@ -2437,7 +2501,7 @@ open class Compilation : IDisposable {
     /// (cref:EmitResult) this compilation produces is already filtered;
     /// a host that assembles diagnostics from (cref:GlobalScope) and
     /// (cref:BoundProgram) itself (the language server) calls this so it
-    /// reports exactly what gsc does. Errors are never suppressed.
+    /// reports exactly what gsc does. Ordinary compiler errors are never suppressed.
     /// @param diagnostics Diagnostics produced for this compilation.
     /// @returns The diagnostics that remain visible.
     func ApplySourceSuppressions(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
@@ -2446,7 +2510,7 @@ open class Compilation : IDisposable {
         }
         var hasNonError = false
         for diagnostic in diagnostics {
-            if !diagnostic.IsError {
+            if !diagnostic.IsError || diagnostic.Descriptor?.Category == "AttributeUseSite" {
                 hasNonError = true
                 break
             }
@@ -2454,7 +2518,17 @@ open class Compilation : IDisposable {
         if !hasNonError {
             return diagnostics
         }
-        return DiagnosticSuppressions.FilterCompilerDiagnostics(diagnostics)
+        let configured = ImmutableArray.CreateBuilder[Diagnostic]()
+        for diagnostic in diagnostics {
+            if diagnostic.Descriptor?.Category == "AttributeUseSite" && SeverityOptions is {} options {
+                if options.Apply(diagnostic) is {} effective {
+                    configured.Add(effective)
+                }
+            } else {
+                configured.Add(diagnostic)
+            }
+        }
+        return DiagnosticSuppressions.FilterCompilerDiagnostics(configured.ToImmutable())
     }
 
     /// Returns a (cref:SemanticModel) answering semantic queries for
@@ -2752,10 +2826,11 @@ open class Compilation : IDisposable {
         let parseDiagnostics = SyntaxTrees.SelectMany((st SyntaxTree) -> st.Diagnostics.AsEnumerable())
         let syntaxDiagnostics = parseDiagnostics.Concat(GlobalScope.Diagnostics).ToImmutableArray()
         var program = BoundProgram
-        let allDiagnostics = syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray()
+        let allDiagnostics = ApplySourceSuppressions(syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray())
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
         }
+        let configuredDiagnostics = allDiagnostics
         let documentationDiagnostics = ValidateDocumentation(program)
         // Issue #5767: fold each conversion of a constant floating operand to its literal before
         // capture boxing and the async and iterator rewriters replace a `const` local read with a
@@ -2829,8 +2904,7 @@ open class Compilation : IDisposable {
             return (nil, program, lowerDiagnostics)
         }
         program = loweredProgram
-        let allWarnings = syntaxDiagnostics
-            .Concat(program.Diagnostics)
+        let allWarnings = configuredDiagnostics
             .Concat(documentationDiagnostics)
             .Concat(lowerDiagnostics)
             .Where((d Diagnostic) -> !d.IsError)

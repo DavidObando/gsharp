@@ -791,6 +791,10 @@ internal class PatternBinder {
                 )
                 continue
             }
+            let selection = binderCtx.UseSiteSelections(fieldSyntax.Identifier.Location)
+            selection.Member(field.Field)
+            selection.Property(field.Property)
+            selection.Property(field.ClrMember)
             fields.Add(field)
             applyPatternEffects?(fieldSyntax.Pattern, field.Pattern.Type, field.Pattern)
         }
@@ -1364,6 +1368,11 @@ internal class PatternBinder {
         let elements = ImmutableArray.CreateBuilder[BoundPattern](syntax.Elements.Count)
         for var i = 0; i < syntax.Elements.Count; i++ {
             elements.Add(boundElements[i]!!)
+        }
+        let selection = binderCtx.UseSiteSelections(syntax.Location)
+        selection.Property(lengthProperty)
+        if elements.Any((element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0) {
+            selection.Property(indexerProperty)
         }
         return BoundListPattern(
             syntax,

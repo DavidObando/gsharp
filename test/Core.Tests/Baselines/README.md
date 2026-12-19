@@ -39,6 +39,12 @@ package copy. All other reference rows and table digests, including complete
 method bodies, are unchanged. The complete sample inventory, null entries,
 hashing policy, and reference-selection policy remain unchanged.
 
+The 0.6.174 bootstrap SDK update also changes only the
+`samples/WebsiteReleaseContracts.gs` hash and its `AssemblyRef` digest.
+The bundled `Gsharp.Extensions` reference changes from `0.6.73.0` to
+`0.6.174.0`. All other reference rows and table digests, including complete
+method bodies, are unchanged.
+
 This directory holds `refactoring-baseline.json`, the committed SHA-256 digest
 for every fixture compiled by
 `test/Core.Tests/CodeAnalysis/Emit/RefactoringBaselineTests.gs`.

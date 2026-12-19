@@ -2017,6 +2017,13 @@ internal class TypeDefEmitter {
     /// Resolves the `.ctor()` token a derived class's ctor should chain to: either the base class's default
     /// ctor (already emitted) or (cref:WellKnownReferences.ObjectCtorRef).
     private func GetBaseCtorToken(classSym StructSymbol) EntityHandle {
+        if classSym.ImplicitParameterlessBaseInitializer is {} initializer {
+            return this.GetBaseInitializerCtorToken(classSym, initializer)
+        }
+        return this.GetConventionalBaseCtorToken(classSym)
+    }
+
+    private func GetConventionalBaseCtorToken(classSym StructSymbol) EntityHandle {
         // Issue #1055: the base is a CONSTRUCTED generic user class. Its ctor
         // MethodDef is keyed by the open definition, so resolve a MemberRef
         // parented at the constructed base's TypeSpec instead of falling back to
@@ -2214,8 +2221,8 @@ internal class TypeDefEmitter {
         if gsharpBase != nil && this.cache.ClassCtorHandles.TryGetValue(gsharpBase, out var defaultHandle) {
             return defaultHandle
         }
-        // Fall back to the conventional resolution (parameterless chain).
-        return this.GetBaseCtorToken(classSym)
+        // A synthesized source base constructor has no explicit symbol.
+        return this.GetConventionalBaseCtorToken(classSym)
     }
 
     /// Emits `System.Runtime.CompilerServices.IsReadOnlyAttribute` on an inline struct TypeDef.
@@ -2368,9 +2375,7 @@ internal class TypeDefEmitter {
         let obsoleteCtorRef = this.wellKnown.GetObsoleteAttributeStringBoolCtorRef()
         let obsoleteBlob = BlobBuilder()
         obsoleteBlob.WriteUInt16(0x0001)
-        obsoleteBlob.WriteSerializedString(
-            "Types with embedded references are not supported in this version of your compiler."
-        )
+        obsoleteBlob.WriteSerializedString(MetadataAttributes.ByRefLikeObsoleteMessage)
         obsoleteBlob.WriteByte(1)
         obsoleteBlob.WriteUInt16(0)
         this

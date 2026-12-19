@@ -28,6 +28,10 @@ import System.Reflection
 /// `EmitLiftedNullableClrBinary`) drive both the imported-CLR-type and
 /// same-compilation-struct cases uniformly.
 class BoundClrBinaryOperatorExpression : BoundBinaryOperationExpression {
+    internal override func RecordSelectedUseSites(recorder UseSiteSelectionRecorder) {
+        recorder.Member(Method)
+    }
+
     convenience init(
         syntax SyntaxNode?,
         operatorKind SyntaxKind,

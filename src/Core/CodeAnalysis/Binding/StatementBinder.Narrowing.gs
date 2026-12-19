@@ -12181,6 +12181,7 @@ internal partial class StatementBinder {
                 )
             }
             let result = ImmutableArray.CreateBuilder[BoundStatement](identifiers.Count + 1)
+            call.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
             result.Add(BoundExpressionStatement(nil, call))
             result.AddRange(declarations)
             statements = result.ToImmutable()

@@ -208,7 +208,8 @@ abstract class BoundTreeRewriter {
             node.IterationKind,
             body,
             node.BreakLabel,
-            node.ContinueLabel
+            node.ContinueLabel,
+            node.EnumerationWithCollection(collection)
         )
     }
 
@@ -1148,7 +1149,7 @@ abstract class BoundTreeRewriter {
             source,
             body,
             node.SourceVariable
-        )
+        ){PinnableMethod = node.PinnableMethod, MetadataPinnableMethod = node.MetadataPinnableMethod}
     }
 
     /// Rewrites a bound `await for v := range stream` statement (Phase 5.8).
@@ -1706,7 +1707,7 @@ abstract class BoundTreeRewriter {
                 node.StructType,
                 builder.ToImmutable(),
                 node.SelectedConstructor
-            )
+            ){RichObjectPlan = node.RichObjectPlan}
         }
     }
 

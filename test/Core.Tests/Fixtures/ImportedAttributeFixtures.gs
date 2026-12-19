@@ -6,6 +6,7 @@ package GSharp.Core.Tests.Fixtures
 
 import System
 import System.Collections.Generic
+import System.Diagnostics.CodeAnalysis
 
 /// A user-defined attribute carrying an explicit (cref:AttributeUsageAttribute).
 /// Regression fixture for issue #288: when this assembly is supplied as a
@@ -106,6 +107,29 @@ class ImportedGreeter {
     /// @param name The name to greet.
     /// @returns A greeting string.
     func Greet(name string) string -> "Hello, $name!"
+}
+
+/// Fixture methods used to verify imported use-site diagnostics in both metadata modes.
+@Experimental("FIXTUREEXP1")
+class ImportedExperimentalType { }
+
+class ImportedUseSiteFixture {
+    shared {
+        @Obsolete("use New")
+        func Old() { }
+
+        @Experimental("FIXTUREEXP1", UrlFormat = "https://example.test/{0}")
+        func Experimental() { }
+
+        @RequiresUnreferencedCode("reflection")
+        func Trimmed() { }
+
+        @RequiresDynamicCode("dynamic")
+        func Dynamic() { }
+
+        @RequiresAssemblyFiles
+        func SingleFile() { }
+    }
 }
 
 /// ADR-0180 / issue #3785 regression fixture: an imported (plain, non-record)
