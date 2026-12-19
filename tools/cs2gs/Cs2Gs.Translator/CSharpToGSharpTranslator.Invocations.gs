@@ -14082,7 +14082,13 @@ partial class CSharpToGSharpTranslator {
                     )
                     result = ConversionExpression(nonNullTarget, result, isCheckedReferenceCast: true)
                 } else {
-                    result = this.ReportStoreBridge(sourceSyntax, result, EnsureNonNullAssertion(result), parameter)!!
+                    result = this.ReportStoreBridge(
+                        sourceSyntax,
+                        result,
+                        EnsureNonNullAssertion(result),
+                        parameter,
+                        targetIsForwardedParameter: true
+                    )!!
                 }
             }
             return result

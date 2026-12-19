@@ -497,6 +497,13 @@ public static class C
     func ImportedNonNullBridge_UsesEffectiveParamsAndConvertedValue() {
         let librarySource = `#nullable enable
 using System.Collections;
+using System.Runtime.CompilerServices;
+[InterpolatedStringHandler]
+public struct Handler
+{
+    public Handler(int literalLength, int formattedCount, string value) { }
+    public void AppendLiteral(string value) { }
+}
 public sealed class ParamsCollection : IEnumerable
 {
     public void Add(params string[]? values) { }
@@ -530,6 +537,7 @@ public static class Api
     public static void Converted(Box value) { }
     public static void SafeConversion(SafeBox value) { }
     public static void NullableInput(NullableInputBox value) { }
+    public static void Write(string? value, [InterpolatedStringHandlerArgument("value")] Handler handler) { }
     public static void AcceptObject(object value) { }
     public static bool Check(string value) => true;
     public static bool CheckObject(object value) => true;
@@ -597,6 +605,13 @@ public static class C
         var victim = HolderValue();
         if (victim?.Item == 1 && Api.CheckObject(victim)) { }
     }
+#nullable enable
+    public static void HandlerTest(string? input)
+    {
+#nullable disable
+        Api.Write(ExpandedValue(), $"hello");
+        Api.Write(input, $"hello");
+    }
 }
 `
         let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)}, references)
@@ -619,7 +634,9 @@ public static class C
                 "ExpandedValue()",
                 "nullCheck",
                 "changed",
-                "victim"
+                "victim",
+                "ExpandedValue()",
+                "input"
             },
             sites.Select(
                 (site TranslationDiagnostic) -> source.Substring(
@@ -639,7 +656,9 @@ public static class C
                 Expected(source, "ExpandedValue());\n        Api.NullableInput"),
                 Expected(source, "nullCheck))"),
                 Expected(source, "changed))"),
-                Expected(source, "victim))")
+                Expected(source, "victim))"),
+                Expected(source, "ExpandedValue(), $\"hello\""),
+                Expected(source, "input, $\"hello\"")
             },
             sites.Select((site TranslationDiagnostic) -> Position(site))
         )
@@ -647,15 +666,28 @@ public static class C
         Assert.Contains("parameter 'value'", sites[4].Message, StringComparison.Ordinal)
         Assert.Contains("SafeBox", sites[6].Message, StringComparison.Ordinal)
         Assert.Contains("parameter 'value'", sites[6].Message, StringComparison.Ordinal)
+        Assert.Contains("Handler", sites[10].Message, StringComparison.Ordinal)
+        Assert.Contains("parameter 'value'", sites[10].Message, StringComparison.Ordinal)
+        Assert.Contains("Handler", sites[11].Message, StringComparison.Ordinal)
         Assert.Contains("ExpandedValue()!!", printed)
         Assert.Contains("CollectionValue()!!", printed)
         Assert.Contains("GenericValue()!!", printed)
+        Assert.Contains("Handler(5, 0, __handler0!!)", printed)
+        Assert.Contains("Handler(5, 0, __handler2!!)", printed)
         Assert.Contains("if guarded?.Length == 1 && Api.Check(guarded!!) {", printed)
         Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity))
-        let quietContext = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let quietProject = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)}, references)
+        let quietDocument = Assert.Single(quietProject.Documents)
+        let quietContext = TranslationContext(
+            quietProject.Compilation,
+            quietDocument.SemanticModel,
+            quietDocument.FilePath
+        )
         {
             using let suppressed = quietContext.SuspendDiagnostics()
-            let quietPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, quietContext))
+            let quietPrinted = GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(quietDocument, quietContext)
+            )
             Assert.Equal(Encoding.UTF8.GetBytes(printed), Encoding.UTF8.GetBytes(quietPrinted))
         }
     }

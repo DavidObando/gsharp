@@ -41,6 +41,7 @@ partial class CSharpToGSharpTranslator {
         /// @param targetSymbol The slot's symbol, or `null` when unknown.
         /// @param knownSlotType The element type a collection-expression translation resolved, or `null`.
         /// @param projection The asserted synthesized member path, or null for the source value.
+        /// @param targetIsForwardedParameter The target receives a captured argument rather than a direct source argument.
         /// @returns [`bridged`](paramref), unchanged.
         private func ReportStoreBridge(
             value ExpressionSyntax?,
@@ -48,7 +49,8 @@ partial class CSharpToGSharpTranslator {
             bridged GExpression?,
             targetSymbol ISymbol?,
             knownSlotType ITypeSymbol? = nil,
-            projection string? = nil
+            projection string? = nil,
+            targetIsForwardedParameter bool = false
         ) GExpression? {
             var targetSymbol = targetSymbol
             var knownSlotType = knownSlotType
@@ -69,7 +71,10 @@ partial class CSharpToGSharpTranslator {
             // A nullable converted value, not the pre-conversion operand, is asserted here.
             let nullableConversionResult = materializedResult &&
                 UnwrapTranslatedValue(assertion.Operand) is ConversionExpression{TargetType: {IsNullable: true}}
-            if !operatorInput && !materializedResult && object.ReferenceEquals(assertion.Operand, original) {
+            if !operatorInput && !targetIsForwardedParameter && !materializedResult && object.ReferenceEquals(
+                assertion.Operand,
+                original
+            ) {
                 let conversionTarget ITypeSymbol? = knownSlotType ?? this.GetFixedElementDestinationType(
                     value,
                     targetSymbol
@@ -92,7 +97,7 @@ partial class CSharpToGSharpTranslator {
                     parameter,
                     knownSlotType,
                     nullableConversionResult,
-                    operatorInput
+                    operatorInput || targetIsForwardedParameter
                 )
             }
             if !operatorInput {
@@ -131,7 +136,7 @@ partial class CSharpToGSharpTranslator {
             parameter IParameterSymbol,
             knownSlotType ITypeSymbol?,
             nullableConversionResult bool,
-            operatorInput bool
+            isNonSyntacticParameter bool
         ) {
             let nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
             if nullableContext.HasFlag(NullableContext.AnnotationsEnabled) || nullableContext.HasFlag(
@@ -180,7 +185,7 @@ partial class CSharpToGSharpTranslator {
             ) ||
                 !NullabilityImportAdapter.IsDeclaredNonNull(declaredSlotType) ||
                 NullabilityImportAdapter.IsDeclaredNullable(effectiveSlotType) ||
-                (!operatorInput && !SymbolEqualityComparer.Default.Equals(store, parameter)) {
+                (!isNonSyntacticParameter && !SymbolEqualityComparer.Default.Equals(store, parameter)) {
                 return
             }
             if !nullableConversionResult &&
