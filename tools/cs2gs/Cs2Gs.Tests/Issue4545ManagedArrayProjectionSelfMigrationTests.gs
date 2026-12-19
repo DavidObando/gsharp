@@ -64,10 +64,56 @@ class Issue4545ManagedArrayProjectionSelfMigrationTests {
             preservePartialParts: true,
             "CSharpToGSharpTranslator.Invocations"
         )
+        let diagnostics = own["CSharpToGSharpTranslator.Invocations"].Diagnostics
         Assert.DoesNotContain(
-            own["CSharpToGSharpTranslator.Invocations"].Diagnostics,
-            (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                d.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
         )
+        let bridges = diagnostics.Where(
+            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+        )
+            .ToList()
+        if SelfMigratedCompilerSource.IsGSharp {
+            Assert.Empty(bridges)
+        } else {
+            let positions = bridges.Select((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition)
+                .Select((p Microsoft.CodeAnalysis.Text.LinePosition) -> "${p.Line + 1}:${p.Character + 1}")
+            Assert.Equal(
+                []string{
+                    "205:25",
+                    "290:21",
+                    "982:56",
+                    "1158:17",
+                    "1407:82",
+                    "1413:109",
+                    "1530:41",
+                    "1589:32",
+                    "1597:28",
+                    "2994:39",
+                    "3034:38",
+                    "3034:67",
+                    "3089:35",
+                    "3551:122",
+                    "3682:34",
+                    "4381:38",
+                    "6184:21",
+                    "6666:21",
+                    "6672:21",
+                    "6834:21",
+                    "7184:44",
+                    "7399:35",
+                    "7405:35"
+                },
+                positions
+            )
+            Assert.All(bridges, (d TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, d.Severity))
+            let first = Assert.Single(
+                bridges.Where((d TranslationDiagnostic) -> d.Location!!.GetLineSpan().StartLinePosition.Line == 204)
+            )
+            Assert.Contains("List<GExpression>.Add(GExpression) parameter 'item'", first.Message)
+            Assert.Contains("this.BuildOptionalParameterDefault(", first.Message)
+        }
         let invocations = SelfMigratedCompilerSource.Compact(own["CSharpToGSharpTranslator.Invocations"].Text)
         let recordTypeParameters = invocations.IndexOf("letRecordWidenedTypeParameters", StringComparison.Ordinal)
         let recordArguments = invocations.IndexOf("letRecordWidenedArguments", StringComparison.Ordinal)

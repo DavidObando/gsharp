@@ -494,6 +494,156 @@ public static class C
     }
 
     @Fact
+    func ImportedNonNullBridge_UsesEffectiveParamsAndConvertedValue() {
+        let librarySource = `#nullable enable
+using System.Collections;
+public sealed class ParamsCollection : IEnumerable
+{
+    public void Add(params string[]? values) { }
+    public IEnumerator GetEnumerator() => System.Array.Empty<object>().GetEnumerator();
+}
+public sealed class GenericParams<T> where T : class
+{
+    public void Add(params T[]? values) { }
+}
+public sealed class NullableGenericParams<T> where T : class
+{
+    public void Add(params T?[]? values) { }
+}
+public sealed class Box
+{
+    public static implicit operator Box?(string value) => null;
+}
+public sealed class SafeBox
+{
+    public static implicit operator SafeBox(string value) => new();
+}
+public static class Api
+{
+    public static void Expanded(params string[]? values) { }
+    public static void NullableElements(params string?[]? values) { }
+    public static void RequiredArray(params string[] values) { }
+    public static void Converted(Box value) { }
+    public static void SafeConversion(SafeBox value) { }
+    public static void AcceptObject(object value) { }
+    public static bool Check(string value) => true;
+    public static bool CheckObject(object value) => true;
+}
+`
+        let library = CSharpCompilation.Create(
+            "Issue6604EffectiveValue",
+            []SyntaxTree{CSharpSyntaxTree.ParseText(librarySource, CSharpParseOptions(LanguageVersion.Latest))},
+            CSharpProjectLoader.RuntimeReferences(),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        using let image = MemoryStream()
+        let emitted = library.Emit(image)
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        let references = CSharpProjectLoader
+            .RuntimeReferences()
+            .Append(MetadataReference.CreateFromImage(image.ToArray()))
+            .ToList()
+        let source = `#nullable enable
+public sealed class ConversionTrap
+{
+    public static implicit operator int(ConversionTrap? value) => 1;
+}
+public sealed class Holder { public ConversionTrap? Item => null; }
+public static class C
+{
+    private static Holder? HolderValue() => null;
+    private static string? ExpandedValue() => null;
+    private static string? CollectionValue() => null;
+    private static string? GenericValue() => null;
+    private static string[]? ArrayValue() => null;
+    private static string[]? RequiredArrayValue() => null;
+    private static void SourceSink(string value) { }
+#nullable disable
+    public static void Run()
+    {
+        Api.Expanded("safe", ExpandedValue());
+        var collection = new ParamsCollection { { "safe", CollectionValue() } };
+        new GenericParams<string>().Add("safe", GenericValue());
+        new NullableGenericParams<string>().Add("safe", GenericValue());
+        Api.Expanded(ArrayValue());
+        var directArrayCollection = new ParamsCollection { { ArrayValue() } };
+        Api.Expanded(ExpandedValue()!);
+        Api.NullableElements(ExpandedValue());
+        Api.RequiredArray(RequiredArrayValue());
+        Api.Converted("nil");
+        Api.Converted("asserted operand"!);
+        Api.SafeConversion("safe");
+        SourceSink(ExpandedValue());
+        var guarded = ExpandedValue();
+        if (guarded != null) Api.Expanded("safe", guarded);
+        if (guarded?.Length == 1 && Api.Check(guarded)) { }
+        var nullCheck = ExpandedValue();
+        if (nullCheck?.Length == null && Api.Check(nullCheck)) { }
+        var changed = ExpandedValue();
+        if (changed?.Length == 1 && ((changed = null) == null) && Api.Check(changed)) { }
+        var victim = HolderValue();
+        if (victim?.Item == 1 && Api.CheckObject(victim)) { }
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", source)}, references)
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let sites = context
+            .Diagnostics
+            .Where((diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE")
+            .ToList()
+        Assert.Equal(
+            []string{
+                "ExpandedValue()",
+                "CollectionValue()",
+                "GenericValue()",
+                "RequiredArrayValue()",
+                "\"nil\"",
+                "\"asserted operand\"!",
+                "nullCheck",
+                "changed",
+                "victim"
+            },
+            sites.Select(
+                (site TranslationDiagnostic) -> source.Substring(
+                    site.Location!!.SourceSpan.Start,
+                    site.Location!!.SourceSpan.Length
+                )
+            )
+        )
+        Assert.Equal(
+            []string{
+                Expected(source, "ExpandedValue());"),
+                Expected(source, "CollectionValue() }"),
+                Expected(source, "GenericValue());"),
+                Expected(source, "RequiredArrayValue());"),
+                Expected(source, "\"nil\""),
+                Expected(source, "\"asserted operand\"!"),
+                Expected(source, "nullCheck))"),
+                Expected(source, "changed))"),
+                Expected(source, "victim))")
+            },
+            sites.Select((site TranslationDiagnostic) -> Position(site))
+        )
+        Assert.Contains("parameter 'values'", sites[0].Message, StringComparison.Ordinal)
+        Assert.Contains("parameter 'value'", sites[4].Message, StringComparison.Ordinal)
+        Assert.Contains("ExpandedValue()!!", printed)
+        Assert.Contains("CollectionValue()!!", printed)
+        Assert.Contains("GenericValue()!!", printed)
+        Assert.Contains("if guarded?.Length == 1 && Api.Check(guarded!!) {", printed)
+        Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity))
+        let quietContext = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        {
+            using let suppressed = quietContext.SuspendDiagnostics()
+            let quietPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, quietContext))
+            Assert.Equal(Encoding.UTF8.GetBytes(printed), Encoding.UTF8.GetBytes(quietPrinted))
+        }
+    }
+
+    @Fact
     func ObliviousConstructedTypeParameterSlot_PassesNullWithoutBridge() {
         let directory = Path.Combine(AppContext.BaseDirectory, "issue4612-oblivious-slot", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory)
@@ -797,10 +947,10 @@ public sealed class LocalDerived<T> : NonNullBase<T> where T : class
             )
             AssertProcess(migration)
             let id = CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
-            Assert.True(Regex.Matches(migration.Output, Regex.Escape(id)).Count == 4, migration.Output)
+            Assert.True(Regex.Matches(migration.Output, Regex.Escape(id + " (non-fatal)")).Count == 4, migration.Output)
             let logs = Directory.GetFiles(artifacts, "translate.log", SearchOption.AllDirectories)
             let log = File.ReadAllText(Assert.Single(logs))
-            Assert.Equal(4, Regex.Matches(log, Regex.Escape(id)).Count)
+            Assert.Equal(4, Regex.Matches(log, Regex.Escape(id + " (non-fatal)")).Count)
             for site in bridgeSites {
                 let position = Position(site).Replace(":", ",", StringComparison.Ordinal)
                 Assert.Contains("Probe.cs($position)", log)

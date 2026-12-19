@@ -61,7 +61,15 @@ partial class CSharpToGSharpTranslator {
             }
             var operatorInput = targetSymbol is IParameterSymbol{ContainingSymbol: IMethodSymbol operatorMethod} &&
                 operatorMethod.MethodKind == MethodKind.Conversion
-            if !operatorInput && object.ReferenceEquals(assertion.Operand, original) {
+            let materializedResult = this.state.MaterializedConversionResults.ContainsKey(bridged) ||
+                (
+                original != nil &&
+                    this.state.MaterializedConversionResults.ContainsKey(UnwrapTranslatedValue(original)!!)
+            )
+            // A nullable converted value, not the pre-conversion operand, is asserted here.
+            let nullableConversionResult = materializedResult &&
+                UnwrapTranslatedValue(assertion.Operand) is ConversionExpression{TargetType: {IsNullable: true}}
+            if !operatorInput && !materializedResult && object.ReferenceEquals(assertion.Operand, original) {
                 let conversionTarget ITypeSymbol? = knownSlotType ?? this.GetFixedElementDestinationType(
                     value,
                     targetSymbol
@@ -78,7 +86,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if !operatorInput && projection == nil && targetSymbol is IParameterSymbol parameter {
-                this.ReportImportedNonNullBridge(value, original, parameter, knownSlotType)
+                this.ReportImportedNonNullBridge(value, original, parameter, knownSlotType, nullableConversionResult)
             }
             if !operatorInput {
                 let (finalStore, resolvedSlotType) = this.ResolveFinalStore(value)
@@ -114,47 +122,85 @@ partial class CSharpToGSharpTranslator {
             value ExpressionSyntax,
             original GExpression?,
             parameter IParameterSymbol,
-            knownSlotType ITypeSymbol?
+            knownSlotType ITypeSymbol?,
+            nullableConversionResult bool
         ) {
             let nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
-            let node = OutermostTransparentNode(value, stopAtAssignment: true)
             if nullableContext.HasFlag(NullableContext.AnnotationsEnabled) || nullableContext.HasFlag(
                 NullableContext.WarningsEnabled
             ) ||
-                value is PostfixUnaryExpressionSyntax &&
-                value.IsKind(SyntaxKind.SuppressNullableWarningExpression) || !this.TargetContractIsFrozenInMetadata(
-                parameter
-            ) ||
-                !NullabilityImportAdapter.IsDeclaredNonNull(
+                !this.TargetContractIsFrozenInMetadata(parameter.ContainingSymbol) ||
+                SymbolEqualityComparer.Default.Equals(parameter.ContainingAssembly, this.context.Compilation.Assembly) {
+                return
+            }
+            let node = OutermostTransparentNode(value, stopAtAssignment: true)
+            if node == nil {
+                return
+            }
+            let (store, resolvedSlotType) = this.ResolveStoreAtNode(node, value)
+            let parameterType = TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            let expanded = parameter.IsParams &&
+                (
+                this.IsExpandedParamsArgument(value, parameter) ||
+                    (
+                    resolvedSlotType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                        resolvedSlotType,
+                        parameterType
+                    )
+                )
+            )
+            let declaredSlotType = if expanded {
+                GetParamsElementType(parameter.OriginalDefinition)
+            } else {
                 TranslationContext.GetRawCSharpParameterType(
                     parameter.OriginalDefinition,
                     RawRoslynTypeReason.PrePassAnalysis
                 )
-            ) ||
-                NullabilityImportAdapter.IsDeclaredNullable(
-                knownSlotType ?? TranslationContext.GetRawCSharpParameterType(
-                    parameter,
-                    RawRoslynTypeReason.PrePassAnalysis
+            }
+            let effectiveSlotType = if expanded {
+                resolvedSlotType ?? knownSlotType ?? GetParamsElementType(parameter)
+            } else {
+                knownSlotType ?? parameterType
+            }
+            if (
+                !nullableConversionResult && value is PostfixUnaryExpressionSyntax && value.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
                 )
             ) ||
-                node == nil ||
-                !SymbolEqualityComparer.Default.Equals(this.ResolveStoreAtNode(node, value).Store, parameter) ||
-                this.context.IsFlowNonNull(value) || this.GSharpExpressionIsStaticallyNonNull(value, original) ||
-                this.IsLazyInitGuardedFieldUse(value) || this.IsNullGuardNarrowedFieldUse(value) ||
-                !(
-                this.NullableReferenceValueMayBeNull(
+                !NullabilityImportAdapter.IsDeclaredNonNull(declaredSlotType) ||
+                NullabilityImportAdapter.IsDeclaredNullable(effectiveSlotType) ||
+                !SymbolEqualityComparer.Default.Equals(store, parameter) {
+                return
+            }
+            if !nullableConversionResult &&
+                (
+                this.context.IsFlowNonNull(value) || ObliviousNullabilityAnalyzer.NullGuardDominatingRead(
                     value,
-                    respectDeclaredAnnotations: true,
-                    respectDeclaredCallResults: true
+                    this.context.SemanticModel,
+                    includeConditionalValueTests: true
+                ) != nil ||
+                    this.GSharpExpressionIsStaticallyNonNull(value, original) || this.IsLazyInitGuardedFieldUse(
+                    value
                 ) ||
-                    this.IsNullablePromotedValue(value)
+                    this.IsNullGuardNarrowedFieldUse(value) ||
+                    !(
+                    this.NullableReferenceValueMayBeNull(
+                        value,
+                        respectDeclaredAnnotations: true,
+                        respectDeclaredCallResults: true
+                    ) ||
+                        this.IsNullablePromotedValue(value)
+                )
             ) {
                 return
             }
             let target = parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)
             this.context.ReportOnce(
                 TranslationDiagnostic(
-                    "ImportedNonNullBridge",
+                    CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId,
                     "A fail-fast '!!' on '$value' passed to $target parameter '${parameter.Name}' can throw where C# passes null.",
                     value.GetLocation(),
                     TranslationSeverity.Warning
