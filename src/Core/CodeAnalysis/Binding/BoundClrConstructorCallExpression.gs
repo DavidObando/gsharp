@@ -21,8 +21,10 @@ class BoundClrConstructorCallExpression : BoundExpression {
         constructor ConstructorInfo,
         arguments ImmutableArray[BoundExpression],
         resultType TypeSymbol,
-        argumentRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
+        argumentRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
+        functionLocalEscape bool = false
     ) : base(syntax) {
+        FunctionLocalEscape = functionLocalEscape
         ClrType = clrType
         Constructor = constructor
         Arguments = arguments
@@ -33,6 +35,8 @@ class BoundClrConstructorCallExpression : BoundExpression {
             argumentRefKinds
         }
     }
+
+    internal prop FunctionLocalEscape bool
 
     prop ClrType Type {
         get;
@@ -62,5 +66,13 @@ class BoundClrConstructorCallExpression : BoundExpression {
 
     /// Creates a copy of this constructor call with rewritten arguments.
     internal func WithArguments(arguments ImmutableArray[BoundExpression]) BoundClrConstructorCallExpression ->
-    BoundClrConstructorCallExpression(Syntax, ClrType, Constructor, arguments, _type, ArgumentRefKinds)
+    BoundClrConstructorCallExpression(
+        Syntax,
+        ClrType,
+        Constructor,
+        arguments,
+        _type,
+        ArgumentRefKinds,
+        FunctionLocalEscape
+    )
 }

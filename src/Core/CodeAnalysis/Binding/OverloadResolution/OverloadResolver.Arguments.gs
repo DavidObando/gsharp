@@ -73,7 +73,7 @@ internal partial class OverloadResolver {
         }
         let paramsIndex = parameters.Length - 1
         let paramArrayType = parameters[paramsIndex].ParameterType
-        let elementClrType Type? = paramArrayType.GetElementType()
+        let elementClrType Type? = ClrOverloadResolution.GetParamsElementClrType(paramArrayType)
         let PeelParamsSliceElement = func (paramType TypeSymbol?) TypeSymbol? {
             if paramType == nil {
                 return nil
@@ -82,13 +82,16 @@ internal partial class OverloadResolver {
             if current is SliceTypeSymbol slice {
                 return slice.ElementType
             }
-            if current.HasNullabilityAnnotation {
-                let elements = current.GetElementPositions()
-                if elements.Length == 1 {
-                    return elements[0]
-                }
+            let elements = current.GetElementPositions()
+            if elements.Length == 1 {
+                return elements[0]
             }
-            return nil
+            let element = VariadicCarriers.GetElementType(current)
+            return if element != TypeSymbol.Error {
+                element
+            } else {
+                nil
+            }
         }
         var overrideParamType TypeSymbol? = nil
         parameterTypeOverrides?.TryGetValue(paramsIndex, out overrideParamType)
@@ -126,9 +129,9 @@ internal partial class OverloadResolver {
                 paramsMethod.GetGenericMethodDefinition()
             }
             let openParameters = openMethod.GetParameters()
-            if paramsIndex >= 0 &&
-                paramsIndex < openParameters.Length &&
-                openParameters[paramsIndex].ParameterType.IsArray {
+            if paramsIndex >= 0 && paramsIndex < openParameters.Length && ClrOverloadResolution.GetParamsElementClrType(
+                openParameters[paramsIndex].ParameterType
+            ) != nil {
                 let effectiveMethodTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
                     paramsMethod,
                     symbolicMethodTypeArgs
@@ -153,6 +156,44 @@ internal partial class OverloadResolver {
             }
         }
         let sliceType = SliceTypeSymbol.Get(elementTypeSymbol)
+        let carrierType = overrideParamType ??
+            (
+            if method != nil {
+                MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                    receiverType,
+                    method,
+                    paramsIndex,
+                    symbolicMethodTypeArgs
+                )
+            } else {
+                ClrNullability.GetParameterTypeSymbol(parameters[paramsIndex])
+            }
+        ) ??
+            ClrNullability.GetParameterTypeSymbol(parameters[paramsIndex])
+        let WrapCarrier = func (array BoundExpression) BoundExpression {
+            return if paramArrayType.IsArray {
+                array
+            } else if VariadicCarriers.TryGetCollectionBuilder(paramArrayType, out _, out _) {
+                VariadicCarriers.WrapCollectionBuilder(
+                    conversions,
+                    Diagnostics,
+                    callSyntax,
+                    carrierType,
+                    elementTypeSymbol,
+                    array
+                )
+            } else {
+                VariadicCarriers.WrapPackedArray(
+                    conversions,
+                    Diagnostics,
+                    callSyntax,
+                    carrierType,
+                    array,
+                    functionLocalEscape: array is not BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}},
+                    mutableInterfaceList: true
+                )
+            }
+        }
         // Issue #506 follow-up: when a parameter mapping is supplied (named
         // arguments combined with `params` expansion) the input arguments are
         // in source order and may bind to any non-params parameter; the source
@@ -183,10 +224,8 @@ internal partial class OverloadResolver {
                     )
                 )
             }
-            ordered[paramsIndex] = BoundArrayCreationExpression(
-                callSyntax,
-                sliceType,
-                paramsElementBuilder.ToImmutable()
+            ordered[paramsIndex] = WrapCarrier(
+                BoundArrayCreationExpression(callSyntax, sliceType, paramsElementBuilder.ToImmutable())
             )
             for var i = 0; i < parameters.Length; i++ {
                 if ordered[i] == nil {
@@ -240,7 +279,7 @@ internal partial class OverloadResolver {
                 )
             )
         }
-        result.Add(arrayExpr)
+        result.Add(WrapCarrier(arrayExpr))
         return result.MoveToImmutable()
     }
 

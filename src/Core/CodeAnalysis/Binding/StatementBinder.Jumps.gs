@@ -5228,6 +5228,9 @@ internal partial class StatementBinder {
                 case conv is BoundConversionExpression {
                     return ReadPostArgumentRefTargetEscapeScope(conv.Expression, state, visited)
                 }
+                case BoundClrConstructorCallExpression{FunctionLocalEscape: true} {
+                    return true
+                }
                 default {
                     if RefCapabilities.TryGetRefReturnEscapeSources(
                         expression,
@@ -6197,7 +6200,7 @@ internal partial class StatementBinder {
                     )
                 }
                 case clrCtor is BoundClrConstructorCallExpression {
-                    return EvaluateCallLike(
+                    let scoped = EvaluateCallLike(
                         clrCtor,
                         receiver: nil,
                         isReadOnlyMember: false,
@@ -6209,6 +6212,7 @@ internal partial class StatementBinder {
                         emitDiagnostics,
                         visited
                     )
+                    return scoped || clrCtor.FunctionLocalEscape
                 }
                 case chain is BoundConstructorChainingExpression {
                     let thisReceiver = if function?.ThisParameter is {} thisParam {

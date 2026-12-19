@@ -1157,7 +1157,7 @@ internal shared class ClrOverloadResolution {
             return false
         }
         let paramType Type? = parameter.ParameterType
-        if paramType == nil || !paramType.IsArray || paramType.GetArrayRank() != 1 {
+        if paramType == nil || GetParamsElementClrType(paramType) == nil {
             return false
         }
         var attrs IList[CustomAttributeData]?
@@ -1171,11 +1171,45 @@ internal shared class ClrOverloadResolution {
         }
         for var i = 0; i < attrs.Count; i++ {
             let name = attrs[i]?.AttributeType?.FullName
-            if string.Equals(name, "System.ParamArrayAttribute", StringComparison.Ordinal) {
+            if paramType.IsArray && string.Equals(name, "System.ParamArrayAttribute", StringComparison.Ordinal) ||
+                !paramType.IsArray &&
+                string.Equals(
+                name,
+                "System.Runtime.CompilerServices.ParamCollectionAttribute",
+                StringComparison.Ordinal
+            ) {
                 return true
             }
         }
         return false
+    }
+
+    internal func GetParamsElementClrType(type Type) Type? {
+        if type.IsArray {
+            return if type.GetArrayRank() == 1 {
+                type.GetElementType()
+            } else {
+                nil
+            }
+        }
+        if !type.IsGenericType {
+            return nil
+        }
+        let name = type.GetGenericTypeDefinition().FullName
+        if name is "System.Span`1" or
+            "System.ReadOnlySpan`1" or
+            "System.Collections.Generic.IEnumerable`1" or
+            "System.Collections.Generic.IReadOnlyCollection`1" or
+            "System.Collections.Generic.IReadOnlyList`1" or
+            "System.Collections.Generic.ICollection`1" or
+            "System.Collections.Generic.IList`1" or
+            "System.Collections.Generic.List`1" {
+            return type.GetGenericArguments()[0]
+        }
+        if VariadicCarriers.TryGetCollectionBuilder(type, out var element, out _) {
+            return element
+        }
+        return nil
     }
 
     /// Issue #506: returns the position of the trailing `params T[]`
@@ -7018,7 +7052,7 @@ internal shared class ClrOverloadResolution {
         var declaredParameter = parameters[parameterIndex].ParameterType
         if isExpanded &&
             IsParamsArrayParameter(parameters[parameterIndex]) &&
-            declaredParameter.GetElementType() is {} elementType {
+            GetParamsElementClrType(declaredParameter) is {} elementType {
             declaredParameter = elementType
         }
         declaredParameter = PeelByRef(declaredParameter) ?? declaredParameter
@@ -7341,7 +7375,7 @@ internal shared class ClrOverloadResolution {
         if !IsParamsArrayParameter(parameters[paramsIndex]) {
             return
         }
-        let elementType Type? = parameters[paramsIndex].ParameterType.GetElementType()
+        let elementType Type? = GetParamsElementClrType(parameters[paramsIndex].ParameterType)
         if elementType == nil {
             return
         }
@@ -7544,7 +7578,7 @@ internal shared class ClrOverloadResolution {
         if !IsParamsArrayParameter(parameters[paramsIndex]) {
             return false
         }
-        let elementType Type? = parameters[paramsIndex].ParameterType.GetElementType()
+        let elementType Type? = GetParamsElementClrType(parameters[paramsIndex].ParameterType)
         if elementType == nil {
             return false
         }
@@ -8155,6 +8189,44 @@ internal shared class ClrOverloadResolution {
                 )
             }
         }
+        // C# 13 compares the collection carriers only after the other tie-breaks.
+        if pool.Count > 1 {
+            let preferred = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ]()
+            for candidate in pool {
+                var dominated = false
+                if candidate.IsExpanded {
+                    for other in pool {
+                        if other.IsExpanded && !object.ReferenceEquals(candidate.Method, other.Method) &&
+                            BetterExpandedSpanCollection(
+                            other.Method,
+                            other.ParamTypes,
+                            other.Mapping,
+                            candidate.Method,
+                            candidate.ParamTypes,
+                            candidate.Mapping
+                        ) {
+                            dominated = true
+                            break
+                        }
+                    }
+                }
+                if !dominated {
+                    preferred.Add(candidate)
+                }
+            }
+            if preferred.Count > 0 && preferred.Count < pool.Count {
+                pool = preferred
+            }
+            if pool.Count == 1 {
+                return Result[T].Single(
+                    pool[0].Method,
+                    BuildMappingArray(pool[0].Mapping, argumentNames),
+                    pool[0].IsExpanded
+                )
+            }
+        }
         // Phase 2g — the full NuGet transitive closure can surface the exact
         // same method more than once: e.g. `MemoryExtensions.AsSpan` reachable
         // via both `System.Memory` and a type-forwarding facade, or
@@ -8205,6 +8277,57 @@ internal shared class ClrOverloadResolution {
         )
             .ToImmutableArray()
         return Result[T].AmbiguousResult(ambiguous)
+    }
+
+    private func BetterExpandedSpanCollection(
+        better MethodBase,
+        betterTypes[]Type,
+        betterMapping[]?int32,
+        worse MethodBase,
+        worseTypes[]Type,
+        worseMapping[]?int32
+    ) bool {
+        let betterParams = better.GetParameters()
+        let worseParams = worse.GetParameters()
+        if betterParams.Length == 0 || worseParams.Length == 0 || betterTypes.Length != worseTypes.Length {
+            return false
+        }
+        let betterIndex = betterParams.Length - 1
+        let worseIndex = worseParams.Length - 1
+        let betterCarrier = betterParams[betterIndex].ParameterType
+        let worseCarrier = worseParams[worseIndex].ParameterType
+        let betterElement = GetParamsElementClrType(betterCarrier)
+        let worseElement = GetParamsElementClrType(worseCarrier)
+        if betterElement == nil || worseElement == nil || !ClrTypeUtilities.AreSame(betterElement, worseElement) {
+            return false
+        }
+        for var i = 0; i < betterTypes.Length; i++ {
+            if !ClrTypeUtilities.AreSame(betterTypes[i], worseTypes[i]) ||
+                ((betterMapping?[i] ?? i) >= betterIndex) != ((worseMapping?[i] ?? i) >= worseIndex) {
+                return false
+            }
+        }
+        let betterName = if betterCarrier.IsGenericType {
+            betterCarrier.GetGenericTypeDefinition().FullName
+        } else {
+            nil
+        }
+        let worseName = if worseCarrier.IsGenericType {
+            worseCarrier.GetGenericTypeDefinition().FullName
+        } else {
+            nil
+        }
+        return betterName == "System.ReadOnlySpan`1" &&
+            worseName == "System.Span`1" ||
+            (betterName is "System.ReadOnlySpan`1" or "System.Span`1") &&
+            (
+            worseCarrier.IsArray ||
+                worseName is "System.Collections.Generic.IEnumerable`1" or
+                "System.Collections.Generic.IReadOnlyCollection`1" or
+                "System.Collections.Generic.IReadOnlyList`1" or
+                "System.Collections.Generic.ICollection`1" or
+                "System.Collections.Generic.IList`1"
+        )
     }
 
     /// Determines whether two applicable candidates are the same logical method
