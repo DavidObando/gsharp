@@ -24,8 +24,8 @@ It substitutes a compatible static interceptor for the original static call and 
 It reports GS0649 for duplicate, stale, unsupported, or incompatible mappings.
 The host reports GS9210 when it cannot map an intercepted projected location.
 The current implementation supports only the call and signature shapes that it validates; it does not claim general C# interceptor compatibility.
-It omits delegate witnesses when the handler cannot be recovered or has parameter attributes or defaults, rather than projecting a different handler contract.
-The original call remains unchanged in those cases.
+It omits delegate witnesses for method groups, open types, unrecoverable handlers, or handlers with parameter attributes or defaults, rather than projecting a different handler contract.
+The original call remains unchanged in those cases. Calls in field, static, and base-constructor initializers are not projected or intercepted.
 
 ## Consequences
 

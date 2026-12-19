@@ -113,11 +113,19 @@ shared class Program {
     @InlineData("interface")
     @InlineData("unmanaged")
     @InlineData("async-original")
+    @InlineData("ref-original")
     func UnsupportedInterceptorSignatures_AreRejected(kind string) {
         let source = if kind == "async-original" {
             `package App
 shared class Origin { public async func Original(value int32) int32 -> value }
 func Run() -> Origin.Original(2)`
+        } else if kind == "ref-original" {
+            `package App
+shared class Origin {
+    private var item int32
+    public func Original(value int32) ref int32 { return ref item }
+}
+func Run() int32 -> Origin.Original(2)`
         } else {
             `package App
 func Run() int32 -> System.Math.Abs(-2)`
@@ -224,7 +232,10 @@ func Run() {
             GsToCSharpProjection.ProjectToCSharp(optionalCompilation),
             StringComparison.Ordinal
         )
-        let plain = source.Replace("@Description(\"metadata\") ", "")
+        let plain = source.Replace("@Description(\"metadata\") ", "").Replace(
+            "let handler Func[string, string] = Handler",
+            "let handler Func[string, string] = (value string) -> value"
+        )
         using let plainCompilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(plain, "Input.gs"))){
             IsLibrary = true
         }
@@ -232,6 +243,65 @@ func Run() {
             "InvocationOverloads.Route",
             GsToCSharpProjection.ProjectToCSharp(plainCompilation),
             StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func Projection_OmitsOpenDelegateTypesAndMethodGroups() {
+        let source = `package App
+import System
+import GSharp.GeneratorHost.Tests
+func Handler(value object) string -> value.ToString()
+func Generic[T](value T) {
+    let handler Func[T] = () -> value
+    Delegate.Combine(handler, handler)
+}
+func MismatchedGroup() {
+    let handler Func[string, string] = Handler
+    InvocationOverloads.Route(cast[Delegate](handler))
+}`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.DoesNotContain("System.Delegate.Combine", projection, StringComparison.Ordinal)
+        Assert.DoesNotContain("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+        let closed = source.Replace("func Generic[T](value T)", "func Generic(value string)").Replace(
+            "Func[T]",
+            "Func[string]"
+        )
+        using let closedCompilation = GsCompilation(
+            references,
+            GsSyntaxTree.Parse(SourceText.From(closed, "Input.gs"))
+        ){IsLibrary = true}
+        Assert.Contains(
+            "System.Delegate.Combine",
+            GsToCSharpProjection.ProjectToCSharp(closedCompilation),
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func Projection_EscapesKeywordMethodNames() {
+        let source = `package App
+import GSharp.GeneratorHost.Tests
+func Run() string -> $event.$class("ok")`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.Contains("@event.@class", projection, StringComparison.Ordinal)
+        Assert.Empty(
+            CSharpSyntaxTree
+                .ParseText(projection)
+                .GetDiagnostics()
+                .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
         )
     }
 
@@ -446,5 +516,11 @@ public class InvocationOverloads {
         public func Route(handler Delegate) int32 -> 1
 
         public func Route(handler Func[string]) int32 -> 2
+    }
+}
+
+public class $event {
+    shared {
+        public func $class(value string) string -> value
     }
 }

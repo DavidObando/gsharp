@@ -61,6 +61,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         } else if call is BoundCallExpression local {
             supported = local.Function.IsStatic &&
                 !local.Function.IsAsyncOrSuspending &&
+                local.Function.ReturnRefKind == RefKind.None &&
                 local.Function.TypeParameters.IsDefaultOrEmpty &&
                 local.Function.Parameters.All((parameter ParameterSymbol) -> parameter.RefKind == RefKind.None)
             parameterTypes = local

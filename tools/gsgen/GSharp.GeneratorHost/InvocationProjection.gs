@@ -39,7 +39,6 @@ internal class InvocationProjection : BoundTreeWalker {
         }
         return switch current {
             case literal is BoundFunctionLiteralExpression: literal.Function
-            case group is BoundMethodGroupExpression: group.Function
             default: default(FunctionSymbol?)
         }
     }
@@ -59,6 +58,18 @@ internal class InvocationProjection : BoundTreeWalker {
     }
 
     shared {
+        private func IsIdentifier(name string) bool -> SyntaxFacts.IsValidIdentifier(name) ||
+            SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(
+            name
+        ) != SyntaxKind.None
+
+        private func EscapeIdentifier(name string) string -> if SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ||
+            SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None {
+            "@" + name
+        } else {
+            name
+        }
+
         func Append(compilation Compilation, stub string) string {
             let walker = InvocationProjection()
             for pair in BoundProgramOrder.Functions(compilation.BoundProgram) {
@@ -80,6 +91,13 @@ internal class InvocationProjection : BoundTreeWalker {
                     continue
                 }
                 let method = call.Function.Method
+                if call.Arguments.Any((argument BoundExpression) -> TypeSymbol.ContainsTypeParameter(argument.Type)) {
+                    continue
+                }
+                let methodName = method.Name
+                if !IsIdentifier(methodName) {
+                    continue
+                }
                 let declaringType = method.DeclaringType
                 if declaringType is not{} ownerType ||
                     !method.IsStatic ||
@@ -99,6 +117,10 @@ internal class InvocationProjection : BoundTreeWalker {
                     while method.GetParameters()[i].ParameterType.FullName == "System.Delegate" &&
                         argument is BoundConversionExpression conversion {
                         argument = conversion.Expression
+                    }
+                    if TypeSymbol.ContainsTypeParameter(argument.Type) {
+                        supported = false
+                        break
                     }
                     let name = "arg" + i.ToString(CultureInfo.InvariantCulture)
                     let parameterType = speller.Spell(ClrNullability.GetParameterTypeSymbol(method.GetParameters()[i]))
@@ -138,7 +160,11 @@ internal class InvocationProjection : BoundTreeWalker {
                 if !supported {
                     continue
                 }
-                let owner = ownerType.FullName!!.Replace('+', '.')
+                let ownerParts = ownerType.FullName!!.Replace('+', '.').Split('.')
+                if ownerParts.Any((part string) -> !IsIdentifier(part)) {
+                    continue
+                }
+                let owner = string.Join(".", ownerParts.Select(EscapeIdentifier))
                 builder
                     .Append("static void Site")
                     .Append(index.ToString(CultureInfo.InvariantCulture))
@@ -149,7 +175,7 @@ internal class InvocationProjection : BoundTreeWalker {
                     .Append("global::")
                     .Append(owner)
                     .Append('.')
-                    .Append(method.Name)
+                    .Append(EscapeIdentifier(methodName))
                     .Append("/*")
                     .Append(key)
                     .Append("*/(")
