@@ -64,7 +64,11 @@ shared class Program {
             (file(HintName string, GSharpSource string)) -> GsSyntaxTree.Parse(
                 SourceText.From(
                     if wrongSignature {
-                        file.GSharpSource.Replace("a string, b string", "a int32, b string").Replace("b + a", "b")
+                        file
+                            .GSharpSource
+                            .Replace("a string?", "a int32")
+                            .Replace("a string", "a int32")
+                            .Replace("b + a", "string.Empty")
                     } else {
                         file.GSharpSource
                     },
@@ -120,6 +124,16 @@ shared class Program {
     @InlineData("scope-local", true)
     @InlineData("scope-imported", true)
     @InlineData("scope-same", true)
+    @InlineData("nullable-return", false)
+    @InlineData("nullable-return", true)
+    @InlineData("nullable-parameter", false)
+    @InlineData("nullable-parameter", true)
+    @InlineData("nested-return", false)
+    @InlineData("nested-return", true)
+    @InlineData("nested-parameter", false)
+    @InlineData("nested-parameter", true)
+    @InlineData("nullable-safe", false)
+    @InlineData("nullable-safe", true)
     func UnsupportedInterceptorSignatures_AreRejected(kind string, handles bool) {
         using let mode = MetadataModel.Override(
             if handles {
@@ -143,6 +157,28 @@ func Run(value Span[int32]) int32 -> Origin.Original(value)`
 import System
 import Fixture
 func Run(value Span[int32]) int32 -> ScopedApi.Scoped(value)`
+        } else if kind == "nullable-return" {
+            `package App
+shared class Origin { public func Original() string -> "ok" }
+func Run() string -> Origin.Original()`
+        } else if kind == "nullable-parameter" {
+            `package App
+shared class Origin { public func Original(value string?) int32 -> 1 }
+func Run() int32 -> Origin.Original(nil)`
+        } else if kind == "nullable-safe" {
+            `package App
+shared class Origin { public func Original(value string) string? -> value }
+func Run(value string) string? -> Origin.Original(value)`
+        } else if kind == "nested-return" {
+            `package App
+import System.Collections.Generic
+shared class Origin { public func Original(value List[string]) List[string] -> value }
+func Run(value List[string]) List[string] -> Origin.Original(value)`
+        } else if kind == "nested-parameter" {
+            `package App
+import System.Collections.Generic
+shared class Origin { public func Original(value List[string?]) int32 -> 1 }
+func Run(value List[string?]) int32 -> Origin.Original(value)`
         } else if kind == "ref-original" {
             `package App
 shared class Origin {
@@ -165,6 +201,11 @@ func Run() int32 -> System.Math.Abs(-2)`
             case "scope-local" or
                 "scope-imported": "public func Replace(value System.Span[int32]) int32 -> value.Length"
             case "scope-same": "public func Replace(scoped value System.Span[int32]) int32 -> value.Length"
+            case "nullable-return": "public func Replace() string? -> nil"
+            case "nullable-parameter": "public func Replace(value string) int32 -> value.Length"
+            case "nullable-safe": "public func Replace(value string?) string -> value ?? \"fallback\""
+            case "nested-return": "public func Replace(value System.Collections.Generic.List[string]) System.Collections.Generic.List[string?] -> System.Collections.Generic.List[string?]()"
+            case "nested-parameter": "public func Replace(value System.Collections.Generic.List[string]) int32 -> 1"
             default: "public func Replace(value int32) int32 -> value"
         }
         let interceptor = if kind == "interface" {
@@ -188,7 +229,7 @@ class InterceptsLocationAttribute : Attribute {
         ){IsLibrary = true}
         using let image = MemoryStream()
         let result = compilation.Emit(image)
-        if kind == "scope-same" {
+        if kind == "scope-same" || kind == "nullable-safe" {
             Assert.True(result.Success, string.Join("\n", result.Diagnostics))
             VerifyIl(image.ToArray())
             return
@@ -197,6 +238,15 @@ class InterceptsLocationAttribute : Attribute {
             result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0649"),
             string.Join("\n", result.Diagnostics)
         )
+        if kind.StartsWith("nullable-", StringComparison.Ordinal) || kind.StartsWith(
+            "nested-",
+            StringComparison.Ordinal
+        ) {
+            Assert.DoesNotContain(
+                result.Diagnostics,
+                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError && diagnostic.Id != "GS0649"
+            )
+        }
         Assert.Equal(0, image.Length)
     }
 
@@ -231,6 +281,55 @@ func Run() {
         )
         let method = Assert.IsAssignableFrom[IMethodSymbol](roslyn.GetSemanticModel(tree).GetSymbolInfo(call).Symbol)
         Assert.Equal("System.Delegate", method.Parameters[0].Type.ToDisplayString())
+    }
+
+    @Fact
+    func VariantDelegateAlias_IsNotProjectedWithWrongLambdaParameterType() {
+        let source = `package App
+import System
+import GSharp.GeneratorHost.Tests
+func Run() {
+    let handler Func[object, string] = (value object) -> "ok"
+    let variant Func[string, string] = handler
+    InvocationOverloads.Route(cast[Delegate](variant))
+}`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        Assert.DoesNotContain(
+            "InvocationOverloads.Route",
+            GsToCSharpProjection.ProjectToCSharp(compilation),
+            StringComparison.Ordinal
+        )
+    }
+
+    @Fact
+    func PointerArguments_AreNotProjectedIntoSafeCSharp() {
+        let source = `package App
+import GSharp.GeneratorHost.Tests
+unsafe func Run(value *int32) int32 -> InvocationOverloads.Pointer(value)`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        Assert.DoesNotContain(
+            "InvocationOverloads.Pointer",
+            GsToCSharpProjection.ProjectToCSharp(compilation),
+            StringComparison.Ordinal
+        )
     }
 
     @Fact
@@ -584,7 +683,7 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
                                 "Interceptors.g.cs",
                                 "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { [System.Runtime.CompilerServices.InterceptsLocation(1, " +
                                     SymbolDisplay.FormatLiteral(location.Data, true) +
-                                    ")] public static string Replace(string a, string b) => b + a; } }"
+                                    ")] public static string Replace(string? a, string? b) => b + a; } }"
                             )
                         }
                     }
@@ -594,13 +693,15 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
     }
 }
 
-public class InvocationOverloads {
+public unsafe class InvocationOverloads {
     shared {
         public func Route(handler Delegate) int32 -> 1
 
         public func Route(handler Func[string]) int32 -> 2
 
         public func TypeArg(value $event) int32 -> 1
+
+        public func Pointer(value *int32) int32 -> 1
     }
 }
 

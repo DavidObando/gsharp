@@ -4,6 +4,7 @@ import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import Microsoft.CodeAnalysis.CSharp
+import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -29,6 +30,13 @@ internal class InvocationProjection : BoundTreeWalker {
         let seen = HashSet[VariableSymbol]()
         while true {
             if current is BoundConversionExpression conversion {
+                if conversion.Expression is not BoundFunctionLiteralExpression &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    conversion.Type,
+                    conversion.Expression.Type
+                ) {
+                    return nil
+                }
                 current = conversion.Expression
             } else if current is BoundVariableExpression variable && seen.Add(variable.Variable) &&
                 initializers.TryGetValue(variable.Variable, out var initializer) {
@@ -182,10 +190,10 @@ internal class InvocationProjection : BoundTreeWalker {
                     .Append("*/(")
                     .Append(string.Join(", ", arguments))
                     .AppendLine("); }")
-                if CSharpSyntaxTree
-                    .ParseText("class __Witness {" + witness.ToString() + "}")
-                    .GetDiagnostics()
-                    .Any(
+                let witnessTree = CSharpSyntaxTree.ParseText("class __Witness {" + witness.ToString() + "}")
+                if witnessTree.GetRoot().DescendantNodes().OfType[PointerTypeSyntax]().Any() ||
+                    witnessTree.GetRoot().DescendantNodes().OfType[FunctionPointerTypeSyntax]().Any() ||
+                    witnessTree.GetDiagnostics().Any(
                     (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
                     diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
                 ) {

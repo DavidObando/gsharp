@@ -91,17 +91,19 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             target.ReturnRefKind != RefKind.None ||
             target.Parameters.Length != parameters.Length ||
             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(target.Type, returnType) ||
+            !PreservesNullability(target.Type, returnType) ||
             target
             .Parameters
             .Where(
             (parameter ParameterSymbol, index int32) -> parameter.RefKind != RefKind.None ||
                 !parameter.HasSameRefContract(parameters[index]) ||
-                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(parameter.Type, parameters[index].Type)
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(parameter.Type, parameters[index].Type) ||
+                !PreservesNullability(parameters[index].Type, parameter.Type)
         )
             .Any() {
             Error(
                 attributes[key],
-                "The interceptor must be a non-generic static method with the exact target signature, value parameters, and matching escape contracts."
+                "The interceptor must be a non-generic static method with the compatible target signature, nullability and escape contracts, and value parameters."
             )
             return rewritten
         }
@@ -109,6 +111,11 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
     }
 
     shared {
+        private func PreservesNullability(source TypeSymbol, target TypeSymbol) bool {
+            let conversion = Conversion.Classify(source, target)
+            return conversion.IsImplicit && !conversion.RequiresPlatformNilCheck
+        }
+
         func Lower(program BoundProgram) BoundProgram {
             let rewriter = InvocationInterceptorLowerer()
             for pair in BoundProgramOrder.Functions(program) {
