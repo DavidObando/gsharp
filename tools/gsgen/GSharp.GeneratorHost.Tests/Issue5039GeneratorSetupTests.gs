@@ -512,6 +512,36 @@ func Test(app IEndpointRouteBuilder) {
     }
 
     @Fact
+    func SymlinkedAnalyzer_ResolvesDependenciesBesideTheLink() {
+        if OperatingSystem.IsWindows() {
+            return
+        }
+        let physical = Path.Combine(directory, "physical")
+        let packageDirectory = Path.Combine(directory, "package")
+        Directory.CreateDirectory(physical)
+        Directory.CreateDirectory(packageDirectory)
+        let dependency = Path.Combine(packageDirectory, "Dependency.dll")
+        CompileDll(
+            "namespace Dependency { public static class Marker { public static int Next() => 42; } }",
+            dependency,
+            "Dependency"
+        )
+        let analyzer = Path.Combine(physical, "Generator.dll")
+        CompileDll(
+            GeneratorSource.Replace("\"__VERSION__|\"", "Dependency.Marker.Next().ToString() + \"|\""),
+            analyzer,
+            "Generator",
+            dependency
+        )
+        let link = Path.Combine(packageDirectory, "Generator.dll")
+        File.CreateSymbolicLink(link, analyzer)
+        let gs = Write("Input.gs", "package App\n@Obsolete\npartial class Foo {}")
+        let stdout = Run(Arguments(gs, link), MetadataReferenceCache())
+        Assert.DoesNotContain("GS9203", stdout, StringComparison.Ordinal)
+        Assert.Contains("42|||on", File.ReadAllText(Assert.Single(GeneratedFiles())))
+    }
+
+    @Fact
     func LoadFailures_AreReported_WhenNoProjectionOrOutputExists() {
         let gs = Write("Input.gs", "package App\nclass Foo {}")
         let invalid = Write("Invalid.dll", "not an assembly")

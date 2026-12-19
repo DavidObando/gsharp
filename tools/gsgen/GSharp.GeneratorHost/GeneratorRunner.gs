@@ -187,8 +187,9 @@ shared class GeneratorRunner {
                 if !analyzerHashes.Add(hash) {
                     continue
                 }
-                let fullPath = CanonicalPath(path)
-                let directory = Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory
+                let requestedPath = Path.GetFullPath(path)
+                let directory = CanonicalPath(Path.GetDirectoryName(requestedPath) ?? Environment.CurrentDirectory)
+                let fullPath = Path.Combine(directory, Path.GetFileName(requestedPath))
                 // Assemblies beside one another share their dependency closure.
                 // Different package directories keep separate version identities.
                 if !loaders.TryGetValue(directory, out var loader) {
