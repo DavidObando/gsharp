@@ -103,11 +103,14 @@ internal shared class KnownAttributes {
         if symbol == nil {
             return false
         }
-        if symbol is FieldSymbol field && field.OriginalDefinition is {} definition && !object.ReferenceEquals(
-            field,
-            definition
-        ) {
-            return TryGetUseSiteAttribute(definition, kind, out info)
+        let original = switch symbol {
+            case field is FieldSymbol: field.OriginalDefinition
+            case method is FunctionSymbol: method.OriginalDefinition
+            case property is PropertySymbol: property.OriginalDefinition
+            default: cast[Symbol?](nil)
+        }
+        if original != nil && !object.ReferenceEquals(symbol, original) {
+            return TryGetUseSiteAttribute(original, kind, out info)
         }
         if TryGetBoundUseSiteAttribute(symbol.Attributes, kind, out info) {
             return true

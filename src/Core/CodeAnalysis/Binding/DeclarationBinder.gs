@@ -539,7 +539,7 @@ internal partial class DeclarationBinder {
                     )
                 }
             }
-            let memberSymbol = EnumMemberSymbol(memberName, enumSymbol, memberValue)
+            let memberSymbol = EnumMemberSymbol(memberName, enumSymbol, memberValue){Declaration = memberSyntax}
             declaredValues[memberName] = memberValue
             nextValue = memberValue + 1
             Binder.AttachDocumentation(memberSymbol, memberSyntax)

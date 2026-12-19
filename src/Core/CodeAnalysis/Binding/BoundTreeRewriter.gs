@@ -1706,7 +1706,7 @@ abstract class BoundTreeRewriter {
                 node.StructType,
                 builder.ToImmutable(),
                 node.SelectedConstructor
-            )
+            ){RichObjectPlan = node.RichObjectPlan}
         }
     }
 

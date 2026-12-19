@@ -686,24 +686,30 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         )
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at
         // creation. A copy after Add would break the reference identity that the bag tracks.
-        let stack List[PrefixPremise]? = premises
+        let premise = GetReportPremise(location, descriptor)
+        Add(
+            if premise == nil {
+                created
+            } else {
+                created.WithPrefixFinality(premise.Finality, premise.Reason)
+            }
+        )
+    }
+
+    internal func GetReportPremise(location TextLocation, descriptor DiagnosticDescriptor) PrefixPremise? {
+        let stack = premises
         if standaloneTypeReceiverDepth > 0 && IsStandaloneTypeReceiverDiagnostic(descriptor) {
-            Add(
-                created.WithPrefixFinality(PrefixPremise.RestOfStatement.Finality, PrefixPremise.RestOfStatement.Reason)
-            )
-        } else if stack != nil && stack.Count > 0 {
-            let premise PrefixPremise = stack[stack.Count - 1]
-            Add(created.WithPrefixFinality(premise.Finality, premise.Reason))
-        } else if callFrames is {Count: > 0} && ArgumentPremise(location) is {} argumentPremise {
-            Add(created.WithPrefixFinality(argumentPremise.Finality, argumentPremise.Reason))
-        } else if callFrames is {Count: > 0} && CalleePremise(location) is {} calleePremise {
-            Add(created.WithPrefixFinality(calleePremise.Finality, calleePremise.Reason))
-        } else if PrefixBindingContext.ProvisionalPremise(location) is {} provisional {
-            // #6179: the report uses an expression whose type a later declaration can change.
-            Add(created.WithPrefixFinality(provisional.Finality, provisional.Reason))
-        } else {
-            Add(created)
+            return PrefixPremise.RestOfStatement
         }
+        if stack != nil && stack.Count > 0 {
+            return stack[stack.Count - 1]
+        }
+        if callFrames is {Count: > 0} {
+            return ArgumentPremise(location) ?? CalleePremise(location) ?? PrefixBindingContext.ProvisionalPremise(
+                location
+            )
+        }
+        return PrefixBindingContext.ProvisionalPremise(location)
     }
 
     // ADR-0225 D6.5: the chosen candidate of a call converts each argument and types the arguments that

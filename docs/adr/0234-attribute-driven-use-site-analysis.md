@@ -18,9 +18,14 @@ Declaration type uses remain deferred until attributes and lexical declaration c
 Both paths share attribute decoding, suppression, severity, and deterministic reporting.
 Compilation supplies diagnostic policy separately from incremental body-cache options, including native-protocol passes.
 Synthetic functions retain their enclosing function for lexical annotation and suppression queries.
-Declaration contexts are built by one shared collector and installed in every body-pass scope, including property accessors and delegates.
-The walker also inspects members retained by patterns, explicit composite stores, default-interface accesses, and both base-initializer representations.
-Attribute decoding follows substituted fields to their original definitions.
+Declaration contexts are built by one shared collector and installed in every body-pass scope, including property and event accessors, delegates, enums, and enum members.
+Rich anonymous-object methods run the same walk and retain the results with their cached bodies.
+The walker inspects retained members for patterns, range loops, composite construction and stores, default-interface accesses, and both base-initializer representations.
+Using, deconstruction, collection population, imported clones, conversions, and index or range access already bind their selected member operations.
+For custom awaiters, asynchronous enumeration, and interpolated-string handlers, the walker uses the same member queries as lowering.
+Deferred use-site reports preserve the selected candidate's incremental binding premise.
+Attribute decoding follows substituted fields, methods, and properties to their original definitions.
+The analyzer does not add unsupported language protocols, such as selecting a custom `CollectionBuilder` factory or translating query comprehensions into LINQ calls.
 
 G# reports the following from source-bound and imported symbols:
 

@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System.Collections.Immutable
@@ -88,6 +89,11 @@ class BoundForRangeStatement : BoundLoopStatement {
     /// Gets the collection expression.
     prop Collection BoundExpression {
         get;
+    }
+
+    internal prop Enumeration Lowerer.RangeEnumeration? {
+        get;
+        set;
     }
 
     /// Gets the iteration strategy.

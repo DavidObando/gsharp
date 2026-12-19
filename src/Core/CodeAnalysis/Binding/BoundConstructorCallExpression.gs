@@ -51,6 +51,11 @@ class BoundConstructorCallExpression : BoundExpression {
         set;
     }
 
+    internal prop RichObjectPlan RichAnonymousObjectPlan? {
+        get;
+        init;
+    }
+
     override prop Type TypeSymbol -> StructType
     override prop Kind BoundNodeKind -> BoundNodeKind.ConstructorCallExpression
 }

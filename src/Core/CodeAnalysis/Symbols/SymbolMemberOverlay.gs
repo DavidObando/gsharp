@@ -2143,7 +2143,8 @@ internal class SymbolMemberOverlay {
                 return node
             }
             return BoundConstructorCallExpression(node.Syntax, structType, args, ctor){
-                ConstructorGroup = node.ConstructorGroup
+                ConstructorGroup = node.ConstructorGroup,
+                RichObjectPlan = node.RichObjectPlan
             }
         }
 

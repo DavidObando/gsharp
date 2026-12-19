@@ -432,6 +432,162 @@ func Use() {
     }
 
     @Fact
+    func Obsolete_ConstructorErrorIsNotHiddenByTypeWarning() {
+        let source = `@Obsolete("type warning")
+class Target {
+    @Obsolete("constructor error", true)
+    init() {}
+}
+func Use() { let x = Target() }
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let reports = declarations
+            .Diagnostics
+            .AddRange(program.Diagnostics)
+            .Where(
+            (item Diagnostic) -> item.Id == "GS0204" && item.Location.Span.Start == source.LastIndexOf("Target()")
+        )
+            .ToArray()
+        Assert.Contains(reports, (item Diagnostic) -> item.IsError && item.Message.Contains("constructor error"))
+    }
+
+    @Fact
+    func Experimental_EnumDeclarationsAndMembersReportAttributeTypeUses() {
+        let source = `import System
+import System.Diagnostics.CodeAnalysis
+@Experimental("ENUM")
+class PreviewAttribute : Attribute {}
+@Preview
+enum Color {
+    @Preview
+    Red,
+    Blue
+}
+`
+        let declarations = BindSource(source)
+        let diagnostics = declarations.Diagnostics
+        let reports = diagnostics.Where((item Diagnostic) -> item.Id == "ENUM").ToArray()
+        Assert.Equal(2, reports.Length)
+        Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == source.IndexOf("@Preview"))
+        Assert.Contains(reports, (item Diagnostic) -> item.Location.Span.Start == source.LastIndexOf("@Preview"))
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "ENUM")
+    }
+
+    @Fact
+    func Experimental_EventDeclarationsSupplyLexicalContext() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@Experimental("EVENT")
+delegate Preview();
+@Experimental("EVENT")
+func Trial() {}
+interface Contract {
+    @Experimental("EVENT")
+    event Changed Preview
+}
+class Container {
+    @Experimental("EVENT")
+    event Changed Preview { add { Trial() } remove { Trial() } }
+    shared {
+        @UnconditionalSuppressMessage("Experimental", "EVENT")
+        event Hidden Preview { add { Trial() } remove { Trial() } }
+    }
+    event Outside Preview
+}
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "EVENT")
+        Assert.Equal(source.LastIndexOf("Preview"), report.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "EVENT")
+    }
+
+    @Fact
+    func Experimental_EventBackingReadChecksTheEventDeclaration() {
+        let source = `import System.Diagnostics.CodeAnalysis
+class Container {
+    @Experimental("EVENT_READ")
+    event Changed () -> void
+    func Fire() { Changed?.Invoke() }
+}
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "EVENT_READ")
+        Assert.Equal(source.LastIndexOf("Changed"), report.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "EVENT_READ")
+    }
+
+    @Fact
+    func UseSite_RichObjectMethodsRetainReportsAndLexicalContext() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@Experimental("RICH")
+@Obsolete("old")
+@RequiresUnreferencedCode("trim")
+func Trial() {}
+@Experimental("RICH")
+@RequiresUnreferencedCode("safe caller")
+func Suppressed() { let x = object { func Run() { Trial() } } }
+func Outside() { let x = object { func Run() { Trial() } } }
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(
+            declarations,
+            references: nil,
+            BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true)
+        )
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        for id in[]string{"RICH", "IL2026"} {
+            let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == id)
+            Assert.Equal(source.LastIndexOf("Trial()"), report.Location.Span.Start)
+        }
+        Assert.Equal(2, diagnostics.Count((item Diagnostic) -> item.Id == "GS0204"))
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "RICH")
+    }
+
+    @Fact
+    func Experimental_CompositeOnlyChecksConstructorWhenItExecutes() {
+        let source = `import System.Diagnostics.CodeAnalysis
+data struct Target {
+    @Experimental("CTOR")
+    init() {}
+}
+func Use(value Target) {
+    let constructed = Target{}
+    let copy = value with {}
+    var zero Target
+}
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "CTOR")
+        Assert.Equal(source.IndexOf("Target{}"), report.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "CTOR")
+    }
+
+    @Fact
+    func UseSite_TopLevelRichObjectUsesCompletedAssemblyPolicy() {
+        let source = `import System.Diagnostics.CodeAnalysis
+@assembly:Experimental("TOP_RICH_ALLOWED")
+@Experimental("TOP_RICH_ALLOWED")
+func Trial() {}
+@Experimental("TOP_RICH")
+func OutsideTrial() {}
+func Allowed() -> object { func Run() { Trial() } }
+func Outside() -> object { func Run() { OutsideTrial() } }
+`
+        let declarations = BindSource(source)
+        let program = Binder.BindProgram(declarations)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == "TOP_RICH")
+        Assert.Equal(source.LastIndexOf("OutsideTrial()"), report.Location.Span.Start)
+        Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "TOP_RICH")
+    }
+
+    @Fact
     func Experimental_AssemblyAttribute_SuppressesMatchingUseSites() {
         let source = `import System.Diagnostics.CodeAnalysis
 @assembly:Experimental("TEST0002")

@@ -1262,6 +1262,7 @@ partial class Binder {
         )
         let methodBodies = Dictionary[FunctionSymbol, BoundBlockStatement]()
         let methodDiagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+        let methodUseSites = ImmutableArray.CreateBuilder[PendingUseSite]()
         for method in classSymbol.Methods {
             if method.IsAbstract || method.Declaration?.Body == nil {
                 continue
@@ -1280,6 +1281,8 @@ partial class Binder {
             )
             child.statements.FinalizeUserLabels()
             child.Diagnostics.PopPremiseIf(labelsPushed)
+            UseSiteWalker(child).VisitStatement(body)
+            methodUseSites.AddRange(child.pendingUseSites)
             var lowered = Lowerer.Lower(body, classSymbol, $scope.References)
             StatementBinder.ValidateRefReturnEscapes(
                 body,
@@ -1452,11 +1455,12 @@ partial class Binder {
             captureDescriptors.ToImmutable(),
             referencedTypeParameters,
             methodBodies,
-            methodDiagnostics.ToImmutable()
+            methodDiagnostics.ToImmutable(),
+            methodUseSites.ToImmutable()
         )
         plans[planKey] = plan
         $scope.GetLatestRichAnonymousObjectPlans()[classSymbol] = plan
-        return BoundConstructorCallExpression(syntax, constructedType, arguments)
+        return BoundConstructorCallExpression(syntax, constructedType, arguments){RichObjectPlan = plan}
     }
 
     private func BindRichAnonymousObjectFromPlan(
@@ -1559,7 +1563,7 @@ partial class Binder {
         )
         UpdateInferredRichAnonymousReturn(syntax, classSymbol, constructedType)
         $scope.GetRichAnonymousObjectPlans()[RichAnonymousObjectBindingKey(classSymbol, function)] = plan
-        return BoundConstructorCallExpression(syntax, constructedType, arguments)
+        return BoundConstructorCallExpression(syntax, constructedType, arguments){RichObjectPlan = plan}
     }
 
     private func ConstructRichAnonymousObjectType(
@@ -7089,10 +7093,20 @@ partial class Binder {
     // promoted to Error when the attribute's second positional
     // argument (IsError) is true.
     private var processingUseSiteChecks bool
-    private let pendingObsoleteUseChecks List[
-        (Location TextLocation, Target object, DisplayName string, Context FunctionSymbol?, Owner TypeSymbol?)
-    ] = List[(Location TextLocation, Target object, DisplayName string, Context FunctionSymbol?, Owner TypeSymbol?)]()
+
+    internal data struct PendingUseSite(
+        Location TextLocation,
+        Target object,
+        DisplayName string,
+        Context FunctionSymbol?,
+        Owner TypeSymbol?,
+        Premise PrefixPremise?
+    ) { }
+
+    private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
     private prop useSiteContexts Dictionary[SyntaxNode, Symbol] -> binderCtx.Services.AttributeUseSiteContexts
+    private var useSitePremises Dictionary[(TextLocation, object), PrefixPremise]?
+    private var useSitePremise PrefixPremise?
     private var useSiteLocation TextLocation
     private var useSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     private var useSiteModuleAttributes ImmutableArray[BoundAttribute]
@@ -7140,10 +7154,18 @@ partial class Binder {
             return
         }
         if !processingUseSiteChecks {
+            // Preserve the premise at the selected-candidate hook, while call frames are still active.
+            if PrefixBindingContext.Current != nil && Diagnostics.GetReportPremise(
+                location,
+                DiagnosticDescriptors.ObsoleteUse
+            ) is {} premise {
+                useSitePremises ??= Dictionary[(TextLocation, object), PrefixPremise]()
+                useSitePremises!![(location, target)] = premise
+            }
             if target is not TypeSymbol && target is not EnumMemberSymbol {
                 return
             }
-            pendingObsoleteUseChecks.Add((location, target, displayName, function, binderCtx.CurrentContainingType))
+            QueueUseSite(location, target, displayName)
             return
         }
         useSiteLocation = location
@@ -7246,9 +7268,18 @@ partial class Binder {
             true,
             helpLinkUri: helpLink
         )
-        if !Diagnostics.Any((diagnostic Diagnostic) -> diagnostic.Id == id && diagnostic.Location.Equals(location)) {
+        if !Diagnostics.Any(
+            (diagnostic Diagnostic) -> diagnostic.Id == id &&
+                diagnostic.Severity == severity &&
+                diagnostic.Location.Equals(location)
+        ) {
+            let created = Diagnostic.CreateReported(descriptor, location, severity, []object? {displayName, detail})
             Diagnostics.Report(
-                Diagnostic.CreateReported(descriptor, location, severity, []object? {displayName, detail})
+                if useSitePremise is {} premise {
+                    created.WithPrefixFinality(premise.Finality, premise.Reason)
+                } else {
+                    created
+                }
             )
         }
     }
@@ -7393,12 +7424,27 @@ partial class Binder {
         return symbols
     }
 
-    private func FlushPendingObsoleteUseChecks() {
+    private func QueueUseSite(location TextLocation, target object, displayName string) {
+        let captured = if useSitePremises is {} capturedPremises && capturedPremises.TryGetValue(
+            (location, target),
+            out var premise
+        ) {
+            premise
+        } else {
+            nil
+        }
+
+        pendingUseSites.Add(
+            PendingUseSite(location, target, displayName, function, binderCtx.CurrentContainingType, captured)
+        )
+    }
+
+    private func FlushPendingUseSites() {
         processingUseSiteChecks = true
         let previousFunction = function
         let previousOwner = binderCtx.CurrentContainingType
         try {
-            for pending in pendingObsoleteUseChecks {
+            for pending in pendingUseSites {
                 let options = binderCtx.Services.AttributeUseSiteOptions
                 if !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Obsolete, out _) &&
                     !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Experimental, out _) &&
@@ -7439,14 +7485,21 @@ partial class Binder {
                         ownerSpan = context.Key.Span.Length
                     }
                 }
+                useSitePremise = pending.Premise
                 ReportObsoleteUseIfApplicable(pending.Location, pending.Target, pending.DisplayName)
             }
-            pendingObsoleteUseChecks.Clear()
+            pendingUseSites.Clear()
         } finally {
             function = previousFunction
             binderCtx.CurrentContainingType = previousOwner
             processingUseSiteChecks = false
+            useSitePremise = nil
         }
+    }
+
+    private func AnalyzeUseSites(body BoundStatement) {
+        UseSiteWalker(this).VisitStatement(body)
+        FlushPendingUseSites()
     }
 
     private class UseSiteWalker : BoundSemanticTreeWalker {
@@ -7468,6 +7521,7 @@ partial class Binder {
                 case call is BaseClassCallExpressionSyntax: call.Call.Identifier.Location
                 case field is PropertyPatternFieldSyntax: field.Identifier.Location
                 case field is FieldInitializerSyntax: field.FieldIdentifier.Location
+                case literal is StructLiteralExpressionSyntax: literal.TypeIdentifier.Location
                 case constructor is ConstructorDeclarationSyntax: constructor.BaseKeyword?.Location ??
                     constructor.InitKeyword.Location
                 case owner is StructDeclarationSyntax: owner.BaseTypeIdentifier?.Location ?? owner.Identifier.Location
@@ -7491,6 +7545,17 @@ partial class Binder {
                     }
                 }
             }
+            if target is FieldSymbol{IsEventBackingField: true} backing &&
+                (node as BoundFieldAccessExpression)?.StructType is {} eventOwner {
+                let field = backing.OriginalDefinition ?? backing
+                let owner = eventOwner.Definition ?? eventOwner
+                for eventSymbol in owner.Events.AddRange(owner.StaticEvents) {
+                    if object.ReferenceEquals(field, eventSymbol.BackingField) {
+                        Check(node, eventSymbol, syntax)
+                        break
+                    }
+                }
+            }
             let name = switch target {
                 case symbol is Symbol: symbol.Name
                 case member is MemberInfo: member.Name
@@ -7501,9 +7566,7 @@ partial class Binder {
                 case field is BoundFieldAssignmentExpression when field.StructType != nil: "${field.StructType.Name}.${name}"
                 default: name
             }
-            binder.pendingObsoleteUseChecks.Add(
-                (UseLocation(syntax), target, displayName, binder.function, binder.binderCtx.CurrentContainingType)
-            )
+            binder.QueueUseSite(UseLocation(syntax), target, displayName)
         }
 
         internal func VisitBaseInitializer(initializer BaseConstructorInitializer?, syntax SyntaxNode?) {
@@ -7536,8 +7599,91 @@ partial class Binder {
             base.VisitPropertyPattern(node)
         }
 
+        private func CheckGetter(node BoundNode, member MemberInfo?) {
+            Check(node, member)
+            Check(node, (member as PropertyInfo)?.GetMethod)
+        }
+
+        private func CheckAwaitable(node BoundNode, shape AwaitableShape?) {
+            if shape == nil {
+                return
+            }
+            Check(node, shape.GetAwaiterMethod)
+            CheckGetter(node, shape.IsCompletedProperty)
+            Check(node, shape.GetResultMethod)
+        }
+
+        private func CheckHandler(node BoundInterpolatedStringExpression, handler InterpolatedStringHandlerInfo) {
+            Check(node, handler.Constructor)
+            for part in node.Parts {
+                if part.IsLiteral {
+                    if part.Literal is {Length: > 0} && InterpolatedStringHandlerInfo.TryResolveAppendLiteral(
+                        handler.HandlerClrType,
+                        out var appendLiteral
+                    ) {
+                        Check(node, appendLiteral)
+                    }
+                } else if part.Value is {} hole && InterpolatedStringHandlerInfo.TryResolveAppendFormatted(
+                    handler.HandlerClrType,
+                    part,
+                    hole.Type,
+                    out var appendFormatted,
+                    out _
+                ) {
+                    Check(node, appendFormatted, part.HoleSyntax)
+                }
+            }
+        }
+
+        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
+            if node.Enumeration is {} enumeration {
+                Check(node, (enumeration.GetEnumerator as BoundCallOperationExpression)?.CalledFunction)
+                Check(node, (enumeration.MoveNext as BoundCallOperationExpression)?.CalledFunction)
+                Check(node, (enumeration.Dispose as BoundCallOperationExpression)?.CalledFunction)
+                let current = (enumeration.Current as BoundDereferenceExpression)?.Operand ?? enumeration.Current
+                if current is BoundClrPropertyAccessExpression access {
+                    CheckGetter(node, access.Member)
+                } else if current is BoundPropertyAccessExpression property {
+                    Check(node, property.Property)
+                    Check(node, property.Property.GetterSymbol)
+                } else if current is BoundFieldAccessExpression field {
+                    Check(node, field.Field)
+                }
+            }
+            base.VisitForRangeStatement(node)
+        }
+
+        protected override func VisitAwaitForRangeStatement(node BoundAwaitForRangeStatement) {
+            if MemberLookup.TryResolveClrAsyncEnumerableProtocol(
+                node.Stream.Type,
+                out var protocol,
+                binder.$scope.References
+            ) {
+                Check(node, protocol.GetAsyncEnumerator)
+                Check(node, protocol.MoveNextAsync)
+                CheckGetter(node, protocol.CurrentMember)
+                Check(node, protocol.DisposeAsync)
+                CheckAwaitable(node, AwaitableShape.Resolve(protocol.MoveNextAsync.ReturnType))
+                if protocol.DisposeAsync is {} dispose {
+                    CheckAwaitable(node, AwaitableShape.Resolve(dispose.ReturnType))
+                }
+            }
+            base.VisitAwaitForRangeStatement(node)
+        }
+
+        protected override func VisitListPattern(node BoundListPattern) {
+            CheckGetter(node, node.LengthProperty)
+            if node.Elements.Any(
+                (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
+            ) {
+                CheckGetter(node, node.IndexerProperty)
+            }
+            base.VisitListPattern(node)
+        }
+
         protected override func VisitStructLiteralExpression(node BoundStructLiteralExpression) {
             if node.Syntax is StructLiteralExpressionSyntax syntax {
+                Check(node, node.GetSelectedConstructor())
                 for initializer in node.Initializers {
                     if initializer.IsDeclarationInitializer {
                         continue
@@ -7629,6 +7775,12 @@ partial class Binder {
                 case ctor is BoundConstructorCallExpression {
                     Check(node, ctor.SelectedConstructor?.Function)
                     Check(node, ctor.StructType)
+                    if ctor.RichObjectPlan is {} plan {
+                        binder.pendingUseSites.AddRange(plan.MethodUseSites)
+                        let baseInitializer = ctor.StructType.BaseConstructorInitializer
+                        Check(node, baseInitializer?.ClrConstructor)
+                        Check(node, baseInitializer?.GSharpConstructor?.Function)
+                    }
                 }
                 case ctor is BoundConstructorChainingExpression {
                     Check(node, ctor.SelectedConstructor.Function)
@@ -7706,6 +7858,17 @@ partial class Binder {
                 }
                 case literal is BoundLiteralExpression {
                     Check(node, literal.ImportedConstantField)
+                }
+                case awaitExpression is BoundAwaitExpression {
+                    CheckAwaitable(
+                        node,
+                        AwaitableShape.Resolve(awaitExpression.Expression.Type, binder.$scope.References)
+                    )
+                }
+                case interpolation is BoundInterpolatedStringExpression {
+                    if interpolation.Handler is {} handler {
+                        CheckHandler(interpolation, handler)
+                    }
                 }
                 default { }
             }
@@ -8988,7 +9151,7 @@ partial class Binder {
                     }
                 }
                 CaptureTrailingCellValue(binder.$scope, statements)
-                binder.pendingObsoleteUseChecks.AddRange(tlsBinder.pendingObsoleteUseChecks)
+                binder.pendingUseSites.AddRange(tlsBinder.pendingUseSites)
             }
             let imports = binder.$scope.GetOwnDeclaredImports()
             var functions = binder.$scope.GetDeclaredFunctions()
@@ -9107,7 +9270,9 @@ partial class Binder {
                 structs,
                 interfaces,
                 functions,
-                binder.$scope.GetDeclaredDelegates()
+                binder.$scope.GetDeclaredDelegates(),
+                enums,
+                variables
             )
             let declarationUses = UseSiteWalker(binder)
             for owner in structs {
@@ -9128,6 +9293,14 @@ partial class Binder {
                     declarationUses.VisitBaseInitializer(constructor.BaseInitializer, constructor.Declaration)
                 }
                 binder.function = nil
+            }
+            for owner in interfaces {
+                binder.binderCtx.CurrentContainingType = owner
+                for field in owner.StaticFields {
+                    if owner.StaticFieldInitializers.TryGetValue(field, out var initializer) {
+                        declarationUses.VisitExpression(initializer)
+                    }
+                }
             }
             binder.binderCtx.CurrentContainingType = nil
             for entry in binder
@@ -9158,7 +9331,7 @@ partial class Binder {
                 }
             }
             UseSiteWalker(binder).VisitStatement(topLevelBlock)
-            binder.FlushPendingObsoleteUseChecks()
+            binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
             // Issue #3501 A2: synthesized ref-kind delegates (see
             // SynthesizedRefDelegateCache) join the declared named delegates so
@@ -10449,7 +10622,9 @@ partial class Binder {
             structs IEnumerable[StructSymbol],
             interfaces IEnumerable[InterfaceSymbol],
             functions IEnumerable[FunctionSymbol],
-            delegates IEnumerable[DelegateTypeSymbol]
+            delegates IEnumerable[DelegateTypeSymbol],
+            enums IEnumerable[EnumSymbol],
+            variables IEnumerable[VariableSymbol]
         ) Dictionary[SyntaxNode, Symbol] {
             let contexts = Dictionary[SyntaxNode, Symbol](ReferenceEqualityComparer.Instance)
             for owner in structs {
@@ -10466,7 +10641,12 @@ partial class Binder {
                         contexts[syntax] = property
                     }
                 }
-                for field in owner.Fields.AddRange(owner.StaticFields) {
+                for eventSymbol in owner.Events.AddRange(owner.StaticEvents) {
+                    if eventSymbol.Declaration is {} syntax {
+                        contexts[syntax] = eventSymbol
+                    }
+                }
+                for field in owner.Fields.AddRange(owner.StaticFields).AddRange(owner.ConstFields) {
                     if field.Declaration is {} syntax {
                         contexts[syntax] = field
                     }
@@ -10486,9 +10666,23 @@ partial class Binder {
                 if owner.Declaration is {} syntax {
                     contexts[syntax] = owner
                 }
-                for member in owner.Methods.AddRange(owner.StaticMethods).AddRange(owner.PrivateMethods) {
+                for member in owner
+                    .Methods
+                    .AddRange(owner.StaticMethods)
+                    .AddRange(owner.PrivateMethods)
+                    .AddRange(owner.StaticPrivateMethods) {
                     if member.Declaration is {} syntax {
                         contexts[syntax] = member
+                    }
+                }
+                for eventSymbol in owner.Events {
+                    if eventSymbol.Declaration is {} syntax {
+                        contexts[syntax] = eventSymbol
+                    }
+                }
+                for field in owner.StaticFields.AddRange(owner.ConstFields) {
+                    if field.Declaration is {} syntax {
+                        contexts[syntax] = field
                     }
                 }
                 for property in owner.Properties {
@@ -10500,6 +10694,19 @@ partial class Binder {
             for member in delegates {
                 if member.Declaration is {} syntax {
                     contexts[syntax] = member
+                }
+            }
+            for owner in enums {
+                contexts[owner.Declaration] = owner
+                for member in owner.Members {
+                    if member.Declaration is {} syntax {
+                        contexts[syntax] = member
+                    }
+                }
+            }
+            for variable in variables {
+                if variable.DeclaringSyntax is {} syntax {
+                    contexts[syntax] = variable
                 }
             }
             return contexts
@@ -10546,7 +10753,9 @@ partial class Binder {
                 globalScope.Structs,
                 globalScope.Interfaces,
                 globalScope.Functions,
-                globalScope.Delegates
+                globalScope.Delegates,
+                globalScope.Enums,
+                globalScope.Variables
             )
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
             parentScope.GetBindingServices().AttributeUseSiteModuleAttributes = globalScope.ModuleAttributes
@@ -10893,8 +11102,7 @@ partial class Binder {
                 if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
                     VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
                 }
-                UseSiteWalker(binder).VisitStatement(body)
-                binder.FlushPendingObsoleteUseChecks()
+                binder.AnalyzeUseSites(body)
                 let lowered = if owner == nil {
                     Lowerer.Lower(body, binder.$scope.References)
                 } else {
@@ -12232,6 +12440,7 @@ partial class Binder {
                 method.IsOverride
             ){ReturnRefKind = method.ReturnRefKind, IsAsync = method.IsAsync, IsUnsafe = method.IsUnsafe}
             binding.TypeParameters = method.TypeParameters
+            binding.SetAttributes(method.Attributes)
             for var i = 0; i < parameters.Length; i++ {
                 parameterMap[parameters[i]] = method.Parameters[i]
             }

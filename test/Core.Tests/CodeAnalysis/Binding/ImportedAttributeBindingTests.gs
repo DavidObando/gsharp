@@ -196,6 +196,8 @@ func Invalid(value Retired) {}`
             "func Test() { let target = UseTarget()\n target.Value = 1 }",
             "func Handler() {}\nfunc Test() { let target = UseTarget()\n target.Changed += Handler }",
             "func Test() { let target = CtorTarget() }",
+            "func Test() { let target = CtorTarget{} }",
+            "func Test() { let target = ValueCtorTarget{} }",
             "func Test(value Token) {}",
             "class Holder { var Value Token? }",
             "func Test() { var value Token? = nil }",
@@ -208,7 +210,9 @@ func Invalid(value Retired) {}`
             "class Holder { var Value int32 = UseTarget.Static() }",
             "func Test(target UseTarget) int32 -> switch target { case { Value: > 0 }: 1 default: 0 }",
             "func Test(box FieldBox[int32]) int32 -> box.Value",
-            "func Test(box FieldBox[int32]) { box.Value = 1 }"
+            "func Test(box FieldBox[int32]) { box.Value = 1 }",
+            "func Test(box FieldBox[int32]) int32 -> box.Method(0)",
+            "func Test(box FieldBox[int32]) int32 -> box.Property"
         }
         let expectedAnchors = []string{
             "Static",
@@ -218,6 +222,8 @@ func Invalid(value Retired) {}`
             "Value",
             "Changed",
             "CtorTarget",
+            "CtorTarget",
+            "ValueCtorTarget",
             "Token",
             "Token",
             "Token",
@@ -230,7 +236,9 @@ func Invalid(value Retired) {}`
             "Static",
             "Value",
             "Value",
-            "Value"
+            "Value",
+            "Method",
+            "Property"
         }
         for var caseIndex = 0; caseIndex < cases.Length; caseIndex++ {
             let use = cases[caseIndex]
@@ -410,6 +418,150 @@ class Allowed : MarkedBase { init() : base() {} }
         Assert.DoesNotContain(diagnostics, (item Diagnostic) -> item.IsError && item.Id != "BASE")
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc, false)
+    @InlineData(MetadataModelMode.Handles, false)
+    @InlineData(MetadataModelMode.Mlc, true)
+    @InlineData(MetadataModelMode.Handles, true)
+    func UseSite_RangeChecksItsSelectedProtocolMembers(mode MetadataModelMode, imported bool) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`using System.Diagnostics.CodeAnalysis;
+namespace LoopContracts {
+public class Iterable {
+    [Experimental("GETENUM")] public Enumerator GetEnumerator() => new();
+}
+public class Enumerator {
+    [RequiresUnreferencedCode("move")] public bool MoveNext() => false;
+    public int Current { [Experimental("CURRENT")] get => 0; }
+}
+}`)
+        using let resolver = fixture.RuntimeReferences()
+        let prefix = if imported {
+            "import LoopContracts\n"
+        } else {
+            `import System.Diagnostics.CodeAnalysis
+class Iterable {
+    @Experimental("GETENUM")
+    func GetEnumerator() Enumerator -> Enumerator()
+}
+class Enumerator {
+    @RequiresUnreferencedCode("move")
+    func MoveNext() bool -> false
+    @Experimental("CURRENT")
+    prop Current int32 { get { return 0 } }
+}
+`
+        }
+        let source = prefix + `func Consume(values Iterable) {
+    for value in values { }
+}
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+        let program = Binder.BindProgram(
+            declarations,
+            resolver,
+            BodyBindingOptions(nil, nil, EnableTrimAnalyzer: true, EnableAotAnalyzer: true)
+        )
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        for id in[]string{"GETENUM", "IL2026", "CURRENT"} {
+            let report = Assert.Single(diagnostics, (item Diagnostic) -> item.Id == id)
+            Assert.Equal(source.LastIndexOf("for value"), report.Location.Span.Start)
+        }
+        Assert.DoesNotContain(
+            diagnostics,
+            (item Diagnostic) -> item.IsError && item.Id != "GETENUM" && item.Id != "CURRENT"
+        )
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func UseSite_ImplicitMemberMatrix(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+namespace ImplicitContracts {
+public class Resource {
+    [Experimental("SYNC_DISPOSE")] public void Dispose() {}
+    [Experimental("ASYNC_DISPOSE")] public ValueTask DisposeAsync() => default;
+}
+public class RangeTarget {
+    [Experimental("RANGE_LENGTH")] public int Length => 1;
+    [Experimental("RANGE_INDEX")] public int this[int index] => 0;
+    [Experimental("RANGE_SLICE")] public RangeTarget Slice(int start, int length) => this;
+}
+public class Pair {
+    [Experimental("DECONSTRUCT")] public void Deconstruct(out int a, out int b) { a = 1; b = 2; }
+}
+public class ConversionInput {}
+public class ConversionResult {
+    [Experimental("CONVERSION")] public static implicit operator ConversionResult(ConversionInput value) => new();
+}
+public class Bag {
+    [Experimental("BAG_ADD")] public void Add(int number) {}
+}
+public class Awaitable {
+    [Experimental("AWAIT_GET")] public Awaiter GetAwaiter() => default;
+}
+public struct Awaiter : INotifyCompletion {
+    [Experimental("AWAIT_READY")] public bool IsCompleted => true;
+    [Experimental("AWAIT_RESULT")] public int GetResult() => 0;
+    public void OnCompleted(Action continuation) => continuation();
+}
+public class Stream {
+    [Experimental("STREAM_GET")] public AsyncEnumerator GetAsyncEnumerator() => new();
+}
+public class AsyncEnumerator {
+    [Experimental("STREAM_NEXT")] public ValueTask<bool> MoveNextAsync() => default;
+    [Experimental("STREAM_CURRENT")] public int Current => 0;
+    [Experimental("STREAM_DISPOSE")] public ValueTask DisposeAsync() => default;
+}
+[InterpolatedStringHandler]
+public struct Handler {
+    [Experimental("HANDLER_CTOR")] public Handler(int literalLength, int formattedCount) {}
+    [Experimental("HANDLER_LITERAL")] public void AppendLiteral(string text) {}
+    [Experimental("HANDLER_FORMATTED")] public void AppendFormatted<T>(T value) {}
+}
+public static class Host { public static void Log(Handler handler) {} }
+}`)
+        using let resolver = fixture.RuntimeReferences()
+        let cases = [](Source string, Ids[]string){
+            ("func Run() { using let value = Resource() }", []string{"SYNC_DISPOSE"}),
+            ("async func Run() { await using let value = Resource() }", []string{"ASYNC_DISPOSE"}),
+            ("func Run(value RangeTarget) bool -> value is [1]", []string{"RANGE_LENGTH", "RANGE_INDEX"}),
+            ("func Run(value RangeTarget) { let slice = value[0..^0] }", []string{"RANGE_LENGTH", "RANGE_SLICE"}),
+            ("func Run(value Pair) { let (a, b) = value }", []string{"DECONSTRUCT"}),
+            ("func Run() { let bag = Bag(){1} }", []string{"BAG_ADD"}),
+            ("func Run(value ConversionInput) { let result ConversionResult = value }", []string{"CONVERSION"}),
+            (
+                "async func Run(value Awaitable) { let result = await value }",
+                []string{"AWAIT_GET", "AWAIT_READY", "AWAIT_RESULT"}
+            ),
+            (
+                "async func Run(value Stream) { await for item in value {} }",
+                []string{"STREAM_GET", "STREAM_NEXT", "STREAM_CURRENT", "STREAM_DISPOSE"}
+            ),
+            (
+                `func Run(value int32) { Host.Log("value=${value}") }`,
+                []string{"HANDLER_CTOR", "HANDLER_LITERAL", "HANDLER_FORMATTED"}
+            )
+        }
+        for entry in cases {
+            let tree = SyntaxTree.Parse(SourceText.From("import ImplicitContracts\n" + entry.Source))
+            let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+            let program = Binder.BindProgram(declarations, resolver)
+            let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+            let actual = diagnostics
+                .Where((item Diagnostic) -> item.IsError)
+                .Select((item Diagnostic) -> item.Id)
+                .ToHashSet()
+            Assert.True(actual.SetEquals(entry.Ids), entry.Source + "\n" + string.Join("\n", diagnostics))
+        }
+    }
+
     shared {
         private const UseSiteShapeSource string = `import System
 import System.Collections.Generic
@@ -428,8 +580,16 @@ class UseTarget {
         func Static() int32 -> 0
     }
 }
-class FieldBox[T] { @Experimental("SHAPE") var Value T }
+class FieldBox[T] {
+    @Experimental("SHAPE") var Value T
+    @Experimental("SHAPE") func Method(value T) T -> value
+    @Experimental("SHAPE") prop Property T { get { return Value } }
+}
 class CtorTarget {
+    @Experimental("SHAPE")
+    init() {}
+}
+data struct ValueCtorTarget {
     @Experimental("SHAPE")
     init() {}
 }
@@ -455,8 +615,13 @@ public class UseTarget {
     [Experimental("SHAPE")] public int this[int index] { get => 0; set {} }
     [Experimental("SHAPE")] public static UseTarget operator +(UseTarget left, UseTarget right) => left;
 }
-public class FieldBox<T> { [Experimental("SHAPE")] public T Value; }
+public class FieldBox<T> {
+    [Experimental("SHAPE")] public T Value;
+    [Experimental("SHAPE")] public T Method(T value) => value;
+    [Experimental("SHAPE")] public T Property => Value;
+}
 public class CtorTarget { [Experimental("SHAPE")] public CtorTarget() {} }
+public struct ValueCtorTarget { [Experimental("SHAPE")] public ValueCtorTarget() {} }
 [Experimental("SHAPE")] public class Token {}
 [Experimental("SHAPE")] public class ShapeMarkerAttribute : Attribute {}
 public static class Extensions { [Experimental("SHAPE")] public static void Extension(this UseTarget value) {} }
