@@ -1,0 +1,209 @@
+package GSharp.GeneratorHost
+
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import Microsoft.CodeAnalysis.CSharp
+import Microsoft.CodeAnalysis.CSharp.Syntax
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Globalization
+import System.Linq
+import System.Text
+
+/// Projects static calls independently of executable bodies. See ADR-0234.
+internal class InvocationProjection : BoundTreeWalker {
+    private let calls List[BoundImportedCallExpression] = List[BoundImportedCallExpression]()
+
+    private let initializers Dictionary[VariableSymbol, BoundExpression] = Dictionary[VariableSymbol, BoundExpression]()
+
+    protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
+        if node.Initializer is {} initializer && node.Variable.IsReadOnly {
+            initializers[node.Variable] = initializer
+        }
+        base.VisitVariableDeclaration(node)
+    }
+
+    private func HandlerFunction(expression BoundExpression) FunctionSymbol? {
+        var current = expression
+        let seen = HashSet[VariableSymbol]()
+        while true {
+            if current is BoundConversionExpression conversion {
+                if conversion.Expression is not BoundFunctionLiteralExpression &&
+                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    conversion.Type,
+                    conversion.Expression.Type
+                ) {
+                    return nil
+                }
+                current = conversion.Expression
+            } else if current is BoundVariableExpression variable && seen.Add(variable.Variable) &&
+                initializers.TryGetValue(variable.Variable, out var initializer) {
+                current = initializer
+            } else {
+                break
+            }
+        }
+        return switch current {
+            case literal is BoundFunctionLiteralExpression: literal.Function
+            default: default(FunctionSymbol?)
+        }
+    }
+
+    override func VisitExpression(node BoundExpression?) {
+        if node is BoundFunctionLiteralExpression literal {
+            VisitStatement(literal.Body)
+        }
+        base.VisitExpression(node)
+    }
+
+    protected override func VisitImportedCallExpression(node BoundImportedCallExpression) {
+        if InvocationInterception.CallSyntax(node.Syntax) != nil {
+            calls.Add(node)
+        }
+        base.VisitImportedCallExpression(node)
+    }
+
+    shared {
+        private func IsIdentifier(name string) bool -> SyntaxFacts.IsValidIdentifier(name) ||
+            SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(
+            name
+        ) != SyntaxKind.None
+
+        private func EscapeIdentifier(name string) string -> if SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ||
+            SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None {
+            "@" + name
+        } else {
+            name
+        }
+
+        func Append(compilation Compilation, stub string) string {
+            let walker = InvocationProjection()
+            for pair in BoundProgramOrder.Functions(compilation.BoundProgram) {
+                walker.VisitStatement(pair.Value)
+            }
+            walker.VisitStatement(compilation.BoundProgram.Statement)
+            let builder = StringBuilder(stub)
+            let seen = HashSet[string](StringComparer.Ordinal)
+            var index = 0
+            builder.AppendLine("internal static class __GsgenInvocations {")
+            for call in walker.calls.OrderBy(
+                (call BoundImportedCallExpression) -> InvocationInterception.Key(call.Syntax)!!,
+                StringComparer.Ordinal
+            ) {
+                let key = InvocationInterception.Key(call.Syntax)!!
+                if !seen.Add(key) {
+                    continue
+                }
+                let method = call.Function.Method
+                if call.Arguments.Any((argument BoundExpression) -> TypeSymbol.ContainsTypeParameter(argument.Type)) {
+                    continue
+                }
+                let methodName = method.Name
+                if !IsIdentifier(methodName) {
+                    continue
+                }
+                let declaringType = method.DeclaringType
+                if declaringType is not{} ownerType ||
+                    !method.IsStatic ||
+                    method.IsGenericMethod ||
+                    ownerType.IsGenericType ||
+                    ownerType.ContainsGenericParameters ||
+                    method.GetParameters().Length != call.Arguments.Length ||
+                    !call.ArgumentRefKinds.IsDefaultOrEmpty &&
+                    call.ArgumentRefKinds.Any((kind RefKind) -> kind != RefKind.None) {
+                    continue
+                }
+                let speller = GsToCSharpTypeSpeller()
+                let renderer = GsStubRenderer(speller)
+                let parameters = List[string]()
+                let arguments = List[string]()
+                var supported = true
+                for var i = 0; i < call.Arguments.Length; i++ {
+                    var argument = call.Arguments[i]
+                    while method.GetParameters()[i].ParameterType.FullName == "System.Delegate" &&
+                        argument is BoundConversionExpression conversion {
+                        argument = conversion.Expression
+                    }
+                    if TypeSymbol.ContainsTypeParameter(argument.Type) {
+                        supported = false
+                        break
+                    }
+                    let name = "arg" + i.ToString(CultureInfo.InvariantCulture)
+                    let parameterType = speller.Spell(ClrNullability.GetParameterTypeSymbol(method.GetParameters()[i]))
+                    let handler = if method.GetParameters()[i].ParameterType.FullName == "System.Delegate" {
+                        walker.HandlerFunction(argument)
+                    } else {
+                        default(FunctionSymbol?)
+                    }
+                    if method.GetParameters()[i].ParameterType.FullName == "System.Delegate" && handler == nil {
+                        supported = false
+                        break
+                    }
+                    if handler != nil {
+                        if !handler.Attributes.IsDefaultOrEmpty || handler.Parameters.Any(
+                            (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
+                                parameter.HasExplicitDefaultValue
+                        ) {
+                            supported = false
+                            break
+                        }
+                        arguments.Add(
+                            "(global::System.Delegate)(" + speller.Spell(argument.Type) +
+                                ")((" +
+                                renderer.RenderParameters(handler.Parameters, includeDefaults: false) +
+                                ") => throw null!)"
+                        )
+                        continue
+                    } else {
+                        parameters.Add(speller.Spell(argument.Type) + " " + name)
+                    }
+                    if argument is BoundLiteralExpression literal && literal.Value is string value {
+                        arguments.Add("(" + parameterType + ")" + SymbolDisplay.FormatLiteral(value, true))
+                    } else {
+                        arguments.Add("(" + parameterType + ")" + name)
+                    }
+                }
+                if !supported || speller.Fallbacks.Count != 0 {
+                    continue
+                }
+                let ownerParts = ownerType.FullName!!.Replace('+', '.').Split('.')
+                if ownerParts.Any((part string) -> !IsIdentifier(part)) {
+                    continue
+                }
+                let owner = string.Join(".", ownerParts.Select(EscapeIdentifier))
+                let witness = StringBuilder()
+                witness
+                    .Append("static void Site")
+                    .Append(index.ToString(CultureInfo.InvariantCulture))
+                    .Append('(')
+                    .Append(string.Join(", ", parameters))
+                    .AppendLine(") {")
+                witness
+                    .Append("global::")
+                    .Append(owner)
+                    .Append('.')
+                    .Append(EscapeIdentifier(methodName))
+                    .Append("/*")
+                    .Append(key)
+                    .Append("*/(")
+                    .Append(string.Join(", ", arguments))
+                    .AppendLine("); }")
+                let witnessTree = CSharpSyntaxTree.ParseText("class __Witness {" + witness.ToString() + "}")
+                if witnessTree.GetRoot().DescendantNodes().OfType[PointerTypeSyntax]().Any() ||
+                    witnessTree.GetRoot().DescendantNodes().OfType[FunctionPointerTypeSyntax]().Any() ||
+                    witnessTree.GetDiagnostics().Any(
+                    (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
+                    diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                ) {
+                    continue
+                }
+                builder.Append(witness)
+                index++
+            }
+            builder.AppendLine("}")
+            return builder.ToString()
+        }
+    }
+}

@@ -9,15 +9,13 @@ import GSharp.Core.CodeAnalysis.Binding
 import System
 
 /// ADR-0145 §B facade: binds a G# (cref:Compilation)'s global scope and
-/// renders the declaration-only C# stub the generator host feeds to Roslyn.
+/// renders the C# stub and invocation witnesses the generator host feeds to Roslyn.
 ///
-/// <b>Tolerance rule (ADR-0145 §B).</b> Projection reads only the global-scope
-/// symbol tables — never `BindProgram` — so it deliberately ignores
-/// global-scope diagnostics (unresolved references in bodies/initializers do not
-/// abort). Only the symbol declarations are consumed.
+/// Projection tolerates unresolved references in bodies and initializers.
+/// See ADR-0234 for invocation projection.
 shared class GsToCSharpProjection {
     /// Projects the user-declared types of [`compilation`](paramref) to a
-    /// single declaration-only C# stub compilation unit.
+    /// single C# stub compilation unit with invocation witnesses.
     /// @param compilation The G# compilation to project.
     /// @returns A C# compilation-unit string prefixed with `#nullable enable`.
     func ProjectToCSharp(compilation Compilation) string {
@@ -37,6 +35,6 @@ shared class GsToCSharpProjection {
         // references) are intentionally not consulted here.
         let scope_ = compilation.GlobalScope
         renderer = GsStubRenderer()
-        return renderer.RenderStub(scope_)
+        return InvocationProjection.Append(compilation, renderer.RenderStub(scope_))
     }
 }
