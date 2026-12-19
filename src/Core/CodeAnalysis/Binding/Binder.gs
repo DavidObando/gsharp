@@ -7105,7 +7105,8 @@ partial class Binder {
         DisplayName string,
         Context FunctionSymbol?,
         Owner TypeSymbol?,
-        Premise PrefixPremise?
+        Premise PrefixPremise?,
+        Call BoundCallOperationExpression?
     ) { }
 
     private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
@@ -7116,6 +7117,8 @@ partial class Binder {
     private var expressionSelectionOrder int32
     private var recordingExpressionSites ImmutableArray[PendingUseSite].Builder?
     private var recordingExpressionSelection bool
+    private var recordingUseSiteCall BoundCallOperationExpression?
+    private var requiresUseSiteTarget object?
 
     private func RecordAttributeApplication(attribute BoundAttribute) {
         attributeApplications.Add((attribute, function, binderCtx.CurrentContainingType))
@@ -7271,10 +7274,16 @@ partial class Binder {
         }
 
         let options = binderCtx.Services.AttributeUseSiteOptions
+        let requiresTarget = requiresUseSiteTarget ?? target
+        let requiresName = if requiresTarget is Symbol selected {
+            selected.Name
+        } else {
+            displayName
+        }
         ReportRequiresUseIfApplicable(
             location,
-            target,
-            displayName,
+            requiresTarget,
+            requiresName,
             UseSiteAttributeKind.RequiresUnreferencedCode,
             "IL2026",
             options.EnableTrimAnalyzer,
@@ -7282,8 +7291,8 @@ partial class Binder {
         )
         ReportRequiresUseIfApplicable(
             location,
-            target,
-            displayName,
+            requiresTarget,
+            requiresName,
             UseSiteAttributeKind.RequiresDynamicCode,
             "IL3050",
             options.EnableAotAnalyzer,
@@ -7291,8 +7300,8 @@ partial class Binder {
         )
         ReportRequiresUseIfApplicable(
             location,
-            target,
-            displayName,
+            requiresTarget,
+            requiresName,
             UseSiteAttributeKind.RequiresAssemblyFiles,
             "IL3002",
             options.EnableSingleFileAnalyzer,
@@ -7490,7 +7499,8 @@ partial class Binder {
             displayName,
             function,
             binderCtx.CurrentContainingType,
-            captured
+            captured,
+            recordingUseSiteCall
         )
         if recordingExpressionSelection {
             recordingExpressionSites ??= ImmutableArray.CreateBuilder[PendingUseSite]()
@@ -7509,19 +7519,26 @@ partial class Binder {
         try {
             for pending in pendingUseSites {
                 let options = binderCtx.Services.AttributeUseSiteOptions
+                requiresUseSiteTarget = if pending.Call is {} call &&
+                    (options.EnableTrimAnalyzer || options.EnableAotAnalyzer || options.EnableSingleFileAnalyzer) {
+                    InvocationInterceptorLowerer.SelectedTarget(call, binderCtx.Services.AttributeUseSiteInterceptors)
+                } else {
+                    nil
+                }
+                let requiresTarget = requiresUseSiteTarget ?? pending.Target
                 if !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Obsolete, out _) &&
                     !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Experimental, out _) &&
                     (
                     !options.EnableTrimAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
+                        !TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
                 ) &&
                     (
                     !options.EnableAotAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresDynamicCode, out _)
+                        !TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresDynamicCode, out _)
                 ) &&
                     (
                     !options.EnableSingleFileAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+                        !TryGetUseSiteAttribute(requiresTarget, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
                 ) {
                     continue
                 }
@@ -7557,6 +7574,7 @@ partial class Binder {
             binderCtx.CurrentContainingType = previousOwner
             processingUseSiteChecks = false
             useSitePremise = nil
+            requiresUseSiteTarget = nil
         }
     }
 
@@ -7629,7 +7647,13 @@ partial class Binder {
 
     private func RecordResolvedExpression(syntax SyntaxNode, expression BoundExpression) {
         let location = UseLocation(syntax)
-        expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
+        let previousCall = recordingUseSiteCall
+        recordingUseSiteCall = expression as BoundCallOperationExpression
+        try {
+            expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
+        } finally {
+            recordingUseSiteCall = previousCall
+        }
         if expression.StaticQualifierType is {} qualifier && expression.StaticQualifierSyntax is {} qualifierSyntax {
             RecordUseSiteSelection(qualifierSyntax.Location, qualifier, nil)
         }
@@ -9020,6 +9044,9 @@ partial class Binder {
                 binder.$scope.GetDeclaredDelegates(),
                 enums,
                 variables
+            )
+            binder.binderCtx.Services.AttributeUseSiteInterceptors = InvocationInterceptorLowerer.CandidateFunctions(
+                binder.useSiteContexts.Values.OfType[FunctionSymbol]()
             )
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
@@ -10446,6 +10473,11 @@ partial class Binder {
                 globalScope.Delegates,
                 globalScope.Enums,
                 globalScope.Variables
+            )
+            parentScope.GetBindingServices()
+                .AttributeUseSiteInterceptors = InvocationInterceptorLowerer
+                .CandidateFunctions(
+                parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
             )
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
             parentScope.GetBindingServices().AttributeUseSiteModuleAttributes = globalScope.ModuleAttributes

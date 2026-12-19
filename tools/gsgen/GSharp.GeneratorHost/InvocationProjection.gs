@@ -3,6 +3,7 @@ package GSharp.GeneratorHost
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
+import GsConversion = GSharp.Core.CodeAnalysis.Binding.Conversion
 import Microsoft.CodeAnalysis.CSharp
 import Microsoft.CodeAnalysis.CSharp.Syntax
 import System
@@ -30,11 +31,11 @@ internal class InvocationProjection : BoundTreeWalker {
         let seen = HashSet[VariableSymbol]()
         while true {
             if current is BoundConversionExpression conversion {
-                if conversion.Expression is not BoundFunctionLiteralExpression &&
-                    !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    conversion.Type,
-                    conversion.Expression.Type
-                ) {
+                if conversion.Expression is not BoundFunctionLiteralExpression && !GsConversion.Classify(
+                    conversion.Expression.Type,
+                    conversion.Type
+                )
+                    .IsImplicit {
                     return nil
                 }
                 current = conversion.Expression
@@ -87,7 +88,24 @@ internal class InvocationProjection : BoundTreeWalker {
             let builder = StringBuilder(stub)
             let seen = HashSet[string](StringComparer.Ordinal)
             var index = 0
-            builder.AppendLine("internal static class __GsgenInvocations {")
+            let unit = CSharpSyntaxTree.ParseText(stub).GetCompilationUnitRoot()
+            let names = HashSet[string](StringComparer.Ordinal)
+            for member in unit.Members {
+                if member is BaseNamespaceDeclarationSyntax namespace_ {
+                    names.Add(namespace_.Name.GetFirstToken().ValueText)
+                } else if member is BaseTypeDeclarationSyntax type {
+                    names.Add(type.Identifier.ValueText)
+                } else if member is DelegateDeclarationSyntax delegate_ {
+                    names.Add(delegate_.Identifier.ValueText)
+                }
+            }
+            var helper = "__GsgenInvocations"
+            var suffix = 0
+            while names.Contains(helper) {
+                suffix++
+                helper = "__GsgenInvocations" + suffix.ToString(CultureInfo.InvariantCulture)
+            }
+            builder.Append("internal static class ").Append(helper).AppendLine(" {")
             for call in walker.calls.OrderBy(
                 (call BoundImportedCallExpression) -> InvocationInterception.Key(call.Syntax)!!,
                 StringComparer.Ordinal
@@ -116,14 +134,14 @@ internal class InvocationProjection : BoundTreeWalker {
                     continue
                 }
                 let speller = GsToCSharpTypeSpeller()
-                let renderer = GsStubRenderer(speller)
                 let parameters = List[string]()
                 let arguments = List[string]()
                 var supported = true
                 for var i = 0; i < call.Arguments.Length; i++ {
                     var argument = call.Arguments[i]
-                    while method.GetParameters()[i].ParameterType.FullName == "System.Delegate" &&
-                        argument is BoundConversionExpression conversion {
+                    if method.GetParameters()[i].ParameterType.FullName == "System.Delegate" &&
+                        argument is BoundConversionExpression conversion &&
+                        MetadataTypeSymbolQueries.GetFullNameOrName(conversion.Type) == "System.Delegate" {
                         argument = conversion.Expression
                     }
                     if TypeSymbol.ContainsTypeParameter(argument.Type) {
@@ -149,10 +167,17 @@ internal class InvocationProjection : BoundTreeWalker {
                             supported = false
                             break
                         }
+                        if handler.Parameters.Any((parameter ParameterSymbol) -> !IsIdentifier(parameter.Name)) {
+                            supported = false
+                            break
+                        }
                         arguments.Add(
-                            "(global::System.Delegate)(" + speller.Spell(argument.Type) +
-                                ")((" +
-                                renderer.RenderParameters(handler.Parameters, includeDefaults: false) +
+                            "(global::System.Delegate)(" + speller.Spell(argument.Type) + ")((" + string.Join(
+                                ", ",
+                                handler.Parameters.Select(
+                                    (parameter ParameterSymbol) -> EscapeIdentifier(parameter.Name)
+                                )
+                            ) +
                                 ") => throw null!)"
                         )
                         continue

@@ -2831,7 +2831,7 @@ open class Compilation : IDisposable {
             return (nil, program, allDiagnostics)
         }
         let priorDiagnosticCount = program.Diagnostics.Length
-        program = InvocationInterceptorLowerer.Lower(program)
+        program = InvocationInterceptorLowerer.Lower(program, GlobalScope.Functions)
         let interceptionDiagnostics = program.Diagnostics.Skip(priorDiagnosticCount).ToImmutableArray()
         let configuredDiagnostics = allDiagnostics.AddRange(interceptionDiagnostics)
         if interceptionDiagnostics.Any((diagnostic Diagnostic) -> diagnostic.IsError) {

@@ -163,17 +163,89 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             return conversion.IsImplicit && !conversion.RequiresPlatformNilCheck
         }
 
-        func Lower(program BoundProgram) BoundProgram {
-            let rewriter = InvocationInterceptorLowerer()
-            for pair in BoundProgramOrder.Functions(program) {
-                for attribute in pair.Key.Attributes {
-                    let type = attribute.AttributeType
-                    let fullName = if type is StructSymbol sourceType {
-                        sourceType.PackageName + "." + sourceType.Name
-                    } else {
-                        MetadataTypeSymbolQueries.GetFullNameOrName(type)
+        private func IsInterceptorAttribute(attribute BoundAttribute) bool {
+            let type = attribute.AttributeType
+            let fullName = if type is StructSymbol sourceType {
+                sourceType.PackageName + "." + sourceType.Name
+            } else {
+                MetadataTypeSymbolQueries.GetFullNameOrName(type)
+            }
+            return fullName == InvocationInterception.AttributeName
+        }
+
+        internal func CandidateFunctions(functions IEnumerable[FunctionSymbol]) ImmutableArray[FunctionSymbol] ->
+        functions
+            .Distinct()
+            .Where(
+            (function FunctionSymbol) -> !function.Attributes.IsDefaultOrEmpty && function.Attributes.Any(
+                IsInterceptorAttribute
+            )
+        )
+            .ToImmutableArray()
+
+        internal func SelectedTarget(
+            call BoundCallOperationExpression,
+            functions IEnumerable[FunctionSymbol]
+        ) FunctionSymbol? {
+            if InvocationInterception.Key(call.Syntax) is not{} key {
+                return nil
+            }
+            var target FunctionSymbol?
+            var selectedAttribute BoundAttribute?
+            for function in functions.Distinct() {
+                for attribute in function.Attributes {
+                    let args = attribute.PositionalArguments
+                    if !IsInterceptorAttribute(attribute) ||
+                        args.Length != 2 ||
+                        args[0].Value is not int32 version ||
+                        version != 1 ||
+                        args[1].Value is not string location ||
+                        location != key {
+                        continue
                     }
-                    if fullName != InvocationInterception.AttributeName {
+                    if target != nil {
+                        return nil
+                    }
+                    target = function
+                    selectedAttribute = attribute
+                }
+            }
+            if target == nil || selectedAttribute == nil {
+                return nil
+            }
+            let rewriter = InvocationInterceptorLowerer()
+            rewriter.targets.Add(key, target)
+            rewriter.attributes.Add(key, selectedAttribute)
+            let rewritten = rewriter.RewriteExpression(call)
+            if rewritten is BoundCallExpression replacement && !object.ReferenceEquals(rewritten, call) &&
+                object.ReferenceEquals(replacement.Function, target) {
+                return target
+            }
+            return nil
+        }
+
+        func Lower(program BoundProgram, globalFunctions ImmutableArray[FunctionSymbol]) BoundProgram {
+            let rewriter = InvocationInterceptorLowerer()
+            let declared = HashSet[FunctionSymbol](globalFunctions)
+            for pair in BoundProgramOrder.Functions(program) {
+                declared.Add(pair.Key)
+            }
+            for type in program.Structs {
+                declared.UnionWith(type.Methods)
+                declared.UnionWith(type.StaticMethods)
+            }
+            for type in program.Interfaces {
+                declared.UnionWith(type.Methods)
+                declared.UnionWith(type.StaticMethods)
+                declared.UnionWith(type.PrivateMethods)
+                declared.UnionWith(type.StaticPrivateMethods)
+            }
+            for function in declared.OrderBy(
+                (function FunctionSymbol) -> function,
+                SymbolSourceOrderComparer.Instance
+            ) {
+                for attribute in function.Attributes {
+                    if !IsInterceptorAttribute(attribute) {
                         continue
                     }
                     let args = attribute.PositionalArguments
@@ -188,7 +260,11 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                         )
                         continue
                     }
-                    if !rewriter.targets.TryAdd(key, pair.Key) {
+                    if !program.Functions.ContainsKey(function) {
+                        rewriter.Error(attribute, "An interceptor must have a supported method body.")
+                        continue
+                    }
+                    if !rewriter.targets.TryAdd(key, function) {
                         rewriter.Error(attribute, "More than one interceptor targets the same source location.")
                     } else {
                         rewriter.attributes.Add(key, attribute)

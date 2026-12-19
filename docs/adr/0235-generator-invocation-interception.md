@@ -1,6 +1,6 @@
 # ADR-0235: Project invocations and honor generator interceptors
 
-- **Status**: Implemented
+- **Status**: Accepted
 - **Date**: 2026-12-18
 - **Issues**: [#6605](https://github.com/DavidObando/gsharp/issues/6605), [#6607](https://github.com/DavidObando/gsharp/issues/6607)
 - **Related**: [ADR-0145](0145-source-generator-host-native-gsharp.md)

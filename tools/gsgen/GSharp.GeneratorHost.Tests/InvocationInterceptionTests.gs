@@ -115,6 +115,7 @@ shared class Program {
     @Theory
     @InlineData("async", false)
     @InlineData("interface", false)
+    @InlineData("bodyless-interface", false)
     @InlineData("unmanaged", false)
     @InlineData("async-original", false)
     @InlineData("ref-original", false)
@@ -224,6 +225,7 @@ func Run() int32 -> System.Math.Abs(-2)`
             case "async": "public async func Replace(value int32) int32 -> value"
             case "unmanaged": "@System.Runtime.InteropServices.UnmanagedCallersOnly\npublic func Replace(value int32) int32 -> value"
             case "interface": "func Replace(value int32) int32 { return value }"
+            case "bodyless-interface": "func Replace(value int32) int32;"
             case "scope-local" or
                 "scope-imported": "public func Replace(value System.Span[int32]) int32 -> value.Length"
             case "scope-same": "public func Replace(scoped value System.Span[int32]) int32 -> value.Length"
@@ -236,7 +238,7 @@ func Run() int32 -> System.Math.Abs(-2)`
             case "nested-parameter": "public func Replace(value System.Collections.Generic.List[string]) int32 -> 1"
             default: "public func Replace(value int32) int32 -> value"
         }
-        let interceptor = if kind == "interface" {
+        let interceptor = if kind == "interface" || kind == "bodyless-interface" {
             "package Generated\ninterface Interceptor[T] {\nshared {\n" + attribute + method + "\n}\n}"
         } else {
             "package Generated\nshared class Interceptor { " + attribute + method + " }"
@@ -276,6 +278,117 @@ class InterceptsLocationAttribute : Attribute {
             )
         }
         Assert.Equal(0, image.Length)
+        if kind == "bodyless-interface" {
+            Assert.Single(
+                result.Diagnostics.Where((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0650")
+            )
+        }
+    }
+
+    @Theory
+    @InlineData("safe", false)
+    @InlineData("safe", true)
+    @InlineData("safe-top-level", false)
+    @InlineData("safe-top-level", true)
+    @InlineData("safe-imported", false)
+    @InlineData("safe-imported", true)
+    @InlineData("absent-imported", false)
+    @InlineData("unsafe-imported", false)
+    @InlineData("absent", false)
+    @InlineData("unsafe", false)
+    @InlineData("target-risky", false)
+    @InlineData("both-risky", false)
+    func RequiresDiagnostics_FollowTheEffectiveTarget(kind string, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let attributes = `@System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("trim")
+@System.Diagnostics.CodeAnalysis.RequiresDynamicCode("aot")
+@System.Diagnostics.CodeAnalysis.RequiresAssemblyFiles("files")
+`
+        let originalAttributes = if kind == "target-risky" {
+            ""
+        } else {
+            attributes
+        }
+        let targetAttributes = if kind == "target-risky" || kind == "both-risky" {
+            attributes
+        } else {
+            ""
+        }
+        let imported = kind.EndsWith("-imported", StringComparison.Ordinal)
+        let source = if imported {
+            "package App\nimport GSharp.GeneratorHost.Tests\nfunc Run() int32 -> InvocationOverloads.Risky(2)"
+        } else {
+            "package App\nshared class Origin {\n" +
+                originalAttributes +
+                "public func Original(value int32) int32 -> value\n}\nfunc Run() int32 -> Origin.Original(2)"
+        }
+        let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = Assert.Single(user.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]())
+        let key = InvocationInterception.Key(call)!!
+        let declaration = `package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute {
+    init(version int32, data string) {}
+}`
+        let targetParameter = if kind.StartsWith("unsafe", StringComparison.Ordinal) {
+            "value string"
+        } else {
+            "value int32"
+        }
+        let targetBody = if kind.StartsWith("unsafe", StringComparison.Ordinal) {
+            "0"
+        } else {
+            "value"
+        }
+        let interceptor = "package Generated\nshared class Interceptor {\n" +
+            "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
+            key +
+            "\")\n" +
+            targetAttributes +
+            "public func Replace(" +
+            targetParameter +
+            ") int32 -> " +
+            targetBody +
+            "\n}"
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        let trees = if kind.StartsWith("absent", StringComparison.Ordinal) {
+            []GsSyntaxTree{user}
+        } else {
+            []GsSyntaxTree{
+                user,
+                GsSyntaxTree.Parse(SourceText.From(declaration, "Attribute.gs")),
+                GsSyntaxTree.Parse(SourceText.From(interceptor, "Interceptor.gs"))
+            }
+        }
+        using let compilation = GsCompilation(references, trees){
+            IsLibrary = kind != "safe-top-level",
+            EnableTrimAnalyzer = true,
+            EnableAotAnalyzer = true,
+            EnableSingleFileAnalyzer = true,
+            SeverityOptions = GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions().WithTreatWarningsAsErrors(true)
+        }
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        if kind.StartsWith("safe", StringComparison.Ordinal) {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            VerifyIl(image.ToArray())
+        } else {
+            for id in[]string{"IL2026", "IL3050", "IL3002"} {
+                Assert.Contains(
+                    result.Diagnostics,
+                    (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == id && diagnostic.IsError
+                )
+            }
+            Assert.False(result.Success)
+        }
     }
 
     @Fact
@@ -312,7 +425,7 @@ func Run() {
     }
 
     @Fact
-    func VariantDelegateAlias_IsNotProjectedWithWrongLambdaParameterType() {
+    func VariantDelegateAlias_ProjectsTheDeclaredDelegateType() {
         let source = `package App
 import System
 import GSharp.GeneratorHost.Tests
@@ -331,10 +444,105 @@ func Run() {
             compilation.GetDiagnostics(),
             (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
         )
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.Contains("InvocationOverloads.Route", projection, StringComparison.Ordinal)
         Assert.DoesNotContain(
-            "InvocationOverloads.Route",
-            GsToCSharpProjection.ProjectToCSharp(compilation),
-            StringComparison.Ordinal
+            CSharpSyntaxTree.ParseText(projection).GetDiagnostics(),
+            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+        )
+    }
+
+    @Fact
+    func ExplicitVariantDelegateCast_PreservesTheInnerType() {
+        let source = `package App
+import System
+import GSharp.GeneratorHost.Tests
+func Run() {
+    let handler Func[object, string] = (value object) -> "ok"
+    InvocationOverloads.Route(cast[Delegate](cast[Func[string, string]](handler)))
+}`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        let tree = CSharpSyntaxTree.ParseText(projection)
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+            .AddReferences(MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location))
+        Assert.DoesNotContain(
+            roslyn.GetDiagnostics(),
+            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+        )
+        let call = Assert.Single(
+            tree.GetRoot().DescendantNodes().OfType[InvocationExpressionSyntax](),
+            (invocation InvocationExpressionSyntax) -> invocation
+                .Expression
+                .ToString()
+                .Contains("InvocationOverloads.Route")
+        )
+        let cast_ = Assert.Single(
+            call.DescendantNodes().OfType[CastExpressionSyntax](),
+            (expression CastExpressionSyntax) -> expression.Type.ToString().Contains("Func")
+        )
+        Assert.Equal(
+            "System.Func<string, string>",
+            roslyn.GetSemanticModel(tree).GetTypeInfo(cast_.Type).Type!!.ToDisplayString()
+        )
+    }
+
+    @Fact
+    func Projection_AvoidsUserNamespaceCollision() {
+        let first = GsSyntaxTree.Parse(SourceText.From(`package __GsgenInvocations
+class User {}`, "First.gs"))
+        let second = GsSyntaxTree.Parse(SourceText.From(`package App
+import System
+func Run() string -> string.Concat("a", "b")`, "Second.gs"))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let compilation = GsCompilation(references, first, second){IsLibrary = true}
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.Equal(projection, GsToCSharpProjection.ProjectToCSharp(compilation))
+        Assert.Contains("System.String.Concat", projection, StringComparison.Ordinal)
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(projection))
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+        Assert.DoesNotContain(
+            roslyn.GetDiagnostics(),
+            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+        )
+    }
+
+    @Fact
+    func Projection_AvoidsUserTypeAndQualifiedNamespaceCollisions() {
+        let source = GsSyntaxTree.Parse(SourceText.From(`package App
+import System
+func Run() string -> string.Concat("a", "b")`, "Input.gs"))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let compilation = GsCompilation(references, source){IsLibrary = true}
+        let stub = "internal class __GsgenInvocations {}\nnamespace __GsgenInvocations1.Inner {}\n"
+        let type = typeof(GsToCSharpProjection).Assembly.GetType("GSharp.GeneratorHost.InvocationProjection")!!
+        let append = type.GetMethod("Append", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!!
+        let projection = cast[string](append.Invoke(nil, []object? {compilation, stub}))
+        Assert.Contains("internal static class __GsgenInvocations2", projection, StringComparison.Ordinal)
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(projection))
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+        Assert.DoesNotContain(
+            roslyn.GetDiagnostics(),
+            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
         )
     }
 
@@ -730,6 +938,11 @@ public unsafe class InvocationOverloads {
         public func TypeArg(value $event) int32 -> 1
 
         public func Pointer(value *int32) int32 -> 1
+
+        @System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("trim")
+        @System.Diagnostics.CodeAnalysis.RequiresDynamicCode("aot")
+        @System.Diagnostics.CodeAnalysis.RequiresAssemblyFiles("files")
+        public func Risky(value int32) int32 -> value
     }
 }
 
