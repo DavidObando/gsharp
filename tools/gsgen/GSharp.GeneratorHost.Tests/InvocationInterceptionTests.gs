@@ -134,6 +134,12 @@ shared class Program {
     @InlineData("nested-parameter", true)
     @InlineData("nullable-safe", false)
     @InlineData("nullable-safe", true)
+    @InlineData("conditional-contract", false)
+    @InlineData("conditional-contract", true)
+    @InlineData("conditional-imported", false)
+    @InlineData("conditional-imported", true)
+    @InlineData("conditional-target", false)
+    @InlineData("conditional-target", true)
     func UnsupportedInterceptorSignatures_AreRejected(kind string, handles bool) {
         using let mode = MetadataModel.Override(
             if handles {
@@ -165,6 +171,26 @@ func Run() string -> Origin.Original()`
             `package App
 shared class Origin { public func Original(value string?) int32 -> 1 }
 func Run() int32 -> Origin.Original(nil)`
+        } else if kind == "conditional-contract" {
+            `package App
+shared class Origin {
+    public func Original(@System.Diagnostics.CodeAnalysis.NotNullWhen(true) value string?) bool -> value != nil
+}
+func Run(value string?) int32 {
+    if Origin.Original(value) { return value.Length }
+    return 0
+}`
+        } else if kind == "conditional-imported" {
+            `package App
+import Fixture
+func Run(value string?) int32 {
+    if ScopedApi.Flow(value) { return value.Length }
+    return 0
+}`
+        } else if kind == "conditional-target" {
+            `package App
+shared class Origin { public func Original(value string?) bool -> value != nil }
+func Run(value string?) bool -> Origin.Original(value)`
         } else if kind == "nullable-safe" {
             `package App
 shared class Origin { public func Original(value string) string? -> value }
@@ -203,6 +229,8 @@ func Run() int32 -> System.Math.Abs(-2)`
             case "scope-same": "public func Replace(scoped value System.Span[int32]) int32 -> value.Length"
             case "nullable-return": "public func Replace() string? -> nil"
             case "nullable-parameter": "public func Replace(value string) int32 -> value.Length"
+            case "conditional-contract" or "conditional-imported": "public func Replace(value string?) bool -> true"
+            case "conditional-target": "public func Replace(@System.Diagnostics.CodeAnalysis.NotNullWhen(true) value string?) bool -> value != nil"
             case "nullable-safe": "public func Replace(value string?) string -> value ?? \"fallback\""
             case "nested-return": "public func Replace(value System.Collections.Generic.List[string]) System.Collections.Generic.List[string?] -> System.Collections.Generic.List[string?]()"
             case "nested-parameter": "public func Replace(value System.Collections.Generic.List[string]) int32 -> 1"
@@ -633,7 +661,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "namespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; } }"
+                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",

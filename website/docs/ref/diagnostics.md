@@ -47,7 +47,7 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
-| GS0649 | Error | An interceptor location is stale, unsupported, duplicated, or has an incompatible signature, nullability, or escape contract. | Regenerate the source and use a supported static interceptor. |
+| GS0649 | Error | An interceptor location is stale, unsupported, duplicated, or has an incompatible signature, nullability, flow, or escape contract. | Regenerate the source and use a supported static interceptor. |
 
 ## Fixed-array ABI imports
 

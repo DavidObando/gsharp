@@ -46,6 +46,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             supported = !imported.Function.Method.IsGenericMethod &&
                 imported.Function.Method.IsStatic &&
                 !imported.Function.Method.ReturnType.IsByRef &&
+                !HasClrFlowContract(imported.Function.Method) &&
                 (
                 imported.ArgumentRefKinds.IsDefaultOrEmpty || imported.ArgumentRefKinds.All(
                     (kind RefKind) -> kind == RefKind.None
@@ -68,6 +69,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             supported = local.Function.IsStatic &&
                 !local.Function.IsAsyncOrSuspending &&
                 local.Function.ReturnRefKind == RefKind.None &&
+                !HasFlowContract(local.Function.Attributes) &&
                 local.Function.TypeParameters.IsDefaultOrEmpty &&
                 local.Function.Parameters.All((parameter ParameterSymbol) -> parameter.RefKind == RefKind.None)
             parameters = local.Function.Parameters
@@ -85,11 +87,14 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             !ownerSupported ||
             (target.Accessibility != Accessibility.Public && target.Accessibility != Accessibility.Internal) ||
             !target.IsStatic ||
+            HasFlowContract(target.Attributes) ||
             target.IsAsyncOrSuspending ||
             KnownAttributes.FindUnmanagedCallersOnly(target.Attributes) != nil ||
             !target.TypeParameters.IsDefaultOrEmpty ||
             target.ReturnRefKind != RefKind.None ||
             target.Parameters.Length != parameters.Length ||
+            parameters.Any((parameter ParameterSymbol) -> HasFlowContract(parameter.Attributes)) ||
+            target.Parameters.Any((parameter ParameterSymbol) -> HasFlowContract(parameter.Attributes)) ||
             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(target.Type, returnType) ||
             !PreservesNullability(target.Type, returnType) ||
             target
@@ -103,7 +108,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             .Any() {
             Error(
                 attributes[key],
-                "The interceptor must be a non-generic static method with the compatible target signature, nullability and escape contracts, and value parameters."
+                "The interceptor must be a non-generic static method with the compatible target signature, nullability and escape contracts, value parameters, and no unsupported flow contracts."
             )
             return rewritten
         }
@@ -111,6 +116,48 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
     }
 
     shared {
+        private func IsFlowContract(name string?) bool -> switch name {
+            case "System.Diagnostics.CodeAnalysis.AllowNullAttribute" or
+                "System.Diagnostics.CodeAnalysis.DisallowNullAttribute" or
+                "System.Diagnostics.CodeAnalysis.MaybeNullAttribute" or
+                "System.Diagnostics.CodeAnalysis.NotNullAttribute" or
+                "System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute" or
+                "System.Diagnostics.CodeAnalysis.NotNullWhenAttribute" or
+                "System.Diagnostics.CodeAnalysis.NotNullIfNotNullAttribute" or
+                "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute" or
+                "System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute" or
+                "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute" or
+                "System.Diagnostics.CodeAnalysis.DoesNotReturnIfAttribute": true
+            default: false
+        }
+
+        private func HasFlowContract(attributes ImmutableArray[BoundAttribute]) bool -> !attributes.IsDefaultOrEmpty &&
+            attributes.Any(
+            (attribute BoundAttribute) -> IsFlowContract(
+                if attribute.AttributeType is StructSymbol sourceType {
+                    sourceType.PackageName + "." + sourceType.Name
+                } else {
+                    MetadataTypeSymbolQueries.GetFullNameOrName(attribute.AttributeType)
+                }
+            )
+        )
+
+        private func HasClrFlowContract(method System.Reflection.MethodInfo) bool ->
+        method.GetCustomAttributesData().Any(
+            (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(attribute.AttributeType.FullName)
+        ) ||
+            method
+            .ReturnParameter
+            .GetCustomAttributesData()
+            .Any(
+            (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(attribute.AttributeType.FullName)
+        ) ||
+            method.GetParameters().Any(
+            (parameter System.Reflection.ParameterInfo) -> parameter.GetCustomAttributesData().Any(
+                (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(attribute.AttributeType.FullName)
+            )
+        )
+
         private func PreservesNullability(source TypeSymbol, target TypeSymbol) bool {
             let conversion = Conversion.Classify(source, target)
             return conversion.IsImplicit && !conversion.RequiresPlatformNilCheck
