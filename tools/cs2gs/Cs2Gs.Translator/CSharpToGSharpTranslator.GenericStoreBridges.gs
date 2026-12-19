@@ -41,6 +41,8 @@ partial class CSharpToGSharpTranslator {
         /// @param targetSymbol The slot's symbol, or `null` when unknown.
         /// @param knownSlotType The element type a collection-expression translation resolved, or `null`.
         /// @param projection The asserted synthesized member path, or null for the source value.
+        /// @param targetIsForwardedParameter The target receives a captured argument rather than a direct source argument.
+        /// @param forwardedValueType The type of a captured argument before it reaches the forwarded parameter.
         /// @returns [`bridged`](paramref), unchanged.
         private func ReportStoreBridge(
             value ExpressionSyntax?,
@@ -48,7 +50,9 @@ partial class CSharpToGSharpTranslator {
             bridged GExpression?,
             targetSymbol ISymbol?,
             knownSlotType ITypeSymbol? = nil,
-            projection string? = nil
+            projection string? = nil,
+            targetIsForwardedParameter bool = false,
+            forwardedValueType ITypeSymbol? = nil
         ) GExpression? {
             var targetSymbol = targetSymbol
             var knownSlotType = knownSlotType
@@ -61,7 +65,30 @@ partial class CSharpToGSharpTranslator {
             }
             var operatorInput = targetSymbol is IParameterSymbol{ContainingSymbol: IMethodSymbol operatorMethod} &&
                 operatorMethod.MethodKind == MethodKind.Conversion
-            if !operatorInput && object.ReferenceEquals(assertion.Operand, original) {
+            let materializedResult = this.state.MaterializedConversionResults.ContainsKey(bridged) ||
+                (
+                original != nil &&
+                    this.state.MaterializedConversionResults.ContainsKey(UnwrapTranslatedValue(original)!!)
+            )
+            // A nullable converted value, not the pre-conversion operand, is asserted here.
+            let nullableConversionResult = (
+                materializedResult &&
+                    UnwrapTranslatedValue(assertion.Operand) is ConversionExpression{TargetType: {IsNullable: true}}
+            ) ||
+                (
+                targetIsForwardedParameter && this.GetUserDefinedConversionInputOperator(
+                    value,
+                    forwardedValueType,
+                    out _
+                ) is {} forwardedOperator &&
+                    NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpReturnType(forwardedOperator, RawRoslynTypeReason.PrePassAnalysis)
+                )
+            )
+            if !operatorInput && !targetIsForwardedParameter && !materializedResult && object.ReferenceEquals(
+                assertion.Operand,
+                original
+            ) {
                 let conversionTarget ITypeSymbol? = knownSlotType ?? this.GetFixedElementDestinationType(
                     value,
                     targetSymbol
@@ -76,6 +103,16 @@ partial class CSharpToGSharpTranslator {
                     )
                     operatorInput = true
                 }
+            }
+            if projection == nil && targetSymbol is IParameterSymbol parameter {
+                this.ReportImportedNonNullBridge(
+                    value,
+                    original,
+                    parameter,
+                    knownSlotType,
+                    nullableConversionResult,
+                    operatorInput || targetIsForwardedParameter
+                )
             }
             if !operatorInput {
                 let (finalStore, resolvedSlotType) = this.ResolveFinalStore(value)
@@ -105,6 +142,97 @@ partial class CSharpToGSharpTranslator {
                 projection
             )
             return bridged
+        }
+
+        private func ReportImportedNonNullBridge(
+            value ExpressionSyntax,
+            original GExpression?,
+            parameter IParameterSymbol,
+            knownSlotType ITypeSymbol?,
+            nullableConversionResult bool,
+            isNonSyntacticParameter bool
+        ) {
+            let nullableContext = this.context.SemanticModel.GetNullableContext(value.SpanStart)
+            if nullableContext.HasFlag(NullableContext.AnnotationsEnabled) || nullableContext.HasFlag(
+                NullableContext.WarningsEnabled
+            ) ||
+                !this.TargetContractIsFrozenInMetadata(parameter.ContainingSymbol) ||
+                SymbolEqualityComparer.Default.Equals(parameter.ContainingAssembly, this.context.Compilation.Assembly) {
+                return
+            }
+            let node = OutermostTransparentNode(value, stopAtAssignment: true)
+            if node == nil {
+                return
+            }
+            let (store, resolvedSlotType) = this.ResolveStoreAtNode(node, value)
+            let parameterType = TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            let expanded = parameter.IsParams &&
+                (
+                this.IsExpandedParamsArgument(value, parameter) ||
+                    (
+                    resolvedSlotType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                        resolvedSlotType,
+                        parameterType
+                    )
+                )
+            )
+            let declaredSlotType = if expanded {
+                GetParamsElementType(parameter.OriginalDefinition)
+            } else {
+                TranslationContext.GetRawCSharpParameterType(
+                    parameter.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                )
+            }
+            let effectiveSlotType = if expanded {
+                resolvedSlotType ?? knownSlotType ?? GetParamsElementType(parameter)
+            } else {
+                knownSlotType ?? parameterType
+            }
+            if (
+                !nullableConversionResult && value is PostfixUnaryExpressionSyntax && value.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                )
+            ) ||
+                !NullabilityImportAdapter.IsDeclaredNonNull(declaredSlotType) ||
+                NullabilityImportAdapter.IsDeclaredNullable(effectiveSlotType) ||
+                (!isNonSyntacticParameter && !SymbolEqualityComparer.Default.Equals(store, parameter)) {
+                return
+            }
+            if !nullableConversionResult &&
+                (
+                this.context.IsFlowNonNull(value) || ObliviousNullabilityAnalyzer.NullGuardDominatingRead(
+                    value,
+                    this.context.SemanticModel,
+                    includeConditionalValueTests: true
+                ) != nil ||
+                    this.GSharpExpressionIsStaticallyNonNull(value, original) || this.IsLazyInitGuardedFieldUse(
+                    value
+                ) ||
+                    this.IsNullGuardNarrowedFieldUse(value) ||
+                    !(
+                    this.NullableReferenceValueMayBeNull(
+                        value,
+                        respectDeclaredAnnotations: true,
+                        respectDeclaredCallResults: true
+                    ) ||
+                        this.IsNullablePromotedValue(value)
+                )
+            ) {
+                return
+            }
+            let target = parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)
+            this.context.ReportOnce(
+                TranslationDiagnostic(
+                    CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId,
+                    "A fail-fast '!!' on '$value' passed to $target parameter '${parameter.Name}' can throw where C# passes null.",
+                    value.GetLocation(),
+                    TranslationSeverity.Warning
+                ){DiagnosticId = CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId}
+            )
         }
 
         /// Called by the translation of a user-written C# `expr!`, which C#
@@ -1032,6 +1160,9 @@ partial class CSharpToGSharpTranslator {
     }
 
     shared {
+        /// The diagnostic id for a non-null imported parameter bridge under nullable-disabled C#.
+        const ImportedNonNullBridgeDiagnosticId string = "CS2GS-IMPORTED-NONNULL-BRIDGE"
+
         /// The diagnostic id for a fail-fast `!!` on a value stored into
         /// generic storage (see the class remarks). A forwarded, non-fatal warning:
         /// every site goes to the app's `translate.log`.
