@@ -531,9 +531,18 @@ func Outside() { Trimmed()
         let source = `package SuppressionCase
 import System.Diagnostics.CodeAnalysis
 @assembly:UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode", Scope = "member", Target = "~M:SuppressionCase.Selected")
+@assembly:UnconditionalSuppressMessage("Trimming", "IL2026", Scope = "member", Target = "~P:SuppressionCase.Container.Selected")
 @RequiresUnreferencedCode("Uses {name} and {0}")
 func Trimmed() {}
 func Selected() { Trimmed() }
+class Container {
+    prop Selected int32 {
+        get {
+            Trimmed()
+            return 0
+        }
+    }
+}
 func Other() { Trimmed() }
 ` + if native {
             "protocol P {}\n"

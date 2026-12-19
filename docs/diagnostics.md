@@ -12,7 +12,7 @@ Attribute names below omit the `Attribute` suffix.
 
 | Imported attribute | Current support and gap |
 | --- | --- |
-| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. |
+| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. The compiler-generated compatibility marker on imported by-ref-like types is not a deprecation. |
 | `RequiredMember` | Imported required fields and properties do not cause missing-initialization diagnostics when constructing their type. |
 | `SetsRequiredMembers` | Imported constructor annotations do not participate in required-member validation; that imported validation is itself missing. |
 | `CompilerFeatureRequired` | Enforced across imported CLR types, constructors, and members: non-optional features outside `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` (such as C# 15 `ClosedClasses` or `RequiredMembers`) report GS0644; attributes with `IsOptional = true` are ignored. |
@@ -27,7 +27,7 @@ Attribute names below omit the `Attribute` suffix.
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
-Implementation boundaries: [`KnownAttributes.TryGetObsolete`](../src/Core/CodeAnalysis/Binding/KnownAttributes.gs) reads bound attributes; [`ClrOverloadResolution.IsParamsArrayParameter`](../src/Core/CodeAnalysis/Binding/OverloadResolution/ClrOverloadResolution.gs) handles imported array params; [`StatementBinder`](../src/Core/CodeAnalysis/Binding/StatementBinder.NarrowingLoops.gs) contains the `ParamCollection` overload guard; [`NativeProtocolMetadata`](../src/Core/CodeAnalysis/Symbols/NativeProtocolMetadata.gs) reads G# feature markers; [`MemberLookup`](../src/Core/CodeAnalysis/Binding/MemberLookup.gs) discovers indexed properties.
+Implementation boundaries: [`KnownAttributes.TryGetUseSiteAttribute`](../src/Core/CodeAnalysis/Binding/KnownAttributes.gs) reads bound attributes; [`ClrOverloadResolution.IsParamsArrayParameter`](../src/Core/CodeAnalysis/Binding/OverloadResolution/ClrOverloadResolution.gs) handles imported array params; [`StatementBinder`](../src/Core/CodeAnalysis/Binding/StatementBinder.NarrowingLoops.gs) contains the `ParamCollection` overload guard; [`NativeProtocolMetadata`](../src/Core/CodeAnalysis/Symbols/NativeProtocolMetadata.gs) reads G# feature markers; [`MemberLookup`](../src/Core/CodeAnalysis/Binding/MemberLookup.gs) discovers indexed properties.
 
 ## Attribute-driven use-site diagnostics
 

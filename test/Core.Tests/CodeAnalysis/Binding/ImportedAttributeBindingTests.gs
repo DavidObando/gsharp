@@ -151,6 +151,30 @@ func Main() {
     }
 
     @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func RefStructCompatibilityMarker_IsNotAUserObsoleteDiagnostic(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = CSharpFixture(`namespace RefMarker;
+public ref struct Current { }
+[System.Obsolete("use Current", true)]
+public ref struct Retired { }
+`)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let source = `import RefMarker
+func Valid(value Current) {}
+func Invalid(value Retired) {}`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        let declarations = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree), resolver)
+        let program = Binder.BindProgram(declarations, resolver)
+        let diagnostics = declarations.Diagnostics.AddRange(program.Diagnostics)
+        let obsolete = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Equal(DiagnosticSeverity.Error, obsolete.Severity)
+        Assert.Equal(source.IndexOf("Retired"), obsolete.Location.Span.Start)
+        Assert.Contains("use Current", obsolete.Message)
+    }
+
+    @Theory
     @InlineData(MetadataModelMode.Mlc, false)
     @InlineData(MetadataModelMode.Handles, false)
     @InlineData(MetadataModelMode.Mlc, true)

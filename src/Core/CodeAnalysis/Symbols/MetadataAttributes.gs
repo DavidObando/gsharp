@@ -99,6 +99,8 @@ internal shared class MetadataAttributes {
     internal const InteropServicesNamespace string = "System.Runtime.InteropServices"
 
     internal const ObsoleteName string = "ObsoleteAttribute"
+    internal const ByRefLikeObsoleteMessage string =
+    "Types with embedded references are not supported in this version of your compiler."
     internal const AllowNullName string = "AllowNullAttribute"
     internal const ParamArrayName string = "ParamArrayAttribute"
     internal const ExtensionName string = "ExtensionAttribute"

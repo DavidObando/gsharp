@@ -36,7 +36,8 @@ Property, indexer, and event uses inspect only the selected accessor, not unused
 Attribute messages are literal format arguments.
 
 `ObsoleteAttribute` retains GS0204 and warning severity unless `IsError` is true.
-Custom `DiagnosticId` and `UrlFormat` values override the default ID and help link.
+Custom `DiagnosticId` and `UrlFormat` values override the default ID and help link. `NoWarn` and explicit severity overrides also apply to declaration uses.
+The embedded-reference compatibility marker on imported by-ref-like types is not a deprecation.
 
 Imported metadata uses direct metadata readers in handle mode and `CustomAttributeData` in reflection mode. This includes type, member, and assembly attributes.
 

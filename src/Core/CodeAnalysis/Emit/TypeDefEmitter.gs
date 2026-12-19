@@ -2368,9 +2368,7 @@ internal class TypeDefEmitter {
         let obsoleteCtorRef = this.wellKnown.GetObsoleteAttributeStringBoolCtorRef()
         let obsoleteBlob = BlobBuilder()
         obsoleteBlob.WriteUInt16(0x0001)
-        obsoleteBlob.WriteSerializedString(
-            "Types with embedded references are not supported in this version of your compiler."
-        )
+        obsoleteBlob.WriteSerializedString(MetadataAttributes.ByRefLikeObsoleteMessage)
         obsoleteBlob.WriteByte(1)
         obsoleteBlob.WriteUInt16(0)
         this

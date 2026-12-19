@@ -70,6 +70,25 @@ func Main() {
         }
     }
 
+    @Theory
+    @InlineData("/nowarn:GS0204")
+    @InlineData("/gsdiag:GS0204=warning")
+    func Obsolete_SeverityPolicy_AppliesToDeclarationTypeUses(option string) {
+        let sample = WriteTempGs(`@Obsolete("use {SuggestedType}", true)
+class Retired {}
+func Forward(value Retired?) Retired? { return value }
+func Main() {}
+`)
+        let output = Path.ChangeExtension(sample, ".dll")
+        try {
+            Assert.Equal(0, Program.Main([]string{sample, "/target:exe", "/out:$output", option}))
+            Assert.True(File.Exists(output))
+        } finally {
+            File.Delete(sample)
+            File.Delete(output)
+        }
+    }
+
     @Fact
     func Experimental_ScopedSuppression_AllowsRealDriverEmit() {
         let sample = WriteTempGs(`import System.Diagnostics.CodeAnalysis

@@ -7149,14 +7149,13 @@ partial class Binder {
         useSiteLocation = location
 
         if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out var obsolete) {
-            let obsoleteId = obsolete.DiagnosticId ?? string.Empty
-            if string.IsNullOrWhiteSpace(obsoleteId) {
-                if !Diagnostics.Any(
-                    (diagnostic Diagnostic) -> diagnostic.Id == "GS0204" && diagnostic.Location.Equals(location)
-                ) {
-                    Diagnostics.ReportObsoleteUse(location, displayName, obsolete.Message, obsolete.IsError)
-                }
-            } else if !AttributeUseSiteIsSuppressed(location, obsoleteId) {
+            let customId = obsolete.DiagnosticId
+            let obsoleteId = if string.IsNullOrWhiteSpace(customId) {
+                "GS0204"
+            } else {
+                customId
+            }
+            if !AttributeUseSiteIsSuppressed(location, obsoleteId) {
                 ReportAttributeUse(
                     location,
                     obsoleteId,
@@ -7169,9 +7168,13 @@ partial class Binder {
                             DiagnosticSeverity.Warning
                         }
                     ),
-                    "'{0}' is obsolete.",
+                    DiagnosticDescriptors.ObsoleteUse.MessageFormat,
                     displayName,
-                    obsolete.Message,
+                    if string.IsNullOrEmpty(obsolete.Message) {
+                        string.Empty
+                    } else {
+                        string.Format(DiagnosticDescriptors.ObsoleteUseDetailMessageFormat, obsolete.Message)
+                    },
                     FormatAttributeHelpLink(obsolete.UrlFormat, obsoleteId)
                 )
             }
@@ -7237,11 +7240,7 @@ partial class Binder {
         let descriptor = DiagnosticDescriptor(
             id,
             id,
-            if string.IsNullOrEmpty(detail) {
-                messageFormat
-            } else {
-                messageFormat + " {1}"
-            },
+            messageFormat,
             "AttributeUseSite",
             severity,
             true,
@@ -7264,17 +7263,21 @@ partial class Binder {
         messageFormat string
     ) {
         if !enabled ||
+            !TryGetUseSiteAttribute(target, kind, out var info) ||
             CallerHasUseSiteAttribute(kind, nil) ||
             CallerSuppresses(diagnosticId) ||
-            AttributeUseSiteIsSuppressed(location, diagnosticId) ||
-            !TryGetUseSiteAttribute(target, kind, out var info) {
+            AttributeUseSiteIsSuppressed(location, diagnosticId) {
             return
         }
         ReportAttributeUse(
             location,
             diagnosticId,
             AttributeUseSiteSeverity(location, diagnosticId, DiagnosticSeverity.Warning),
-            messageFormat,
+            if string.IsNullOrEmpty(info.Message) {
+                messageFormat
+            } else {
+                messageFormat + " {1}"
+            },
             displayName,
             info.Message,
             FormatAttributeHelpLink(info.UrlFormat, diagnosticId)
@@ -7326,8 +7329,8 @@ partial class Binder {
     }
 
     private func CallerHasUseSiteAttribute(kind UseSiteAttributeKind, diagnosticId string?) bool {
-        for attributes in GetLexicalUseSiteAttributes() {
-            if KnownAttributes.HasUseSiteAttribute(attributes, kind, diagnosticId) {
+        for context in GetLexicalUseSiteSymbols() {
+            if KnownAttributes.HasUseSiteAttribute(context.Attributes, kind, diagnosticId) {
                 return true
             }
         }
@@ -7346,8 +7349,9 @@ partial class Binder {
     }
 
     private func CallerSuppresses(diagnosticId string) bool {
-        for attributes in GetLexicalUseSiteAttributes() {
-            if KnownAttributes.HasUnconditionalSuppression(attributes, diagnosticId) {
+        let contexts = GetLexicalUseSiteSymbols()
+        for context in contexts {
+            if KnownAttributes.HasUnconditionalSuppression(context.Attributes, diagnosticId) {
                 return true
             }
         }
@@ -7358,35 +7362,12 @@ partial class Binder {
             }
             containing = containing.ContainingType
         }
+        let owner = binderCtx.CurrentContainingType ?? function?.ContainingType ?? function?.LexicalEnclosingType
         let options = binderCtx.Services.AttributeUseSiteOptions
-        return KnownAttributes.HasUnconditionalSuppression(
-            useSiteAssemblyAttributes,
-            diagnosticId,
-            function,
-            containingType: binderCtx.CurrentContainingType,
-            assemblyLevel: true
-        ) ||
-            KnownAttributes.HasUnconditionalSuppression(
-            useSiteModuleAttributes,
-            diagnosticId,
-            function,
-            containingType: binderCtx.CurrentContainingType,
-            assemblyLevel: true
-        ) ||
-            KnownAttributes.HasUnconditionalSuppression(
-            options.AssemblyAttributes,
-            diagnosticId,
-            function,
-            containingType: binderCtx.CurrentContainingType,
-            assemblyLevel: true
-        ) ||
-            KnownAttributes.HasUnconditionalSuppression(
-            options.ModuleAttributes,
-            diagnosticId,
-            function,
-            containingType: binderCtx.CurrentContainingType,
-            assemblyLevel: true
-        )
+        return KnownAttributes.HasUnconditionalSuppression(useSiteAssemblyAttributes, diagnosticId, contexts, owner) ||
+            KnownAttributes.HasUnconditionalSuppression(useSiteModuleAttributes, diagnosticId, contexts, owner) ||
+            KnownAttributes.HasUnconditionalSuppression(options.AssemblyAttributes, diagnosticId, contexts, owner) ||
+            KnownAttributes.HasUnconditionalSuppression(options.ModuleAttributes, diagnosticId, contexts, owner)
     }
 
     private func FormatAttributeHelpLink(format string?, diagnosticId string) string? {
@@ -7396,20 +7377,20 @@ partial class Binder {
         return format.Replace("{0}", diagnosticId, StringComparison.Ordinal)
     }
 
-    private func GetLexicalUseSiteAttributes() IEnumerable[ImmutableArray[BoundAttribute]] {
-        let attributes = List[ImmutableArray[BoundAttribute]]()
+    private func GetLexicalUseSiteSymbols() List[Symbol] {
+        let symbols = List[Symbol]()
         for var current = function; current != nil; current = current?.LexicalEnclosingFunction {
-            attributes.Add(current.Attributes)
+            symbols.Add(current)
         }
         // Retain annotations on every enclosing declaration, including signatures.
         for context in useSiteContexts {
             if object.ReferenceEquals(context.Key.SyntaxTree.Text, useSiteLocation.Text) &&
                 context.Key.Span.Start <= useSiteLocation.Span.Start &&
                 context.Key.Span.End >= useSiteLocation.Span.End {
-                attributes.Add(context.Value.Attributes)
+                symbols.Add(context.Value)
             }
         }
-        return attributes
+        return symbols
     }
 
     private func FlushPendingObsoleteUseChecks() {

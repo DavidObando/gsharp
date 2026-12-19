@@ -22,7 +22,7 @@ Attribute names below omit the `Attribute` suffix.
 
 | Imported attribute | Current support and gap |
 | --- | --- |
-| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. |
+| `Obsolete` | Source and imported obsolete-use diagnostics are supported, including the attribute's error form. The compiler-generated compatibility marker on imported by-ref-like types is not a deprecation. |
 | `RequiredMember` | Imported required fields and properties do not cause missing-initialization diagnostics when constructing their type. |
 | `SetsRequiredMembers` | Imported constructor annotations do not participate in required-member validation; that imported validation is itself missing. |
 | `CompilerFeatureRequired` | Enforced across imported CLR types, constructors, and members: non-optional features outside `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` (such as C# 15 `ClosedClasses` or `RequiredMembers`) report GS0644; attributes with `IsOptional = true` are ignored. |

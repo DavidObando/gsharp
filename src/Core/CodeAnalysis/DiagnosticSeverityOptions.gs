@@ -241,7 +241,7 @@ class DiagnosticSeverityOptions {
     }
 
     /// Returns true when an attribute use-site diagnostic is disabled by global configuration.
-    func SuppressesAttributeUseSite(diagnosticId string) bool {
+    internal func SuppressesAttributeUseSite(diagnosticId string) bool {
         if SpecificDiagnosticOptions.TryGetValue(diagnosticId, out var report) && report == ReportDiagnostic.Suppress {
             return true
         }
