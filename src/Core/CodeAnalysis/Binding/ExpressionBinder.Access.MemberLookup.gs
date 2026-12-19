@@ -5346,6 +5346,29 @@ internal partial class ExpressionBinder {
                 orderedArguments = rebuilt.MoveToImmutable()
             }
         }
+        if !alreadyPacked &&
+            indexParameters.Length > 0 &&
+            arguments.Length < indexParameters.Length &&
+            ClrOverloadResolution.IsParamsArrayParameter(indexParameters[^1]) &&
+            !indexParameters[^1].ParameterType.IsArray &&
+            orderedArguments[^1] is BoundArrayCreationExpression{Elements: {IsDefaultOrEmpty: true}} emptyArray {
+            let carrier = ReadParameterType(indexParameters.Length - 1)
+            let element = VariadicCarriers.GetElementType(carrier)
+            if element != TypeSymbol.Error {
+                orderedArguments = orderedArguments.SetItem(
+                    indexParameters.Length - 1,
+                    VariadicCarriers.WrapImportedParams(
+                        conversions,
+                        Diagnostics,
+                        emptyArray.Syntax,
+                        indexParameters[^1].ParameterType,
+                        carrier,
+                        element,
+                        emptyArray
+                    )
+                )
+            }
+        }
         let converted = ImmutableArray.CreateBuilder[BoundExpression](orderedArguments.Length)
         for var i = 0; i < orderedArguments.Length; i++ {
             var syntax ExpressionSyntax? = nil

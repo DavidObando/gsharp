@@ -92,10 +92,11 @@ internal shared class VariadicCarriers {
     /// @param carrierType The variadic parameter's declared type.
     /// @returns The carrier kind.
     internal func GetCarrierKind(carrierType TypeSymbol) CarrierKind {
-        if carrierType is SliceTypeSymbol || carrierType is ArrayTypeSymbol {
+        let stripped = StripReferenceNullability(carrierType)
+        if stripped is SliceTypeSymbol || stripped is ArrayTypeSymbol {
             return CarrierKind.Array
         }
-        return if TryClassifyCollectionCarrier(carrierType, out var kind) {
+        return if TryClassifyCollectionCarrier(stripped, out var kind) {
             kind
         } else {
             CarrierKind.Array
@@ -129,20 +130,21 @@ internal shared class VariadicCarriers {
     /// @param conversions The conversion classifier, used to bind the interface upcast.
     /// @param diagnostics Receives a diagnostic when the carrier has no supported constructor.
     /// @param callSyntax The originating call syntax for diagnostics.
-    /// @param carrierType The variadic parameter's declared type.
+    /// @param declaredCarrierType The variadic parameter's declared type.
     /// @param packedArray The packed (cref:BoundArrayCreationExpression) of the element type.
     /// @returns The carrier-typed bound expression.
     internal func WrapPackedArray(
         conversions ConversionClassifier,
         diagnostics DiagnosticBag,
         callSyntax SyntaxNode?,
-        carrierType TypeSymbol,
+        declaredCarrierType TypeSymbol,
         packedArray BoundExpression,
         references ReferenceResolver? = nil,
         functionLocalEscape bool = false,
         mutableInterfaceList bool = false
     ) BoundExpression {
         let effectiveReferences = references ?? conversions.References
+        let carrierType = StripReferenceNullability(declaredCarrierType)
         switch GetCarrierKind(carrierType) {
             case CarrierKind.Array {
                 return packedArray
@@ -417,7 +419,8 @@ internal shared class VariadicCarriers {
             constructor,
             ImmutableArray.Create(packedArray),
             carrierType,
-            functionLocalEscape: functionLocalEscape
+            default(ImmutableArray[RefKind]),
+            functionLocalEscape
         )
     }
 

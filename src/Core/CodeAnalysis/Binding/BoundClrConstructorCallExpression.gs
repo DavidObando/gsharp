@@ -21,8 +21,23 @@ class BoundClrConstructorCallExpression : BoundExpression {
         constructor ConstructorInfo,
         arguments ImmutableArray[BoundExpression],
         resultType TypeSymbol,
-        argumentRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
-        functionLocalEscape bool = false
+        argumentRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
+    ) : base(syntax) {
+        ClrType = clrType
+        Constructor = constructor
+        Arguments = arguments
+        _type = resultType
+        ArgumentRefKinds = argumentRefKinds
+    }
+
+    internal init(
+        syntax SyntaxNode?,
+        clrType Type,
+        constructor ConstructorInfo,
+        arguments ImmutableArray[BoundExpression],
+        resultType TypeSymbol,
+        argumentRefKinds ImmutableArray[RefKind],
+        functionLocalEscape bool
     ) : base(syntax) {
         FunctionLocalEscape = functionLocalEscape
         ClrType = clrType

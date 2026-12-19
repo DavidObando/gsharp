@@ -1826,9 +1826,9 @@ internal partial class ExpressionBinder {
                 symbolicTarget = ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
             }
             if symbolicTarget != nil && isExpanded && parameterIndex == paramsIndex {
-                let elements = symbolicTarget.GetElementPositions()
-                symbolicTarget = if elements.Length == 1 {
-                    elements[0]
+                let element = VariadicCarriers.GetElementType(symbolicTarget)
+                symbolicTarget = if element != TypeSymbol.Error {
+                    element
                 } else {
                     default(TypeSymbol?)
                 }

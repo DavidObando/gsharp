@@ -78,15 +78,7 @@ internal partial class OverloadResolver {
             if paramType == nil {
                 return nil
             }
-            let current = paramType.UnwrapAnyNullability()
-            if current is SliceTypeSymbol slice {
-                return slice.ElementType
-            }
-            let elements = current.GetElementPositions()
-            if elements.Length == 1 {
-                return elements[0]
-            }
-            let element = VariadicCarriers.GetElementType(current)
+            let element = VariadicCarriers.GetElementType(paramType)
             return if element != TypeSymbol.Error {
                 element
             } else {

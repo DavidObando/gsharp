@@ -137,6 +137,63 @@ class NullableDerived : NullableBase {
     }
 
     @Fact
+    func OptionalIndexer() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Read(OptionalIndexer()))
+func Read[T IOptionalIndexer notnull](value T) int32 -> value[1]
+`, "1\n")
+    }
+
+    @Fact
+    func GenericNormalFormWithUntypedLambda() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.Map(x -> x + 1, Contracts.GetList()))
+`, "3\n")
+    }
+
+    @Fact
+    func GenericStaticExtensionWithSourceElement() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(List[Local].CountItems(Local(), Local()))
+class Local { }
+`, "2\n")
+    }
+
+    @Fact
+    func SymbolicIndexerPrefersSpan() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(GenericIndexer[Local]()[Local()])
+class Local { }
+`, "span\n")
+    }
+
+    @Fact
+    func WriteOnlyExtensionIndexerPrefersSpan() {
+        AssertRuntime(`import System
+import Probe
+let obj = WriteOnlyExtended()
+obj[1, 2] = 3
+Console.WriteLine(obj.Last)
+`, "span:3\n")
+    }
+
+    private func AssertRuntime(source string, expected string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(source)
+            Assert.True(exit == 0, "$mode: $log")
+            IlVerifier.Verify(fixture.OutputPath, []string{fixture.ContractPath})
+            Assert.Equal(Encoding.UTF8.GetBytes(expected), fixture.Run())
+        }
+    }
+
+    @Fact
     func MutableInterfacesWorkWithTargetingPack() {
         using let fixture = Fixture(referencePack: true)
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -443,6 +500,17 @@ namespace Probe {
    public int this[params List<int> xs] { get => xs[0] + xs[1]; set => e.Last = xs[0] + xs[1] + value; }
   }
  }
+ public interface IOptionalIndexer { int this[int key, int fallback = 0, params List<int> xs] { get; } }
+ public class OptionalIndexer : IOptionalIndexer { public int this[int key, int fallback = 0, params List<int> xs] => key + fallback + xs.Count; }
+ public class GenericIndexer<T> { public string this[params T[] xs] => "array"; public string this[params ReadOnlySpan<T> xs] => "span"; }
+ public class WriteOnlyExtended { public string Last = ""; }
+ public static class MoreExtensions {
+  extension<T>(List<T>) { public static int CountItems(params ReadOnlySpan<T> xs) => xs.Length; }
+  extension(WriteOnlyExtended x) {
+   public int this[params int[] xs] { set => x.Last = "array:" + value; }
+   public int this[params ReadOnlySpan<int> xs] { set => x.Last = "span:" + value; }
+  }
+ }
  public class NullableIndexed { public int this[params List<string?> xs] => xs.Count; }
  public class RequiredIndexed { public int this[params List<string> xs] => xs.Count; }
  public class FixedArrayIndexed { public int this[int first, params int[] xs] => first + xs.Length; }
@@ -454,6 +522,7 @@ namespace Probe {
  public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
  public static class Contracts {
+  public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
   public static int PlusOne(int x) => x + 1;
   public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);
   public static T ApplyGeneric<T>(T value, params ReadOnlySpan<Func<T, T>> fs) => fs[0](value);

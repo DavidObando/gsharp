@@ -4383,13 +4383,8 @@ internal partial class ExpressionBinder {
                 }
                 // The delegate slot's bare shape: a function literal is never nil.
                 let rawParameterTypeSymbol = ClrNullability.GetParameterTypeSymbol(parameters[effectiveParamIndex])
-                let parameterElementPositions = if isExpandedParams {
-                    rawParameterTypeSymbol.GetElementPositions()
-                } else {
-                    default(ImmutableArray[TypeSymbol])
-                }
-                let parameterTypeSymbol = if isExpandedParams && !parameterElementPositions.IsDefaultOrEmpty {
-                    parameterElementPositions[0]
+                let parameterTypeSymbol = if isExpandedParams {
+                    VariadicCarriers.GetElementType(rawParameterTypeSymbol)
                 } else {
                     rawParameterTypeSymbol
                 }

@@ -2047,9 +2047,9 @@ internal partial class DeclarationBinder {
         }
 
         private func ReadParamsElementShape(paramsParameter ParameterInfo) TypeSymbol {
-            let positions = ClrNullability.GetParameterTypeSymbol(paramsParameter).GetElementPositions()
-            return if positions.Length == 1 {
-                positions[0]
+            let element = VariadicCarriers.GetElementType(ClrNullability.GetParameterTypeSymbol(paramsParameter))
+            return if element != TypeSymbol.Error {
+                element
             } else {
                 TypeSymbol.Object
             }

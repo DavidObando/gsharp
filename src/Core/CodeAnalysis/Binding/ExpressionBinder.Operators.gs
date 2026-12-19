@@ -5059,12 +5059,10 @@ internal partial class ExpressionBinder {
                 if clrParameterType.IsByRef && nativeTarget is ByRefTypeSymbol byRefTarget {
                     nativeTarget = byRefTarget.PointeeType
                 }
-                let isExpandedParams = parameter.ParameterType.IsArray && !ClrTypeUtilities.AreSame(
-                    parameter.ParameterType,
-                    clrParameterType
-                )
+                let isExpandedParams = ClrOverloadResolution.IsParamsArrayParameter(parameter) &&
+                    !ClrTypeUtilities.AreSame(parameter.ParameterType, clrParameterType)
                 if isExpandedParams {
-                    nativeTarget = nativeTarget.GetElementPositions()[0]
+                    nativeTarget = VariadicCarriers.GetElementType(nativeTarget)
                 } else if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
                     nativeTarget = NullabilityImportRule.ApplyAllowNullInput(nativeTarget)
                 }

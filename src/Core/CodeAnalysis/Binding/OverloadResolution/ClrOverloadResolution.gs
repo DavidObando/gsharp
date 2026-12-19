@@ -4747,7 +4747,7 @@ internal shared class ClrOverloadResolution {
         if !effectiveParamsType.ContainsGenericParameters {
             return ClassifyImplicit(effectiveParamsType, argClr) != ImplicitConversionKind.None
         }
-        if !argClr.IsArray || !argClr.IsSZArray {
+        if effectiveParamsType.IsArray && (!argClr.IsArray || !argClr.IsSZArray) {
             return false
         }
         var p = effectiveParamsType
@@ -8199,9 +8199,11 @@ internal shared class ClrOverloadResolution {
                             other.Method,
                             other.ParamTypes,
                             other.Mapping,
+                            IgnoredTrailingParameterCount(other.Method),
                             candidate.Method,
                             candidate.ParamTypes,
-                            candidate.Mapping
+                            candidate.Mapping,
+                            IgnoredTrailingParameterCount(candidate.Method)
                         ) {
                             dominated = true
                             break
@@ -8279,22 +8281,21 @@ internal shared class ClrOverloadResolution {
         better MethodBase,
         betterTypes[]Type,
         betterMapping[]?int32,
+        betterIgnored int32,
         worse MethodBase,
         worseTypes[]Type,
-        worseMapping[]?int32
+        worseMapping[]?int32,
+        worseIgnored int32
     ) bool {
         let betterParams = better.GetParameters()
         let worseParams = worse.GetParameters()
-        if betterParams.Length == 0 || worseParams.Length == 0 || betterTypes.Length != worseTypes.Length {
-            return false
-        }
-        let betterIndex = betterParams.Length - 1
-        let worseIndex = worseParams.Length - 1
-        let betterCarrier = betterParams[betterIndex].ParameterType
-        let worseCarrier = worseParams[worseIndex].ParameterType
-        let betterElement = GetParamsElementClrType(betterCarrier)
-        let worseElement = GetParamsElementClrType(worseCarrier)
-        if betterElement == nil || worseElement == nil || !ClrTypeUtilities.AreSame(betterElement, worseElement) {
+        let betterIndex = betterParams.Length - betterIgnored - 1
+        let worseIndex = worseParams.Length - worseIgnored - 1
+        if betterIndex < 0 ||
+            worseIndex < 0 ||
+            betterTypes.Length != worseTypes.Length ||
+            !IsParamsArrayParameter(betterParams[betterIndex]) ||
+            !IsParamsArrayParameter(worseParams[worseIndex]) {
             return false
         }
         for var i = 0; i < betterTypes.Length; i++ {
@@ -8302,6 +8303,15 @@ internal shared class ClrOverloadResolution {
                 ((betterMapping?[i] ?? i) >= betterIndex) != ((worseMapping?[i] ?? i) >= worseIndex) {
                 return false
             }
+        }
+        return PreferExpandedCarrier(betterParams[betterIndex].ParameterType, worseParams[worseIndex].ParameterType)
+    }
+
+    internal func PreferExpandedCarrier(betterCarrier Type, worseCarrier Type) bool {
+        let betterElement = GetParamsElementClrType(betterCarrier)
+        let worseElement = GetParamsElementClrType(worseCarrier)
+        if betterElement == nil || worseElement == nil || !ClrTypeUtilities.AreSame(betterElement, worseElement) {
+            return false
         }
         let betterName = if betterCarrier.IsGenericType {
             betterCarrier.GetGenericTypeDefinition().FullName
