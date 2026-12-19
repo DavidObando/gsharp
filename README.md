@@ -27,26 +27,26 @@ Kotlin- and Swift-style semantics, Go- and Python-inspired syntax — on the CLR
 
 ---
 
-```gsharp
-package hello
+```ansi
+[35mpackage[0m hello
 
-import System
+[35mimport[0m System
 
-data class Point(X int32, Y int32)
+[35mdata[0m [35mclass[0m [36mPoint[0m(X [36mint32[0m, Y [36mint32[0m)
 
-func describe(p Point?) string {
-    if let q = p {
-        return "point at (${q.X}, ${q.Y})"
+[35mfunc[0m describe(p [36mPoint[0m?) [36mstring[0m {
+    [35mif[0m [35mlet[0m q = p {
+        [35mreturn[0m [91m"point at (${[0mq.X[91m}, ${[0mq.Y[91m})"[0m
     }
-    return "nowhere"
+    [35mreturn[0m [91m"nowhere"[0m
 }
 
-let origin = Point(0, 0)
-let moved = origin with { X = 3 }
+[35mlet[0m origin = [36mPoint[0m([32m0[0m, [32m0[0m)
+[35mlet[0m moved = origin [35mwith[0m { X = [32m3[0m }
 
-Console.WriteLine(describe(moved))       // point at (3, 0)
-Console.WriteLine(moved == Point(3, 0))  // True — structural equality
-Console.WriteLine(describe(nil))         // nowhere
+[36mConsole[0m.WriteLine(describe(moved))       [34m// point at (3, 0)[0m
+[36mConsole[0m.WriteLine(moved == [36mPoint[0m([32m3[0m, [32m0[0m))  [34m// True — structural equality[0m
+[36mConsole[0m.WriteLine(describe([35mnil[0m))         [34m// nowhere[0m
 ```
 
 Every sample in this README compiles and runs with the current compiler.
@@ -120,29 +120,29 @@ package: `gsharp-lib`, `gsharp-xunit`, `gsharp-web`.
 
 ### Channels and structured concurrency
 
-```gsharp
-package pipeline
+```ansi
+[35mpackage[0m pipeline
 
-import System
+[35mimport[0m System
 
-func produce(ch out chan[int32]) int32 {
-    for var n = 1; n <= 3; n = n + 1 {
-        ch <- n * 10
+[35mfunc[0m produce(ch [35mout[0m [35mchan[0m[[36mint32[0m]) [36mint32[0m {
+    [35mfor[0m [35mvar[0m n = [32m1[0m; n <= [32m3[0m; n = n + [32m1[0m {
+        ch <- n * [32m10[0m
     }
-    return 0
+    [35mreturn[0m [32m0[0m
 }
 
-let ch = chan[int32](3)
+[35mlet[0m ch = [35mchan[0m[[36mint32[0m]([32m3[0m)
 
-scope {
-    go produce(ch)
+[35mscope[0m {
+    [35mgo[0m produce(ch)
 
-    for var i = 0; i < 3; i = i + 1 {
-        Console.WriteLine("got ${<-ch}")
+    [35mfor[0m [35mvar[0m i = [32m0[0m; i < [32m3[0m; i = i + [32m1[0m {
+        [36mConsole[0m.WriteLine([91m"got ${[0m<-ch[91m}"[0m)
     }
 }
 
-Console.WriteLine("pipeline drained")
+[36mConsole[0m.WriteLine([91m"pipeline drained"[0m)
 ```
 
 `scope { }` guarantees the goroutines it spawns finish (and surface their
@@ -152,20 +152,20 @@ for `select`-style patterns, buffered channels, and `close` semantics.
 
 ### Seamless .NET interop
 
-```gsharp
-package interop
+```ansi
+[35mpackage[0m interop
 
-import System
-import System.Collections.Generic
-import System.Linq
+[35mimport[0m System
+[35mimport[0m System.Collections.Generic
+[35mimport[0m System.Linq
 
-let nums = List[int32]()
-nums.Add(1)
-nums.Add(2)
-nums.Add(3)
+[35mlet[0m nums = [36mList[0m[[36mint32[0m]()
+nums.Add([32m1[0m)
+nums.Add([32m2[0m)
+nums.Add([32m3[0m)
 
-let doubled = nums.Select((x int32) -> x * 2).Sum()
-Console.WriteLine("sum of doubles: $doubled")   // 12
+[35mlet[0m doubled = nums.Select((x [36mint32[0m) -> x * [32m2[0m).Sum()
+[36mConsole[0m.WriteLine([91m"sum of doubles: $[0mdoubled[91m"[0m)   [34m// 12[0m
 ```
 
 CLR generics use G#'s bracket spelling (`List[int32]`), lambdas flow into
