@@ -13264,7 +13264,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         continue
                     }
-                    if argOp.Syntax is not ArgumentSyntax argSyntax {
+                    let argSyntax = if argOp.ArgumentKind == ArgumentKind.Explicit {
+                        ResolveOperationArgumentSyntax(argOp)
+                    } else {
+                        argOp.Syntax as ArgumentSyntax
+                    }
+                    if argSyntax == nil {
                         if (
                             argOp.ArgumentKind == ArgumentKind.ParamArray ||
                                 argOp.ArgumentKind == ArgumentKind.ParamCollection
@@ -14045,6 +14050,16 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             let sourceMayBeNull = NullabilityImportAdapter.IsDeclaredNullable(sourceType) ||
+                (
+                sourceSyntax != nil && this.GetUserDefinedConversionInputOperator(
+                    sourceSyntax,
+                    sourceType,
+                    out _
+                ) is {} conversion &&
+                    NullabilityImportAdapter.IsDeclaredNullable(
+                    TranslationContext.GetRawCSharpReturnType(conversion, RawRoslynTypeReason.PrePassAnalysis)
+                )
+            ) ||
                 (
                 sourceSyntax != nil &&
                     (
