@@ -77,8 +77,6 @@ internal class InvocationProjection : BoundTreeWalker {
             }
             walker.VisitStatement(compilation.BoundProgram.Statement)
             let builder = StringBuilder(stub)
-            let speller = GsToCSharpTypeSpeller()
-            let renderer = GsStubRenderer(speller)
             let seen = HashSet[string](StringComparer.Ordinal)
             var index = 0
             builder.AppendLine("internal static class __GsgenInvocations {")
@@ -109,6 +107,8 @@ internal class InvocationProjection : BoundTreeWalker {
                     call.ArgumentRefKinds.Any((kind RefKind) -> kind != RefKind.None) {
                     continue
                 }
+                let speller = GsToCSharpTypeSpeller()
+                let renderer = GsStubRenderer(speller)
                 let parameters = List[string]()
                 let arguments = List[string]()
                 var supported = true
@@ -157,7 +157,7 @@ internal class InvocationProjection : BoundTreeWalker {
                         arguments.Add("(" + parameterType + ")" + name)
                     }
                 }
-                if !supported {
+                if !supported || speller.Fallbacks.Count != 0 {
                     continue
                 }
                 let ownerParts = ownerType.FullName!!.Replace('+', '.').Split('.')
@@ -165,13 +165,14 @@ internal class InvocationProjection : BoundTreeWalker {
                     continue
                 }
                 let owner = string.Join(".", ownerParts.Select(EscapeIdentifier))
-                builder
+                let witness = StringBuilder()
+                witness
                     .Append("static void Site")
                     .Append(index.ToString(CultureInfo.InvariantCulture))
                     .Append('(')
                     .Append(string.Join(", ", parameters))
                     .AppendLine(") {")
-                builder
+                witness
                     .Append("global::")
                     .Append(owner)
                     .Append('.')
@@ -181,6 +182,16 @@ internal class InvocationProjection : BoundTreeWalker {
                     .Append("*/(")
                     .Append(string.Join(", ", arguments))
                     .AppendLine("); }")
+                if CSharpSyntaxTree
+                    .ParseText("class __Witness {" + witness.ToString() + "}")
+                    .GetDiagnostics()
+                    .Any(
+                    (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
+                    diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                ) {
+                    continue
+                }
+                builder.Append(witness)
                 index++
             }
             builder.AppendLine("}")

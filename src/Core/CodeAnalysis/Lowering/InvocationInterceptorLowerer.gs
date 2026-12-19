@@ -38,7 +38,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             return rewritten
         }
         used[key] = node
-        var parameterTypes ImmutableArray[TypeSymbol] = ImmutableArray[TypeSymbol].Empty
+        var parameters ImmutableArray[ParameterSymbol] = ImmutableArray[ParameterSymbol].Empty
         var arguments = call.Arguments
         var returnType TypeSymbol = call.Type
         var supported = true
@@ -51,11 +51,17 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                     (kind RefKind) -> kind == RefKind.None
                 )
             )
-            parameterTypes = imported
+            parameters = imported
                 .Function
                 .Method
                 .GetParameters()
-                .Select(ClrNullability.GetParameterTypeSymbol)
+                .Select(
+                (parameter System.Reflection.ParameterInfo) -> RefCapabilities.CreateParameterSymbol(
+                    parameter,
+                    ClrNullability.GetParameterTypeSymbol(parameter),
+                    "arg"
+                )
+            )
                 .ToImmutableArray()
             returnType = imported.Function.Type
         } else if call is BoundCallExpression local {
@@ -64,11 +70,7 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 local.Function.ReturnRefKind == RefKind.None &&
                 local.Function.TypeParameters.IsDefaultOrEmpty &&
                 local.Function.Parameters.All((parameter ParameterSymbol) -> parameter.RefKind == RefKind.None)
-            parameterTypes = local
-                .Function
-                .Parameters
-                .Select((parameter ParameterSymbol) -> parameter.Type)
-                .ToImmutableArray()
+            parameters = local.Function.Parameters
             returnType = local.Function.Type
         } else {
             supported = false
@@ -87,18 +89,19 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             KnownAttributes.FindUnmanagedCallersOnly(target.Attributes) != nil ||
             !target.TypeParameters.IsDefaultOrEmpty ||
             target.ReturnRefKind != RefKind.None ||
-            target.Parameters.Length != parameterTypes.Length ||
+            target.Parameters.Length != parameters.Length ||
             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(target.Type, returnType) ||
             target
             .Parameters
             .Where(
             (parameter ParameterSymbol, index int32) -> parameter.RefKind != RefKind.None ||
-                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(parameter.Type, parameterTypes[index])
+                !parameter.HasSameRefContract(parameters[index]) ||
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(parameter.Type, parameters[index].Type)
         )
             .Any() {
             Error(
                 attributes[key],
-                "The interceptor must be a non-generic static method with the exact target signature and value parameters."
+                "The interceptor must be a non-generic static method with the exact target signature, value parameters, and matching escape contracts."
             )
             return rewritten
         }

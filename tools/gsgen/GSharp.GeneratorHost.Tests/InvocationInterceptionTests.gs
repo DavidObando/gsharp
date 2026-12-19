@@ -109,16 +109,40 @@ shared class Program {
     }
 
     @Theory
-    @InlineData("async")
-    @InlineData("interface")
-    @InlineData("unmanaged")
-    @InlineData("async-original")
-    @InlineData("ref-original")
-    func UnsupportedInterceptorSignatures_AreRejected(kind string) {
+    @InlineData("async", false)
+    @InlineData("interface", false)
+    @InlineData("unmanaged", false)
+    @InlineData("async-original", false)
+    @InlineData("ref-original", false)
+    @InlineData("scope-local", false)
+    @InlineData("scope-imported", false)
+    @InlineData("scope-same", false)
+    @InlineData("scope-local", true)
+    @InlineData("scope-imported", true)
+    @InlineData("scope-same", true)
+    func UnsupportedInterceptorSignatures_AreRejected(kind string, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        using let fixture = ScopedFixture()
         let source = if kind == "async-original" {
             `package App
 shared class Origin { public async func Original(value int32) int32 -> value }
 func Run() -> Origin.Original(2)`
+        } else if kind == "scope-local" || kind == "scope-same" {
+            `package App
+import System
+shared class Origin { public func Original(scoped value Span[int32]) int32 -> value.Length }
+func Run(value Span[int32]) int32 -> Origin.Original(value)`
+        } else if kind == "scope-imported" {
+            `package App
+import System
+import Fixture
+func Run(value Span[int32]) int32 -> ScopedApi.Scoped(value)`
         } else if kind == "ref-original" {
             `package App
 shared class Origin {
@@ -138,6 +162,9 @@ func Run() int32 -> System.Math.Abs(-2)`
             case "async": "public async func Replace(value int32) int32 -> value"
             case "unmanaged": "@System.Runtime.InteropServices.UnmanagedCallersOnly\npublic func Replace(value int32) int32 -> value"
             case "interface": "func Replace(value int32) int32 { return value }"
+            case "scope-local" or
+                "scope-imported": "public func Replace(value System.Span[int32]) int32 -> value.Length"
+            case "scope-same": "public func Replace(scoped value System.Span[int32]) int32 -> value.Length"
             default: "public func Replace(value int32) int32 -> value"
         }
         let interceptor = if kind == "interface" {
@@ -150,7 +177,9 @@ import System
 class InterceptsLocationAttribute : Attribute {
     init(version int32, data string) {}
 }`
-        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location, fixture.Path}
+        )
         using let compilation = GsCompilation(
             references,
             user,
@@ -159,6 +188,11 @@ class InterceptsLocationAttribute : Attribute {
         ){IsLibrary = true}
         using let image = MemoryStream()
         let result = compilation.Emit(image)
+        if kind == "scope-same" {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            VerifyIl(image.ToArray())
+            return
+        }
         Assert.True(
             result.Diagnostics.Any((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Id == "GS0649"),
             string.Join("\n", result.Diagnostics)
@@ -297,6 +331,29 @@ func Run() string -> $event.$class("ok")`
         }
         let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
         Assert.Contains("@event.@class", projection, StringComparison.Ordinal)
+        Assert.Empty(
+            CSharpSyntaxTree
+                .ParseText(projection)
+                .GetDiagnostics()
+                .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
+        )
+    }
+
+    @Fact
+    func Projection_OmitsUnparseableTypeWitnesses() {
+        let source = `package App
+import GSharp.GeneratorHost.Tests
+func Run(value $event) int32 -> InvocationOverloads.TypeArg(value)`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        let diagnostics = compilation.GetDiagnostics()
+        Assert.DoesNotContain(diagnostics, (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError)
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.DoesNotContain("InvocationOverloads.TypeArg", projection, StringComparison.Ordinal)
         Assert.Empty(
             CSharpSyntaxTree
                 .ParseText(projection)
@@ -472,6 +529,32 @@ func Run() string {
         }
     }
 
+    private class ScopedFixture : IDisposable {
+        private let directory string = Directory.CreateTempSubdirectory("gs_scoped_").FullName
+
+        init() {
+            let tree = CSharpSyntaxTree.ParseText(
+                "namespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; } }"
+            )
+            let compilation = CSharpCompilation.Create(
+                "ScopedFixture",
+                []Microsoft.CodeAnalysis.SyntaxTree{tree},
+                CSharpProjectLoader.RuntimeReferences(),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            File.WriteAllBytes(Path, image.ToArray())
+        }
+
+        prop Path string -> System.IO.Path.Combine(directory, "ScopedFixture.dll")
+
+        func Dispose() {
+            Directory.Delete(directory, recursive: true)
+        }
+    }
+
     private class UnmappedGenerator : IIncrementalGenerator {
         func Initialize(context IncrementalGeneratorInitializationContext) {
             context.RegisterPostInitializationOutput(
@@ -516,6 +599,8 @@ public class InvocationOverloads {
         public func Route(handler Delegate) int32 -> 1
 
         public func Route(handler Func[string]) int32 -> 2
+
+        public func TypeArg(value $event) int32 -> 1
     }
 }
 
