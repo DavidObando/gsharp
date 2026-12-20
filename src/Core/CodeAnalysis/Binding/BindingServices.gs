@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -77,6 +78,46 @@ internal class BindingServices {
     /// for a (cref:Binder.BindProgram) pass (ADR-0212 slice S8, issue #5312).
     var BodyBindingOptions BodyBindingOptions
     internal var AttributeUseSiteOptions BodyBindingOptions
+    internal var AttributeUseSiteInterceptors ImmutableArray[FunctionSymbol] = ImmutableArray[FunctionSymbol].Empty
+    internal var InterceptorLocationKeys HashSet[string]?
+    internal var InterceptorsInitialized bool
+
+    internal func SetInterceptors(candidates ImmutableArray[FunctionSymbol]) {
+        AttributeUseSiteInterceptors = candidates
+        InterceptorLocationKeys = if candidates.IsDefaultOrEmpty {
+            nil
+        } else {
+            InvocationInterceptorLowerer.TargetKeys(candidates)
+        }
+        InterceptorsInitialized = true
+    }
+
+    // Constant-only declaration positions cannot contain a body. Do not bind one
+    // before declaration discovery, even in malformed or incomplete source.
+    internal func HasPrematureBody(syntax SyntaxNode) bool {
+        if InterceptorsInitialized {
+            return false
+        }
+        for node in syntax.DescendantNodesAndSelf() {
+            if node is FunctionLiteralExpressionSyntax ||
+                node is LambdaExpressionSyntax ||
+                node is BlockExpressionSyntax {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal func EnsureInterceptorDiscovery() {
+        if !InterceptorsInitialized {
+            throw InvalidOperationException("Interceptor discovery must precede body binding.")
+        }
+    }
+
+    internal func MightIntercept(syntax SyntaxNode?) bool {
+        EnsureInterceptorDiscovery()
+        return InterceptorLocationKeys is {} keys && InvocationInterception.Key(syntax) is {} key && keys.Contains(key)
+    }
     internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
         ReferenceEqualityComparer.Instance
     )
@@ -97,6 +138,8 @@ internal class BindingServices {
     /// body-local check of the diagnostic-delta gate (ADR-0227 D4, issue #6128). Independent-body
     /// workers share the instance of the coordinator.
     var RecordedBodyDiagnostics ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?
+
+    internal var RecordedInterceptionUseSites ConcurrentDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]]?
 
     /// Gets or sets per-member failed-call records collected while binding bodies when
     /// `RecordMemberGroups` is enabled, so fork body reuse replays only reused bodies' failed calls (#6269).
