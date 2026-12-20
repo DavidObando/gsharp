@@ -104,6 +104,11 @@ class BoundStructLiteralExpression : BoundExpression {
         get;
     }
 
+    internal prop RequiredMemberAssignments ImmutableArray[MemberInfo] {
+        get;
+        set;
+    }
+
     /// Gets the whole-value copy or class-clone source, when this expression
     /// materializes a native data copy rather than constructing a new value.
     prop CopySource BoundExpression? {

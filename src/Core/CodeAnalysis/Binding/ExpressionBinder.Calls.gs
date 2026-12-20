@@ -351,6 +351,7 @@ internal partial class ExpressionBinder {
         statements.Add(BoundVariableDeclaration(syntax, tempVar, target))
         ApplySubExpressionNarrowingEffects(syntax.Target ?? syntax, target)
         let seen = HashSet[string]()
+        let requiredAssignments = ImmutableArray.CreateBuilder[MemberInfo]()
         for initSyntax in syntax.Initializers {
             let propertyName = initSyntax.PropertyIdentifier.ValueText
             if !seen.Add(propertyName) {
@@ -387,8 +388,12 @@ internal partial class ExpressionBinder {
                 continue
             }
             ApplySubExpressionNarrowingEffects(initSyntax, assignment)
+            if RequiredMembersMetadata.AssignedMember(assignment) is {} assignedMember {
+                requiredAssignments.Add(assignedMember)
+            }
             statements.Add(BoundExpressionStatement(initSyntax, assignment))
         }
+        RequiredMembersMetadata.RecordAssignments(target, requiredAssignments.ToImmutable())
         let resultExpr = BoundVariableExpression(syntax, tempVar)
         return BoundBlockExpression(syntax, statements.ToImmutable(), resultExpr)
     }
@@ -501,7 +506,9 @@ internal partial class ExpressionBinder {
             clrType.IsValueType {
             AppendImportedStructZeroInitializers(syntax, clrType, tempVar, excludedMembers: nil, statements)
         }
-        EmitCollectionElementAddStatements(tempVar, syntax.Elements, statements)
+        let requiredAssignments = ImmutableArray.CreateBuilder[MemberInfo]()
+        EmitCollectionElementAddStatements(tempVar, syntax.Elements, statements, requiredAssignments)
+        RequiredMembersMetadata.RecordAssignments(target, requiredAssignments.ToImmutable())
         let resultExpr = BoundVariableExpression(syntax, tempVar)
         return BoundBlockExpression(syntax, statements.ToImmutable(), resultExpr)
     }
@@ -516,7 +523,8 @@ internal partial class ExpressionBinder {
     private func EmitCollectionElementAddStatements(
         collectionLocal LocalVariableSymbol,
         elements GSharp.Core.CodeAnalysis.Syntax.SeparatedSyntaxList[CollectionElementSyntax],
-        statements ImmutableArray[BoundStatement].Builder
+        statements ImmutableArray[BoundStatement].Builder,
+        requiredAssignments ImmutableArray[MemberInfo].Builder? = nil
     ) {
         let seenMembers = HashSet[string](StringComparer.Ordinal)
         for element in elements {
@@ -549,6 +557,9 @@ internal partial class ExpressionBinder {
                     )
                     if assignment != nil {
                         ApplySubExpressionNarrowingEffects(member, assignment)
+                        if RequiredMembersMetadata.AssignedMember(assignment) is {} assignedMember {
+                            requiredAssignments?.Add(assignedMember)
+                        }
                         statements.Add(BoundExpressionStatement(member, assignment))
                     }
                     continue
@@ -2322,7 +2333,7 @@ internal partial class ExpressionBinder {
                 ImportedAssemblySemantics.TryGetTypeSemantics(clrType, out var zeroSemantics) && zeroSemantics.IsData
             ) &&
                 !clrType.ContainsGenericParameters {
-                result = BoundDefaultExpression(
+                let zeroConstruction = BoundDefaultExpression(
                     syntax,
                     resultTypeOverride ??
                         (
@@ -2333,6 +2344,8 @@ internal partial class ExpressionBinder {
                         }
                     )
                 )
+                zeroConstruction.RequiredMemberConstructionType = clrType
+                result = zeroConstruction
                 return true
             }
             // Issue #343: a CLR constructor call that mismatched on a name we

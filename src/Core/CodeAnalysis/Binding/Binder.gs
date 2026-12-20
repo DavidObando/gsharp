@@ -7220,7 +7220,12 @@ partial class Binder {
         }
         useSiteLocation = location
 
-        if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out var obsolete) {
+        if TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out var obsolete) &&
+            !(
+            string.IsNullOrEmpty(obsolete.DiagnosticId) && string.IsNullOrEmpty(obsolete.UrlFormat) &&
+                target is ConstructorInfo constructor &&
+                RequiredMembersMetadata.IsSyntheticObsolete(constructor, obsolete.Message, obsolete.IsError)
+        ) {
             let customId = obsolete.DiagnosticId
             let obsoleteId = if string.IsNullOrWhiteSpace(customId) {
                 "GS0204"
@@ -17897,6 +17902,16 @@ partial class Binder {
             ) {
                 try {
                     let ctor ConstructorInfo? = importedClr.GetConstructor(Type.EmptyTypes)
+                    if !RequiredMembersMetadata.TryGetMissing(
+                        importedClr,
+                        ctor,
+                        default(ImmutableArray[MemberInfo]),
+                        out var missingRequired,
+                        out _
+                    ) ||
+                        !missingRequired.IsEmpty {
+                        return false
+                    }
                     if ctor != nil &&
                         ctor.IsPublic &&
                         CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(

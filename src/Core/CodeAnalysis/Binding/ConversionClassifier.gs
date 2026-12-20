@@ -6565,6 +6565,21 @@ internal class ConversionClassifier {
             )
             default: throw InvalidOperationException("Unsupported structural projection construction.")
         }
+        if construction is BoundDefaultExpression zero && MetadataTypeSymbolQueries.TryGetReflectionType(
+            targetType,
+            binderCtx.References,
+            out var projectedClrType,
+            allowSymbolicErasure: true
+        ) {
+            zero.RequiredMemberConstructionType = projectedClrType
+        }
+        let assignedMembers = ImmutableArray.CreateBuilder[MemberInfo]()
+        for slot in initializerSlots {
+            if slot.TargetClrMember is {} member {
+                assignedMembers.Add(member)
+            }
+        }
+        RequiredMembersMetadata.RecordAssignments(construction, assignedMembers.ToImmutable())
         if plan!!.InitializerSlots.IsDefaultOrEmpty {
             return BoundBlockExpression(expression.Syntax, statements.ToImmutable(), construction)
         }

@@ -6,6 +6,9 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
+import System
+import System.Collections.Immutable
+import System.Reflection
 
 /// Bound expression representing `default(T)` — the zero/null value of a type.
 /// For reference types this is `null`; for value types it is the all-zeros bit pattern.
@@ -15,6 +18,16 @@ class BoundDefaultExpression : BoundExpression {
     /// @param type The type whose default value this expression produces.
     init(syntax SyntaxNode?, type TypeSymbol) : base(syntax) {
         _type = type
+    }
+
+    internal prop RequiredMemberConstructionType Type? {
+        get;
+        set;
+    }
+
+    internal prop RequiredMemberAssignments ImmutableArray[MemberInfo] {
+        get;
+        set;
     }
 
     /// ```xmldoc

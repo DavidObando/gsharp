@@ -8,6 +8,7 @@ import System.Linq
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Text
 import Xunit
 
 /// Verifies general enforcement of imported `CompilerFeatureRequiredAttribute` (#6331).
@@ -239,24 +240,340 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
         Assert.Equal("15\n", fixture.Run(program))
     }
 
-    @Fact
-    func RealCSharpRequiredMembersConstructor_IsRejectedWithGS0644() {
+    @Theory
+    @InlineData("RealRequiredType{ Value: 7 }")
+    @InlineData("RealRequiredType(){ Value = 7 }")
+    @InlineData("RequiredArg(1){ Value = 7 }")
+    @InlineData("RequiredArg(seed: 1){ Value = 7 }")
+    @InlineData("RequiredRecord(1){ Value = 7 }")
+    @InlineData("RequiredRecordStruct(1){ Value = 7 }")
+    @InlineData("RequiredRecordStruct{ Id: 1, Value: 7 }")
+    @InlineData("RequiredRecord{ Id: 1, Value: 7 }")
+    @InlineData("RequiredRecordStruct{ Id: 1, Items: { 1 }, Value: 7 }")
+    @InlineData("RequiredPositional(7){ Value = 7 }")
+    func RequiredMembers_CompleteInitializer_Executes(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nlet value = " + expression + "\nConsole.WriteLine(value.Value)\n",
+            "required-complete",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("RealRequiredType()")
+    @InlineData("RealRequiredType{}")
+    @InlineData("RealRequiredType(){ }")
+    @InlineData("RequiredArg(1)")
+    @InlineData("RequiredRecord(1)")
+    @InlineData("RequiredRecordStruct(1)")
+    @InlineData("RequiredRecordStruct{ Id: 1 }")
+    @InlineData("RequiredRecord{ Id: 1 }")
+    @InlineData("RequiredPositional{ Value: 7 }")
+    func RequiredMembers_MissingInitializer_ReportsMember(expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)
         let (code, output) = fixture.TryCompile(
-            "import FeatureLib6331\nfunc Main() { let _ = RealRequiredType() }\n",
-            "real-required-members",
+            "import FeatureLib6331\nfunc Main() { let _ = " + expression + " }\n",
+            "required-missing",
             executable: true,
             "/r:" + library
         )
         Assert.NotEqual(0, code)
-        Assert.True(output.Contains("GS0644") && output.Contains("RequiredMembers"), output)
+        Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Value"), output)
+    }
+
+    @Theory
+    @InlineData("RequiredDerived{ BaseValue: 3, Other: 4 }")
+    @InlineData("RequiredDerived(){ BaseValue = 3, Other = 4 }")
+    func RequiredMembers_InheritedInitializer_Executes(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nlet value = " +
+                expression +
+                "\nConsole.WriteLine(value.BaseValue + value.Other)\n",
+            "required-inherited",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Fact
+    func RequiredMembers_InheritedMemberCannotBeOmitted() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = RequiredDerived{ Other: 4 } }\n",
+            "required-base-missing",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("BaseValue"), output)
+    }
+
+    @Fact
+    func RequiredMembers_SetsRequiredMembersConstructor_Executes() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nConsole.WriteLine(RealRequiredType(9).Value)\n",
+            "required-constructor",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("9\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("RequiredValue{ Value: 7 }")
+    @InlineData("RequiredValue(){ Value = 7 }")
+    @InlineData("RequiredOverride{ BaseValue: 7 }")
+    func RequiredMembers_ValueAndOverriddenMembers_Execute(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let member = if expression.StartsWith("RequiredOverride") {
+            "BaseValue"
+        } else {
+            "Value"
+        }
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nlet value = " +
+                expression +
+                "\nConsole.WriteLine(value." +
+                member +
+                ")\n",
+            "required-value",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("RequiredValue()")
+    @InlineData("RequiredValue{}")
+    @InlineData("RequiredValue(){ }")
+    func RequiredMembers_ImplicitStructConstructorRequiresInitializer(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = " + expression + " }\n",
+            "required-value-missing",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Value"), output)
+    }
+
+    @Fact
+    func RequiredMembers_DefaultStructRemainsLegal() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nConsole.WriteLine(default(RequiredValue).Value)\n",
+            "required-default",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("0\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("RequiredCollection{ Value: 7, 1 }")
+    @InlineData("RequiredCollection(){ .Value: 7, 1 }")
+    func RequiredMembers_MixedCollectionInitializer_Executes(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nlet value = " + expression + "\nConsole.WriteLine(value.Value)\n",
+            "required-collection",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Fact
+    func RequiredMembers_PopulatingACollectionIsNotAnAssignment() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = RequiredItems(){ Items = { 1 } } }\n",
+            "required-collection-missing",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Items"), output)
+    }
+
+    @Theory
+    @InlineData("RequiredProjectionClass")
+    @InlineData("RequiredProjectionValue")
+    func RequiredMembers_StructuralProjection_AssignsRequiredMember(target string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let source = "import System\nimport FeatureLib6331\nclass Source { var Value int32 = 7 }\n" +
+            "let value = " +
+            target +
+            "{ ...Source() }\nConsole.WriteLine(value.Value)\n"
+        let program = fixture.Compile(source, "required-projection", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("RequiredProjectionClass")
+    @InlineData("RequiredProjectionValue")
+    func RequiredMembers_StructuralProjection_MissingRequiredMemberIsRejected(target string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let source = "import FeatureLib6331\nclass Source { var Other int32 = 4 }\n" +
+            "let value = " +
+            target +
+            "{ ...Source() }\n"
+        let (code, output) = fixture.TryCompile(
+            source,
+            "required-projection-missing",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("(3,41,3,49)") && output.Contains("GS0651") && output.Contains("Value"), output)
+    }
+
+    @Theory
+    @InlineData("RequiredGeneric[string]{ Value: \"seven\" }")
+    @InlineData("RequiredGeneric[string](){ Value = \"seven\" }")
+    func RequiredMembers_GenericImportedType_Executes(expression string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let source = "import System\nimport FeatureLib6331\nlet value = " +
+            expression +
+            "\nConsole.WriteLine(value.Value)\n"
+        let program = fixture.Compile(source, "required-generic", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("seven\n", fixture.Run(program))
+    }
+
+    @Fact
+    func RequiredMembers_SetsRequiredMembersSatisfiesNewConstraint() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(
+            "import System\nimport FeatureLib6331\nfunc Make[T init()]() T -> T()\nConsole.WriteLine(Make[RequiredSet]().Value)\n",
+            "required-set-new",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("42\n", fixture.Run(program))
+    }
+
+    @Fact
+    func RequiredMembers_HiddenPropertyDoesNotSatisfyBaseProperty() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`namespace RequiredHidden {
+    public class Base { public required int Original { get; init; } }
+    public class Derived : Base { public int Distinct { get; set; } }
+}`, "RequiredHidden")
+        RenamePropertyInMetadata(library, "Distinct", "Original")
+        let control = fixture.Compile(
+            "import System\nimport RequiredHidden\nConsole.WriteLine(Base{ Original: 7 }.Original)\n",
+            "required-hidden-control",
+            executable: true,
+            "/r:" + library
+        )
+        IlVerifier.Verify(control, []string{library})
+        Assert.Equal("7\n", fixture.Run(control))
+        let (code, output) = fixture.TryCompile(
+            "import RequiredHidden\nfunc Main() { let _ = Derived{ Original: 7 } }\n",
+            "required-hidden",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(
+            output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Base.Original"),
+            output
+        )
+    }
+
+    @Fact
+    func RequiredMembers_InaccessibleSetterCannotSatisfyRequirement() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = fixture.CompileCSharp(`namespace RequiredInaccessible {
+    public class Target { public required int Value { get; init; } }
+}`, "RequiredInaccessible")
+        MakeSetterPrivate(library, "Value")
+        let (code, output) = fixture.TryCompile(
+            "import RequiredInaccessible\nfunc Main() { let _ = Target{ Value: 7 } }\n",
+            "required-inaccessible",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Value"), output)
+        Assert.True(output.Contains("GS0127"), output)
+    }
+
+    @Fact
+    func RequiredMembers_DoesNotSuppressOtherFeatures() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (featureCode, featureOutput) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = RequiredAndFuture{ Value: 7 } }\n",
+            "required-future",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, featureCode)
+        Assert.True(
+            featureOutput.Contains("(2,23,2,") && featureOutput.Contains("GS0644") && featureOutput.Contains(
+                "FutureMember"
+            ),
+            featureOutput
+        )
+    }
+
+    @Fact
+    func RequiredMembers_DoesNotSuppressRealObsolete() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (obsoleteCode, obsoleteOutput) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = RequiredAndObsolete{ Value: 7 } }\n",
+            "required-obsolete",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, obsoleteCode)
+        Assert.True(
+            obsoleteOutput.Contains("(2,23,2,") && obsoleteOutput.Contains("GS0204") && obsoleteOutput.Contains(
+                "genuine obsolete"
+            ),
+            obsoleteOutput
+        )
     }
 
     @Theory
     @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[ClosedBase]() }")
     @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[RealRequiredType]() }")
     @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[MarkedCtorStruct]() }")
+    @InlineData("func Make[T init()]() T -> T()\nfunc Main() { let _ = Make[RequiredValue]() }")
+    @InlineData("func Main() { let _ = NewFactory[RequiredValue]() }")
     @InlineData("func Main() { let _ = NewFactory[ClosedBase]() }")
     @InlineData("func Main() { let _ = NewFactory[MarkedCtorStruct]() }")
     func UnsupportedConstructorFeature_NewConstraintInstantiation_IsRejected(source string) {
@@ -641,6 +958,85 @@ namespace FeatureLib6331 {
         public RealRequiredType(int value) { Value = value; }
     }
 
+    public class RequiredBase {
+        public required int BaseValue { get; init; }
+    }
+
+    public class RequiredDerived : RequiredBase {
+        public required int Other;
+    }
+
+    public struct RequiredValue {
+        public required int Value { get; init; }
+    }
+
+    public class RequiredVirtualBase {
+        public virtual required int BaseValue { get; init; }
+    }
+
+    public class RequiredOverride : RequiredVirtualBase {
+        public override required int BaseValue { get; init; }
+    }
+
+    public class RequiredAndFuture {
+        public required int Value { get; init; }
+        [FeatureMarker("FutureMember")]
+        public RequiredAndFuture() { }
+    }
+
+    public class RequiredAndObsolete {
+        public required int Value { get; init; }
+        [Obsolete("genuine obsolete", true)]
+        public RequiredAndObsolete() { }
+    }
+
+    public class RequiredCollection {
+        public required int Value { get; init; }
+        public void Add(int item) { }
+    }
+
+    public class RequiredItems {
+        public required List<int> Items { get; init; }
+    }
+
+    public class RequiredSet {
+        public required int Value { get; init; }
+        [SetsRequiredMembers]
+        public RequiredSet() { Value = 42; }
+    }
+
+    public class RequiredArg {
+        public required int Value { get; init; }
+        public RequiredArg(int seed) { }
+    }
+
+    public class RequiredProjectionClass {
+        public required int Value { get; init; }
+        public int Other { get; set; }
+    }
+
+    public struct RequiredProjectionValue {
+        public required int Value { get; init; }
+        public int Other { get; set; }
+    }
+
+    public class RequiredGeneric<T> {
+        public required T Value { get; init; }
+    }
+
+    public record RequiredRecord(int Id) {
+        public required int Value { get; init; }
+    }
+
+    public record struct RequiredRecordStruct(int Id) {
+        public required int Value { get; init; }
+        public List<int> Items => new();
+    }
+
+    public record RequiredPositional(int Value) {
+        public required int Value { get; init; } = Value;
+    }
+
     public class NewFactory<T> where T : new() {
         public T Create() => new T();
     }
@@ -768,6 +1164,58 @@ namespace FeatureLib6331 {
 }`, "FeatureLib6331", shim)
             PromoteShimToCompilerFeatureRequired(library)
             return library
+        }
+
+        private func RenamePropertyInMetadata(path string, oldName string, newName string) {
+            Assert.Equal(oldName.Length, newName.Length)
+            let bytes = File.ReadAllBytes(path)
+            using let stream = MemoryStream(bytes)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let property = reader.PropertyDefinitions.Single(
+                (handle PropertyDefinitionHandle) -> reader.GetString(
+                    reader.GetPropertyDefinition(handle).Name
+                ) == oldName
+            )
+            let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
+            let section = pe
+                .PEHeaders
+                .SectionHeaders
+                .Single(
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
+            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetHeapMetadataOffset(
+                HeapIndex.String
+            ) +
+                MetadataTokens.GetHeapOffset(reader.GetPropertyDefinition(property).Name)
+            let nameBytes = Encoding.UTF8.GetBytes(newName)
+            Array.Copy(nameBytes, 0, bytes, offset, nameBytes.Length)
+            File.WriteAllBytes(path, bytes)
+        }
+
+        private func MakeSetterPrivate(path string, name string) {
+            let bytes = File.ReadAllBytes(path)
+            using let stream = MemoryStream(bytes)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let property = reader.PropertyDefinitions.Single(
+                (handle PropertyDefinitionHandle) -> reader.GetString(reader.GetPropertyDefinition(handle).Name) == name
+            )
+            let setter = reader.GetPropertyDefinition(property).GetAccessors().Setter
+            Assert.False(setter.IsNil)
+            let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
+            let section = pe
+                .PEHeaders
+                .SectionHeaders
+                .Single(
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
+            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
+                TableIndex.MethodDef
+            ) +
+                (MetadataTokens.GetRowNumber(setter) - 1) * reader.GetTableRowSize(TableIndex.MethodDef) + 6
+            bytes[offset] = cast[uint8]((cast[int32](bytes[offset]) & 0xF8) | 1)
+            File.WriteAllBytes(path, bytes)
         }
 
         private func PromoteShimToCompilerFeatureRequired(path string) {

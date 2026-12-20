@@ -315,6 +315,31 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         base.VisitListPattern(node)
     }
 
+    private func CheckRequiredMembers(
+        location TextLocation,
+        type Type,
+        constructor ConstructorInfo?,
+        assignments ImmutableArray[MemberInfo]
+    ) bool {
+        if !RequiredMembersMetadata.TryGetMissing(
+            type,
+            constructor,
+            assignments,
+            out var missing,
+            out var hasContract
+        ) {
+            ReportOnce(location, UnsupportedCompilerFeature(type.FullName ?? type.Name, "RequiredMembers"))
+            return false
+        }
+        for member in missing {
+            diagnostics.ReportRequiredMemberNotInitialized(
+                location,
+                (member.DeclaringType?.FullName ?? type.Name) + "." + member.Name
+            )
+        }
+        return hasContract
+    }
+
     private func CheckExpression(node BoundExpression) {
         let location = node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation)
         switch node {
@@ -325,9 +350,16 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
             }
             case ctor is BoundClrConstructorCallExpression {
+                let validated = CheckRequiredMembers(
+                    location,
+                    ctor.ClrType,
+                    ctor.Constructor,
+                    ctor.RequiredMemberAssignments
+                )
                 if CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
                     ctor.Constructor,
-                    out var unsupported
+                    out var unsupported,
+                    requiredMembersValidated: validated
                 ) {
                     ReportOnce(location, unsupported)
                 } else if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
@@ -483,12 +515,33 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
             }
             case defaultExpr is BoundDefaultExpression {
+                if defaultExpr.RequiredMemberConstructionType is {} clrType {
+                    let _ = CheckRequiredMembers(location, clrType, nil, defaultExpr.RequiredMemberAssignments)
+                }
                 if defaultExpr.Syntax is CallExpressionSyntax || defaultExpr.Syntax is StructLiteralExpressionSyntax {
                     CheckTypeSymbol(location, defaultExpr.Type)
                 }
             }
             case structLit is BoundStructLiteralExpression {
                 if MetadataTypeSymbolQueries.IsImportedAggregate(structLit.StructType) {
+                    if !structLit.IsZeroInitialization &&
+                        structLit.CopySource == nil &&
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(structLit.StructType, out var clrType) {
+                        let constructor = structLit.GetSelectedConstructor() as ConstructorInfo
+                        let validated = CheckRequiredMembers(
+                            location,
+                            clrType,
+                            constructor,
+                            RequiredMembersMetadata.LiteralAssignments(structLit, constructor)
+                        )
+                        if constructor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                            constructor,
+                            out var unsupported,
+                            requiredMembersValidated: validated
+                        ) {
+                            ReportOnce(location, unsupported)
+                        }
+                    }
                     CheckTypeSymbol(location, structLit.StructType)
                 }
             }
