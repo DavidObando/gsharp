@@ -129,7 +129,9 @@ internal shared class RequiredMembersMetadata {
                 if HasAttribute(current, RequiredMember) {
                     hasContract = true
                     for property in current.GetProperties(Declared) {
-                        if HasAttribute(property, RequiredMember) {
+                        if HasAttribute(property, RequiredMember) && !required.Any(
+                            (member MemberInfo) -> Matches(property, member)
+                        ) {
                             required.Add(property)
                         }
                     }

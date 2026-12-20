@@ -365,6 +365,23 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
     }
 
     @Theory
+    @InlineData("RequiredOverride", "RequiredOverride.BaseValue")
+    @InlineData("RequiredOverrideFurther", "RequiredOverrideFurther.BaseValue")
+    func RequiredMembers_OverriddenPropertyIsReportedOnce(typeName string, memberName string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = " + typeName + "() }\n",
+            "required-override-missing",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.Equal(1, output.Split("GS0651", StringSplitOptions.None).Length - 1)
+        Assert.Contains(memberName, output)
+    }
+
+    @Theory
     @InlineData("RequiredValue()")
     @InlineData("RequiredValue{}")
     @InlineData("RequiredValue(){ }")
@@ -541,6 +558,52 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
         let program = fixture.Compile(source, "required-generic", executable: true, "/r:" + library)
         IlVerifier.Verify(program, []string{library})
         Assert.Equal("seven\n", fixture.Run(program))
+    }
+
+    @Theory
+    @InlineData("func Main() { let _ = Factory.Create[Target]() }")
+    @InlineData("func Invoke(value Target) { let _ = Factory.Echo(value) }\nfunc Main() {}")
+    func RequiredMembers_ImportedGenericMethodRejectsUnmarkedConstructor(source string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let shim = fixture.CompileCSharp(`using System;
+namespace RequiredConstraintShim {
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class FeatureMarkerAttribute : Attribute {
+        public FeatureMarkerAttribute(string name) { }
+    }
+}`, "RequiredConstraintShim")
+        let library = fixture.CompileCSharp(`using System.Diagnostics.CodeAnalysis;
+using RequiredConstraintShim;
+namespace UnmarkedRequired {
+    public class Target { public required int Value { get; init; } }
+    public class Trusted {
+        public required int Value { get; init; }
+        [SetsRequiredMembers] public Trusted() { Value = 7; }
+    }
+    public static class Factory {
+        public static T Create<T>() where T : new() => new T();
+        public static T Echo<T>(T value) where T : new() => value;
+        public static FeatureMarkerAttribute Marker => null!;
+    }
+}`, "UnmarkedRequired", shim)
+        DemoteRequiredConstructorMarker(library)
+        let good = fixture.Compile(
+            "import UnmarkedRequired\nfunc Main() { let _ = Factory.Create[Trusted]() }\n",
+            "required-method-valid",
+            executable: true,
+            "/r:" + library,
+            "/r:" + shim
+        )
+        IlVerifier.Verify(good, []string{library, shim})
+        let (code, output) = fixture.TryCompile(
+            "import UnmarkedRequired\n" + source + "\n",
+            "required-method-invalid",
+            executable: true,
+            "/r:" + library,
+            "/r:" + shim
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0159") || output.Contains("GS0152"), output)
     }
 
     @Fact
@@ -1112,6 +1175,10 @@ namespace FeatureLib6331 {
         public override required int BaseValue { get; init; }
     }
 
+    public class RequiredOverrideFurther : RequiredOverride {
+        public override required int BaseValue { get; init; }
+    }
+
     public class RequiredAndFuture {
         public required int Value { get; init; }
         [FeatureMarker("FutureMember")]
@@ -1349,6 +1416,43 @@ namespace FeatureLib6331 {
             ) +
                 (MetadataTokens.GetRowNumber(setter) - 1) * reader.GetTableRowSize(TableIndex.MethodDef) + 6
             bytes[offset] = cast[uint8]((cast[int32](bytes[offset]) & 0xF8) | 1)
+            File.WriteAllBytes(path, bytes)
+        }
+
+        private func DemoteRequiredConstructorMarker(path string) {
+            let bytes = File.ReadAllBytes(path)
+            using let stream = MemoryStream(bytes)
+            using let pe = PEReader(stream)
+            let reader = pe.GetMetadataReader()
+            let replacement = reader.TypeReferences.Single(
+                (handle TypeReferenceHandle) ->
+                reader.GetString(reader.GetTypeReference(handle).Name) == "FeatureMarkerAttribute"
+            )
+            let constructor = reader.MemberReferences.Single(
+                (handle MemberReferenceHandle) -> {
+                    let member = reader.GetMemberReference(handle)
+                    return member.Parent.Kind == HandleKind.TypeReference && reader.GetString(
+                        reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent)).Name
+                    ) == "CompilerFeatureRequiredAttribute" &&
+                        reader.GetString(member.Name) == ".ctor"
+                }
+            )
+            let rva = pe.PEHeaders.CorHeader!!.MetadataDirectory.RelativeVirtualAddress
+            let section = pe
+                .PEHeaders
+                .SectionHeaders
+                .Single(
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
+            let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
+            Assert.Equal(6, rowSize)
+            let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
+                TableIndex.MemberRef
+            ) +
+                (MetadataTokens.GetRowNumber(constructor) - 1) * rowSize
+            let parent = (MetadataTokens.GetRowNumber(replacement) << 3) | 1
+            bytes[offset] = uint8(parent & 255)
+            bytes[offset + 1] = uint8(parent >> 8)
             File.WriteAllBytes(path, bytes)
         }
 

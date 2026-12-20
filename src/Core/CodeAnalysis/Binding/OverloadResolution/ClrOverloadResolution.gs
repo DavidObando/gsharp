@@ -9214,8 +9214,14 @@ internal shared class ClrOverloadResolution {
                                 return false
                             }
                             let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
-                            if ctor == nil ||
-                                !ctor.IsPublic ||
+                            if ctor == nil || !ctor.IsPublic || !RequiredMembersMetadata.TryGetMissing(
+                                arg,
+                                ctor,
+                                default(ImmutableArray[MemberInfo]),
+                                out var missingRequired,
+                                out _
+                            ) ||
+                                !missingRequired.IsEmpty ||
                                 CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
                                 ctor,
                                 out _,
