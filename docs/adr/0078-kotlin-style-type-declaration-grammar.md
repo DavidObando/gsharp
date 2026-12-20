@@ -147,6 +147,7 @@ reference assemblies carry the same policy. A foreign compilation may derive
 only from a marked `open` class; friendship, matching package or matching
 assembly-name text does not make it the declaring compilation. Native CLR
 classes without this G# marker retain their actual CLR inheritance eligibility.
+ADR-0235 adds a name-keyed form of the same metadata for assembly rewrites.
 
 Legacy four-field G# markers still support construction and data operations,
 but cannot establish external inheritance permission because they did not

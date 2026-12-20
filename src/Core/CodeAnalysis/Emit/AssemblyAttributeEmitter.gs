@@ -18,6 +18,7 @@ import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Runtime.CompilerServices
 import System.Runtime.Versioning
+import System.Text
 
 /// PR-E-13 (#1361): assembly-attribute emitter. Owns the assembly-level
 /// attribute orchestrators that decorate the `Assembly` row built in
@@ -501,7 +502,9 @@ internal class AssemblyAttributeEmitter {
             // from the field name — falling back to name matching only when
             // no token was recorded.
             let fieldsByName = type.Fields.ToDictionary((field FieldSymbol) -> field.Name, StringComparer.Ordinal)
-            let parameterEntries = type.PrimaryConstructorParameters.Select(
+            let parameterEntries = type
+                .PrimaryConstructorParameters
+                .Select(
                 (p ParameterSymbol) -> {
                     var token = 0
                     var backingField FieldSymbol? = nil
@@ -513,34 +516,42 @@ internal class AssemblyAttributeEmitter {
                     if hasBacking && this.cache.StructFieldDefs.TryGetValue(backingField!!, out var fieldHandle) {
                         token = MetadataTokens.GetToken(fieldHandle)
                     }
-                    return "${p.Name}:${token.ToString(CultureInfo.InvariantCulture)}"
+                    let fieldName = if token == 0 {
+                        string.Empty
+                    } else {
+                        Convert.ToBase64String(Encoding.UTF8.GetBytes(backingField!!.Name))
+                    }
+                    return (
+                        Legacy: "${p.Name}:${token.ToString(CultureInfo.InvariantCulture)}",
+                        Stable: "${p.Name}:$fieldName"
+                    )
                 }
             )
+                .ToArray()
+            let kind = if type.IsClass {
+                "class"
+            } else {
+                "struct"
+            }
+            let data = if type.IsData {
+                "1"
+            } else {
+                "0"
+            }
+            let mode = if type.IsSealedHierarchy {
+                "sealed"
+            } else if type.IsOpen {
+                "open"
+            } else {
+                "closed"
+            }
             let payload = string.Join(
                 "|",
                 MetadataTokens.GetToken(handle).ToString(CultureInfo.InvariantCulture),
-                if type.IsClass {
-                    "class"
-                } else {
-                    "struct"
-                },
-                if type.IsData {
-                    "1"
-                } else {
-                    "0"
-                },
-                string.Join(",", parameterEntries),
-                if type.IsSealedHierarchy {
-                    "sealed"
-                } else {
-                    (
-                        if type.IsOpen {
-                            "open"
-                        } else {
-                            "closed"
-                        }
-                    )
-                }
+                kind,
+                data,
+                string.Join(",", parameterEntries.Select((entry) -> entry.Legacy)),
+                mode
             )
             this.attrEncoder.EmitStringPairAttribute(
                 assemblyHandle,
@@ -549,7 +560,35 @@ internal class AssemblyAttributeEmitter {
                 ImportedAssemblySemantics.TypeSemanticsMetadataKey,
                 payload
             )
+            this.EmitStableSemanticsMarker(
+                assemblyHandle,
+                ImportedAssemblySemantics.StableTypeSemanticsPrefix,
+                type,
+                string.Join(
+                    "|",
+                    "0",
+                    kind,
+                    data,
+                    string.Join(",", parameterEntries.Select((entry) -> entry.Stable)),
+                    mode
+                )
+            )
         }
+    }
+
+    private func EmitStableSemanticsMarker(
+        assemblyHandle AssemblyDefinitionHandle,
+        prefix string,
+        type StructSymbol,
+        payload string
+    ) {
+        this.attrEncoder.EmitStringPairAttribute(
+            assemblyHandle,
+            "System.Reflection.AssemblyMetadataAttribute",
+            typeof(AssemblyMetadataAttribute),
+            prefix + CustomAttributeEncoder.GetMetadataTypeName(type),
+            payload
+        )
     }
 
     /// Records collection declaration shapes for struct fields and a data class's own primary storage.
@@ -604,6 +643,12 @@ internal class AssemblyAttributeEmitter {
                 typeof(AssemblyMetadataAttribute),
                 ImportedAssemblySemantics.MagicCollectionFieldsMetadataKey,
                 payload
+            )
+            this.EmitStableSemanticsMarker(
+                assemblyHandle,
+                ImportedAssemblySemantics.StableMagicCollectionFieldsPrefix,
+                type,
+                "0|" + string.Join(",", entries)
             )
         }
     }
