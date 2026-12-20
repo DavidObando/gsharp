@@ -377,6 +377,13 @@ partial class CSharpToGSharpTranslator {
         // only `...T`, so direct null evidence from EXPANDED arguments must widen
         // that element position without treating a nullable array/carrier as
         private func IsFrozenParamsElement(parameter IParameterSymbol) bool {
+            if ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                parameter,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return true
+            }
             let unreduced = UnreducedDefinition(parameter)
             if this.ObliviousContainerFlowState().IsFrozenParam(unreduced) {
                 return true
@@ -1621,6 +1628,13 @@ partial class CSharpToGSharpTranslator {
                 NullabilityImportAdapter.IsDeclaredNullable(declaredType!!) {
                 return type
             }
+            if symbol is IPropertySymbol && ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return type
+            }
             return if this.ShouldPromoteToNullableReference(symbol) || this.IsNullableInitializer(initializer) {
                 MakeNullable(type)
             } else {
@@ -2706,6 +2720,23 @@ partial class CSharpToGSharpTranslator {
             if ObliviousNullabilityAnalyzer.HasNullDataRowArgument(symbol) {
                 return true
             }
+            // Nullable generic-interface substitutions do not widen a fixed imported contract.
+            if ObliviousNullabilityAnalyzer.IsImplementedInterfacePromotedMemberOrParameter(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return true
+            }
+            if symbol is IParameterSymbol or
+                IPropertySymbol &&
+                ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return false
+            }
             // Issue #5508: a call that passes the author's own `null` / `null!`
             // into a parameter the C# declares non-nullable — and the slots that
             // parameter's value reaches unchanged — is decided by that evidence,
@@ -2715,13 +2746,6 @@ partial class CSharpToGSharpTranslator {
             if ObliviousNullabilityAnalyzer.IsNullArgumentTarget(
                 this.context.Compilation,
                 NormalizePositionalRecordProperty(symbol),
-                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            ) {
-                return true
-            }
-            if ObliviousNullabilityAnalyzer.IsImplementedInterfacePromotedMemberOrParameter(
-                this.context.Compilation,
-                symbol,
                 this.context.RepositoryCompilations ?? this.context.SiblingCompilations
             ) {
                 return true

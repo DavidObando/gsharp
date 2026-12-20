@@ -1917,11 +1917,18 @@ public class ConsumerProbe {
             Assert.Same(project.Compilation, context.Compilation)
         }
         let text = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-        Assert.Equal(
-            52,
-            context.Diagnostics.Count(
-                (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
-                    diagnostic.Message!!.Contains("fixed receiver storage", StringComparison.Ordinal)
+        let receiverDiagnostics = context
+            .Diagnostics
+            .Where(
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported &&
+                diagnostic.Message!!.Contains("fixed receiver storage", StringComparison.Ordinal)
+        )
+            .ToArray()
+        Assert.True(
+            receiverDiagnostics.Length == 52,
+            string.Join(
+                Environment.NewLine,
+                receiverDiagnostics.Select((diagnostic TranslationDiagnostic) -> diagnostic.ToString())
             )
         )
         Assert.Equal(
