@@ -1,3 +1,8 @@
+The #6662 rewrite-safe markers change 52 of the 165 sample hashes. Only
+`CustomAttribute` digests change: the compiler emits name-keyed type and
+collection markers alongside the legacy ones. Method bodies, all other tracked
+tables, the sample inventory, and the known-null entries remain unchanged.
+
 The #6597 marshalling metadata correction changes only `samples/PInvokeMarshalAs.gs`
 out of the 165-entry inventory. The shared descriptor emitter moves three
 `FieldMarshal` blob references and their blob-heap placement. Descriptor values,
