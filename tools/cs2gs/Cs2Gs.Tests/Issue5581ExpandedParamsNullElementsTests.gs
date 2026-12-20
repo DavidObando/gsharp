@@ -372,6 +372,38 @@ public static class P {
             }, "True|1")
     }
 
+    @Theory
+    @InlineData("string")
+    @InlineData("List<string>")
+    func Issue6687_TypedArrayDefaultReturn_UsesTheWidenedElement(element string) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static ` + element + `[]? Create(bool missing) {
+        if (missing) return default(` + element + `[]);
+        return new ` + element + `[] { null! };
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("ok"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
     @Fact
     func Issue6687_ArrayElementConstruction_KeepsTheArrayElementContract() {
         WithTranslation(`

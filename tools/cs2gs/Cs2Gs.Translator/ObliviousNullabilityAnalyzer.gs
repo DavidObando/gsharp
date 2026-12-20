@@ -5469,6 +5469,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 unsafeIncoming.Add(CanonicalNullArgumentKey(key, run))
             }
         }
+        // Declarations that another declaration forwards to; filled once the reads have
+        // registered their slots, before the fixed point evaluates (cref:CanWiden).
+        let forwardedTargets = HashSet[string](StringComparer.Ordinal)
         let CanWiden = func (candidate string) bool {
             return !blocked.Contains(candidate) &&
                 (
@@ -5492,13 +5495,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                     candidate.StartsWith("element:", StringComparison.Ordinal) || hierarchy.ContainsKey(candidate) ||
                         !seeds.Contains(candidate) || writeSeeds.Contains(candidate) ||
                         candidateReads.Count != 0 ||
-                        forward.Any(
-                        (entry KeyValuePair[string, HashSet[string]]) ->
-                        entry.Key != candidate && entry.Value.Contains(candidate)
+                        forwardedTargets.Contains(candidate) || !declarations.TryGetValue(
+                        candidate,
+                        out var storageDeclarations
                     ) ||
-                        !declarations.TryGetValue(candidate, out var storageDeclarations) || !storageDeclarations.All(
-                        (symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol
-                    )
+                        !storageDeclarations.All((symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol)
                 ) &&
                     candidateReads.All(
                     (read(Safe bool, Slot string?)) -> read.Safe || read.Slot != nil && widened.Contains(read.Slot)
@@ -5532,6 +5533,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
             pending = next
+        }
+        for entry in forward {
+            for target in entry.Value {
+                if target != entry.Key {
+                    forwardedTargets.Add(target)
+                }
+            }
         }
         let considered = HashSet[string](widened, StringComparer.Ordinal)
         var changed = true

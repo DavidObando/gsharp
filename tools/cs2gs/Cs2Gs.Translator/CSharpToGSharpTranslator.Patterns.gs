@@ -541,10 +541,10 @@ partial class CSharpToGSharpTranslator {
                         RawRoslynTypeReason.PrePassAnalysis
                     )
                     let mappedDefault = this.MapTypeSyntax(explicitDefault.Type)
-                    // Issue #6687: a reference default that flows into widened container
-                    // storage states the storage's element contract.
+                    // Issue #6687: a default of a container that null-flow analysis can widen
+                    // states the element contract of the storage that receives it.
                     return DefaultValueExpression(
-                        if defaultType is INamedTypeSymbol{IsReferenceType: true, IsGenericType: true} {
+                        if ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(defaultType) != nil {
                             this.PromoteObliviousContainerCreation(mappedDefault, defaultType, explicitDefault)
                         } else {
                             mappedDefault
