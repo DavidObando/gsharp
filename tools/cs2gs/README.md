@@ -50,6 +50,19 @@ those translator fallbacks or enable ref-returning literals. See
 [`generic-local-recursion.md`](../../docs/generic-local-recursion.md) for exact
 visibility, overload rules and exclusions.
 
+## Null-flow widening
+
+Authored `null` and `null!` can widen translated-source declarations to nullable
+references, including positional constructor parameters and their generated
+properties, and collection elements (`List<T>` → `List<T?>`). Collection-element
+ownership is independent of whether the collection reference is nullable.
+
+The shared closure widens only when every read has a compatible consumer.
+Imported or fixed contracts, and unclassified reads such as enumeration,
+patterns and opaque captures, pin the connected declarations. This may leave an
+explicit null argument as a compile error; adding a throwing G# `!!` is not a
+substitute for C# null pass-through. Deconstruction uses the same closure.
+
 ## Build
 
 ```sh

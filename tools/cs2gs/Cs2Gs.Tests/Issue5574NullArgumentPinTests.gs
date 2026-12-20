@@ -481,6 +481,104 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
+    @Theory
+    @InlineData(false, false)
+    @InlineData(true, false)
+    @InlineData(false, true)
+    @InlineData(true, true)
+    func PositionalPatternCaptures_PinUntilEveryConsumerIsProven(nested bool, literal bool) {
+        let pattern = if nested {
+            "new Envelope(Empty()) is Envelope(Entry(var item, _))"
+        } else {
+            "Empty() is Entry(var item, _)"
+        }
+        let compilation = CompileFiles("App", nil, ("Patterns.cs", `
+public class Node { }
+public record Entry(Node Item, int Id);
+public record Envelope(Entry Inner);
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static Entry Empty() => new Entry(` + (
+                    if literal {
+                        "null!"
+                    } else {
+                        "default(Node)!"
+                    }
+                ) + `, 0);
+    public static string Run() => ` + pattern + ` ? new Sink().Take(item) : "none";
+}`))
+        let printed = TranslateFile(compilation, "Patterns.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("Item Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+        if !literal {
+            Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ForeachElements_PinUntilTheirConsumersAreProven(literal bool) {
+        let compilation = CompileFiles("App", nil, ("Enumeration.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static List<Node> Create() => new List<Node> { ` + (
+                    if literal {
+                        "null!"
+                    } else {
+                        "default(Node)!"
+                    }
+                ) + ` };
+    public static string Run() {
+        string result = "";
+        foreach (var item in Create()) result += new Sink().Take(item);
+        return result;
+    }
+}`))
+        let printed = TranslateFile(compilation, "Enumeration.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        if !literal {
+            Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+        }
+    }
+
+    @Theory
+    @InlineData("lambda")
+    @InlineData("linq")
+    @InlineData("ref-local")
+    @InlineData("pattern")
+    @InlineData("generic")
+    func UnclassifiedElementReads_PinTheWholeClosure(shape string) {
+        let body = switch shape {
+            case "lambda": "Func<List<Node>> make = () => Create(); return new Sink().Take(make()[0]);"
+            case "linq": "return new Sink().Take(Create().First());"
+            case "ref-local": "var list = Create(); ref var alias = ref list; return new Sink().Take(alias[0]);"
+            case "pattern": "return Create() is [var item] ? new Sink().Take(item) : \"none\";"
+            default: "return new Sink().Take(Identity(Create())[0]);"
+        }
+        let compilation = CompileFiles("App", nil, ("Unknown.cs", `
+using System;
+using System.Collections.Generic;
+using System.Linq;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static List<Node> Create() => new List<Node> { default(Node)! };
+    static T Identity<T>(T value) => value;
+    public static string Run() { ` + body + ` }
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let create = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Create").OfType[IMethodSymbol]().Single()
+        Assert.False(
+            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+        )
+        let printed = TranslateFile(compilation, "Unknown.cs", repository)
+        Assert.DoesNotContain("List[Node?]", printed)
+    }
+
     @Fact
     func PositionalCollectionContract_DoesNotReenterItsConstructorParameter() {
         let compilation = CompileFiles("App", nil, ("Record.cs", `

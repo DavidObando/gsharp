@@ -18,6 +18,38 @@ import Xunit
 
 class Issue5581ExpandedParamsNullElementsTests {
     @Fact
+    func SuppressedInitializerElements_JoinTheSameWideningClosure() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Node { }
+public static class P {
+    static List<Node> Create(Node value) => new List<Node> { ((value!)) };
+    public static void Main() => Console.Write(Create(null!).Count);
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.Contains(
+                    "Create(value Node?) List[Node?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
     func NullableCollectionReference_WidensOnlyItsElementAndAssertsAtDereference() {
         WithTranslation(`
 #nullable enable

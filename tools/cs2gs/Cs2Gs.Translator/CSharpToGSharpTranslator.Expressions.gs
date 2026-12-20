@@ -16894,14 +16894,9 @@ partial class CSharpToGSharpTranslator {
             if input != nil {
                 return true
             }
-            let projectedLocal = this.effectiveTypes.TryGetProjectedLocalType(local, out var projectedLocalType)
             if pattern.Parent is SubpatternSyntax positionalSubpattern &&
                 positionalSubpattern.Parent is PositionalPatternClauseSyntax positionalClause &&
                 positionalClause.Parent is RecursivePatternSyntax recursivePattern &&
-                (
-                !projectedLocal ||
-                    (projectedLocalType != nil && this.DeclaredValueIsStaticallyNonNull(nil, projectedLocalType))
-            ) &&
                 this.context.SemanticModel.GetOperation(recursivePattern) is IRecursivePatternOperation recursiveOp {
                 let index = positionalClause.Subpatterns.IndexOf(positionalSubpattern)
                 if index >= 0 &&
@@ -16919,10 +16914,8 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         cast[ISymbol](param)
                     }
-                    if this.TryGetEmittedNonNullGenericSlotType(target, nil, out _) {
-                        member = target
-                        return true
-                    }
+                    member = target
+                    return true
                 }
             }
             let memberPath Microsoft

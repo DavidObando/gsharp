@@ -636,7 +636,7 @@ partial class CSharpToGSharpTranslator {
                     let suppressed GExpression? = this.TranslateExpression(suppressNullable.Operand)
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
                     return if this.GSharpExpressionIsStaticallyNonNull(suppressNullable.Operand, suppressed) ||
-                        this.NullForgivingTargetAcceptsNil(suppressTargetType, suppressTargetSymbol) {
+                        this.NullForgivingTargetAcceptsNil(suppressTargetType, suppressTargetSymbol, suppressNullable) {
                         suppressed
                     } else {
                         this.ReportForgivenStoreBridge(

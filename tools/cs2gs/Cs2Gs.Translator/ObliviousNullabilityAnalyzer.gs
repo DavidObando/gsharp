@@ -5290,6 +5290,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if declarations.TryGetValue(candidate, out var collections) {
                     for collection in collections {
                         memberNames.Add(collection.Name)
+                        if collection is IParameterSymbol parameter &&
+                            parameter.ContainingSymbol is IMethodSymbol owner &&
+                            PositionalProperty(parameter, owner) != nil {
+                            readsPositional = true
+                        }
                     }
                 }
                 continue
@@ -5358,6 +5363,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         let Visit = func (owner Compilation, nodes sequence[SyntaxNode], names HashSet[string], indexers bool) {
             var model SemanticModel? = nil
             for node in nodes {
+                if readsPositional && node is RecursivePatternSyntax{PositionalPatternClause: not nil} pattern {
+                    model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, node.SyntaxTree)
+                    CollectNullArgumentPositionalPatternReads(pattern, model, run, candidates, reads)
+                }
                 if readsPositional &&
                     (
                     node is SingleVariableDesignationSyntax ||
@@ -5416,6 +5425,44 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         return reads
+    }
+
+    private func CollectNullArgumentPositionalPatternReads(
+        pattern RecursivePatternSyntax,
+        model SemanticModel,
+        run NullArgumentRun,
+        candidates HashSet[string],
+        reads Dictionary[string, List[(Safe bool, Slot string?)]]
+    ) {
+        if model.GetOperation(pattern) is not IRecursivePatternOperation operation {
+            return
+        }
+        let method = operation.DeconstructSymbol as IMethodSymbol
+        let record = if method != nil {
+            SynthesizedDeconstructRecord(method, run)
+        } else {
+            operation.MatchedType as INamedTypeSymbol
+        }
+        if record?.IsRecord != true {
+            return
+        }
+        for property in record.GetMembers().OfType[IPropertySymbol]() {
+            if PositionalParameter(property) == nil && method?.Parameters.Any(
+                (parameter IParameterSymbol) -> parameter.Name == property.Name
+            ) != true {
+                continue
+            }
+            if NullArgumentKeys(OriginalNullArgumentDeclaration(property)) is not{Count: > 0} keys {
+                continue
+            }
+            for key in[]string{keys[0], "element:" + keys[0]} {
+                let candidate = CanonicalNullArgumentKey(key, run)
+                if candidates.Contains(candidate) {
+                    // Pattern captures are implicit reads; no consumer proof means no widening.
+                    RecordNullArgumentRead(reads, candidate, (false, default(string?)), run)
+                }
+            }
+        }
     }
 
     private func CollectNullArgumentDeconstructedReads(
@@ -5516,7 +5563,10 @@ internal shared class ObliviousNullabilityAnalyzer {
     ) {
         let original = NullArgumentCollectionElementDeclaration(slot)
         let element = NullArgumentCollectionElementType(original)
-        if element == nil || NullabilityImportAdapter.IsDeclaredNullable(element) {
+        if element == nil {
+            return (SymbolValueType(slot)?.SpecialType == SpecialType.System_Object, default(string?))
+        }
+        if NullabilityImportAdapter.IsDeclaredNullable(element) {
             return (true, default(string?))
         }
         if original is IParameterSymbol{IsParams: true} parameter &&
@@ -5532,6 +5582,71 @@ internal shared class ObliviousNullabilityAnalyzer {
             return (false, RegisterNullArgumentElementSlot(original, keys[0], run))
         }
         return (false, default(string?))
+    }
+
+    private func ClassifyNullArgumentCollectionRead(value ExpressionSyntax, model SemanticModel, run NullArgumentRun)(
+        Safe bool,
+        Slot string?
+    ) {
+        let unsafe = (false, default(string?))
+        if IsInsideNameof(value) {
+            return (true, default(string?))
+        }
+        if value.Ancestors().Any(
+            (node SyntaxNode) -> node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax
+        ) {
+            return unsafe
+        }
+        if value.Parent is ElementAccessExpressionSyntax element && element.Expression == value {
+            return ClassifyNullArgumentRead(element, model, run)
+        }
+        if value.Parent is MemberAccessExpressionSyntax access && access.Expression == value {
+            if access.Name.Identifier.ValueText == "Count" && model.GetSymbolInfo(access)
+                .Symbol is IPropertySymbol property &&
+                property.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" {
+                return (true, default(string?))
+            }
+            if access.Parent is InvocationExpressionSyntax call &&
+                IsNullArgumentParamsCardinalityCall(call, model, run) {
+                return (true, default(string?))
+            }
+            return unsafe
+        }
+        if value.Parent is ArgumentSyntax argument && model.GetOperation(argument) is IArgumentOperation passed {
+            if argument.Parent?.Parent is InvocationExpressionSyntax call &&
+                IsNullArgumentParamsCardinalityCall(call, model, run) {
+                return (true, default(string?))
+            }
+            return ClassifyNullArgumentCollectionSlot(passed.Parameter, model, run)
+        }
+        if value.Parent is ReturnStatementSyntax returned && ReturnOwner(returned) is {} owner {
+            return ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run)
+        }
+        if value.Parent is ArrowExpressionClauseSyntax arrow && arrow.Parent is {} owner {
+            return ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run)
+        }
+        if value.Parent is EqualsValueClauseSyntax equals && equals.Parent is {} owner {
+            return ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run)
+        }
+        if value.Parent is AssignmentExpressionSyntax assignment && assignment.IsKind(
+            SyntaxKind.SimpleAssignmentExpression
+        ) {
+            return if assignment.Left == value {
+                (true, default(string?))
+            } else {
+                ClassifyNullArgumentCollectionSlot(model.GetSymbolInfo(assignment.Left).Symbol, model, run)
+            }
+        }
+        if value.Parent is ExpressionStatementSyntax {
+            return (true, default(string?))
+        }
+        if value.Parent is BinaryExpressionSyntax binary &&
+            (binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression)) &&
+            model.GetSymbolInfo(binary).Symbol is not IMethodSymbol {
+            return (true, default(string?))
+        }
+        // Every other shape, including enumeration, patterns and generic escapes, is unproven.
+        return unsafe
     }
 
     private func CollectNullArgumentRead(
@@ -5560,49 +5675,12 @@ internal shared class ObliviousNullabilityAnalyzer {
                     collectionValue = collectionCall
                 }
                 collectionValue = OuterNullArgumentValue(collectionValue)
-                if collectionValue.Parent is ElementAccessExpressionSyntax element &&
-                    element.Expression == collectionValue {
-                    RecordNullArgumentRead(reads, elementCandidate, ClassifyNullArgumentRead(element, model, run), run)
-                } else if collectionValue.Parent is ArgumentSyntax argument && model.GetOperation(
-                    argument
-                ) is IArgumentOperation passed {
-                    RecordNullArgumentRead(
-                        reads,
-                        elementCandidate,
-                        ClassifyNullArgumentCollectionSlot(passed.Parameter, model, run),
-                        run
-                    )
-                } else if collectionValue.Parent is ReturnStatementSyntax returned &&
-                    ReturnOwner(returned) is {} owner {
-                    RecordNullArgumentRead(
-                        reads,
-                        elementCandidate,
-                        ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run),
-                        run
-                    )
-                } else if collectionValue.Parent is ArrowExpressionClauseSyntax arrow && arrow.Parent is {} owner {
-                    RecordNullArgumentRead(
-                        reads,
-                        elementCandidate,
-                        ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run),
-                        run
-                    )
-                } else if collectionValue.Parent is EqualsValueClauseSyntax equals && equals.Parent is {} owner {
-                    RecordNullArgumentRead(
-                        reads,
-                        elementCandidate,
-                        ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run),
-                        run
-                    )
-                } else if collectionValue.Parent is AssignmentExpressionSyntax assignment &&
-                    assignment.Right == collectionValue {
-                    RecordNullArgumentRead(
-                        reads,
-                        elementCandidate,
-                        ClassifyNullArgumentCollectionSlot(model.GetSymbolInfo(assignment.Left).Symbol, model, run),
-                        run
-                    )
-                }
+                RecordNullArgumentRead(
+                    reads,
+                    elementCandidate,
+                    ClassifyNullArgumentCollectionRead(collectionValue, model, run),
+                    run
+                )
             }
         }
         if OriginalNullArgumentDeclaration(read) is not{} original ||
@@ -5638,7 +5716,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             .FirstOrDefault(
             (creation BaseObjectCreationExpressionSyntax) ->
             creation.Initializer is {} initializer && initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
-                initializer.Expressions.Any((element ExpressionSyntax) -> Unwrap(element) == Unwrap(expression))
+                initializer.Expressions.Any(
+                (element ExpressionSyntax) ->
+                OuterNullArgumentValue(element) == OuterNullArgumentValue(expression)
+            )
         )
         if collectionCreation != nil &&
             NullArgumentCollectionStorageTarget(collectionCreation, model) is {} collectionTarget &&
@@ -6049,6 +6130,11 @@ internal shared class ObliviousNullabilityAnalyzer {
     )(Safe bool, Slot string?) {
         var value SyntaxNode = OuterNullArgumentValue(expression)
         let unsafe = (false, default(string?))
+        if expression.Ancestors().Any(
+            (node SyntaxNode) -> node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax
+        ) {
+            return unsafe
+        }
         // A read that a null test guards never sees the null, in C# or in G#.
         if IsNullGuardDominatedRead(expression, model) {
             return (true, default(string?))
