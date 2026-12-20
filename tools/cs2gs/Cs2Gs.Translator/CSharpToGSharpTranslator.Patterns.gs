@@ -125,7 +125,7 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslateMemberAccess(member)
                 }
                 case invocation is InvocationExpressionSyntax {
-                    return this.TranslateSuppressedInvocation(invocation, this.TranslateInvocation(invocation))
+                    return this.TranslateInvocation(invocation)
                 }
                 case creation is ObjectCreationExpressionSyntax {
                     return this.TranslateObjectCreation(creation)

@@ -45,7 +45,7 @@ partial class CSharpToGSharpTranslator {
             if ids.Count == 0 {
                 return translated
             }
-            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives)
+            this.RecordConsumedGsaPragmas(source.SyntaxTree, activeDirectives, source.Span)
             let name = this.NewSpillName()
             this.patternSuppressionDeclarations!!.Add(
                 LocalDeclarationStatement(BindingKind.Const, name, initializer: translated){SuppressedDiagnostics = ids}

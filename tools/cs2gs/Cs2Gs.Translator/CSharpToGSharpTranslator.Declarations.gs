@@ -1372,6 +1372,8 @@ partial class CSharpToGSharpTranslator {
                             AttachPragmaSuppressions(translated, member)
                         }
                         attachedMemberComments = true
+                    } else if member is FieldDeclarationSyntax && translated is FieldDeclaration {
+                        AttachPragmaSuppressions(translated, member)
                     }
                     AttachExpressionBodySuppressions(translated, member, memberSuppressions)
                     // Issue #3501: a member translation may DROP its output (a
