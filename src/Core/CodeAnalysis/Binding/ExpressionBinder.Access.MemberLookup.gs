@@ -12759,7 +12759,23 @@ internal partial class ExpressionBinder {
                         if slot != nil {
                             let boundArgs = ImmutableArray.CreateBuilder[BoundExpression](callSyntax.Arguments.Count)
                             for var i = 0; i < callSyntax.Arguments.Count; i++ {
-                                boundArgs.Add(BindExpression(callSyntax.Arguments[i]))
+                                boundArgs.Add(
+                                    if callSyntax.Arguments[i] is RefArgumentExpressionSyntax refArgument {
+                                        let slotParameter = slot.Parameters[i]
+                                        BindRefArgumentExpression(
+                                            refArgument,
+                                            ParameterSymbol(
+                                                slotParameter,
+                                                SubstituteThroughConstructedInterface(
+                                                    slotParameter.Type,
+                                                    tpSym.InterfaceConstraint!!
+                                                )
+                                            )
+                                        )
+                                    } else {
+                                        BindExpression(callSyntax.Arguments[i])
+                                    }
+                                )
                             }
                             // Substitute the slot's return type T → caller's T
                             // (which is also the receiver tpSym). The slot was
@@ -12921,11 +12937,22 @@ internal partial class ExpressionBinder {
         }
         let boundArgs = ImmutableArray.CreateBuilder[BoundExpression](callSyntax.Arguments.Count)
         for var i = 0; i < callSyntax.Arguments.Count; i++ {
-            boundArgs.Add(BindExpression(OverloadResolver.UnwrapNamedArgumentValue(callSyntax.Arguments[i])))
+            let argSyntax = OverloadResolver.UnwrapNamedArgumentValue(callSyntax.Arguments[i])
+            boundArgs.Add(
+                if argSyntax is RefArgumentExpressionSyntax refArgument {
+                    BindRefArgumentExpression(refArgument, parameter: nil)
+                } else {
+                    BindExpression(argSyntax)
+                }
+            )
         }
         var arguments = boundArgs.MoveToImmutable()
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
+            if TryGetInlineOutVarArgument(callSyntax, i, out _) {
+                argTypes[i] = ClrOverloadResolution.InlineOutVarArgumentType
+                continue
+            }
             let t Type? = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
             if t == nil && arguments[i].Type != TypeSymbol.Null {
                 if !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(arguments[i]) {
@@ -13010,6 +13037,13 @@ internal partial class ExpressionBinder {
             return false
         }
         let parameters = method.GetParameters()
+        arguments = RebindInlineOutVarArguments(
+            callSyntax,
+            arguments,
+            method,
+            resolution.ParameterMapping,
+            constraintType
+        )
         let refinedSymbolicArgs = RefineSymbolicArgsForMethodGroups(
             method,
             arguments,
