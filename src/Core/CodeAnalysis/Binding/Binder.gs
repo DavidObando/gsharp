@@ -7527,7 +7527,8 @@ partial class Binder {
             case function is FunctionSymbol when function.ImportedMember is {} member: member
             default: target
         }
-        if pendingTarget is MemberInfo member && !HasUseSiteAttribute(member) &&
+        if pendingTarget is MemberInfo member &&
+            !HasUseSiteAttribute(member) &&
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
