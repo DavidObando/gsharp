@@ -2,6 +2,11 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import System
 import System.IO
 import System.Linq
@@ -374,6 +379,75 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
         )
         Assert.NotEqual(0, code)
         Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Value"), output)
+    }
+
+    @Fact
+    func RequiredMembers_ReusedFieldInitializerReportsEachMissingMemberOnce() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let source = "import FeatureLib6331\nstruct Wrapper { var Value RequiredDerived = RequiredDerived() }\n" +
+            "func A() { let a = Wrapper{}; let b = Wrapper{} }\n" +
+            "func B() { let c = Wrapper{} }\nfunc Main() { A(); B() }\n"
+        let (code, output) = fixture.TryCompile(source, "required-field-once", executable: true, "/r:" + library)
+        Assert.NotEqual(0, code)
+        Assert.Equal(2, output.Split("GS0651", StringSplitOptions.None).Length - 1)
+        Assert.Equal(1, output.Split("RequiredBase.BaseValue", StringSplitOptions.None).Length - 1)
+        Assert.Equal(1, output.Split("RequiredDerived.Other", StringSplitOptions.None).Length - 1)
+        let requiredDiagnostics = output.Split('\n').Where((line string) -> line.Contains("GS0651")).ToArray()
+        Assert.All(requiredDiagnostics, (line string) -> Assert.Contains("(2,46,2,", line))
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func RequiredMembers_FieldInitializerDiagnosticsSurviveBodyEdits(removeConstruction bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        using let references = ReferenceResolver.WithReferences([]string{library})
+        let declarations = SyntaxTree.Parse(
+            SourceText.From(
+                "package P\nimport FeatureLib6331\nstruct Wrapper { var Value RequiredDerived = RequiredDerived() }\n",
+                "declarations.gs"
+            )
+        )
+        let construction = "let value = Wrapper{}"
+        let unrelated = "let value = 1"
+        let beforeText = "package P\nfunc Use() { " +
+            (
+            if removeConstruction {
+                construction
+            } else {
+                unrelated
+            }
+        ) +
+            " }"
+        let afterText = "package P\nfunc Use() { " +
+            (
+            if removeConstruction {
+                unrelated
+            } else {
+                construction
+            }
+        ) +
+            " }"
+        let before = SyntaxTree.Parse(SourceText.From(beforeText, "body.gs"))
+        let after = SyntaxTree.Parse(SourceText.From(afterText, "body.gs"))
+        using let original = Compilation(references, declarations, before){IsLibrary = true}
+        Assert.Equal(2, original.GetDiagnostics().Count((d Diagnostic) -> d.Id == "GS0651"))
+        using let fork = original.Fork(before, after)
+        using let fresh = Compilation(references, declarations, after){IsLibrary = true}
+        let actual = fork
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0651")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        let expected = fresh
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0651")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        Assert.Equal(2, expected.Length)
+        Assert.Equal(expected, actual)
     }
 
     @Fact

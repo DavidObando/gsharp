@@ -14,6 +14,7 @@ import System.Reflection
 
 /// Validates the CLR required-member contract against the members actually assigned by an initializer.
 internal shared class RequiredMembersMetadata {
+    internal const DiagnosticIdentityProperty string = "requiredMemberIdentity"
     private const RequiredMember string = "System.Runtime.CompilerServices.RequiredMemberAttribute"
     private const SetsRequiredMembers string = "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"
     private const RequiredFeature string = "RequiredMembers"
@@ -158,6 +159,18 @@ internal shared class RequiredMembersMetadata {
                 }
             }
             missing = result.ToImmutable()
+            return true
+        } catch (exception Exception) when IsMetadataException(exception) {
+            return false
+        }
+    }
+
+    internal func TryGetDiagnosticIdentity(member MemberInfo, out identity string) bool {
+        identity = ""
+        try {
+            identity = member.Module.ModuleVersionId.ToString() + ":" + member.MetadataToken.ToString() +
+                ":" +
+                (member.DeclaringType?.AssemblyQualifiedName ?? member.DeclaringType?.ToString() ?? "")
             return true
         } catch (exception Exception) when IsMetadataException(exception) {
             return false

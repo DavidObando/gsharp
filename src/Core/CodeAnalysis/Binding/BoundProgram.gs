@@ -190,7 +190,7 @@ class BoundProgram {
     ) {
         EntryPointPackage = entryPointPackage
         Packages = packages
-        Diagnostics = diagnostics
+        Diagnostics = CompilerFeatureRequiredAnalyzer.DeduplicateRequiredDiagnostics(diagnostics)
         Functions = functions
         orderedFunctions = Lazy[ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]]](
             () -> BoundProgramOrder.SortFunctions(functions)
