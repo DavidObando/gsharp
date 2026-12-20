@@ -2320,10 +2320,11 @@ var genericInCallback GenericInPredicate[int32] = (value int32) -> true`
     func GetDiagnosticIds_ReadsTheCodeFieldOfLocatedAndLocationLessDiagnostics() {
         let diagnostics = []string{
             `C:\GSharp\GS1234\p.gs(1,1,1,2): error GS0155: m`,
+            "/tmp/a: error GS1234:/p.gs(1,1,1,2): error GS0156: m",
             "error GS9998: internal error",
             "warning GS0042: w",
         }
-        Assert.Equal([]string{"GS0155", "GS9998", "GS0042"}, GetDiagnosticIds(diagnostics))
+        Assert.Equal([]string{"GS0155", "GS0156", "GS9998", "GS0042"}, GetDiagnosticIds(diagnostics))
     }
 
     @Fact
@@ -3255,7 +3256,7 @@ stderr:
         private func GetDiagnosticIds(diagnostics IEnumerable[string]) List[string] {
             let ids = List[string]()
             for diagnostic in diagnostics {
-                let id = Regex.Match(diagnostic, `(?:^|: )(?:error|warning|info) (GS\d+):`)
+                let id = Regex.Match(diagnostic, `^(?:.*?\(\d+,\d+,\d+,\d+\): )?(?:error|warning|info) (GS\d+):`)
                 if id.Success {
                     ids.Add(id.Groups[1].Value)
                 }
