@@ -614,7 +614,7 @@ partial class CSharpToGSharpTranslator {
                     // G# supports throw-as-expression natively (issue #1153);
                     // map it directly to a G# throw-expression.
                     return ThrowExpression(
-                        this.TranslateExpression(throwExpression.Expression),
+                        this.TranslateThrowOperand(throwExpression.Expression),
                         this.ResolveExpressionType(throwExpression)
                     )
                 }
