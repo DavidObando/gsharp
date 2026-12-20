@@ -10253,10 +10253,35 @@ partial class CSharpToGSharpTranslator {
             // same exception object but resets its StackTrace. A C# `throw;` is
             // only legal inside a catch handler, and cs2gs keeps it inside the
             // translated catch body, so `rethrow` is always legal here.
-            if throwStatement.Expression == nil {
+            let operand = throwStatement.Expression
+            if operand == nil {
                 return RethrowStatement()
             }
-            return ThrowStatement(this.TranslateExpression(throwStatement.Expression))
+            return ThrowStatement(this.TranslateThrowOperand(operand))
+        }
+
+        private func TranslateThrowOperand(operand ExpressionSyntax) GExpression? {
+            // The CLR throws NullReferenceException when the throw operand is null.
+            if IsNullOrSuppressedNull(operand) {
+                let exceptionType = this
+                    .context
+                    .Compilation
+                    .GetSpecialType(SpecialType.System_Object)
+                    .ContainingAssembly
+                    ?.GetTypeByMetadataName("System.NullReferenceException")
+                if exceptionType != nil && this.typeMapper.GetOrCreateImportedTypeAlias(
+                    exceptionType,
+                    this.context,
+                    operand.GetLocation()
+                ) is {} alias {
+                    return InvocationExpression(TypeExpression(NamedTypeReference(alias)))
+                }
+                this.context.ReportUnsupported(
+                    operand,
+                    "cannot resolve System.NullReferenceException for a null throw."
+                )
+            }
+            return this.TranslateExpression(operand)
         }
 
         private func TranslateTry(node TryStatementSyntax) GStatement {

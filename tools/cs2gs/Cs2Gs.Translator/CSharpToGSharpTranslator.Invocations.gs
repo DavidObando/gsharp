@@ -2791,9 +2791,9 @@ partial class CSharpToGSharpTranslator {
                 (effectiveInvoke != nil || this.TryGetConvertedDelegateInvoke(lambda, out effectiveInvoke)) {
                 return this.typeMapper.WithMetadataImportCollisionQualification(
                     () -> if this.LambdaNeedsExactTarget(lambda, effectiveInvoke) {
-                        this.TranslateLambda(lambda, effectiveInvoke)
+                        this.TranslateLambdaWithDelegateType(lambda, effectiveInvoke)
                     } else {
-                        this.TranslateLambda(lambda)
+                        this.TranslateLambdaWithDelegateType(lambda)
                     }
                 )
             }
