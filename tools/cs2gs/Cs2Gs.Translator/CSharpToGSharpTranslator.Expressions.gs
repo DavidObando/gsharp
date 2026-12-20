@@ -27522,7 +27522,15 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            let sink ISymbol? = this.ResolveValueSink(value)
+            let sink ISymbol? = this.ResolveValueSink(value, out var acceptsConcatNil)
+            if acceptsConcatNil {
+                return (
+                    NullabilityImportAdapter.WithDeclaredNullable(
+                        this.context.Compilation.GetSpecialType(SpecialType.System_Object)
+                    ),
+                    nil
+                )
+            }
             return switch sink {
                 case local is ILocalSymbol when ExplicitLocalTypeIsNullable(local): (
                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch),

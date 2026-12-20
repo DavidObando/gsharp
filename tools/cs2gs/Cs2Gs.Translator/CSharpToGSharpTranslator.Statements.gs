@@ -8381,12 +8381,7 @@ partial class CSharpToGSharpTranslator {
             // C# string concatenation `a + b`: gsc handles char operands
             // natively. Other non-string operands still need an explicit
             // `ToString()` because G# does not expose C#'s string + object arms.
-            if binary.IsKind(SyntaxKind.AddExpression) &&
-                this
-                .context
-                .GetRawCSharpExpressionType(binary, RawRoslynTypeReason.SyntaxDispatch)
-                ?.SpecialType == SpecialType
-                .System_String {
+            if this.IsBuiltInStringConcatenation(binary) {
                 left = this.CoerceConcatOperand(binary.Left, left)
                 right = this.CoerceConcatOperand(binary.Right, right)
                 return BinaryExpression(left, op, right)
@@ -8649,6 +8644,22 @@ partial class CSharpToGSharpTranslator {
             return IsTrivialOperand(candidate)
         }
 
+        private func IsBuiltInStringConcatenation(node SyntaxNode?) bool -> switch node {
+            case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.AddExpression):
+            this
+                .context
+                .GetRawCSharpExpressionType(binary, RawRoslynTypeReason.SyntaxDispatch)
+                ?.SpecialType == SpecialType.System_String &&
+                this.context.SemanticModel.GetOperation(binary) is IBinaryOperation{OperatorMethod: nil}
+            case assignment is AssignmentExpressionSyntax when assignment.IsKind(SyntaxKind.AddAssignmentExpression):
+            this
+                .context
+                .GetRawCSharpExpressionType(assignment.Left, RawRoslynTypeReason.SyntaxDispatch)
+                ?.SpecialType == SpecialType.System_String &&
+                this.context.SemanticModel.GetOperation(assignment) is ICompoundAssignmentOperation{OperatorMethod: nil}
+            default: false
+        }
+
         // For a string-concatenation `+` operand: if the operand's C# type is not
         // already `string` or `char`, wrap the translated operand in an explicit
         // `operand.ToString()` call. G# handles char concatenation natively. A
@@ -8664,6 +8675,11 @@ partial class CSharpToGSharpTranslator {
             }
             if IsNullOrSuppressedNull(operandSyntax) {
                 return translated
+            }
+            if this.HasConcatOperandSuppression(operandSyntax) &&
+                !this.context.SemanticModel.GetConversion(operandSyntax).IsUserDefined {
+                // Roslyn's non-null flow fact belongs to the erased `!`, not the emitted value.
+                return this.ConcatObjectOperand(translated)
             }
             let receiver GExpression? = if translated is BinaryExpression ||
                 translated is IfExpression ||
@@ -8701,6 +8717,14 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return InvocationExpression(MemberAccessExpression(receiver, "ToString"))
+        }
+
+        private func HasConcatOperandSuppression(value ExpressionSyntax) bool {
+            let operand = Unparenthesize(value) ?? value
+            return IsNullForgiven(operand) ||
+                operand is CastExpressionSyntax cast &&
+                this.IsNullPreservingReferenceCast(cast) && this.HasConcatOperandSuppression(cast.Expression) ||
+                this.ComposedValueOperands(operand)?.Any(this.HasConcatOperandSuppression) == true
         }
 
         // Issue #4287: whether a string-concatenation operand may be `T?` in
@@ -9088,6 +9112,27 @@ partial class CSharpToGSharpTranslator {
                 assignment.Right,
                 RawRoslynTypeReason.SyntaxDispatch
             )
+            if leftType?.SpecialType == SpecialType.System_String && this.IsBuiltInStringConcatenation(assignment) {
+                if IsNullOrSuppressedNull(assignment.Right) {
+                    return LiteralExpression.String("")
+                }
+                if this
+                    .context
+                    .SemanticModel
+                    .GetConversion(assignment.Right) is {IsUserDefined: true, MethodSymbol: {} conversion} {
+                    let convertedType = this.MapDelegateLikeReturnType(
+                        conversion,
+                        isAsync: false,
+                        assignment.Right.GetLocation()
+                    )
+                    return ConversionExpression(convertedType, rhs, isCheckedReferenceCast: true)
+                }
+                if rightType?.SpecialType == SpecialType.System_String ||
+                    rightType?.SpecialType == SpecialType.System_Char {
+                    return rhs
+                }
+                return this.ConcatObjectOperand(rhs)
+            }
             if TryGetNumericKind(leftType, out var leftUnderlying) &&
                 TryGetNumericKind(rightType, out var rightUnderlying) &&
                 leftUnderlying != rightUnderlying {
@@ -9095,6 +9140,11 @@ partial class CSharpToGSharpTranslator {
             }
             return rhs
         }
+
+        private func ConcatObjectOperand(value GExpression?) GExpression -> InvocationExpression(
+            MemberAccessExpression(TypeExpression(NamedTypeReference("string")), "Concat"),
+            []GExpression{ConversionExpression(MakeNullable(NamedTypeReference("object")), value)}
+        )
 
         // C# array-creation lengths accept any integral type (`new T[uint]`,
         // `new T[long]`, …), but the native G# allocation form `[n]T` (issue
