@@ -125,7 +125,10 @@ stateDiagram-v2
     Open --> Open : send, receive
     Open --> Closed : Close() or Dispose()
     state Closed {
-        [*] --> Draining
+        state buffer <<choice>>
+        [*] --> buffer
+        buffer --> Draining : buffered values remain
+        buffer --> Drained : buffer empty
         Draining --> Draining : receive a buffered value
         Draining --> Drained : last buffered value received
         Drained --> Drained : receive the zero value

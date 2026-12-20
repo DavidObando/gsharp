@@ -285,9 +285,9 @@ sequenceDiagram
     participant Gsgen as gsgen
     participant Gsc as gsc
     MSBuild->>MSBuild: Resolve C# analyzer assets into @(GsharpAnalyzer)
-    opt Analyzers or stray .cs compile items are present
+    opt Analyzers, stray .cs compile items, or an earlier manifest are present
         MSBuild->>Gsgen: .gs sources, analyzers, additional files, project properties
-        Gsgen-->>MSBuild: Deterministic .g.gs files under obj/gsgen
+        Gsgen-->>MSBuild: Deterministic .g.gs files under obj/gsgen, possibly none, with orphans removed
         MSBuild->>MSBuild: Add the generated files to @(Compile)
     end
     MSBuild->>Gsc: CoreCompile builds a response file and runs dotnet gsc.dll
