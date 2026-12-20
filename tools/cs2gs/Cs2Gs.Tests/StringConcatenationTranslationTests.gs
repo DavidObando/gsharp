@@ -42,6 +42,26 @@ public static class Demo {
         Assert.Contains("Concat(object?(Next()))", printed, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData("object", "string text = \"x\"; text += Missing()!;")
+    @InlineData("string", "string text = \"x\"; text += (Missing()!);")
+    @InlineData("object", "string text = Missing()! + \"x\";")
+    @InlineData("string", "string text = \"x\" + Missing()!;")
+    func BuiltInConcatenation_SuppressedNullOperandStaysNull(operandType string, statement string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public static class Demo {
+    static int Count;
+    static ` + operandType + `? Missing() { Count++; return null; }
+    public static string Run() {
+        ` + statement + `
+        return text + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "x:1")
+        Assert.DoesNotContain("Missing()!!", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func CompoundStringAssignment_UsesSelectedImplicitConversion() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
@@ -82,7 +102,7 @@ public static class Demo {
     }
 
     @Fact
-    func CompoundStringAssignment_UsesSelectedOperator() {
+    func StringConcatenation_UsesSelectedOperators() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 public class Value {
@@ -90,9 +110,9 @@ public class Value {
     public override string ToString() => "wrong";
 }
 public static class Demo {
-    public static string Run() { string text = ""; text += new Value(); return text; }
+    public static string Run() { string text = ""; text += new Value(); return text + ":" + ("" + new Value()); }
 }
-`, strictIl: true, expectedOutput: "operator")
+`, strictIl: true, expectedOutput: "operator:operator")
     }
 
     @Fact

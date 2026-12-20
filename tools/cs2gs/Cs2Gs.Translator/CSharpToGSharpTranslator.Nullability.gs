@@ -735,7 +735,11 @@ partial class CSharpToGSharpTranslator {
         // enclosing member whose return it is. Mirrors the sinks the analyzer's
         // tuple-flow collectors record edges for, so both sides agree on which
         // declaration owns the element key.
-        private func ResolveValueSink(value ExpressionSyntax?) ISymbol? {
+        private func ResolveValueSink(value ExpressionSyntax?) ISymbol? -> this.ResolveValueSink(value, out _)
+
+        private func ResolveValueSink(value ExpressionSyntax?, out acceptsConcatNil bool) ISymbol? {
+            acceptsConcatNil = false
+            var reachesConcat = true
             var node SyntaxNode? = value
             while true {
                 if (
@@ -746,6 +750,9 @@ partial class CSharpToGSharpTranslator {
                         SyntaxKind.SuppressNullableWarningExpression
                     )
                 ) {
+                    if node!!.Parent is CastExpressionSyntax cast && !this.IsNullPreservingReferenceCast(cast) {
+                        reachesConcat = false
+                    }
                     node = node!!.Parent
                     continue
                 }
@@ -764,10 +771,12 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 if node!!.Parent is ArgumentSyntax{Parent: TupleExpressionSyntax tuple} {
+                    reachesConcat = false
                     node = tuple
                     continue
                 }
                 if node!!.Parent is InitializerExpressionSyntax initializer {
+                    reachesConcat = false
                     node = initializer
                     continue
                 }
@@ -781,10 +790,20 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 if node!!.Parent is ExpressionElementSyntax element {
+                    reachesConcat = false
                     node = element.Parent
                     continue
                 }
                 break
+            }
+            // The predefined concat operator consumes nil as empty, not as the assignment's non-null type.
+            if reachesConcat &&
+                node is ExpressionSyntax operand &&
+                (operand.Parent is not AssignmentExpressionSyntax assignment || assignment.Right == operand) &&
+                this.IsBuiltInStringConcatenation(operand.Parent) &&
+                !this.context.SemanticModel.GetConversion(operand).IsUserDefined {
+                acceptsConcatNil = true
+                return nil
             }
             switch node!!.Parent {
                 case EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} {

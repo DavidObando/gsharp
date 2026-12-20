@@ -87,6 +87,8 @@ substitute for C# null pass-through. Deconstructed collection elements pin until
 their consumers are classified, and initializer conversions must satisfy the
 conversion operator's input contract. Authored expression-tree suppressions
 retain the emitted-member rule rather than the injected-bridge exemption.
+Built-in string concatenation (`+` and `+=`) accepts nil as empty, so C# `!`
+operand suppressions do not become throwing G# checks at that sink.
 
 ## Build
 
