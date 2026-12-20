@@ -131,7 +131,7 @@ const config: Config = {
         {
           to: '/learn',
           activeBaseRegex:
-            '/(learn|trail|docs/(next/|[0-9.]+/)?(intro|getting-started|tutorials|guide|bridges|extensions))(/|$)',
+            '/(learn|trail|docs/(next/|[0-9.]+/)?(intro|getting-started|tutorials|guide|bridges|archive))(/|$)',
           position: 'left',
           label: 'Learn',
         },

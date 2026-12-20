@@ -130,5 +130,5 @@ The check builds the downloadable project, compares its hashes with an independe
 ## Where next?
 
 - Compare familiar concepts in [G# for Kotlin developers](../bridges/gsharp-for-kotlin-developers.md), [for C# developers](../bridges/gsharp-for-csharp-developers.md), or [for Go developers](../bridges/gsharp-for-go-developers.md).
-- Explore [scope and cancellation](../guide/concurrency.md) and [channel operations](../extensions/go-concurrency.md).
+- Explore [scope, cancellation, and channel operations](../guide/concurrency.md).
 - Read [CLR interop](../ref/clr-interop.md) when integrating another .NET library.

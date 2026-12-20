@@ -34,11 +34,6 @@ const sidebars: SidebarsConfig = {
         'guide/expressions-and-statements',
         'guide/concurrency',
         'guide/errors-and-cleanup',
-        {
-          type: 'category',
-          label: 'Go-style extensions',
-          items: ['extensions/go-concurrency', 'extensions/go-builtins'],
-        },
       ],
     },
     {
