@@ -14,6 +14,7 @@ import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
+import System.Text.RegularExpressions
 import Xunit
 
 open class ImportedMemberMatrixTests {
@@ -3241,9 +3242,9 @@ stderr:
         private func GetDiagnosticIds(diagnostics IEnumerable[string]) List[string] {
             let ids = List[string]()
             for diagnostic in diagnostics {
-                let index = diagnostic.IndexOf("GS", StringComparison.Ordinal)
-                if index >= 0 && diagnostic.Length >= index + 6 {
-                    ids.Add(diagnostic.Substring(index, 6))
+                let id = Regex.Match(diagnostic, `: (?:error|warning) (GS\d+):`)
+                if id.Success {
+                    ids.Add(id.Groups[1].Value)
                 }
             }
             return ids
