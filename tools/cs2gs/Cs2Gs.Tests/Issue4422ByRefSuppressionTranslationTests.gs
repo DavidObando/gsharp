@@ -221,6 +221,35 @@ public class Runner {
         AssertCompilesWithoutGS0612(printed)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func TwoSuppressedArguments_DoNotHideTheTriggeringNestedMismatch(reverse bool) {
+        let source = `
+#nullable enable
+using System.Collections.Generic;
+public class Runner {
+    private string? key;
+    private List<string?>? values;
+    private static void Use(ref string key, ref List<string> values) { }
+    private static void Reverse(ref List<string> values, ref string key) { }
+    public void Go() { CALL; }
+}`.Replace(
+            "CALL",
+            if reverse {
+                "Reverse(ref values!, ref key!)"
+            } else {
+                "Use(ref key!, ref values!)"
+            }
+        )
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+    }
+
     @Fact
     func UnderscoreVariable_IsNotTreatedAsAnOutDiscard() {
         let source = `

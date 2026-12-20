@@ -24,6 +24,10 @@ import System.Threading
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
         private let activeInvocations HashSet[InvocationExpressionSyntax] = HashSet[InvocationExpressionSyntax]()
+        private let deferredReceiverAssertions Dictionary[(SemanticModel, InvocationExpressionSyntax), bool] =
+        Dictionary[(SemanticModel, InvocationExpressionSyntax), bool]()
+        private let byRefSuppressionFailures Dictionary[(SemanticModel, Microsoft.CodeAnalysis.SyntaxNode), string?] =
+        Dictionary[(SemanticModel, Microsoft.CodeAnalysis.SyntaxNode), string?]()
 
         private func TranslateInvocation(invocation InvocationExpressionSyntax) GExpression? {
             if !this.activeInvocations.Add(invocation) {
@@ -2286,8 +2290,21 @@ partial class CSharpToGSharpTranslator {
             if enclosingNode == nil {
                 return false
             }
+            let key = (this.context.SemanticModel, enclosingNode)
+            if !this.byRefSuppressionFailures.TryGetValue(key, out var failure) {
+                failure = this.FindByRefSuppressionFailure(enclosingNode)
+                this.byRefSuppressionFailures[key] = failure
+            }
+            if failure != nil {
+                this.context.ReportUnsupported(argument, failure)
+                return false
+            }
+            return true
+        }
+
+        private func FindByRefSuppressionFailure(enclosingNode Microsoft.CodeAnalysis.SyntaxNode) string? {
             for other in enclosingNode.DescendantNodes().OfType[ArgumentSyntax]() {
-                if other.Parent is not ArgumentListSyntax || object.ReferenceEquals(argument, other) ||
+                if other.Parent is not ArgumentListSyntax ||
                     (
                     IsNameOfArgument(other) &&
                         other.Parent?.Parent is InvocationExpressionSyntax nameOf &&
@@ -2328,11 +2345,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     continue
                 }
-                this.context.ReportUnsupported(
-                    argument,
-                    "Cannot suppress GS0612: another by-reference argument in this scope may have a nullability mismatch (issue #6084)."
-                )
-                return false
+                return "Cannot suppress GS0612: a by-reference argument in this scope may have a nullability mismatch (issue #6084)."
             }
             for call in enclosingNode.DescendantNodes().OfType[InvocationExpressionSyntax]() {
                 let extension = (this.context.GetSymbolInfo(call).Symbol as IMethodSymbol)?.ReducedFrom
@@ -2349,14 +2362,10 @@ partial class CSharpToGSharpTranslator {
                 ) &&
                     !this.IsReadOnlyAddressableStorageOperation(this.context.SemanticModel.GetOperation(receiver))
                 if !this.ByRefOperandMatchesParameter(receiver, extension.Parameters[0], readonlyTemporary) {
-                    this.context.ReportUnsupported(
-                        argument,
-                        "Cannot suppress GS0612: a by-reference extension receiver in this scope may have a nullability mismatch (issue #6084)."
-                    )
-                    return false
+                    return "Cannot suppress GS0612: a by-reference extension receiver in this scope may have a nullability mismatch (issue #6084)."
                 }
             }
-            return true
+            return nil
         }
 
         private func TranslateArgumentValue(argument ArgumentSyntax) GExpression? {
@@ -12815,6 +12824,15 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func CallRequiresDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
+            let key = (this.context.SemanticModel, invocation)
+            if !this.deferredReceiverAssertions.TryGetValue(key, out var required) {
+                required = this.ComputeDeferredReceiverAssertion(invocation)
+                this.deferredReceiverAssertions[key] = required
+            }
+            return required
+        }
+
+        private func ComputeDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
             // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
             if this.IsWithinExpressionTreeLambda(invocation) ||
                 invocation
@@ -12831,6 +12849,14 @@ partial class CSharpToGSharpTranslator {
                 op.TargetMethod.MethodKind == MethodKind.LocalFunction {
                 return false
             }
+            if !op.Arguments.Any(
+                (argument IArgumentOperation) ->
+                argument.ArgumentKind != ArgumentKind.DefaultValue &&
+                    argument.Value.Syntax is not AnonymousFunctionExpressionSyntax &&
+                    !this.ArgumentIsInert(argument.Value)
+            ) {
+                return false
+            }
             let receiver = this.GetInvocationReceiverSyntax(invocation, op.TargetMethod)
             if receiver == nil {
                 return false
@@ -12842,12 +12868,7 @@ partial class CSharpToGSharpTranslator {
             if !suppressedReceiver && !this.ReceiverRequiresNonNullAssertion(receiver) {
                 return false
             }
-            return op.Arguments.Any(
-                (argument IArgumentOperation) ->
-                argument.ArgumentKind != ArgumentKind.DefaultValue &&
-                    argument.Value.Syntax is not AnonymousFunctionExpressionSyntax &&
-                    !this.ArgumentIsInert(argument.Value)
-            )
+            return true
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
