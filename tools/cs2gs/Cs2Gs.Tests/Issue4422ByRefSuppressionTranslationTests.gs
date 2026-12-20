@@ -227,8 +227,8 @@ public class Runner {
 #nullable enable
 public class Runner {
     private string? key;
-    private string? _;
-    private static void Use(ref string key, out string value) { value = "ok"; }
+    private string _ = "initial";
+    private static void Use(ref string key, out string? value) { value = "ok"; }
     public void Go() { Use(ref key!, out _); }
 }`
         let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
@@ -237,6 +237,47 @@ public class Runner {
         let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
         Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
         Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func OutArgument_SafeWriteDirectionPreservesSuppression(localStorage bool) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? _ = "field";
+    private static void Use(ref string key, out string value) { value = "ok"; }
+    public void Go() {
+        LOCAL
+        Use(ref key!, out _);
+        System.Console.Write((_ ?? "nil") + "|" + (this._ ?? "nil"));
+    }
+    public static void Main() { new Runner().Go(); }
+}`.Replace(
+            "LOCAL",
+            if localStorage {
+                "string? _ = null;"
+            } else {
+                ""
+            }
+        )
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyIL: true,
+            expectedOutput: if localStorage {
+                "ok|field"
+            } else {
+                "ok|ok"
+            }
+        )
     }
 
     @Fact

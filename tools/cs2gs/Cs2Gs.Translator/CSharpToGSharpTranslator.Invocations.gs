@@ -2241,6 +2241,41 @@ partial class CSharpToGSharpTranslator {
                 .EmittedGSharpType
         }
 
+        private func ByRefOperandMatchesParameter(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            parameter IParameterSymbol?,
+            convertedTemporary bool = false,
+            hasSourceSuppression bool = false
+        ) bool {
+            let storage = this.EffectiveByRefOperandType(expression, convertedTemporary)
+            let target = this.effectiveTypes.GetDeclarationType(parameter).EmittedGSharpType
+            if storage == nil || target == nil || parameter == nil {
+                return false
+            }
+            if EffectiveType.GTypeReferenceEquals(storage, target) {
+                return true
+            }
+            if !EffectiveType.GTypeReferenceEquals(
+                CSharpTypeMapper.WithNullable(storage, false),
+                CSharpTypeMapper.WithNullable(target, false)
+            ) ||
+                TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
+                .IsValueType {
+                return false
+            }
+            // GS0612 is directional; nested differences above always affect the shared object.
+            let readable = !storage.IsNullable ||
+                target.IsNullable ||
+                hasSourceSuppression ||
+                this.GSharpExpressionIsStaticallyNonNull(expression)
+            let writable = !target.IsNullable || storage.IsNullable
+            return switch parameter.RefKind {
+                case RefKind.Out: writable
+                case RefKind.In or RefKind.RefReadOnlyParameter: readable
+                default: readable && writable
+            }
+        }
+
         private func CanSuppressByRefWarning(argument ArgumentSyntax) bool {
             let enclosingNode = argument.Ancestors().FirstOrDefault(
                 (node Microsoft.CodeAnalysis.SyntaxNode) ->
@@ -2282,9 +2317,15 @@ partial class CSharpToGSharpTranslator {
                     !this.IsReadOnlyAddressableStorageOperation(
                     (this.context.SemanticModel.GetOperation(other) as IArgumentOperation)?.Value
                 )
-                let storage = this.EffectiveByRefOperandType(otherExpression, implicitInTemporary)
-                let target = this.effectiveTypes.GetDeclarationType(parameter).EmittedGSharpType
-                if storage != nil && target != nil && EffectiveType.GTypeReferenceEquals(storage, target) {
+                if this.ByRefOperandMatchesParameter(
+                    otherExpression,
+                    parameter,
+                    implicitInTemporary,
+                    this.DropsByRefNullabilitySuppression(other) || this.FlowProvenByRefArgumentNeedsSuppression(
+                        other
+                    ) ||
+                        this.ByRefErasedGenericSlotNeedsSuppression(other)
+                ) {
                     continue
                 }
                 this.context.ReportUnsupported(
@@ -2307,9 +2348,7 @@ partial class CSharpToGSharpTranslator {
                         extension.Parameters[0].RefKind == RefKind.RefReadOnlyParameter
                 ) &&
                     !this.IsReadOnlyAddressableStorageOperation(this.context.SemanticModel.GetOperation(receiver))
-                let storage = this.EffectiveByRefOperandType(receiver, readonlyTemporary)
-                let target = this.effectiveTypes.GetDeclarationType(extension.Parameters[0]).EmittedGSharpType
-                if storage == nil || target == nil || !EffectiveType.GTypeReferenceEquals(storage, target) {
+                if !this.ByRefOperandMatchesParameter(receiver, extension.Parameters[0], readonlyTemporary) {
                     this.context.ReportUnsupported(
                         argument,
                         "Cannot suppress GS0612: a by-reference extension receiver in this scope may have a nullability mismatch (issue #6084)."
@@ -2352,13 +2391,13 @@ partial class CSharpToGSharpTranslator {
                 let translatedExisting GExpression? = WithoutNonNullAssertion(
                     this.TranslateExpression(argument.Expression)
                 )
-                if translatedExisting is IdentifierExpression identifier {
+                if translatedExisting is IdentifierExpression identifier && identifier.Name != "_" {
                     return OutArgumentExpression("out", identifier.Name)
                 }
                 if translatedExisting is ThisExpression {
                     return OutArgumentExpression("out", "this")
                 }
-                // Non-identifier lvalues keep the universal address form.
+                // A real `_` is storage, not an out discard; keep its address like other lvalues.
                 return AddressOf(translatedExisting)
             }
             if refKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword {
@@ -12776,7 +12815,16 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func CallRequiresDeferredReceiverAssertion(invocation InvocationExpressionSyntax) bool {
+            // Awaited calls keep their native lowering; #6016 still tracks that path's receiver timing.
             if this.IsWithinExpressionTreeLambda(invocation) ||
+                invocation
+                .DescendantNodes(
+                descendIntoChildren: (
+                    node Microsoft.CodeAnalysis.SyntaxNode
+                ) -> node is not AnonymousFunctionExpressionSyntax
+            )
+                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax]()
+                .Any() ||
                 this.context.SemanticModel.GetOperation(invocation) is not IInvocationOperation op ||
                 op.TargetMethod.IsStatic ||
                 op.TargetMethod.IsExtensionMethod ||
@@ -12803,11 +12851,52 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
+            case _ is IOperation{ConstantValue: {HasValue: true}}: true
             case _ is ILiteralOperation or IDefaultValueOperation or IAnonymousFunctionOperation: true
             case delegateCreation is IDelegateCreationOperation when delegateCreation.Target is IAnonymousFunctionOperation: true
-            case local is ILocalReferenceOperation: local.Local.RefKind == RefKind.None
-            case parameter is IParameterReferenceOperation: parameter.Parameter.RefKind == RefKind.None
+            case _ is ILocalReferenceOperation or IParameterReferenceOperation: true
             case field is IFieldReferenceOperation: field.Field.IsConst
+            case property is IPropertyReferenceOperation when property.Property.Name == "Length" &&
+                property.Property.ContainingType.SpecialType == SpecialType.System_String &&
+                property.Instance is {} instance &&
+                instance.Syntax is Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax receiver &&
+                !Unparenthesize(receiver).IsKind(
+                Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+            ) &&
+                this.context.IsFlowNonNull(receiver) && !this.EmittedValueIsNilableBeyondItsCSharpType(receiver):
+            this.ArgumentIsInert(instance)
+            case binary is IBinaryOperation when binary.OperatorMethod == nil &&
+                !binary.IsChecked &&
+                binary.OperatorKind != BinaryOperatorKind.Divide &&
+                binary.OperatorKind != BinaryOperatorKind.Remainder &&
+                this
+                .context
+                .GetRawCSharpOperationType(binary, RawRoslynTypeReason.SyntaxDispatch)
+                ?.SpecialType != SpecialType.System_String &&
+                this
+                .context
+                .GetRawCSharpOperationType(binary, RawRoslynTypeReason.SyntaxDispatch)
+                ?.TypeKind != TypeKind.Delegate &&
+                this
+                .context
+                .GetRawCSharpOperationType(binary, RawRoslynTypeReason.SyntaxDispatch)
+                ?.TypeKind != TypeKind.Dynamic &&
+                this
+                .context
+                .GetRawCSharpOperationType(binary.LeftOperand, RawRoslynTypeReason.SyntaxDispatch)
+                ?.TypeKind != TypeKind.Dynamic &&
+                this
+                .context
+                .GetRawCSharpOperationType(binary.RightOperand, RawRoslynTypeReason.SyntaxDispatch)
+                ?.TypeKind != TypeKind.Dynamic:
+            this.ArgumentIsInert(binary.LeftOperand) && this.ArgumentIsInert(binary.RightOperand)
+            case unary is IUnaryOperation when unary.OperatorMethod == nil &&
+                !unary.IsChecked &&
+                this
+                .context
+                .GetRawCSharpOperationType(unary.Operand, RawRoslynTypeReason.SyntaxDispatch)
+                ?.TypeKind != TypeKind.Dynamic:
+            this.ArgumentIsInert(unary.Operand)
             case declaration is IDeclarationExpressionOperation: this.ArgumentIsInert(declaration.Expression)
             case conversion is IConversionOperation when conversion.IsImplicit &&
                 !conversion.IsChecked &&
