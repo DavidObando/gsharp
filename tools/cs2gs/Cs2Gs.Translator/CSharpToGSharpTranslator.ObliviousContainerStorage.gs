@@ -1015,7 +1015,10 @@ partial class CSharpToGSharpTranslator {
                 this.EffectiveCreationPositions(creation, createdType).Nullable,
                 System.StringComparer.Ordinal
             )
-            if this.ResolveValueSink(creation) is {} sink &&
+            let initializerValue = OutermostTransparentNode(creation, stopAtAssignment: true) as ExpressionSyntax ??
+                creation
+            let (_, initializerMember) = this.InitializerWriteTarget(initializerValue)
+            if initializerMember == nil && this.ResolveValueSink(creation) is {} sink &&
                 (
                 sink is IParameterSymbol{IsParams: true} paramsParameter &&
                     ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
