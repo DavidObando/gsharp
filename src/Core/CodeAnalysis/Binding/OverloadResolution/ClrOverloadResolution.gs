@@ -49,7 +49,8 @@ internal shared class ClrOverloadResolution {
         DelegateRefKindMismatch,
         ContainerNullabilityMismatch,
         UserDefinedConversionNullabilityMismatch,
-        SymbolicConversionMismatch
+        SymbolicConversionMismatch,
+        ContainerNullabilityConversionBase = 32
     }
 
     /// Outcome of an overload-resolution attempt.
@@ -920,6 +921,8 @@ internal shared class ClrOverloadResolution {
                 expandedCandidates.Add(rawCandidate)
                 continue
             }
+            // An incompatible operator or delegate is not an implicit conversion;
+            // unlike a container-nullability diagnostic it may permit expansion.
             var hasUsableNormalForm = false
             for var i = normalStart; i < applicable.Count; i++ {
                 if !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
@@ -1021,8 +1024,12 @@ internal shared class ClrOverloadResolution {
             let containerMatched = List[
                 (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
             ](applicable.Count)
+            let hasValidNormalForm = applicable.Any(
+                candidate -> !candidate.IsExpanded && !HasContainerNullabilityMismatch(candidate.Conversions)
+            )
             for candidate in applicable {
-                if !HasContainerNullabilityMismatch(candidate.Conversions) {
+                if !HasContainerNullabilityMismatch(candidate.Conversions) ||
+                    (!candidate.IsExpanded && !hasValidNormalForm) {
                     containerMatched.Add(candidate)
                 }
             }
@@ -1104,9 +1111,32 @@ internal shared class ClrOverloadResolution {
         return false
     }
 
+    private func IsEncodedContainerNullabilityMismatch(conversion ImplicitConversionKind) bool ->
+    int32(conversion) > int32(ImplicitConversionKind.ContainerNullabilityConversionBase) &&
+        int32(conversion) <= int32(ImplicitConversionKind.ContainerNullabilityConversionBase) +
+        int32(ImplicitConversionKind.SymbolicConversionMismatch)
+
+    private func IsContainerNullabilityMismatch(conversion ImplicitConversionKind) bool ->
+    conversion == ImplicitConversionKind.ContainerNullabilityMismatch ||
+        IsEncodedContainerNullabilityMismatch(conversion)
+
+    // Preserve the original conversion (including symbolic/supplementary refinements)
+    // while marking it as diagnostic-only for applicability filtering.
+    private func MarkContainerNullabilityMismatch(conversion ImplicitConversionKind) ImplicitConversionKind ->
+    cast[ImplicitConversionKind](int32(ImplicitConversionKind.ContainerNullabilityConversionBase) + int32(conversion))
+
+    private func UnwrapDiagnosticConversion(conversion ImplicitConversionKind) ImplicitConversionKind {
+        if IsEncodedContainerNullabilityMismatch(conversion) {
+            return cast[ImplicitConversionKind](
+                int32(conversion) - int32(ImplicitConversionKind.ContainerNullabilityConversionBase)
+            )
+        }
+        return conversion
+    }
+
     private func HasContainerNullabilityMismatch(conversions[]ImplicitConversionKind) bool {
         for conversion in conversions {
-            if conversion == ImplicitConversionKind.ContainerNullabilityMismatch {
+            if IsContainerNullabilityMismatch(conversion) {
                 return true
             }
         }
@@ -6833,7 +6863,7 @@ internal shared class ClrOverloadResolution {
                             ok = false
                             break
                         }
-                        conv = ImplicitConversionKind.ContainerNullabilityMismatch
+                        conv = MarkContainerNullabilityMismatch(conv)
                     } else if symbolicConversion == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
                         conv = ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
                     } else {
@@ -7475,7 +7505,7 @@ internal shared class ClrOverloadResolution {
                     if conv == ImplicitConversionKind.None {
                         return
                     }
-                    conv = ImplicitConversionKind.ContainerNullabilityMismatch
+                    conv = MarkContainerNullabilityMismatch(conv)
                 } else if symbolicConversion == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
                     conv = ImplicitConversionKind.UserDefinedConversionNullabilityMismatch
                 } else {
@@ -8634,7 +8664,10 @@ internal shared class ClrOverloadResolution {
             return symbolicParameterType(method, index, isExpanded)
         }
         if method is MethodInfo{IsGenericMethod: true} genericMethod && recoverTypeArgSymbols != nil {
-            let symbols = recoverTypeArgSymbols(genericMethod, isExpanded)
+            let symbols = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                genericMethod,
+                recoverTypeArgSymbols(genericMethod, isExpanded)
+            )
             if !symbols.IsDefaultOrEmpty {
                 let openMethod = genericMethod.GetGenericMethodDefinition()
                 return MemberLookup.GetClrOpenParameterTypeSymbol(
@@ -9082,16 +9115,22 @@ internal shared class ClrOverloadResolution {
             // every overload set containing a `nil` argument ambiguous:
             // `Timer(cb, nil, 0, 1000)` stopped preferring .ctor(_, _, int, int)
             // over the Int64/UInt32 overloads and failed to bind at all.
-            var cmp = CompareConversions(a[i], paramsA[i], b[i], paramsB[i], sources[i])
+            let kindA = UnwrapDiagnosticConversion(a[i])
+            let kindB = UnwrapDiagnosticConversion(b[i])
+            var cmp = CompareConversions(kindA, paramsA[i], kindB, paramsB[i], sources[i])
             if (
-                a[i] is ImplicitConversionKind.Reference or
-                    ImplicitConversionKind.Boxing or
-                    ImplicitConversionKind.UserDefinedImplicit
-            ) &&
-                (
-                b[i] is ImplicitConversionKind.Reference or
-                    ImplicitConversionKind.Boxing or
-                    ImplicitConversionKind.UserDefinedImplicit
+                kindA == kindB &&
+                    kindA == ImplicitConversionKind.UserDefinedImplicit ||
+                    (
+                    kindA is ImplicitConversionKind.Reference or
+                        ImplicitConversionKind.Boxing or
+                        ImplicitConversionKind.StructuralProjection
+                ) &&
+                    (
+                    kindB is ImplicitConversionKind.Reference or
+                        ImplicitConversionKind.Boxing or
+                        ImplicitConversionKind.StructuralProjection
+                )
             ) &&
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error {
@@ -9105,7 +9144,7 @@ internal shared class ClrOverloadResolution {
                     } else {
                         1
                     }
-                } else if a[i] == b[i] {
+                } else if kindA == kindB {
                     cmp = 0
                 }
             }
@@ -9120,6 +9159,7 @@ internal shared class ClrOverloadResolution {
             }
             if symbolicSources != nil &&
                 i < symbolicSources.Count &&
+                symbolicSources[i] is not FunctionTypeSymbol &&
                 symbolsA[i] != TypeSymbol.Error &&
                 symbolsB[i] != TypeSymbol.Error &&
                 !ConversionMetadataHelpers.AreSameTypeIdentity(symbolsA[i], symbolsB[i]) {
@@ -9263,8 +9303,8 @@ internal shared class ClrOverloadResolution {
     ) int32 {
         if ka == ImplicitConversionKind.DelegateRefKindMismatch ||
             kb == ImplicitConversionKind.DelegateRefKindMismatch ||
-            ka == ImplicitConversionKind.ContainerNullabilityMismatch ||
-            kb == ImplicitConversionKind.ContainerNullabilityMismatch ||
+            IsContainerNullabilityMismatch(ka) ||
+            IsContainerNullabilityMismatch(kb) ||
             ka == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch ||
             kb == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch ||
             ka == ImplicitConversionKind.SymbolicConversionMismatch ||
@@ -9562,7 +9602,7 @@ internal shared class ClrOverloadResolution {
             missingArgHierarchy?.RecordMissingConstraint(openMethod)
             return false
         }
-        return SatisfiesDeclaredConstraints(
+        if !SatisfiesDeclaredConstraints(
             typeParams,
             typeArgs,
             typeArgSymbols,
@@ -9572,7 +9612,43 @@ internal shared class ClrOverloadResolution {
             constraintOwnerMethod: openMethod,
             allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs,
             deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
-        )
+        ) {
+            return false
+        }
+        // Reflection exposes constraints on the open method parameter even when
+        // the method's declaring type is closed. Probe concrete receiver bounds
+        // without inventing their erased nullability; receiver-aware validation
+        // performs the annotated check when the symbolic receiver is available.
+        if openMethod.DeclaringType is {} declaringType &&
+            declaringType.IsGenericType &&
+            !declaringType.ContainsGenericParameters &&
+            typeArgs.Length == typeParams.Length &&
+            !typeArgs.Any((arg Type) -> arg.IsSameAs(typeof(object))) &&
+            (
+            typeArgSymbols.IsDefaultOrEmpty || !typeArgSymbols.Any(
+                (arg TypeSymbol?) -> CallBindingHandleQueries.IsErasedWithoutImportedClrBacking(arg)
+            )
+        ) {
+            let receiverArgs = declaringType.GetGenericArguments()
+            if !receiverArgs.Any((arg Type) -> arg.IsSameAs(typeof(object))) {
+                let receiverParams = declaringType.GetGenericTypeDefinition().GetGenericArguments()
+                if receiverParams.Length == receiverArgs.Length {
+                    return SatisfiesDeclaredConstraints(
+                        receiverParams.Concat(typeParams).ToArray(),
+                        receiverArgs.Concat(typeArgs).ToArray(),
+                        default(ImmutableArray[TypeSymbol?]),
+                        out _,
+                        out _,
+                        startIndex: receiverParams.Length,
+                        missingArgHierarchy: missingArgHierarchy,
+                        constraintOwnerMethod: openMethod,
+                        allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs,
+                        deferAnnotatedNullabilityChecks: true
+                    )
+                }
+            }
+        }
+        return true
     }
 
     internal func SatisfiesGenericTypeConstraints(

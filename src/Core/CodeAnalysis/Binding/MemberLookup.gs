@@ -7139,6 +7139,11 @@ internal class MemberLookup {
             parameterIndex int32,
             methodTypeArguments ImmutableArray[TypeSymbol?]
         ) TypeSymbol {
+            let methodTypeArguments = if closedMethod is MethodInfo method {
+                MergeSymbolicAndClosedMethodTypeArgs(method, methodTypeArguments)
+            } else {
+                methodTypeArguments
+            }
             if MemberLookupHandleQueries.TryGetMetadataMethodParameterTypeSymbol(
                 targetType,
                 closedMethod,
