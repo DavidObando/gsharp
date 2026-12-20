@@ -1368,8 +1368,12 @@ partial class CSharpToGSharpTranslator {
                         // Issues #3820/#3824, ADR-0175: a `#pragma warning
                         // disable GSA####` region covering this declaration
                         // becomes an `@SuppressDiagnostic` annotation on it.
-                        AttachPragmaSuppressions(translated, member)
+                        if translated is not TypeDeclaration {
+                            AttachPragmaSuppressions(translated, member)
+                        }
                         attachedMemberComments = true
+                    } else if member is FieldDeclarationSyntax && translated is FieldDeclaration {
+                        AttachPragmaSuppressions(translated, member)
                     }
                     AttachExpressionBodySuppressions(translated, member, memberSuppressions)
                     // Issue #3501: a member translation may DROP its output (a
@@ -1866,7 +1870,7 @@ partial class CSharpToGSharpTranslator {
                 )
             )
             let attributes = this.MapAttributes(mergedAttributeLists)
-            return TypeDeclaration(
+            let translated = TypeDeclaration(
                 kind!!,
                 this.EmittedName(symbol, node.Identifier.ValueText),
                 typeParameters: typeParameters,
@@ -1884,6 +1888,10 @@ partial class CSharpToGSharpTranslator {
                 isRefLike: isRefLike,
                 isShared: isStaticClass
             )
+            if otherParts == nil || otherParts.Count == 0 {
+                this.AttachPragmaSuppressions(translated, node, typeScope: true)
+            }
+            return translated
         }
 
         private func ShouldAttachOwnedExtensions(node TypeDeclarationSyntax, symbol INamedTypeSymbol?) bool {
