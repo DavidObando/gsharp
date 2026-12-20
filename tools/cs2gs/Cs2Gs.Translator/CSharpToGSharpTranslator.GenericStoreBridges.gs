@@ -42,7 +42,7 @@ partial class CSharpToGSharpTranslator {
         /// @param knownSlotType The element type a collection-expression translation resolved, or `null`.
         /// @param projection The asserted synthesized member path, or null for the source value.
         /// @param targetIsForwardedParameter The target receives a captured argument rather than a direct source argument.
-        /// @param forwardedValueType The type of a captured argument before it reaches the forwarded parameter.
+        /// @param forwardedNullableConversionResult Whether the captured converted value can be null.
         /// @returns [`bridged`](paramref), unchanged.
         private func ReportStoreBridge(
             value ExpressionSyntax?,
@@ -52,7 +52,7 @@ partial class CSharpToGSharpTranslator {
             knownSlotType ITypeSymbol? = nil,
             projection string? = nil,
             targetIsForwardedParameter bool = false,
-            forwardedValueType ITypeSymbol? = nil
+            forwardedNullableConversionResult bool = false
         ) GExpression? {
             var targetSymbol = targetSymbol
             var knownSlotType = knownSlotType
@@ -75,16 +75,7 @@ partial class CSharpToGSharpTranslator {
                 materializedResult &&
                     UnwrapTranslatedValue(assertion.Operand) is ConversionExpression{TargetType: {IsNullable: true}}
             ) ||
-                (
-                targetIsForwardedParameter && this.GetUserDefinedConversionInputOperator(
-                    value,
-                    forwardedValueType,
-                    out _
-                ) is {} forwardedOperator &&
-                    NullabilityImportAdapter.IsDeclaredNullable(
-                    TranslationContext.GetRawCSharpReturnType(forwardedOperator, RawRoslynTypeReason.PrePassAnalysis)
-                )
-            )
+                (targetIsForwardedParameter && forwardedNullableConversionResult)
             if !operatorInput && !targetIsForwardedParameter && !materializedResult && object.ReferenceEquals(
                 assertion.Operand,
                 original

@@ -72,6 +72,120 @@ public static class Library {
     }
 
     @Fact
+    func SuppressedLiteral_ForwardedHandlerArgument_ConvertsOnce() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using HandlerLib;
+public static class Demo {
+    public static string Run() {
+        Api.Write("first"!, $"hello");
+        Api.Write("nil"!, $"hello");
+        Api.Write("last", $"hello");
+        return Api.Result;
+    }
+}
+`, `
+#nullable enable
+using System.Runtime.CompilerServices;
+namespace HandlerLib;
+public sealed class Box {
+    public static int Count;
+    public static implicit operator Box?(string value) {
+        Count++;
+        return value == "nil" ? null : new Box();
+    }
+}
+[InterpolatedStringHandler]
+public struct Handler {
+    public readonly Box? Value;
+    public Handler(int literalLength, int formattedCount, Box? value) { Value = value; }
+    public void AppendLiteral(string value) { }
+}
+public static class Api {
+    public static string Result = "";
+    public static void Write(Box? value, [InterpolatedStringHandlerArgument("value")] Handler handler) {
+        Result += object.ReferenceEquals(value, handler.Value) ? "same|" : "different|";
+        Result += value is null ? "null|" : "box|";
+        Result += Box.Count + ";";
+    }
+}
+`, strictIl: true, expectedOutput: "same|box|1;same|null|2;same|box|3;")
+        Assert.DoesNotContain("Handler(5, 0, nil)", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NonNullForwardedCapture_DoesNotAssertTwice() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using HandlerLib;
+public static class Demo {
+    public static string Run() {
+        Api.Write("value"!, $"hello");
+        return Api.Result;
+    }
+}
+`, `
+#nullable enable
+using System.Runtime.CompilerServices;
+namespace HandlerLib;
+public sealed class Box {
+    public static int Count;
+    public static implicit operator Box?(string value) { Count++; return new Box(); }
+}
+[InterpolatedStringHandler]
+public struct Handler {
+    public readonly Box Value;
+    public Handler(int literalLength, int formattedCount, Box value) { Value = value; }
+    public void AppendLiteral(string value) { }
+}
+public static class Api {
+    public static string Result = "";
+    public static void Write(Box value, [InterpolatedStringHandlerArgument("value")] Handler handler) {
+        Result = object.ReferenceEquals(value, handler.Value) + ":" + Box.Count;
+    }
+}
+`, inspect: (
+                context TranslationContext
+            ) -> {
+                Assert
+                    .Empty(
+                    context.Diagnostics.Where(
+                        (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE"
+                    )
+                )
+            }, strictIl: true, expectedOutput: "True:1", rejectedWarning: "GS0536")
+        Assert.DoesNotContain("Handler(5, 0, __handler0!!)", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NullableCapture_WithCheckedInitializer_StillBindsHandler() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System.Runtime.CompilerServices;
+public static class Demo {
+    private static string? Maybe() => "ok";
+    public static string Run() {
+        Api.Write(Maybe()!, $"hello");
+        return Api.Result;
+    }
+}
+[InterpolatedStringHandler]
+public struct Handler {
+    public readonly string Value;
+    public Handler(int literalLength, int formattedCount, string value) { Value = value; }
+    public void AppendLiteral(string value) { }
+}
+public static class Api {
+    public static string Result = "";
+    public static void Write(string? value, [InterpolatedStringHandlerArgument("value")] Handler handler) {
+        Result = handler.Value;
+    }
+}
+`, strictIl: true, expectedOutput: "ok", rejectedWarning: "GS0536")
+        Assert.True(printed.Contains("Handler(5, 0, __handler0!!)", StringComparison.Ordinal), printed)
+    }
+
+    @Fact
     func InHandler_WidenedForwarded_AlignmentFormat_AndConditionalBranch_RunLikeCSharp() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System;
