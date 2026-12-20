@@ -417,6 +417,30 @@ public class Derived : Base {
     }
 
     @Fact
+    func ImportedNameofProperty_DoesNotPinSourceHierarchy() {
+        let library = Compile("Library", NullableContextOptions.Enable, nil, ("Store.cs", `
+public interface IStore { string Value { get; set; } }
+public class Store : IStore {
+    public string Value { get; set; } = "initial";
+    public void Clear() { Value = null!; }
+}`))
+        let image = System.IO.MemoryStream()
+        Assert.True(library.Emit(image).Success)
+        image.Position = 0
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Consumer.cs", `
+public class Consumer { public string Name => nameof(IStore.Value); }
+`)
+        )
+        let siblings = []CSharpCompilation{library, consumer}
+        let property = library.GetTypeByMetadataName("IStore")!!.GetMembers("Value").OfType[IPropertySymbol]().Single()
+        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, property, siblings))
+    }
+
+    @Fact
     func UnsafeOverrideRead_PinsTheWholeHierarchy() {
         let printed = TranslateEnabled("the unsafe override keeps the null argument pinned", ("Hierarchy.cs", `
 public class Node { }

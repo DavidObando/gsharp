@@ -5608,7 +5608,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         candidates HashSet[string],
         reads Dictionary[string, List[(Safe bool, Slot string?)]]
     ) {
-        if model.GetSymbolInfo(name).Symbol is not{} read {
+        if IsInsideNameof(name, model) || model.GetSymbolInfo(name).Symbol is not{} read {
             return
         }
         if read is IMethodSymbol called {
@@ -5638,12 +5638,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             expression = invocation
         }
-        // A `nameof` reads no value, and a plain store into the declaration is a write.
-        if IsInsideNameof(expression) ||
-            expression.Parent is AssignmentExpressionSyntax store &&
-            store.Left == expression &&
-            store.IsKind(SyntaxKind.SimpleAssignmentExpression) {
-            if !IsInsideNameof(expression) && original is IParameterSymbol{IsParams: true} {
+        // A plain store into the declaration is a write.
+        if expression.Parent is AssignmentExpressionSyntax store && store.Left == expression && store.IsKind(
+            SyntaxKind.SimpleAssignmentExpression
+        ) {
+            if original is IParameterSymbol{IsParams: true} {
                 AddNullArgumentRead(reads, candidate, (false, default(string?)))
             }
             return
@@ -5677,7 +5676,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         let key = CanonicalNullArgumentKey(keys[0], run)
-        if !candidates.Contains(key) || IsInsideNameof(name) {
+        if !candidates.Contains(key) || IsInsideNameof(name, model) {
             return
         }
         let target ExpressionSyntax = if name.Parent is MemberAccessExpressionSyntax access && access.Name == name {
@@ -6032,13 +6031,14 @@ internal shared class ObliviousNullabilityAnalyzer {
         list.Add(read)
     }
 
-    private func IsInsideNameof(expression ExpressionSyntax) bool -> expression
+    private func IsInsideNameof(expression ExpressionSyntax, model SemanticModel) bool -> expression
         .Ancestors()
         .OfType[InvocationExpressionSyntax]()
         .Any(
         (invocation InvocationExpressionSyntax) -> invocation.Expression is IdentifierNameSyntax{
             Identifier: {ValueText: "nameof"}
-        }
+        } &&
+            model.GetConstantValue(invocation) is {HasValue: true, Value: string}
     )
 
     // Issue #5574: what a read of a widened declaration does with the value. A
@@ -6622,7 +6622,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         for id in enclosingScope.DescendantNodes().OfType[IdentifierNameSyntax]() {
-            if IsInsideNameof(id) || !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(id).Symbol, local) {
+            if IsInsideNameof(id, model) || !SymbolEqualityComparer.Default.Equals(
+                model.GetSymbolInfo(id).Symbol,
+                local
+            ) {
                 continue
             }
             if id.Parent is AssignmentExpressionSyntax assignment && assignment.Left == id {

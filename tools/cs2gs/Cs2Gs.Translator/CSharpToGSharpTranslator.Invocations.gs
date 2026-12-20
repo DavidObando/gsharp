@@ -23,7 +23,24 @@ import System.Threading
 
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
+        private let activeInvocations HashSet[InvocationExpressionSyntax] = HashSet[InvocationExpressionSyntax]()
+
         private func TranslateInvocation(invocation InvocationExpressionSyntax) GExpression? {
+            if !this.activeInvocations.Add(invocation) {
+                this.context.ReportUnsupported(
+                    invocation,
+                    "Recursive invocation lowering could not preserve evaluation order."
+                )
+                return this.TranslateInvocationCore(invocation)
+            }
+            try {
+                return this.TranslateInvocationOnce(invocation)
+            } finally {
+                this.activeInvocations.Remove(invocation)
+            }
+        }
+
+        private func TranslateInvocationOnce(invocation InvocationExpressionSyntax) GExpression? {
             let needsReceiverSeam = this.CallRequiresDeferredReceiverAssertion(invocation)
             let needsFunctionSeam = this.RequiresFunctionArgumentSpillSeam(invocation) || needsReceiverSeam
             let needsHandlerOutSeam = this.CallRequiresHandlerBlockForSyntax(invocation)
@@ -145,7 +162,14 @@ partial class CSharpToGSharpTranslator {
                     coordinatedArguments,
                     isExtensionReceiverInArgs,
                     nullableThisExtension,
-                    () -> this.TranslateInvocationCore(invocation, snapshotDelegateTarget)!!,
+                    () -> this.TranslateInvocationCore(
+                        invocation,
+                        snapshotDelegateTarget &&
+                            (
+                            coordinatedReceiver == nil ||
+                                !this.state.HoistedHandlerReceivers.ContainsKey(coordinatedReceiver)
+                        )
+                    )!!,
                     deferReceiverAssertion: deferReceiverAssertion
                 )
             }
@@ -2241,6 +2265,28 @@ partial class CSharpToGSharpTranslator {
                     "Cannot suppress GS0612: another by-reference argument in this scope may have a nullability mismatch (issue #6084)."
                 )
                 return false
+            }
+            for call in enclosingNode.DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                let extension = (this.context.GetSymbolInfo(call).Symbol as IMethodSymbol)?.ReducedFrom
+                if call.Expression is not MemberAccessExpressionSyntax member ||
+                    extension == nil ||
+                    extension.Parameters.Length == 0 ||
+                    extension.Parameters[0].RefKind == RefKind.None {
+                    continue
+                }
+                let receiver = Unparenthesize(member.Expression)
+                let storage = this
+                    .effectiveTypes
+                    .GetDeclarationType(this.context.GetSymbolInfo(receiver).Symbol)
+                    .EmittedGSharpType
+                let target = this.effectiveTypes.GetDeclarationType(extension.Parameters[0]).EmittedGSharpType
+                if storage == nil || target == nil || !EffectiveType.GTypeReferenceEquals(storage, target) {
+                    this.context.ReportUnsupported(
+                        argument,
+                        "Cannot suppress GS0612: a by-reference extension receiver in this scope may have a nullability mismatch (issue #6084)."
+                    )
+                    return false
+                }
             }
             return true
         }
@@ -12738,7 +12784,9 @@ partial class CSharpToGSharpTranslator {
                 !conversion.IsChecked &&
                 !conversion.Conversion.IsUserDefined &&
                 (
-                conversion.Conversion.IsIdentity ||
+                conversion.Operand is ILiteralOperation{ConstantValue: {HasValue: true, Value: nil}} ||
+                    conversion.Operand is IDefaultValueOperation ||
+                    conversion.Conversion.IsIdentity ||
                     conversion.Conversion.IsReference ||
                     conversion.Conversion.IsNumeric ||
                     conversion.Conversion.IsNullable
@@ -12910,7 +12958,13 @@ partial class CSharpToGSharpTranslator {
             if this.TryGetEmittedNonNullGenericSlotType(parameter, site.GetLocation(), out var nonNullSlotType) {
                 return nonNullSlotType
             }
-            var mapped GTypeReference? = this.MapParameter(parameter, site, includeDefault: false).Type
+            var mapped GTypeReference? = this.MapParameter(
+                parameter,
+                site,
+                spellingLocation: site.GetLocation(),
+                includeDefault: false
+            )
+                .Type
             let exprSyntax = (site as ArgumentSyntax)?.Expression ??
                 (site as Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax)
             if mapped != nil && !mapped.IsNullable && TranslationContext.GetRawCSharpParameterType(
@@ -13440,10 +13494,17 @@ partial class CSharpToGSharpTranslator {
                         }
                         continue
                     }
-                    let argSyntax = if argOp.ArgumentKind == ArgumentKind.Explicit {
+                    let resolvedArg = if argOp.ArgumentKind == ArgumentKind.Explicit {
                         ResolveOperationArgumentSyntax(argOp)
                     } else {
                         argOp.Syntax as ArgumentSyntax
+                    }
+                    // A synthesized params argument can point at the enclosing call or
+                    // its parent argument, not an argument belonging to this call.
+                    let argSyntax = if resolvedArg?.Parent?.Parent == callSyntax {
+                        resolvedArg
+                    } else {
+                        default(ArgumentSyntax?)
                     }
                     if argSyntax == nil {
                         if (
@@ -13453,7 +13514,7 @@ partial class CSharpToGSharpTranslator {
                             this.TryUnwrapPackedParamsElements(argOp.Value, out var elements) {
                             for elemOp in elements {
                                 let elemArgSyntax = ResolveOperationSyntaxToArgument(elemOp)
-                                if elemArgSyntax == nil {
+                                if elemArgSyntax == nil || elemArgSyntax.Parent?.Parent != callSyntax {
                                     continue
                                 }
                                 let translatedElem = this.TranslateWithPrologueAssignments(

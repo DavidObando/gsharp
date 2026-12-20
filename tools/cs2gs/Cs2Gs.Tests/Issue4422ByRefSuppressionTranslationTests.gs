@@ -264,6 +264,35 @@ public class Runner {
         )
     }
 
+    @Theory
+    @InlineData("ref")
+    @InlineData("in")
+    func ByReferenceExtensionReceiverMismatch_IsNotHidden(kind string) {
+        let source = `
+#nullable enable
+public struct Row<T> { }
+public static class Extensions {
+    public static int Touch(this KIND Row<string> row) => 0;
+}
+public class Runner {
+    private string? key;
+    private Row<string?> row;
+    private Row<string> safe;
+    private static void Use(ref string key, int value) { }
+    public void Go() { Use(ref key!, row.Touch()); Use(ref key!, safe.Touch()); }
+}`.Replace("KIND", kind)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(1, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        if kind == "ref" {
+            Assert.Contains(Compile(printed), (d Diagnostic) -> d.Id == "GS0612")
+        }
+    }
+
     @Fact
     func AnotherByReferenceMismatch_IsNotHidden() {
         let source = `

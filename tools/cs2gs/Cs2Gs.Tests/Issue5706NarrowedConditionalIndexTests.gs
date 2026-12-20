@@ -273,7 +273,7 @@ public static class Demo {
 
     @Fact
     func NullableDelegateMember_ArgumentEffectsPrecedeTheNullFailure() {
-        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
 #nullable disable warnings
 using System;
@@ -289,6 +289,7 @@ public static class Demo {
     }
 }
 `, strictIl: true, expectedOutput: "m!m!")
+        Assert.DoesNotContain("let __spill", printed, StringComparison.Ordinal)
     }
 
     @Theory
