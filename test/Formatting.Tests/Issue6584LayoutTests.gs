@@ -35,6 +35,15 @@ class Issue6584LayoutTests {
     }
 
     @Fact
+    func Format_LaysOutATwoLinkChainWhoseFirstGenericCallWrapsLinkByLink() {
+        AssertFormats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
+`, `func Index(entries IEnumerable[string]) string -> entries
+    .Select[string, string]((entry string) -> entry.Trim() + " with a suffix that makes it long")
+    .Aggregate((left string, right string) -> left + ", " + right)
+`)
+    }
+
+    @Fact
     func Format_SeparatesANameFromItsArrayTypeButNotIndexesGenericsOrLiterals() {
         AssertFormats(`class Stock(Items[]Item, Lookup map[string, []int32], Pairs List[[]int32])
 

@@ -390,15 +390,14 @@ shared class GSharpFormatter {
                     if index < tokens.Count && IsCallNullableMarker(tokens[index]) {
                         index++
                     }
-                    let arguments = index
+                    var called = false
                     while index < tokens.Count && matchingDelimiters.TryGetValue(index, out var close) {
+                        called = called || tokens[index].Token.Kind == SyntaxKind.OpenParenthesisToken
                         index = close + 1
                     }
-                    // A call whose result is the receiver of the next link (`a.Select(…).Count()`).
-                    callContinues = callContinues ||
-                        index > arguments &&
-                        tokens[arguments].Token.Kind == SyntaxKind.OpenParenthesisToken &&
-                        IsLinkDot(index)
+                    // A call whose result is the receiver of the next link (`a.Select(…).Count()`,
+                    // `a.Select[T, U](…).Count()`): generic arguments may come before the call's `(`.
+                    callContinues = callContinues || called && IsLinkDot(index)
                 }
                 var flatWidth = 0
                 for var tokenIndex = start; tokenIndex < index; tokenIndex++ {
