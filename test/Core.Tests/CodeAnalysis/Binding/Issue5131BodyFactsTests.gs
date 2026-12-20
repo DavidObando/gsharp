@@ -24,6 +24,34 @@ import Xunit
 /// one lowering per function literal body object.
 class Issue5131BodyFactsTests {
     @Fact
+    func ClonedConstructions_PreserveRequiredMemberEvidence() {
+        let member = typeof(string).GetProperty("Length")!!
+        let assignments = ImmutableArray.Create[System.Reflection.MemberInfo](member)
+        let type = StructSymbol(
+            "Imported",
+            ImmutableArray[FieldSymbol].Empty,
+            Accessibility.Public,
+            declaration: nil,
+            packageName: "",
+            isData: false,
+            isInline: false,
+            isClass: false
+        )
+        let literal = BoundStructLiteralExpression(nil, type, ImmutableArray[BoundFieldInitializer].Empty)
+        RequiredMembersMetadata.RecordAssignments(literal, assignments)
+        let clonedLiteral = cast[BoundStructLiteralExpression](BoundTreeRewriter.Clone(literal))
+        Assert.NotSame(literal, clonedLiteral)
+        Assert.Same(member, Assert.Single(RequiredMembersMetadata.LiteralAssignments(clonedLiteral, nil)))
+
+        let zero = BoundDefaultExpression(nil, TypeSymbol.Int32){RequiredMemberConstructionType = typeof(int32)}
+        RequiredMembersMetadata.RecordAssignments(zero, assignments)
+        let clonedZero = cast[BoundDefaultExpression](BoundTreeRewriter.Clone(zero))
+        Assert.NotSame(zero, clonedZero)
+        Assert.Same(typeof(int32), clonedZero.RequiredMemberConstructionType)
+        Assert.Same(member, Assert.Single(clonedZero.RequiredMemberAssignments))
+    }
+
+    @Fact
     func FunctionLiteral_IsLoweredOnceAcrossCheckAllPathsReturnAndFlowAnalyses() {
         // CheckAllPathsReturn, definite assignment, and ref-struct liveness each
         // need the lowered literal body. Each literal is lowered once and reused
