@@ -700,6 +700,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         init(members List[NullArgumentGraph]) {
             this.Members = members
             this.Widened = HashSet[string](StringComparer.Ordinal)
+            this.Pinned = HashSet[string](StringComparer.Ordinal)
             this.Canonical = Dictionary[string, string](StringComparer.Ordinal)
             this.Forwarding = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
             this.Slots = Dictionary[string, ISymbol](StringComparer.Ordinal)
@@ -710,6 +711,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
 
         prop Widened HashSet[string] {
+            get;
+        }
+
+        prop Pinned HashSet[string] {
             get;
         }
 
@@ -1909,11 +1914,25 @@ internal shared class ObliviousNullabilityAnalyzer {
         siblingCompilations IReadOnlyList[CSharpCompilation]?
     ) bool -> IsNullArgumentTargetCore(compilation, symbol, siblingCompilations, true)
 
+    /// Whether a null-flow candidate was explicitly rejected, not merely unseeded.
+    func IsNullArgumentElementPinned(
+        compilation CSharpCompilation?,
+        symbol ISymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?
+    ) bool -> IsNullArgumentTargetCore(
+        compilation,
+        symbol,
+        siblingCompilations,
+        !(symbol is IParameterSymbol{IsParams: true}),
+        pinned: true
+    )
+
     private func IsNullArgumentTargetCore(
         compilation CSharpCompilation?,
         symbol ISymbol?,
         siblingCompilations IReadOnlyList[CSharpCompilation]?,
-        collectionElement bool
+        collectionElement bool,
+        pinned bool = false
     ) bool {
         // Only a declaration this migration emits can be repainted. The seed
         // side needs no such test: a sibling project that binds the callee
@@ -1925,6 +1944,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if compilation == nil ||
             original == nil ||
+            !pinned &&
             !(
             if collectionElement {
                 IsNullArgumentCollectionElementCandidate(original)
@@ -1964,7 +1984,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             EnsureNullArgumentForwarding(graph, graphs)
         }
         let run = NullArgumentRunFor(graphs)
-        return run.Widened.Contains(CanonicalNullArgumentKey(keys[0], run))
+        return (
+            if pinned {
+                run.Pinned
+            } else {
+                run.Widened
+            }
+        ).Contains(CanonicalNullArgumentKey(keys[0], run))
     }
 
     /// Issue #3848 (family B): whether [`symbol`](paramref) is an
@@ -5266,6 +5292,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             pending = next
         }
+        let considered = HashSet[string](widened, StringComparer.Ordinal)
         var changed = true
         while changed {
             changed = false
@@ -5286,6 +5313,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         run.Widened.UnionWith(widened)
+        considered.ExceptWith(widened)
+        run.Pinned.UnionWith(considered)
         forward.Clear()
         run.Slots.Clear()
     }
@@ -5564,11 +5593,33 @@ internal shared class ObliviousNullabilityAnalyzer {
         return (false, default(string?))
     }
 
-    private func ClassifyNullArgumentCollectionRead(value ExpressionSyntax, model SemanticModel, run NullArgumentRun)(
-        Safe bool,
-        Slot string?
-    ) {
+    private func ClassifyNullArgumentCollectionRead(
+        expression ExpressionSyntax,
+        model SemanticModel,
+        run NullArgumentRun
+    )(Safe bool, Slot string?) {
         let unsafe = (false, default(string?))
+        var value = expression
+        while true {
+            value = OuterNullArgumentValue(value)
+            if model.GetConversion(value).IsUserDefined {
+                return unsafe
+            }
+            if value.Parent is ConditionalExpressionSyntax conditional &&
+                (conditional.WhenTrue == value || conditional.WhenFalse == value) {
+                value = conditional
+            } else if value.Parent is SwitchExpressionArmSyntax arm &&
+                arm.Expression == value &&
+                arm.Parent is SwitchExpressionSyntax switched {
+                value = switched
+            } else if value.Parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(
+                SyntaxKind.CoalesceExpression
+            ) {
+                value = coalesce
+            } else {
+                break
+            }
+        }
         if IsInsideNameof(value) {
             return (true, default(string?))
         }
@@ -7137,15 +7188,51 @@ internal shared class ObliviousNullabilityAnalyzer {
         return nil
     }
 
+    private func NullArgumentContainerBranches(value ExpressionSyntax) List[ExpressionSyntax] {
+        let branches = List[ExpressionSyntax]()
+        let pending = Stack[ExpressionSyntax]()
+        pending.Push(value)
+        while pending.Count > 0 {
+            let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
+            switch expression {
+                case conditional is ConditionalExpressionSyntax {
+                    pending.Push(conditional.WhenFalse)
+                    pending.Push(conditional.WhenTrue)
+                }
+                case switched is SwitchExpressionSyntax {
+                    for arm in switched.Arms {
+                        pending.Push(arm.Expression)
+                    }
+                }
+                case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                    pending.Push(coalesce.Right)
+                    pending.Push(coalesce.Left)
+                }
+                default {
+                    branches.Add(expression)
+                }
+            }
+        }
+        return branches
+    }
+
     private func NullArgumentSourceContainerValue(
         value ExpressionSyntax,
         model SemanticModel,
         graphs List[NullArgumentGraph]
     ) bool {
+        if model.GetConversion(value).IsUserDefined {
+            return false
+        }
         let pending = Stack[ExpressionSyntax]()
-        pending.Push(value)
+        for branch in NullArgumentContainerBranches(value) {
+            pending.Push(branch)
+        }
         while pending.Count > 0 {
             let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
+            if model.GetConversion(expression).IsUserDefined {
+                return false
+            }
             if expression is BaseObjectCreationExpressionSyntax creation {
                 if NullArgumentAllowedContainerElement(
                     TranslationContext.GetRawCSharpExpressionType(model, creation, RawRoslynTypeReason.PrePassAnalysis)
@@ -7161,18 +7248,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                         if argumentType is IArrayTypeSymbol or
                             INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}, IsReferenceType: true} {
-                            pending.Push(argument.Expression)
+                            for branch in NullArgumentContainerBranches(argument.Expression) {
+                                pending.Push(branch)
+                            }
                         }
                     }
                 }
                 continue
             }
             if expression is ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax {
-                continue
-            }
-            if expression is ConditionalExpressionSyntax conditional {
-                pending.Push(conditional.WhenTrue)
-                pending.Push(conditional.WhenFalse)
                 continue
             }
             let symbol = model.GetSymbolInfo(expression).Symbol
@@ -7620,7 +7704,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                     creation.Initializer is {} initializer &&
                     initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
                     NullArgumentCollectionStorageTarget(creation, model) is {} collectionTarget &&
-                    IsNullArgumentCollectionElementCandidate(collectionTarget) {
+                    // Main already projects literal-null local initializers; they are not new seeds.
+                collectionTarget is not ILocalSymbol && IsNullArgumentCollectionElementCandidate(collectionTarget) {
                     for element in initializer.Expressions {
                         if ArgumentWritesNullValue(model, element) {
                             for key in NullArgumentCollectionElementKeys(collectionTarget) {
@@ -7800,6 +7885,16 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
+        let AddContainerAliases = func (target ISymbol?, value ExpressionSyntax, model SemanticModel) {
+            for branch in NullArgumentContainerBranches(value) {
+                let source = model.GetSymbolInfo(branch).Symbol
+                if target is IParameterSymbol{IsParams: true} {
+                    AddParamsElementEdge(target, source)
+                } else {
+                    AddCollectionElementEdge(target, source)
+                }
+            }
+        }
         for root in TranslationContext.GetEffectiveSyntaxRoots(owner) {
             let tree = root.SyntaxTree
             let model = TranslationContext.GetEffectiveSemanticModel(owner, tree)
@@ -7807,10 +7902,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if node is EqualsValueClauseSyntax equals && equals.Parent is {} declaredOwner {
                     let target = model.GetDeclaredSymbol(declaredOwner)
                     CollectNullArgumentContainerIncoming(target, equals.Value, model, graph, graphs)
-                    AddCollectionElementEdge(
-                        target,
-                        model.GetSymbolInfo(Unwrap(equals.Value, unwrapSuppressions: true)).Symbol
-                    )
+                    AddContainerAliases(target, equals.Value, model)
                 }
                 if node is AssignmentExpressionSyntax store && store.IsKind(SyntaxKind.SimpleAssignmentExpression) {
                     CollectNullArgumentContainerIncoming(
@@ -7820,6 +7912,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         graph,
                         graphs
                     )
+                    AddContainerAliases(model.GetSymbolInfo(store.Left).Symbol, store.Right, model)
                 }
                 if node is ReturnStatementSyntax{Expression: {} incomingReturn} &&
                     ReturnOwner(node) is {} incomingOwner {
@@ -7830,6 +7923,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         graph,
                         graphs
                     )
+                    AddContainerAliases(model.GetDeclaredSymbol(incomingOwner), incomingReturn, model)
                 }
                 if node is ArrowExpressionClauseSyntax incomingArrow && incomingArrow.Parent is {} incomingOwner {
                     CollectNullArgumentContainerIncoming(
@@ -7839,6 +7933,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         graph,
                         graphs
                     )
+                    AddContainerAliases(model.GetDeclaredSymbol(incomingOwner), incomingArrow.Expression, model)
                 }
                 if CallArgumentList(node) != nil || node is ElementAccessExpressionSyntax {
                     for incoming in CallArgumentOperations(node, model) {
@@ -7850,6 +7945,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 graph,
                                 graphs
                             )
+                            AddContainerAliases(incoming.Parameter, incomingValue, model)
                         }
                     }
                 }

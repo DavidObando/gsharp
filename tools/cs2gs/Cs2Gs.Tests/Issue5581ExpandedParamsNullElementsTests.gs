@@ -17,6 +17,86 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue5581ExpandedParamsNullElementsTests {
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func BranchedContainerInputs_WidenEverySourceProducer(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? Empty() : Empty()"
+            case 1: "flag switch { true => Empty(), _ => Empty() }"
+            default: "Empty() ?? Empty()"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string> Nulls() => new List<string> { null! };
+    static List<string> Empty() => new List<string>();
+    static int Count(List<string> values) => values.Count;
+    static int Run(bool flag) => Count(Nulls()) + Count(` + input + `);
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.True(
+                    printed.Contains("Empty() List[string?]"),
+                    printed
+                )
+                Assert.Contains(
+                    "values List[string?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "2"
+                )
+            }, "2")
+    }
+
+    @Fact
+    func BranchedContainerInputs_PinEverySourceAtAFixedConsumer() {
+        let input = "flag ? Empty() : Empty()"
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Sink { public virtual string Take(string value) => "taken"; }
+public static class P {
+    static List<string> Nulls() => new List<string> { default(string)! };
+    static List<string> Empty() => new List<string> { default(string)! };
+    static int Count(List<string> values) => values.Count;
+    static int Run(bool flag) => Count(Nulls()) + Count(` + input + `) + new Sink().Take(Empty()[0]).Length;
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "14"
+                )
+            }, "14")
+    }
+
     @Fact
     func SourceIndexerElements_UseTheSharedApprovedPositions() {
         WithTranslation(`

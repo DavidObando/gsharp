@@ -61,7 +61,14 @@ A single `CanWiden` decision requires complete source-scope discovery and a
 compatible consumer for every read. Scalar and element keys use the same full
 run traversal and parameter/contract aliases, including setter `value` reads.
 Collection storage and propagation consult that same decision; local aliases and
-indexers cannot independently widen an unapproved position. New reference-element
+indexers cannot independently widen an unapproved null-flow position. Approved
+null-flow seeds and established CLR/provider/covariant projections are separate
+contributions, unioned in the declaration/value flow. An unseeded position is not
+a pinned position: pre-existing repairs survive unless this closure explicitly
+rejects the connected position. Literal-null local initializers already projected
+on main remain legacy seeds; they still join and respect any new producer alias
+closure. Conditional, switch and coalescing inputs connect
+every branch producer before the closure is decided. New reference-element
 widening is limited to exact BCL `List<T>`, one-dimensional arrays and
 `IEnumerable<T>`, with source-owned incoming producers. Custom collection runtime
 types and imported container inputs pin the closure, even in nullable-enabled C#.

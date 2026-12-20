@@ -160,11 +160,16 @@ internal class ObliviousContainerFlow {
         get;
         set;
     }
+    prop ElementPositionBoundary Func[ISymbol, string, bool]? {
+        get;
+        set;
+    }
+
     internal func AllowsPosition(
         symbol ISymbol,
         position string
-    ) bool -> if this.ElementPositionApproval is {} approved {
-        approved(symbol, position)
+    ) bool -> if this.ElementPositionBoundary is {} allowed {
+        allowed(symbol, position)
     } else {
         true
     }
@@ -321,6 +326,17 @@ internal class ObliviousContainerFlow {
         }
         this.Destinations.Add(destination, HashSet[string](filtered, System.StringComparer.Ordinal))
         return true
+    }
+
+    /// Adds only approved new null-flow seeds; established projections use the legacy merge.
+    @EffectiveTypeFunnel("Approved null-flow contribution union")
+    internal func AddNullFlowDestinationPositions(destination ISymbol, positions HashSet[string]) bool {
+        let approved = this.ElementPositionApproval
+        let contribution = HashSet[string](
+            positions.Where((position string) -> approved != nil && approved(destination, position)),
+            StringComparer.Ordinal
+        )
+        return this.AddDestinationPositions(destination, contribution)
     }
 
     /// Reads recorded lambda-parameter oblivious positions for [`declaration`](paramref).
@@ -6108,6 +6124,14 @@ partial class CSharpToGSharpTranslator {
                 )
             }
 
+            flow.ElementPositionBoundary = (symbol ISymbol, position string) -> {
+                return position != "0" || !ObliviousNullabilityAnalyzer.IsNullArgumentElementPinned(
+                    compilation as CSharpCompilation,
+                    symbol,
+                    repository
+                )
+            }
+
             this.activeContainerFlows[compilation] = flow
             try {
                 this.CollectObliviousContainerFlowCore(compilation, flow)
@@ -6506,9 +6530,7 @@ partial class CSharpToGSharpTranslator {
                 let key = SignatureKey(flow, UnreducedDefinition(declaration), compilation) ?? declaration
                 if !IsFrozenContainerPosition(flow.FrozenContainers, declaration, "0") &&
                     !IsFrozenContainerPosition(flow.FrozenContainers, key, "0") {
-                    let seeded = ObliviousPositionSet()
-                    seeded.Nullable.Add("0")
-                    AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                    flow.AddNullFlowDestinationPositions(key, HashSet[string](StringComparer.Ordinal){"0"})
                 }
             }
             for group in anonymousGroups.Values {
