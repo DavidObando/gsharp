@@ -5531,10 +5531,14 @@ internal partial class ExpressionBinder {
             nil,
             ImmutableArray.CreateRange(arguments.Select((argument BoundExpression) -> argument.Type))
         )
+        let recoveredTypeArgsCache = Dictionary[(MethodInfo, bool), ImmutableArray[TypeSymbol?]]()
         let recoverTypeArgSymbols(MethodInfo, bool) -> ImmutableArray[TypeSymbol?] = (
             closed MethodInfo,
             isExpanded bool
         ) -> {
+            if recoveredTypeArgsCache.TryGetValue((closed, isExpanded), out var cached) {
+                return cached
+            }
             let refinedArgs = RefineSymbolicArgsForMethodGroups(
                 closed,
                 arguments,
@@ -5570,7 +5574,13 @@ internal partial class ExpressionBinder {
                 },
                 recoverConstrainedMethodGroupSlots
             )
-            return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(constraintType, closed, recovered)
+            let validated = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
+                constraintType,
+                closed,
+                recovered
+            )
+            recoveredTypeArgsCache[(closed, isExpanded)] = validated
+            return validated
         }
         let resolution = ClrOverloadResolution.Resolve(
             candidates,

@@ -1811,25 +1811,27 @@ internal partial class ExpressionBinder {
                 if !deferred.Contains(sourceIndex) {
                     candidateArgTypes[paramIndex] = sourceArgClrTypes[sourceIndex]
                     mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
-                    if hasParams &&
-                        paramIndex == paramsIndex &&
-                        !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
-                        (
-                        sourceArgClrTypes[sourceIndex] == nil || !ClrOverloadResolution.CanBindSingleParamsNormalForm(
-                            openMethod,
-                            parameters[paramsIndex],
-                            sourceArgClrTypes[sourceIndex],
-                            explicitTypeArgs
-                        )
-                    ) {
-                        isExpandedParams = true
-                    }
                 } else if hasParams && paramIndex == paramsIndex {
                     isExpandedParams = true
                 }
             }
             if !mappingValid {
                 continue
+            }
+            if hasParams && supplied[paramsIndex] && !isExpandedParams && sourceIndexByParam[paramsIndex] >= 0 {
+                let sourceIndex = sourceIndexByParam[paramsIndex]
+                if !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
+                    (
+                    sourceArgClrTypes[sourceIndex] == nil || !ClrOverloadResolution.CanBindSingleParamsNormalForm(
+                        openMethod,
+                        parameters[paramsIndex],
+                        sourceArgClrTypes[sourceIndex],
+                        explicitTypeArgs,
+                        candidateArgTypes
+                    )
+                ) {
+                    isExpandedParams = true
+                }
             }
             for var p = 0; p < parameters.Length; p++ {
                 if !supplied[p] && !parameters[p].IsOptional && !ClrOverloadResolution.IsParamsArrayParameter(
@@ -5765,10 +5767,14 @@ internal partial class ExpressionBinder {
                     nil,
                     ImmutableArray.CreateRange(arguments.Select((a BoundExpression) -> a.Type))
                 )
+                let recoveredTypeArgsCache = Dictionary[(MethodInfo, bool), ImmutableArray[TypeSymbol?]]()
                 let recoverTypeArgSymbols(MethodInfo, bool) -> ImmutableArray[TypeSymbol?] = (
                     closed MethodInfo,
                     isExpanded bool
                 ) -> {
+                    if recoveredTypeArgsCache.TryGetValue((closed, isExpanded), out var cached) {
+                        return cached
+                    }
                     let refinedArgs = RefineSymbolicArgsForMethodGroups(
                         closed,
                         arguments,
@@ -5804,11 +5810,13 @@ internal partial class ExpressionBinder {
                         },
                         recoverInstMethodGroupSlots
                     )
-                    return MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
+                    let validated = MemberLookup.ValidateSymbolicMethodConstraintsWithReceiver(
                         effectiveReceiverType,
                         closed,
                         recovered
                     )
+                    recoveredTypeArgsCache[(closed, isExpanded)] = validated
+                    return validated
                 }
                 var resolution = ClrOverloadResolution.Resolve(
                     candidates,

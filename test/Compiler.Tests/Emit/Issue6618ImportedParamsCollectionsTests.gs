@@ -309,6 +309,35 @@ Console.WriteLine(Contracts.MapNested(0, x -> x + 1, values))
     }
 
     @Fact
+    func StringConvertsToNormalFormSpan() {
+        AssertRuntime(`import System
+import Probe
+func first(seed char) char -> Contracts.MapSpan(seed, x -> x, "abc")
+Console.WriteLine(first('z'))
+`, "a\n")
+    }
+
+    @Fact
+    func NormalFormSpanPreservesSymbolicElements() {
+        AssertRuntime(`import System
+import Probe
+class Local { }
+func name[T](value T) string -> Contracts.TypeName(Span[T]([]T{value}))
+Console.WriteLine(Contracts.TypeName(Span[Local]([]Local{Local()})))
+Console.WriteLine(name[Local](Local()))
+`, "Local\nLocal\n")
+    }
+
+    @Fact
+    func LargeExpandedTailRanksWithoutRepeatedInference() {
+        let values = string.Join(", ", Enumerable.Repeat("1", 200))
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Dual[int32, int32](0).Pick(VALUES))
+`.Replace("VALUES", values), "span\n")
+    }
+
+    @Fact
     func DuplicateFrameworkExtensionMethodsResolve() {
         using let fixture = Fixture(referencePack: true)
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {

@@ -4726,111 +4726,58 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    private func TryGetSpanConversionSourceElement(target Type, source Type, out element Type?) bool {
-        element = nil
-        if !target.IsGenericType {
-            return false
-        }
-        let targetName = target.GetGenericTypeDefinition().FullName
-        if targetName is not("System.Span`1" or "System.ReadOnlySpan`1") {
-            return false
-        }
-        if source.IsArray && source.IsSZArray {
-            element = source.GetElementType()
-            return element != nil
-        }
-        if targetName == "System.ReadOnlySpan`1" && source.IsGenericType && source.GetGenericTypeDefinition()
-            .FullName == "System.Span`1" {
-            element = source.GetGenericArguments()[0]
-            return true
-        }
-        return false
-    }
-
     internal func CanBindSingleParamsNormalForm(
         openMethod MethodInfo,
         paramsParameter ParameterInfo,
         argClr Type?,
-        explicitMethodTypeArguments[]?Type = nil
+        explicitMethodTypeArguments[]?Type = nil,
+        fixedArgumentTypes IReadOnlyList[Type?]? = nil,
+        symbolicArgument TypeSymbol? = nil,
+        symbolicCarrier TypeSymbol? = nil
     ) bool {
+        if symbolicArgument != nil && symbolicCarrier != nil {
+            return Conversion.Classify(symbolicArgument, symbolicCarrier).IsImplicit ||
+                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(symbolicArgument, symbolicCarrier)
+        }
         if argClr == nil {
             return true
         }
-        var effectiveParamsType = paramsParameter.ParameterType
-        if explicitMethodTypeArguments is {} explicitArgs &&
-            explicitArgs.Length > 0 &&
-            openMethod.IsGenericMethodDefinition {
-            try {
+        try {
+            let bounds = Dictionary[Type, Type](GenericParameterIdentityComparer.Instance)
+            if explicitMethodTypeArguments is {} explicitArgs &&
+                explicitArgs.Length > 0 &&
+                openMethod.IsGenericMethodDefinition {
                 let genericParams = openMethod.GetGenericArguments()
                 if genericParams.Length == explicitArgs.Length {
-                    let bounds = Dictionary[Type, Type](GenericParameterIdentityComparer.Instance)
                     for var g = 0; g < genericParams.Length; g++ {
                         bounds[genericParams[g]] = explicitArgs[g]
                     }
-                    if TryCloseInferredType(effectiveParamsType, bounds, out var closedParams) && closedParams != nil {
-                        effectiveParamsType = closedParams
+                }
+            } else if fixedArgumentTypes != nil {
+                let parameters = openMethod.GetParameters()
+                for var i = 0; i < Math.Min(paramsParameter.Position, fixedArgumentTypes.Count); i++ {
+                    if fixedArgumentTypes[i] is {} fixedArg &&
+                        !UnifyForInference(parameters[i].ParameterType, fixedArg, bounds) {
+                        return false
                     }
                 }
-            } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-        }
-        let isSpanConversion = TryGetSpanConversionSourceElement(effectiveParamsType, argClr, out var spanSourceElement)
-        if !effectiveParamsType.ContainsGenericParameters {
-            let standard = ClassifyStandardImplicit(effectiveParamsType, argClr)
-            return (
-                standard is ImplicitConversionKind.Identity or
-                    ImplicitConversionKind.Reference or
-                    ImplicitConversionKind.Boxing
-            ) ||
-                isSpanConversion &&
-                ClassifyImplicit(effectiveParamsType, argClr) != ImplicitConversionKind.None
-        }
-        if effectiveParamsType.IsArray && (!argClr.IsArray || !argClr.IsSZArray) {
-            return false
-        }
-        var p = if isSpanConversion {
-            effectiveParamsType.GetGenericArguments()[0]
-        } else {
-            effectiveParamsType
-        }
-        var a = spanSourceElement ?? argClr
-        while p.IsArray {
-            if !a.IsArray || p.GetArrayRank() != a.GetArrayRank() || p.IsSZArray != a.IsSZArray {
+            }
+            let carrier = paramsParameter.ParameterType
+            if TryCloseInferredType(carrier, bounds, out var closedCarrier) && closedCarrier != nil {
+                return ClassifyImplicit(closedCarrier, argClr) != ImplicitConversionKind.None
+            }
+            // Infer remaining slots from the normal-form argument before probing.
+            if !UnifyForInference(carrier, argClr, bounds) {
                 return false
             }
-            p = p.GetElementType()!!
-            a = a.GetElementType()!!
-        }
-        if p.IsGenericParameter {
+            if TryCloseInferredType(carrier, bounds, out closedCarrier) && closedCarrier != nil {
+                return ClassifyImplicit(closedCarrier, argClr) != ImplicitConversionKind.None
+            }
+            // Let deferred inference try normal form before falling back to expansion.
             return true
-        }
-        if (effectiveParamsType.IsArray && p.IsInterface || isSpanConversion && argClr.IsArray && !p.IsValueType) &&
-            ClrTypeUtilities.SafeIsValueType(a) {
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return false
         }
-        if isSpanConversion &&
-            !argClr.IsArray &&
-            p.IsGenericType &&
-            (
-            !a.IsGenericType || !ClrTypeUtilities.AreSame(p.GetGenericTypeDefinition(), a.GetGenericTypeDefinition())
-        ) {
-            return false
-        }
-        if p.IsGenericType {
-            try {
-                let openDef = p.GetGenericTypeDefinition()
-                return MatchesPartialOpenClrConstraint(
-                    a,
-                    openDef,
-                    openDef.GetGenericArguments(),
-                    p.GetGenericArguments()
-                )
-            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                return false
-            }
-        }
-        return ClassifyStandardImplicit(p, a) is ImplicitConversionKind.Identity or
-            ImplicitConversionKind.Reference or
-            ImplicitConversionKind.Boxing
     }
 
     func TryInferDeferredLambdaParameterTypes(
@@ -4912,7 +4859,13 @@ internal shared class ClrOverloadResolution {
                     }
                     let targetParamType = if i == paramsIndex &&
                         IsParamsArrayParameter(parameters[i]) &&
-                        !CanBindSingleParamsNormalForm(openMethod, parameters[i], arg) &&
+                        !CanBindSingleParamsNormalForm(
+                        openMethod,
+                        parameters[i],
+                        arg,
+                        explicitMethodTypeArguments,
+                        argTypes
+                    ) &&
                         GetParamsElementClrType(parameters[i].ParameterType) is {} singleParamsElem {
                         singleParamsElem
                     } else {
@@ -7983,6 +7936,54 @@ internal shared class ClrOverloadResolution {
             }
             return count
         }
+        let recoveredTypeArgsCache = Dictionary[(MethodInfo, bool), ImmutableArray[TypeSymbol?]]()
+        let rankRecoverTypeArgSymbols(
+            (MethodInfo, bool) -> ImmutableArray[TypeSymbol?]
+        )? = if recoverTypeArgSymbols != nil {
+            (method MethodInfo, isExpanded bool) -> {
+                let key = (method, isExpanded)
+                if !recoveredTypeArgsCache.TryGetValue(key, out var recovered) {
+                    recovered = recoverTypeArgSymbols(method, isExpanded)
+                    recoveredTypeArgsCache.Add(key, recovered)
+                }
+                return recovered
+            }
+        } else {
+            nil
+        }
+        let parameterSymbolCache = Dictionary[(MethodBase, int32, bool), TypeSymbol]()
+        let rankSymbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)? = if symbolicParameterType != nil {
+            (method MethodBase, index int32, isExpanded bool) -> {
+                let key = (method, index, isExpanded)
+                if !parameterSymbolCache.TryGetValue(key, out var symbol) {
+                    symbol = symbolicParameterType(method, index, isExpanded)
+                    parameterSymbolCache.Add(key, symbol)
+                }
+                return symbol
+            }
+        } else {
+            nil
+        }
+        let argumentTargetCache = Dictionary[(MethodBase, bool), ImmutableArray[TypeSymbol]]()
+        let ArgumentTargets = func (method T, mapping[]?int32, isExpanded bool, argumentCount int32) ImmutableArray[
+            TypeSymbol
+        ] {
+            let key = (cast[MethodBase](method), isExpanded)
+            if !argumentTargetCache.TryGetValue(key, out var targets) {
+                targets = BuildArgumentSymbolicTargets(
+                    method,
+                    mapping,
+                    isExpanded,
+                    IgnoredTrailingParameterCount(method),
+                    argumentCount,
+                    rankSymbolicParameterType,
+                    rankRecoverTypeArgSymbols
+                )
+                argumentTargetCache.Add(key, targets)
+            }
+            return targets
+        }
+        let expandedTargetCache = Dictionary[(MethodBase, bool), ImmutableArray[TypeSymbol]]()
         // Phase 1 — drop candidates that are strictly dominated by another.
         // C# §7.5.3.2: a candidate c is the best iff no other candidate is
         // strictly better than c. Equivalently, c survives iff for every other
@@ -8002,24 +8003,8 @@ internal shared class ClrOverloadResolution {
                     c.Conversions,
                     c.ParamTypes,
                     argTypes,
-                    BuildArgumentSymbolicTargets(
-                        other.Method,
-                        other.Mapping,
-                        other.IsExpanded,
-                        IgnoredTrailingParameterCount(other.Method),
-                        other.ParamTypes.Length,
-                        symbolicParameterType,
-                        recoverTypeArgSymbols
-                    ),
-                    BuildArgumentSymbolicTargets(
-                        c.Method,
-                        c.Mapping,
-                        c.IsExpanded,
-                        IgnoredTrailingParameterCount(c.Method),
-                        c.ParamTypes.Length,
-                        symbolicParameterType,
-                        recoverTypeArgSymbols
-                    )
+                    ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length),
+                    ArgumentTargets(c.Method, c.Mapping, c.IsExpanded, c.ParamTypes.Length)
                 ) {
                     dominated = true
                     break
@@ -8094,8 +8079,8 @@ internal shared class ClrOverloadResolution {
                         IgnoredTrailingParameterCount(other.Method),
                         candidate.IsExpanded,
                         other.IsExpanded,
-                        symbolicParameterType,
-                        recoverTypeArgSymbols
+                        rankSymbolicParameterType,
+                        rankRecoverTypeArgSymbols
                     ) {
                         atLeastAsSpecific = false
                         break
@@ -8286,8 +8271,9 @@ internal shared class ClrOverloadResolution {
                             candidate.ParamTypes,
                             candidate.Mapping,
                             IgnoredTrailingParameterCount(candidate.Method),
-                            symbolicParameterType,
-                            recoverTypeArgSymbols
+                            rankSymbolicParameterType,
+                            rankRecoverTypeArgSymbols,
+                            expandedTargetCache
                         ) {
                             dominated = true
                             break
@@ -8333,8 +8319,8 @@ internal shared class ClrOverloadResolution {
                         candidate.ParamTypes,
                         kept.IsExpanded,
                         candidate.IsExpanded,
-                        symbolicParameterType,
-                        recoverTypeArgSymbols
+                        rankSymbolicParameterType,
+                        rankRecoverTypeArgSymbols
                     ) {
                         isDuplicate = true
                         break
@@ -8375,7 +8361,8 @@ internal shared class ClrOverloadResolution {
         worseMapping[]?int32,
         worseIgnored int32,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
-        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
+        expandedTargetCache Dictionary[(MethodBase, bool), ImmutableArray[TypeSymbol]]
     ) bool {
         let betterParams = better.GetParameters()
         let worseParams = worse.GetParameters()
@@ -8396,25 +8383,28 @@ internal shared class ClrOverloadResolution {
                 return false
             }
         }
+        let ExpandedTargets = func (method MethodBase, index int32, mapping[]?int32, count int32) ImmutableArray[
+            TypeSymbol
+        ] {
+            let key = (method, true)
+            if !expandedTargetCache.TryGetValue(key, out var targets) {
+                targets = BuildExpandedSymbolicTargets(
+                    method,
+                    index,
+                    mapping,
+                    count,
+                    symbolicParameterType,
+                    recoverTypeArgSymbols
+                )
+                expandedTargetCache.Add(key, targets)
+            }
+            return targets
+        }
         return PreferExpandedCarrier(
             betterParams[betterIndex].ParameterType,
             worseParams[worseIndex].ParameterType,
-            BuildExpandedSymbolicTargets(
-                better,
-                betterIndex,
-                betterMapping,
-                betterTypes.Length,
-                symbolicParameterType,
-                recoverTypeArgSymbols
-            ),
-            BuildExpandedSymbolicTargets(
-                worse,
-                worseIndex,
-                worseMapping,
-                worseTypes.Length,
-                symbolicParameterType,
-                recoverTypeArgSymbols
-            )
+            ExpandedTargets(better, betterIndex, betterMapping, betterTypes.Length),
+            ExpandedTargets(worse, worseIndex, worseMapping, worseTypes.Length)
         )
     }
 
@@ -8429,23 +8419,23 @@ internal shared class ClrOverloadResolution {
     ) ImmutableArray[TypeSymbol] {
         let result = ImmutableArray.CreateBuilder[TypeSymbol](argumentCount)
         let paramsIndex = method.GetParameters().Length - ignored - 1
+        var expandedElement TypeSymbol? = nil
         for var i = 0; i < argumentCount; i++ {
             let slot = if isExpanded {
                 Math.Min(mapping?[i] ?? i, paramsIndex)
             } else {
                 mapping?[i] ?? i
             }
-            var target = GetExpandedCarrierSymbol(
-                method,
-                slot,
-                symbolicParameterType,
-                recoverTypeArgSymbols,
-                isExpanded
-            )
             if isExpanded && slot == paramsIndex {
-                target = VariadicCarriers.GetElementType(target)
+                expandedElement ??= VariadicCarriers.GetElementType(
+                    GetExpandedCarrierSymbol(method, slot, symbolicParameterType, recoverTypeArgSymbols, true)
+                )
+                result.Add(expandedElement)
+            } else {
+                result.Add(
+                    GetExpandedCarrierSymbol(method, slot, symbolicParameterType, recoverTypeArgSymbols, isExpanded)
+                )
             }
-            result.Add(target)
         }
         return result.MoveToImmutable()
     }
@@ -9198,12 +9188,10 @@ internal shared class ClrOverloadResolution {
         // Closing can erase the distinction that makes one overload more
         // specific, e.g. Enumerable.Min<T>(..., Func<T, int>) versus
         // Min<T, TResult>(..., Func<T, TResult>) after TResult infers as int.
-        if a is MethodInfo{IsGenericMethod: true} aGeneric {
-            a = aGeneric.GetGenericMethodDefinition()
-        }
-        if b is MethodInfo{IsGenericMethod: true} bGeneric {
-            b = bGeneric.GetGenericMethodDefinition()
-        }
+        try {
+            a = GetOpenMethodDefinition(a) ?? a
+            b = GetOpenMethodDefinition(b) ?? b
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
         var pa = a.GetParameters()
         var pb = b.GetParameters()
         if trailingParametersToIgnoreFromA > 0 {
@@ -12661,7 +12649,24 @@ internal shared class ClrOverloadResolution {
             // candidate later; inference itself doesn't fail.
             return true
         }
-        if TryGetSpanConversionSourceElement(parameterType, argumentType, out var spanElement) && spanElement != nil {
+        let parameterSpanName = if parameterType.IsGenericType {
+            parameterType.GetGenericTypeDefinition().FullName
+        } else {
+            default(string?)
+        }
+        let argumentSpanName = if argumentType.IsArray && argumentType.IsSZArray {
+            "[]"
+        } else if argumentType.IsGenericType {
+            argumentType.GetGenericTypeDefinition().FullName
+        } else {
+            default(string?)
+        }
+        if VariadicCarriers.IsSpanInferencePair(parameterSpanName, argumentSpanName) {
+            let spanElement = if argumentSpanName == "[]" {
+                argumentType.GetElementType()
+            } else {
+                argumentType.GetGenericArguments()[0]
+            }
             return UnifyForInference(
                 parameterType.GetGenericArguments()[0],
                 spanElement,

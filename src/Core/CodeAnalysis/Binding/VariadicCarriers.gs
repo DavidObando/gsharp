@@ -39,6 +39,12 @@ internal shared class VariadicCarriers {
         Span
     }
 
+    internal func IsSpanInferencePair(targetName string?, sourceName string?) bool ->
+    (targetName is "System.Span`1" or "System.ReadOnlySpan`1") &&
+        sourceName == "[]" ||
+        targetName == "System.ReadOnlySpan`1" &&
+        sourceName == "System.Span`1"
+
     private let InterfaceCarrierNames ImmutableHashSet[string] = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "System.Collections.Generic.IEnumerable`1",

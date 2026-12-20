@@ -10968,6 +10968,29 @@ internal class MemberLookup {
                     }
                     return
                 }
+                let actualCarrierName = if MemberLookupHandleQueries.IsSzArrayType(actual) {
+                    "[]"
+                } else {
+                    BindingAuxHandleQueries.GetConstructedOpenDefinitionFullName(actual)
+                }
+                if openArgs.Length == 1 && VariadicCarriers.IsSpanInferencePair(openDef.FullName, actualCarrierName) {
+                    let actualElement = VariadicCarriers.GetElementType(actual)
+                    if actualElement != TypeSymbol.Error {
+                        let (argLayout, argFlagPosition, argDelegateLayouts) = StepGenericArg(0)
+                        UnifyForMethodTypeArgs(
+                            openArgs[0],
+                            actualElement,
+                            openMethod,
+                            bounds,
+                            boundKind,
+                            openParameter,
+                            argLayout,
+                            argFlagPosition,
+                            argDelegateLayouts
+                        )
+                    }
+                    return
+                }
                 // Pattern A: actual is an imported constructed generic whose open
                 // definition matches exactly. Issue #2523 extends this from
                 // explicitly-symbolic constructions to ordinary fully-closed CLR

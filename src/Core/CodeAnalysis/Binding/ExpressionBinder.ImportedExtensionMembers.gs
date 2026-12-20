@@ -4094,8 +4094,13 @@ internal partial class ExpressionBinder {
             if !paramsParameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(paramsParameter) {
                 expectedCarrier = NullabilityImportRule.ApplyAllowNullInput(expectedCarrier)
             }
-            return Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
-                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier)
+            return ClrOverloadResolution.CanBindSingleParamsNormalForm(
+                impl,
+                paramsParameter,
+                nil,
+                symbolicArgument: argExpr.Type,
+                symbolicCarrier: expectedCarrier
+            )
         }
         var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
         if argClr == nil && argExpr.Type != TypeSymbol.Null {
