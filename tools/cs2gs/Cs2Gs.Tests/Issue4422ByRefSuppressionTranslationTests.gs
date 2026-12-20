@@ -184,6 +184,321 @@ PRAGMA_WARNING restore CS8601
     }
 
     @Fact
+    func NameOfOperand_DoesNotBlockByReferenceSuppression() {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private static void Use(ref string key, string name) { }
+    public void Go() { Use(ref key!, nameof(key)); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Theory
+    @InlineData("out _")
+    @InlineData("out var _")
+    func OutDiscard_DoesNotBlockByReferenceSuppression(discard string) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private static void Use(ref string key, out int value) { value = 0; }
+    public void Go() { Use(ref key!, DISCARD); }
+}`.Replace("DISCARD", discard)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func TwoSuppressedArguments_DoNotHideTheTriggeringNestedMismatch(reverse bool) {
+        let source = `
+#nullable enable
+using System.Collections.Generic;
+public class Runner {
+    private string? key;
+    private List<string?>? values;
+    private static void Use(ref string key, ref List<string> values) { }
+    private static void Reverse(ref List<string> values, ref string key) { }
+    public void Go() { CALL; }
+}`.Replace(
+            "CALL",
+            if reverse {
+                "Reverse(ref values!, ref key!)"
+            } else {
+                "Use(ref key!, ref values!)"
+            }
+        )
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+    }
+
+    @Fact
+    func UnderscoreVariable_IsNotTreatedAsAnOutDiscard() {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string _ = "initial";
+    private static void Use(ref string key, out string? value) { value = "ok"; }
+    public void Go() { Use(ref key!, out _); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func OutArgument_SafeWriteDirectionPreservesSuppression(localStorage bool) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? _ = "field";
+    private static void Use(ref string key, out string value) { value = "ok"; }
+    public void Go() {
+        LOCAL
+        Use(ref key!, out _);
+        System.Console.Write((_ ?? "nil") + "|" + (this._ ?? "nil"));
+    }
+    public static void Main() { new Runner().Go(); }
+}`.Replace(
+            "LOCAL",
+            if localStorage {
+                "string? _ = null;"
+            } else {
+                ""
+            }
+        )
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyIL: true,
+            expectedOutput: if localStorage {
+                "ok|field"
+            } else {
+                "ok|ok"
+            }
+        )
+    }
+
+    @Fact
+    func MethodNamedNameof_DoesNotHideAnotherByReferenceMismatch() {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? other;
+    private static string nameof(ref string value) => "name";
+    private static void Use(ref string key, string name) { }
+    public void Go() { Use(ref key!, nameof(ref other)); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported && d.Message?.Contains(
+                "GS0612"
+            ) == true
+        )
+    }
+
+    @Fact
+    func ArrayIndexOperand_DoesNotBlockSuppression() {
+        let printed = Translate(`
+#nullable enable
+public class Runner {
+    private string? key;
+    private int[] numbers = new int[] { 1 };
+    private static void Use(ref string key, int value) { }
+    public void Go() { Use(ref key!, numbers[0]); }
+}`)
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Theory
+    @InlineData("(1, 2)", "(Read(ref other), 2)", "(int, int)")
+    @InlineData("numbers?[0]", "numbers?[Read(ref other)]", "int?")
+    func NonCallArgumentShapes_DoNotBlockSuppression(value string, nested string, type string) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? other;
+    private int[]? numbers = new int[] { 1 };
+    private static int Read(ref string value) => 0;
+    private static void Use(ref string key, TYPE value) { }
+    public void Go() { Use(ref key!, VALUE); }
+}`.Replace("TYPE", type).Replace("VALUE", value)
+        let printed = Translate(source)
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        AssertCompilesWithoutGS0612(printed)
+
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("Program.cs", source.Replace(value, nested))}
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let nestedPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", nestedPrinted, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        let diagnostics = Compile(nestedPrinted)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0612")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+    }
+
+    @Theory
+    @InlineData("string", true)
+    @InlineData("string?", false)
+    func ArrayElementAlias_PreservesStorageNullability(element string, suppress bool) {
+        let source = `
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static int Touch(this ref Row<string> row) => 0; }
+public class Runner {
+    private string? key;
+    private ELEMENT[] values = new ELEMENT[1];
+    private Row<ELEMENT>[] rows = new Row<ELEMENT>[1];
+    private static void Use(ref string key, ref string value) { }
+    private static void Use(ref string key, int value) { }
+    public void Go() {
+        if (values[0] != null) Use(ref key!, ref values[0]);
+        Use(ref key!, rows[0].Touch());
+    }
+}`.Replace("ELEMENT", element)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(
+            if suppress {
+                2
+            } else {
+                0
+            },
+            CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")")
+        )
+        if suppress {
+            AssertCompilesWithoutGS0612(printed)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true
+            )
+        } else {
+            Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        }
+    }
+
+    @Fact
+    func ImplicitInTemporary_DoesNotBlockSuppression() {
+        let source = `
+#nullable enable
+public static class Extensions { public static int Touch(this in int value) => value; }
+public class Runner {
+    private string? key;
+    private static void Use(ref string key, in int value) { }
+    private static void Wide(ref string key, in long value) { }
+    public void Go() { int value = 1; Use(ref key!, 1); Use(ref key!, (1).Touch()); Wide(ref key!, value); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(3, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Theory
+    @InlineData("ref")
+    @InlineData("in")
+    func ByReferenceExtensionReceiverMismatch_IsNotHidden(kind string) {
+        let source = `
+#nullable enable
+public struct Row<T> { }
+public static class Extensions {
+    public static int Touch(this KIND Row<string> row) => 0;
+}
+public class Runner {
+    private string? key;
+    private Row<string?> row;
+    private Row<string> safe;
+    private static void Use(ref string key, int value) { }
+    public void Go() { Use(ref key!, row.Touch()); Use(ref key!, safe.Touch()); }
+}`.Replace("KIND", kind)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(1, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        if kind == "ref" {
+            Assert.Contains(Compile(printed), (d Diagnostic) -> d.Id == "GS0612")
+        }
+    }
+
+    @Fact
+    func AnotherByReferenceMismatch_IsNotHidden() {
+        let source = `
+#nullable enable
+using System.Collections.Generic;
+public class Runner
+{
+    private string? key;
+    private List<string?> values = new List<string?>();
+    private string other = "value";
+    private static void Use(ref string key, ref List<string> values) { }
+    private static void Safe(ref string key, ref string other) { }
+    public void Go() { Use(ref key!, ref values); Safe(ref key!, ref other); }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let printed = GSharpPrinter.Print(unit)
+        Assert.Equal(1, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        Assert.Contains(Compile(printed), (d Diagnostic) -> d.Id == "GS0612")
+    }
+
+    @Fact
     func MetadataCallee_GetsNoSuppression() {
         // Review finding: gsc never reports GS0612 at an imported callee, and
         // an unneeded block can hide a variable the statement declares.

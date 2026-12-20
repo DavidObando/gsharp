@@ -18,6 +18,219 @@ import Xunit
 
 class Issue5581ExpandedParamsNullElementsTests {
     @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func BranchedContainerInputs_WidenEverySourceProducer(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? Empty() : Empty()"
+            case 1: "flag switch { true => Empty(), _ => Empty() }"
+            default: "Empty() ?? Empty()"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string> Nulls() => new List<string> { null! };
+    static List<string> Empty() => new List<string>();
+    static int Count(List<string> values) => values.Count;
+    static int Run(bool flag) => Count(Nulls()) + Count(` + input + `);
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.True(
+                    printed.Contains("Empty() List[string?]"),
+                    printed
+                )
+                Assert.Contains(
+                    "values List[string?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "2"
+                )
+            }, "2")
+    }
+
+    @Fact
+    func BranchedContainerInputs_PinEverySourceAtAFixedConsumer() {
+        let input = "flag ? Empty() : Empty()"
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Sink : System.Collections.Generic.IComparer<string> { public int Compare(string x, string y) => 0; public virtual string Take(string value) { Compare(value, value); return "taken"; } }
+public static class P {
+    static List<string> Nulls() => new List<string> { default(string)! };
+    static List<string> Empty() => new List<string> { default(string)! };
+    static int Count(List<string> values) => values.Count;
+    static int Run(bool flag) => Count(Nulls()) + Count(` + input + `) + new Sink().Take(Empty()[0]).Length;
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "14"
+                )
+            }, "14")
+    }
+
+    @Fact
+    func SourceIndexerElements_UseTheSharedApprovedPositions() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Holder {
+    public List<string> this[int index] => new List<string> { null! };
+}
+public static class P { public static void Main() => Console.Write(new Holder()[0].Count); }
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "List[string?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+            }, "1")
+    }
+
+    @Fact
+    func SuppressedInitializerElements_JoinTheSameWideningClosure() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Node { }
+public static class P {
+    static List<Node> Create(Node value) => new List<Node> { ((value!)) };
+    public static void Main() => Console.Write(Create(null!).Count);
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.Contains(
+                    "Create(value Node?) List[Node?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
+    func NullableCollectionReference_WidensOnlyItsElementAndAssertsAtDereference() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Node { public int Read() => 1; }
+public static class P {
+    static List<Node>? Create(Node value) => new List<Node> { value };
+    public static void Main() {
+        try { Console.Write(Create(null!)![0].Read()); }
+        catch (NullReferenceException) { Console.Write("nre"); }
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "nre"
+                )
+                Assert.Contains(
+                    "Create(value Node?) List[Node?]?",
+                    printed
+                )
+                Assert.Contains(
+                    "[0]!!.Read()",
+                    printed
+                )
+            }, "nre")
+    }
+
+    @Fact
+    func CollectionElementDereference_MatchesTheCSharpThrow() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Node { public int Read() => 1; }
+public static class P {
+    static List<Node> Create() => new List<Node> { null! };
+    public static void Main() {
+        try { Console.Write(Create()[0].Read()); }
+        catch (NullReferenceException) { Console.Write("nre"); }
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "nre"
+                )
+                Assert.Contains(
+                    "Create() List[Node?]",
+                    printed
+                )
+                Assert.Contains(
+                    "[0]!!.Read()",
+                    printed
+                )
+            }, "nre")
+    }
+
+    @Theory
     @InlineData(false)
     @InlineData(true)
     func SameRunReferencePacking_UsesTheEmittedElementContract(inferred bool) {
@@ -365,6 +578,125 @@ public class Bag<T> : List<string> { }
                     printed
                 )
             })
+    }
+
+    @Fact
+    func NormalFormCollectionElement_NullFlowWidensTheSourceDeclaration() {
+        WithTranslation(`
+#nullable enable
+using System.Collections.Generic;
+public static class P {
+    static List<string> Create(string value) => new List<string> { value };
+    static int Count(params List<string> items) => items.Count;
+    static int Forward(string value) => Count(Create(value));
+    public static void Main() => System.Console.Write(Forward(null!));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "Create(value string?) List[string?]",
+                    printed
+                )
+                Assert.Contains(
+                    "Count(items ...List[string?])",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
+    func NormalFormCollectionIdentity_WidensTheTranslatedCollectionWithoutCopying() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string> Pick(List<string> items) => items;
+    static int Count(params List<string> items) => items.Count;
+    static int Forward(string value) => Count(value);
+    public static void Main() {
+        var items = new List<string> { "x" };
+        System.Console.Write(Count(Pick(items)) + " " + Forward(null!) + " " +
+            Object.ReferenceEquals(items, Pick(items)));
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "Pick(items List[string?]) List[string?]",
+                    printed
+                )
+                Assert.Contains(
+                    "Count(items ...List[string?])",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "Pick(List[string]",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1 1 True"
+                )
+            }, "1 1 True")
+    }
+
+    @Fact
+    func PositionalRecordNullArgument_PreservesEqualityAndDeconstructionRuntime() {
+        WithTranslation(`
+#nullable enable
+public sealed class Node { public int Read() => 1; }
+public record Entry(Node Item, int Id);
+public static class P {
+    static Entry Create() => new Entry(null!, 0);
+    public static void Main() {
+        var entry = Create();
+        var (item, id) = entry;
+        System.Console.Write(entry.Equals(new Entry(null!, 0)) + "|" +
+            (item == null ? "nil" : "node") + "|" + id + "|");
+        try { _ = item.Read(); System.Console.Write("ok"); }
+        catch (System.NullReferenceException) { System.Console.Write("nre"); }
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "True|nil|0|nre"
+                )
+                Assert.Contains(
+                    "Entry(Item Node?",
+                    printed
+                )
+                Assert.Contains(
+                    "Entry(nil, 0)",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "Item!!",
+                    printed
+                )
+            }, "True|nil|0|nre")
     }
 
     shared {

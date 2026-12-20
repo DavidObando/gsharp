@@ -625,15 +625,24 @@ partial class CSharpToGSharpTranslator {
                     // the operand when its actual sink accepts nil, and use the
                     // checked G# spelling only where the sink still requires a
                     // non-null reference (ADR-0115 §B, issue #3775).
-                    // A null literal is never forgivable: preserve `nil` so its
-                    // target type accepts nullable sinks and rejects non-null ones.
-                    if IsNullOrSuppressedNull(suppressNullable.Operand) {
+                    // Keep authored nil and concrete reference defaults erased;
+                    // checking them would introduce a throw absent from C#.
+                    if ObliviousNullabilityAnalyzer.IsAuthoredNullValue(
+                        this.context.SemanticModel,
+                        suppressNullable.Operand
+                    ) {
                         return this.TranslateExpression(suppressNullable.Operand)
                     }
                     let suppressed GExpression? = this.TranslateExpression(suppressNullable.Operand)
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
+                    // Authored expression-tree assertions must not use the injected-bridge exemption.
+                    let writtenValue = if this.IsWithinExpressionTreeLambda(suppressNullable) {
+                        default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                    } else {
+                        suppressNullable
+                    }
                     return if this.GSharpExpressionIsStaticallyNonNull(suppressNullable.Operand, suppressed) ||
-                        this.NullForgivingTargetAcceptsNil(suppressTargetType, suppressTargetSymbol) {
+                        this.NullForgivingTargetAcceptsNil(suppressTargetType, suppressTargetSymbol, writtenValue) {
                         suppressed
                     } else {
                         this.ReportForgivenStoreBridge(
