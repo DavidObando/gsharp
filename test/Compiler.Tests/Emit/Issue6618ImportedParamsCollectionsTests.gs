@@ -309,6 +309,42 @@ Console.WriteLine(Contracts.MapNested(0, x -> x + 1, values))
     }
 
     @Fact
+    func NormalFormInferenceWidensAcrossCarrierArgument() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import Probe
+Console.WriteLine(Contracts.MapSpan("seed", x -> x, []object{Object()}).GetType().Name)
+Console.WriteLine(Contracts.MapSeedSequence("seed", x -> x, List[object]([]object{Object()})).GetType().Name)
+`, "Object\nObject\n")
+    }
+
+    @Fact
+    func SymbolicArrayAndInterfaceTargetsRemainAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B](0).Mixed(nil)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func ImportedFrameworkOverloadsPreserveArrayAndHandleConversions() {
+        AssertRuntime(`import System
+import System.Collections.Immutable
+import System.Reflection.Metadata.Ecma335
+let values = []int32{1, 2}
+Console.WriteLine(ImmutableArray.Create(values).Length)
+Console.WriteLine(MetadataTokens.GetToken(MetadataTokens.TypeDefinitionHandle(1)))
+`, "2\n33554433\n")
+    }
+
+    @Fact
     func StringConvertsToNormalFormSpan() {
         AssertRuntime(`import System
 import Probe
@@ -731,6 +767,8 @@ namespace Probe {
   public Dual(params ReadOnlySpan<U> xs) => Kind = "span";
   public string Same(T? first) => "first";
   public string Same(U? first) => "second";
+  public string Mixed(T[]? first, params int[] xs) => "array";
+  public string Mixed(IEnumerable<U>? first, params ReadOnlySpan<int> xs) => "span";
   public string PickFixed(T? first, params int[] xs) => "array";
   public string PickFixed(U? first, params ReadOnlySpan<int> xs) => "span";
   public string PickOptional(T? first = default, params int[] xs) => "array";
@@ -774,6 +812,7 @@ namespace Probe {
   public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
   public static R MapSequence<T, R>(Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
   public static R MapSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => f(xs[0]);
+  public static R MapSeedSequence<T, R>(T seed, Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
   public static R MapNested<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<IEnumerable<T>> xs) => f(System.Linq.Enumerable.First(xs[0]));
   public static string NormalChoice<T, U>(IEnumerable<U>? first, U second, params T[] xs) => "first";
   public static string NormalChoice<T, U>(IEnumerable<T>? first, U second, params T[] xs) => "second";

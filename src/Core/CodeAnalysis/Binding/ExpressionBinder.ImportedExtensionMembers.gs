@@ -4094,24 +4094,10 @@ internal partial class ExpressionBinder {
             if !paramsParameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(paramsParameter) {
                 expectedCarrier = NullabilityImportRule.ApplyAllowNullInput(expectedCarrier)
             }
-            return ClrOverloadResolution.CanBindSingleParamsNormalForm(
-                impl,
-                paramsParameter,
-                nil,
-                symbolicArgument: argExpr.Type,
-                symbolicCarrier: expectedCarrier
-            )
+            return Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
+                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier)
         }
-        var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
-        if argClr == nil && argExpr.Type != TypeSymbol.Null {
-            MemberLookup.TryProjectErasedClrType(argExpr.Type, $scope.References, out argClr)
-        }
-        return argClr != nil && ClrOverloadResolution.CanBindSingleParamsNormalForm(
-            impl,
-            paramsParameter,
-            argClr,
-            explicitMethodTypeArguments: nil
-        )
+        return true
     }
 
     private func AreStaticExtensionNonDeferredArgumentsApplicable(
@@ -4159,19 +4145,6 @@ internal partial class ExpressionBinder {
             sourceByParam[paramIndex] = sourceIndex
             if !deferredSet.Contains(sourceIndex) {
                 mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
-                if hasParams &&
-                    paramIndex == paramsIndex &&
-                    !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
-                    !CanBindStaticExtSingleParamsNormalForm(
-                    targetType,
-                    impl,
-                    parameters[paramsIndex],
-                    boundArgs[sourceIndex],
-                    symTypeArgsArray,
-                    resolvedSymTypeArgs
-                ) {
-                    isExpandedParams = true
-                }
             } else if hasParams && paramIndex == paramsIndex {
                 isExpandedParams = true
             }

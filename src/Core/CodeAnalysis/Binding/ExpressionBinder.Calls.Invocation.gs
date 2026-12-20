@@ -1818,21 +1818,6 @@ internal partial class ExpressionBinder {
             if !mappingValid {
                 continue
             }
-            if hasParams && supplied[paramsIndex] && !isExpandedParams && sourceIndexByParam[paramsIndex] >= 0 {
-                let sourceIndex = sourceIndexByParam[paramsIndex]
-                if !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
-                    (
-                    sourceArgClrTypes[sourceIndex] == nil || !ClrOverloadResolution.CanBindSingleParamsNormalForm(
-                        openMethod,
-                        parameters[paramsIndex],
-                        sourceArgClrTypes[sourceIndex],
-                        explicitTypeArgs,
-                        candidateArgTypes
-                    )
-                ) {
-                    isExpandedParams = true
-                }
-            }
             for var p = 0; p < parameters.Length; p++ {
                 if !supplied[p] && !parameters[p].IsOptional && !ClrOverloadResolution.IsParamsArrayParameter(
                     parameters[p]
@@ -1863,394 +1848,364 @@ internal partial class ExpressionBinder {
             if !mappingValid {
                 continue
             }
-            var expandedParamsArgTypes List[Type]? = nil
-            var symbolicArgsForInference ImmutableArray[TypeSymbol?]
-            let BuildInferenceArgs = func () {
-                if isExpandedParams && hasParams {
-                    let expandedList = List[Type]()
-                    let firstParamsSrc = sourceIndexByParam[paramsIndex]
-                    let hasFirstNonDeferred = firstParamsSrc >= 0 && !deferred.Contains(firstParamsSrc)
-                    let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
-                        paramsIndex +
-                            (
-                            if hasFirstNonDeferred {
-                                1
-                            } else {
-                                0
-                            }
-                        ) +
-                            (expandedParamsSourceIndices?.Count ?? 0)
-                    )
-                    for var i = 0; i < paramsIndex; i++ {
-                        symBuilder.Add(mappedSymbolicArgs[i])
-                    }
-                    if hasFirstNonDeferred {
-                        if sourceArgClrTypes[firstParamsSrc] is {} firstClr {
-                            expandedList.Add(firstClr)
-                        }
-                        symBuilder.Add(boundArgs[firstParamsSrc]?.Type)
-                    }
-                    if expandedParamsSourceIndices != nil {
-                        for extraSrcIdx in expandedParamsSourceIndices {
-                            if sourceArgClrTypes[extraSrcIdx] is {} extraClr {
-                                expandedList.Add(extraClr)
-                            }
-                            symBuilder.Add(boundArgs[extraSrcIdx]?.Type)
-                        }
-                    }
-                    expandedParamsArgTypes = expandedList
-                    symbolicArgsForInference = symBuilder.MoveToImmutable()
+            let requiresExpandedParams = isExpandedParams || (hasParams && !supplied[paramsIndex])
+            for var form = 0;
+                form < (
+                if hasParams {
+                    2
                 } else {
-                    expandedParamsArgTypes = nil
-                    symbolicArgsForInference = ImmutableArray.Create(mappedSymbolicArgs)
+                    1
                 }
-            }
-            BuildInferenceArgs()
-            var preSymbolicInferred = if !explicitTypeArgSymbols.IsDefaultOrEmpty {
-                ImmutableArray[TypeSymbol?].CastUp[TypeSymbol](explicitTypeArgSymbols)
-            } else {
-                ImmutableArray.Create(
-                    MemberLookup.InferSymbolicMethodTypeArguments(
-                        openMethod,
-                        symbolicArgsForInference,
-                        isExpanded: isExpandedParams
-                    )
-                )
-            }
-            var inferredOk = ClrOverloadResolution.TryInferDeferredLambdaParameterTypes(
-                openMethod,
-                candidateArgTypes,
-                lambdaParamIndices,
-                arities,
-                out var closed,
-                out var inferredBounds,
-                symbolicMethodTypeArguments: preSymbolicInferred,
-                explicitMethodTypeArguments: explicitTypeArgs,
-                expandedParamsArgTypes: expandedParamsArgTypes
-            )
-            if !inferredOk &&
-                !isExpandedParams &&
-                hasParams &&
-                sourceIndexByParam[paramsIndex] >= 0 &&
-                !deferred.Contains(sourceIndexByParam[paramsIndex]) {
-                isExpandedParams = true
-                BuildInferenceArgs()
-                if explicitTypeArgSymbols.IsDefaultOrEmpty {
-                    preSymbolicInferred = ImmutableArray.Create(
-                        MemberLookup.InferSymbolicMethodTypeArguments(
-                            openMethod,
-                            symbolicArgsForInference,
-                            isExpanded: true
-                        )
-                    )
-                }
-                inferredOk = ClrOverloadResolution.TryInferDeferredLambdaParameterTypes(
-                    openMethod,
-                    candidateArgTypes,
-                    lambdaParamIndices,
-                    arities,
-                    out closed,
-                    out inferredBounds,
-                    symbolicMethodTypeArguments: preSymbolicInferred,
-                    explicitMethodTypeArguments: explicitTypeArgs,
-                    expandedParamsArgTypes: expandedParamsArgTypes
-                )
-            }
-            if !inferredOk || closed == nil {
-                continue
-            }
-            // Project delegate parameters through canonical ADR-0193 declaration-aware readers
-            // so `T!`/`T?` metadata is preserved rather than stripped via nullability-free fallback.
-            var openMethodForNullability = openMethod
-            var openParamsForNullability = parameters
-            var ownerOpenDefForNullability Type? = nil
-            var ownerTypeArgsForNullability = ImmutableArray[TypeSymbol].Empty
-            if offset == 0 && receiverOpenDefinition != nil {
-                try {
-                    if TryResolveOpenMethodByToken(
-                        receiverOpenDefinition,
-                        method,
-                        if method.IsStatic {
-                            BindingFlags.Static
-                        } else {
-                            BindingFlags.Instance
-                        },
-                        out var resolvedOpen
-                    ) {
-                        openMethodForNullability = resolvedOpen
-                        openParamsForNullability = resolvedOpen.GetParameters()
-                        ownerOpenDefForNullability = receiverOpenDefinition
-                        ownerTypeArgsForNullability = receiverTypeArguments
-                    }
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
-            }
-            let openGenericArgs = openMethodForNullability.GetGenericArguments()
-            let combinedSymbolic = [openGenericArgs.Length]TypeSymbol?
-            if !explicitTypeArgSymbols.IsDefaultOrEmpty {
-                if explicitTypeArgSymbols.Length != openGenericArgs.Length {
+            );
+                form++ {
+                isExpandedParams = form == 1
+                if requiresExpandedParams && !isExpandedParams {
                     continue
                 }
-                for var g = 0; g < openGenericArgs.Length; g++ {
-                    combinedSymbolic[g] = explicitTypeArgSymbols[g]
+                var expandedParamsArgTypes List[Type]? = nil
+                var symbolicArgsForInference ImmutableArray[TypeSymbol?]
+                let BuildInferenceArgs = func () {
+                    if isExpandedParams && hasParams {
+                        let expandedList = List[Type]()
+                        let firstParamsSrc = sourceIndexByParam[paramsIndex]
+                        let hasFirstNonDeferred = firstParamsSrc >= 0 && !deferred.Contains(firstParamsSrc)
+                        let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
+                            paramsIndex +
+                                (
+                                if hasFirstNonDeferred {
+                                    1
+                                } else {
+                                    0
+                                }
+                            ) +
+                                (expandedParamsSourceIndices?.Count ?? 0)
+                        )
+                        for var i = 0; i < paramsIndex; i++ {
+                            symBuilder.Add(mappedSymbolicArgs[i])
+                        }
+                        if hasFirstNonDeferred {
+                            if sourceArgClrTypes[firstParamsSrc] is {} firstClr {
+                                expandedList.Add(firstClr)
+                            }
+                            symBuilder.Add(boundArgs[firstParamsSrc]?.Type)
+                        }
+                        if expandedParamsSourceIndices != nil {
+                            for extraSrcIdx in expandedParamsSourceIndices {
+                                if sourceArgClrTypes[extraSrcIdx] is {} extraClr {
+                                    expandedList.Add(extraClr)
+                                }
+                                symBuilder.Add(boundArgs[extraSrcIdx]?.Type)
+                            }
+                        }
+                        expandedParamsArgTypes = expandedList
+                        symbolicArgsForInference = symBuilder.MoveToImmutable()
+                    } else {
+                        expandedParamsArgTypes = nil
+                        symbolicArgsForInference = ImmutableArray.Create(mappedSymbolicArgs)
+                    }
                 }
-            } else {
-                let symbolicInferred = if object.ReferenceEquals(openMethodForNullability, openMethod) &&
-                    !preSymbolicInferred.IsDefault {
-                    preSymbolicInferred
+                BuildInferenceArgs()
+                var preSymbolicInferred = if !explicitTypeArgSymbols.IsDefaultOrEmpty {
+                    ImmutableArray[TypeSymbol?].CastUp[TypeSymbol](explicitTypeArgSymbols)
                 } else {
                     ImmutableArray.Create(
                         MemberLookup.InferSymbolicMethodTypeArguments(
-                            openMethodForNullability,
+                            openMethod,
                             symbolicArgsForInference,
                             isExpanded: isExpandedParams
                         )
                     )
                 }
-                for var g = 0; g < openGenericArgs.Length; g++ {
-                    if g < symbolicInferred.Length &&
-                        symbolicInferred[g] is {} inferredSym &&
-                        !MemberLookup.IsSymbolicInferenceConflict(inferredSym) &&
-                        !ConversionMetadataHelpers.ContainsOpenGenericParameters(inferredSym) {
-                        combinedSymbolic[g] = inferredSym
-                    } else if inferredBounds != nil && inferredBounds.TryGetValue(
-                        openGenericArgs[g],
-                        out var boundClr
-                    ) {
-                        combinedSymbolic[g] = TypeSymbol.FromClrTypeWithoutNullability(
-                            boundClr,
-                            NullabilityFreeReason.CompilerProduced
-                        )
-                    }
-                }
-            }
-            let symbolicMethodTypeArgs = ImmutableArray.Create(combinedSymbolic)
-            if requireNonDeferredApplicability {
-                if !AreUnresolvedMethodTypeParametersInferableFromDeferredLambdas(
-                    openMethodForNullability,
-                    combinedSymbolic,
-                    openParamsForNullability,
-                    ce,
-                    offset,
-                    deferredIndices
-                ) ||
-                    !AreBoundClrMethodConstraintsSatisfied(
-                    receiverType,
-                    openMethodForNullability,
-                    combinedSymbolic,
-                    symbolicMethodTypeArgs
-                ) {
+                var inferredOk = ClrOverloadResolution.TryInferDeferredLambdaParameterTypes(
+                    openMethod,
+                    candidateArgTypes,
+                    lambdaParamIndices,
+                    arities,
+                    out var closed,
+                    out var inferredBounds,
+                    symbolicMethodTypeArguments: preSymbolicInferred,
+                    explicitMethodTypeArguments: explicitTypeArgs,
+                    expandedParamsArgTypes: expandedParamsArgTypes
+                )
+                if !inferredOk || closed == nil {
                     continue
                 }
-            }
-            if requireNonDeferredApplicability || hasExplicitTypeArgs || isExpandedParams {
-                let resolveForwardedParamClrType = (paramIdx int32) -> {
-                    if !AllMethodTypeParametersResolved(
-                        openParamsForNullability[paramIdx].ParameterType,
-                        openMethodForNullability,
-                        combinedSymbolic
-                    ) {
-                        return default(Type?)
+                // Project delegate parameters through canonical ADR-0193 declaration-aware readers
+                // so `T!`/`T?` metadata is preserved rather than stripped via nullability-free fallback.
+                var openMethodForNullability = openMethod
+                var openParamsForNullability = parameters
+                var ownerOpenDefForNullability Type? = nil
+                var ownerTypeArgsForNullability = ImmutableArray[TypeSymbol].Empty
+                if offset == 0 && receiverOpenDefinition != nil {
+                    try {
+                        if TryResolveOpenMethodByToken(
+                            receiverOpenDefinition,
+                            method,
+                            if method.IsStatic {
+                                BindingFlags.Static
+                            } else {
+                                BindingFlags.Instance
+                            },
+                            out var resolvedOpen
+                        ) {
+                            openMethodForNullability = resolvedOpen
+                            openParamsForNullability = resolvedOpen.GetParameters()
+                            ownerOpenDefForNullability = receiverOpenDefinition
+                            ownerTypeArgsForNullability = receiverTypeArguments
+                        }
+                    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+                }
+                let openGenericArgs = openMethodForNullability.GetGenericArguments()
+                let combinedSymbolic = [openGenericArgs.Length]TypeSymbol?
+                if !explicitTypeArgSymbols.IsDefaultOrEmpty {
+                    if explicitTypeArgSymbols.Length != openGenericArgs.Length {
+                        continue
                     }
-                    return CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
-                        MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                            openParamsForNullability[paramIdx],
+                    for var g = 0; g < openGenericArgs.Length; g++ {
+                        combinedSymbolic[g] = explicitTypeArgSymbols[g]
+                    }
+                } else {
+                    let symbolicInferred = if object.ReferenceEquals(openMethodForNullability, openMethod) &&
+                        !preSymbolicInferred.IsDefault {
+                        preSymbolicInferred
+                    } else {
+                        ImmutableArray.Create(
+                            MemberLookup.InferSymbolicMethodTypeArguments(
+                                openMethodForNullability,
+                                symbolicArgsForInference,
+                                isExpanded: isExpandedParams
+                            )
+                        )
+                    }
+                    for var g = 0; g < openGenericArgs.Length; g++ {
+                        if g < symbolicInferred.Length &&
+                            symbolicInferred[g] is {} inferredSym &&
+                            !MemberLookup.IsSymbolicInferenceConflict(inferredSym) &&
+                            !ConversionMetadataHelpers.ContainsOpenGenericParameters(inferredSym) {
+                            combinedSymbolic[g] = inferredSym
+                        } else if inferredBounds != nil && inferredBounds.TryGetValue(
+                            openGenericArgs[g],
+                            out var boundClr
+                        ) {
+                            combinedSymbolic[g] = TypeSymbol.FromClrTypeWithoutNullability(
+                                boundClr,
+                                NullabilityFreeReason.CompilerProduced
+                            )
+                        }
+                    }
+                }
+                let symbolicMethodTypeArgs = ImmutableArray.Create(combinedSymbolic)
+                if requireNonDeferredApplicability {
+                    if !AreUnresolvedMethodTypeParametersInferableFromDeferredLambdas(
+                        openMethodForNullability,
+                        combinedSymbolic,
+                        openParamsForNullability,
+                        ce,
+                        offset,
+                        deferredIndices
+                    ) ||
+                        !AreBoundClrMethodConstraintsSatisfied(
+                        receiverType,
+                        openMethodForNullability,
+                        combinedSymbolic,
+                        symbolicMethodTypeArgs
+                    ) {
+                        continue
+                    }
+                }
+                {
+                    let resolveForwardedParamClrType = (paramIdx int32) -> {
+                        if !AllMethodTypeParametersResolved(
+                            openParamsForNullability[paramIdx].ParameterType,
+                            openMethodForNullability,
+                            combinedSymbolic
+                        ) {
+                            return default(Type?)
+                        }
+                        return CallBindingHandleQueries.GetUnwrappedReflectionTypeOrNull(
+                            MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                                openParamsForNullability[paramIdx],
+                                ownerOpenDefForNullability,
+                                ownerTypeArgsForNullability,
+                                openMethodForNullability,
+                                symbolicMethodTypeArgs
+                            )
+                                .StripToBareShape(),
+                            $scope.References
+                        )
+                    }
+                    var nonDeferredOk = true
+                    for var p = 0; p < openParamsForNullability.Length; p++ {
+                        if !supplied[p] {
+                            continue
+                        }
+                        let srcIdx = sourceIndexByParam[p]
+                        let isExpandedParamsSlot = hasParams && p == paramsIndex && isExpandedParams
+                        if srcIdx >= 0 && deferred.Contains(srcIdx) && !isExpandedParamsSlot {
+                            continue
+                        }
+                        if !AllMethodTypeParametersResolved(
+                            openParamsForNullability[p].ParameterType,
+                            openMethodForNullability,
+                            combinedSymbolic
+                        ) {
+                            continue
+                        }
+                        let expectedParam = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                            openParamsForNullability[p],
                             ownerOpenDefForNullability,
                             ownerTypeArgsForNullability,
                             openMethodForNullability,
                             symbolicMethodTypeArgs
                         )
-                            .StripToBareShape(),
-                        $scope.References
-                    )
+                        if srcIdx < 0 && !isExpandedParamsSlot {
+                            if receiverType == nil ||
+                                !IsNonDeferredClrReceiverApplicable(
+                                receiver,
+                                receiverType,
+                                openParamsForNullability[p],
+                                expectedParam
+                            ) {
+                                nonDeferredOk = false
+                                break
+                            }
+                        } else if isExpandedParamsSlot {
+                            if VariadicCarriers.GetElementType(expectedParam) is not{} paramsElem {
+                                nonDeferredOk = false
+                                break
+                            }
+                            if srcIdx >= 0 && !deferred.Contains(srcIdx) &&
+                                !IsNonDeferredClrArgumentApplicable(
+                                boundArgs[srcIdx],
+                                openParamsForNullability[p],
+                                paramsElem,
+                                applyAllowNull: false,
+                                allParameters: openParamsForNullability,
+                                call: ce,
+                                allArguments: boundArgs,
+                                argumentOffset: offset,
+                                sourceIndex: srcIdx,
+                                receiver: receiver,
+                                resolveParameterClrType: resolveForwardedParamClrType,
+                                allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
+                            ) {
+                                nonDeferredOk = false
+                                break
+                            }
+                            if expandedParamsSourceIndices != nil {
+                                for extraSrcIdx in expandedParamsSourceIndices {
+                                    if !IsNonDeferredClrArgumentApplicable(
+                                        boundArgs[extraSrcIdx],
+                                        openParamsForNullability[p],
+                                        paramsElem,
+                                        applyAllowNull: false,
+                                        allParameters: openParamsForNullability,
+                                        call: ce,
+                                        allArguments: boundArgs,
+                                        argumentOffset: offset,
+                                        sourceIndex: extraSrcIdx,
+                                        receiver: receiver,
+                                        resolveParameterClrType: resolveForwardedParamClrType,
+                                        allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
+                                    ) {
+                                        nonDeferredOk = false
+                                        break
+                                    }
+                                }
+                            }
+                            if !nonDeferredOk {
+                                break
+                            }
+                        } else if !IsNonDeferredClrArgumentApplicable(
+                            boundArgs[srcIdx],
+                            openParamsForNullability[p],
+                            expectedParam,
+                            allParameters: openParamsForNullability,
+                            call: ce,
+                            allArguments: boundArgs,
+                            argumentOffset: offset,
+                            sourceIndex: srcIdx,
+                            receiver: receiver,
+                            resolveParameterClrType: resolveForwardedParamClrType,
+                            allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
+                        ) {
+                            nonDeferredOk = false
+                            break
+                        }
+                    }
+                    if !nonDeferredOk {
+                        continue
+                    }
                 }
-                var nonDeferredOk = true
-                for var p = 0; p < openParamsForNullability.Length; p++ {
-                    if !supplied[p] {
-                        continue
-                    }
-                    let srcIdx = sourceIndexByParam[p]
-                    let isExpandedParamsSlot = hasParams && p == paramsIndex && isExpandedParams
-                    if srcIdx >= 0 && deferred.Contains(srcIdx) && !isExpandedParamsSlot {
-                        continue
-                    }
-                    if !AllMethodTypeParametersResolved(
-                        openParamsForNullability[p].ParameterType,
-                        openMethodForNullability,
-                        combinedSymbolic
+                let candidateTargets = Dictionary[
+                    int32,
+                    (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])
+                ](lambdaParamIndices.Count)
+                var candidateUsable = true
+                for var k = 0; k < lambdaParamIndices.Count; k++ {
+                    let paramIndex = lambdaParamIndices[k]
+                    let sourceIndex = lambdaSourceIndices[k]
+                    if paramIndex < 0 || paramIndex >= openParamsForNullability.Length || !closed.TryGetValue(
+                        paramIndex,
+                        out var closedParamTypes
                     ) {
-                        continue
+                        candidateUsable = false
+                        break
                     }
-                    let expectedParam = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                        openParamsForNullability[p],
+                    var paramTypeSymbol = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                        openParamsForNullability[paramIndex],
                         ownerOpenDefForNullability,
                         ownerTypeArgsForNullability,
                         openMethodForNullability,
                         symbolicMethodTypeArgs
                     )
-                    if srcIdx < 0 && !isExpandedParamsSlot {
-                        if receiverType == nil ||
-                            !IsNonDeferredClrReceiverApplicable(
-                            receiver,
-                            receiverType,
-                            openParamsForNullability[p],
-                            expectedParam
-                        ) {
-                            nonDeferredOk = false
-                            break
-                        }
-                    } else if isExpandedParamsSlot {
-                        if VariadicCarriers.GetElementType(expectedParam) is not{} paramsElem {
-                            nonDeferredOk = false
-                            break
-                        }
-                        if srcIdx >= 0 && !deferred.Contains(srcIdx) &&
-                            !IsNonDeferredClrArgumentApplicable(
-                            boundArgs[srcIdx],
-                            openParamsForNullability[p],
-                            paramsElem,
-                            applyAllowNull: false,
-                            allParameters: openParamsForNullability,
-                            call: ce,
-                            allArguments: boundArgs,
-                            argumentOffset: offset,
-                            sourceIndex: srcIdx,
-                            receiver: receiver,
-                            resolveParameterClrType: resolveForwardedParamClrType,
-                            allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
-                        ) {
-                            nonDeferredOk = false
-                            break
-                        }
-                        if expandedParamsSourceIndices != nil {
-                            for extraSrcIdx in expandedParamsSourceIndices {
-                                if !IsNonDeferredClrArgumentApplicable(
-                                    boundArgs[extraSrcIdx],
-                                    openParamsForNullability[p],
-                                    paramsElem,
-                                    applyAllowNull: false,
-                                    allParameters: openParamsForNullability,
-                                    call: ce,
-                                    allArguments: boundArgs,
-                                    argumentOffset: offset,
-                                    sourceIndex: extraSrcIdx,
-                                    receiver: receiver,
-                                    resolveParameterClrType: resolveForwardedParamClrType,
-                                    allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
-                                ) {
-                                    nonDeferredOk = false
-                                    break
-                                }
+                    if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramTypeSymbol, out var mergedFn) ||
+                        mergedFn == nil {
+                        if ClrOverloadResolution.IsParamsArrayParameter(openParamsForNullability[paramIndex]) {
+                            paramTypeSymbol = VariadicCarriers.GetElementType(paramTypeSymbol)
+                            if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramTypeSymbol, out mergedFn) {
+                                mergedFn = nil
                             }
-                        }
-                        if !nonDeferredOk {
-                            break
-                        }
-                    } else if !IsNonDeferredClrArgumentApplicable(
-                        boundArgs[srcIdx],
-                        openParamsForNullability[p],
-                        expectedParam,
-                        allParameters: openParamsForNullability,
-                        call: ce,
-                        allArguments: boundArgs,
-                        argumentOffset: offset,
-                        sourceIndex: srcIdx,
-                        receiver: receiver,
-                        resolveParameterClrType: resolveForwardedParamClrType,
-                        allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
-                    ) {
-                        if ClrOverloadResolution.IsParamsArrayParameter(openParamsForNullability[p]) &&
-                            VariadicCarriers.GetElementType(expectedParam) is {} paramsElem &&
-                            IsNonDeferredClrArgumentApplicable(
-                            boundArgs[srcIdx],
-                            openParamsForNullability[p],
-                            paramsElem,
-                            applyAllowNull: false,
-                            allParameters: openParamsForNullability,
-                            call: ce,
-                            allArguments: boundArgs,
-                            argumentOffset: offset,
-                            sourceIndex: srcIdx,
-                            receiver: receiver,
-                            resolveParameterClrType: resolveForwardedParamClrType,
-                            allowOpenDeferredLambdaPlaceholder: !requireNonDeferredApplicability
-                        ) {
-                            continue
-                        }
-                        nonDeferredOk = false
-                        break
-                    }
-                }
-                if !nonDeferredOk {
-                    continue
-                }
-            }
-            let candidateTargets = Dictionary[
-                int32,
-                (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])
-            ](lambdaParamIndices.Count)
-            var candidateUsable = true
-            for var k = 0; k < lambdaParamIndices.Count; k++ {
-                let paramIndex = lambdaParamIndices[k]
-                let sourceIndex = lambdaSourceIndices[k]
-                if paramIndex < 0 || paramIndex >= openParamsForNullability.Length || !closed.TryGetValue(
-                    paramIndex,
-                    out var closedParamTypes
-                ) {
-                    candidateUsable = false
-                    break
-                }
-                var paramTypeSymbol = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                    openParamsForNullability[paramIndex],
-                    ownerOpenDefForNullability,
-                    ownerTypeArgsForNullability,
-                    openMethodForNullability,
-                    symbolicMethodTypeArgs
-                )
-                if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramTypeSymbol, out var mergedFn) ||
-                    mergedFn == nil {
-                    if ClrOverloadResolution.IsParamsArrayParameter(openParamsForNullability[paramIndex]) {
-                        paramTypeSymbol = VariadicCarriers.GetElementType(paramTypeSymbol)
-                        if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramTypeSymbol, out mergedFn) {
+                        } else {
                             mergedFn = nil
                         }
-                    } else {
-                        mergedFn = nil
                     }
-                }
-                if mergedFn == nil || mergedFn.ParameterTypes.Length != closedParamTypes.Length {
-                    candidateUsable = false
-                    break
-                }
-                for pType in mergedFn.ParameterTypes {
-                    if pType == TypeSymbol.Error || ConversionMetadataHelpers.ContainsOpenGenericParameters(pType) {
+                    if mergedFn == nil || mergedFn.ParameterTypes.Length != closedParamTypes.Length {
                         candidateUsable = false
                         break
                     }
+                    for pType in mergedFn.ParameterTypes {
+                        if pType == TypeSymbol.Error || ConversionMetadataHelpers.ContainsOpenGenericParameters(pType) {
+                            candidateUsable = false
+                            break
+                        }
+                    }
+                    if !candidateUsable {
+                        break
+                    }
+                    let targetFn = FunctionTypeSymbol.Get(
+                        mergedFn.ParameterTypes,
+                        default(ImmutableArray[bool]),
+                        TypeSymbol.Object
+                    )
+                    candidateTargets[sourceIndex] = (
+                        targetFn,
+                        GetDelegateTargetRefKinds(paramTypeSymbol, mergedFn.ParameterTypes.Length)
+                    )
                 }
-                if !candidateUsable {
-                    break
+                if !candidateUsable || candidateTargets.Count != deferredIndices.Count {
+                    continue
                 }
-                let targetFn = FunctionTypeSymbol.Get(
-                    mergedFn.ParameterTypes,
-                    default(ImmutableArray[bool]),
-                    TypeSymbol.Object
-                )
-                candidateTargets[sourceIndex] = (
-                    targetFn,
-                    GetDelegateTargetRefKinds(paramTypeSymbol, mergedFn.ParameterTypes.Length)
-                )
-            }
-            if !candidateUsable || candidateTargets.Count != deferredIndices.Count {
-                continue
-            }
-            if agreed == nil {
-                agreed = candidateTargets
-            } else if !PartialLambdaTargetsAgree(
-                agreed,
-                candidateTargets,
-                compareRefKinds: requireNonDeferredApplicability
-            ) {
-                return false
+                if agreed == nil {
+                    agreed = candidateTargets
+                } else if !PartialLambdaTargetsAgree(
+                    agreed,
+                    candidateTargets,
+                    compareRefKinds: requireNonDeferredApplicability
+                ) {
+                    return false
+                }
+                break
             }
         }
         if agreed == nil {
