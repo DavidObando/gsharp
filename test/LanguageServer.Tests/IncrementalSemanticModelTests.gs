@@ -150,7 +150,7 @@ open class IncrementalSemanticModelTests {
         output.WriteLine("Hover: ${phase.Elapsed}")
         sw.Stop()
         output.WriteLine("Feature total: ${sw.Elapsed}")
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Binder.gs LSP features took ${sw.Elapsed}")
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "Binder.gs LSP features took ${sw.Elapsed}")
     }
 
     @Fact
