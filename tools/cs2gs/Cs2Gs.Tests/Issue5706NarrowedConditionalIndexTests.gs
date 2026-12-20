@@ -252,6 +252,26 @@ public static class Demo {
     }
 
     @Fact
+    func NullableReceiver_ExpressionTreeAndEffectfulArgumentRemainRepresentable() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using System.Linq.Expressions;
+public sealed class Holder { public void Use(Expression<Func<int, int>> selector, int value) { } }
+public static class Demo {
+    private static string log = "";
+    private static int Mark() { log += "m"; return 1; }
+    public static string Run() {
+        Holder? holder = null;
+        try { holder!.Use(x => x + 1, Mark()); } catch (NullReferenceException) { log += "!"; }
+        return log;
+    }
+}
+`, strictIl: true, expectedOutput: "m!")
+        Assert.Contains(".Use((x int32) -> x + 1", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
     func NullableDelegateMember_ArgumentEffectsPrecedeTheNullFailure() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable

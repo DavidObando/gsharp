@@ -377,6 +377,13 @@ partial class CSharpToGSharpTranslator {
         // only `...T`, so direct null evidence from EXPANDED arguments must widen
         // that element position without treating a nullable array/carrier as
         private func IsFrozenParamsElement(parameter IParameterSymbol) bool {
+            if ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                parameter,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return true
+            }
             let unreduced = UnreducedDefinition(parameter)
             if this.ObliviousContainerFlowState().IsFrozenParam(unreduced) {
                 return true

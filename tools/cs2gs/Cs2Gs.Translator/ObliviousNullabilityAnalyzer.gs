@@ -5172,7 +5172,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             if nullable {
                 alreadyNullable.Add(key)
             }
-            if SourceDeclarationKeys(original, run.Members).Count == 0 ||
+            if original.DeclaringSyntaxReferences.Length == 0 || SourceDeclarationKeys(
+                original,
+                run.Members
+            ).Count == 0 ||
                 (!nullable && !IsNullArgumentCandidate(original)) {
                 blocked.Add(key)
             }
@@ -5205,6 +5208,36 @@ internal shared class ObliviousNullabilityAnalyzer {
             let count = Math.Min(first.Length, second.Length)
             for var i = 0; i < count; i++ {
                 AddMembers(first[i], second[i])
+                let firstParams = if first[i].DeclaringSyntaxReferences.Length == 0 {
+                    first[i].IsParams
+                } else {
+                    first[i].DeclaringSyntaxReferences.Any(
+                        (reference SyntaxReference) ->
+                        reference.GetSyntax() is ParameterSyntax syntax && syntax.Modifiers.Any(
+                            SyntaxKind.ParamsKeyword
+                        )
+                    )
+                }
+                let secondParams = if second[i].DeclaringSyntaxReferences.Length == 0 {
+                    second[i].IsParams
+                } else {
+                    second[i].DeclaringSyntaxReferences.Any(
+                        (reference SyntaxReference) ->
+                        reference.GetSyntax() is ParameterSyntax syntax && syntax.Modifiers.Any(
+                            SyntaxKind.ParamsKeyword
+                        )
+                    )
+                }
+                if firstParams != secondParams {
+                    let a = Register(first[i])
+                    let b = Register(second[i])
+                    if a != nil {
+                        blocked.Add(a)
+                    }
+                    if b != nil {
+                        blocked.Add(b)
+                    }
+                }
             }
         }
         for graph in run.Members {
@@ -5587,6 +5620,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let candidate = CanonicalNullArgumentKey(keys[0], run)
         if !candidates.Contains(candidate) {
+            return
+        }
+        if !SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, model.Compilation.Assembly) {
+            AddNullArgumentRead(reads, candidate, (false, default(string?)))
             return
         }
         // The whole read: `holder.Stored`, and a call's result for a method.
@@ -7282,6 +7319,35 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    private func IsNullableHierarchyInput(original ISymbol) bool {
+        return original is IParameterSymbol slot &&
+            slot.RefKind == RefKind.None &&
+            !slot.IsParams &&
+            TranslationContext.GetRawCSharpParameterType(slot, RawRoslynTypeReason.PrePassAnalysis) is {} type &&
+            type.IsReferenceType &&
+            NullabilityImportAdapter.IsDeclaredNullable(type) &&
+            (
+            slot.ContainingSymbol is IMethodSymbol{
+                MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation
+            } method &&
+                (
+                method.IsVirtual ||
+                    method.IsOverride ||
+                    method.IsAbstract ||
+                    method.ContainingType.TypeKind == TypeKind.Interface ||
+                    method.ContainingType.AllInterfaces.Length != 0
+            ) ||
+                slot.ContainingSymbol is IPropertySymbol{IsIndexer: true} property &&
+                (
+                property.IsVirtual ||
+                    property.IsOverride ||
+                    property.IsAbstract ||
+                    property.ContainingType.TypeKind == TypeKind.Interface ||
+                    property.ContainingType.AllInterfaces.Length != 0
+            )
+        )
+    }
+
     // Pass 1 (cheap): the declarations some call passes a null literal into.
     // The syntactic prefilter keeps `GetOperation` off every call that has no
     // such argument.
@@ -7360,35 +7426,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         ArgumentWritesNullValue(model, value) &&
                         OriginalNullArgumentDeclaration(parameter) is {} original {
                         let candidate = IsNullArgumentCandidate(original)
-                        let nullableHierarchyInput = original is IParameterSymbol slot &&
-                            slot.RefKind == RefKind.None &&
-                            !slot.IsParams &&
-                            TranslationContext.GetRawCSharpParameterType(
-                            slot,
-                            RawRoslynTypeReason.PrePassAnalysis
-                        ) is {} type &&
-                            type.IsReferenceType &&
-                            NullabilityImportAdapter.IsDeclaredNullable(type) &&
-                            (
-                            slot.ContainingSymbol is IMethodSymbol{
-                                MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation
-                            } method &&
-                                (
-                                method.IsVirtual ||
-                                    method.IsOverride ||
-                                    method.IsAbstract ||
-                                    method.ContainingType.TypeKind == TypeKind.Interface ||
-                                    method.ContainingType.AllInterfaces.Length != 0
-                            ) ||
-                                slot.ContainingSymbol is IPropertySymbol{IsIndexer: true} property &&
-                                (
-                                property.IsVirtual ||
-                                    property.IsOverride ||
-                                    property.IsAbstract ||
-                                    property.ContainingType.TypeKind == TypeKind.Interface ||
-                                    property.ContainingType.AllInterfaces.Length != 0
-                            )
-                        )
+                        let nullableHierarchyInput = IsNullableHierarchyInput(original)
                         if candidate || nullableHierarchyInput {
                             for key in NullArgumentKeys(original) {
                                 if candidate {
@@ -7436,7 +7474,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             let sourceOriginal = OriginalNullArgumentDeclaration(source)
             if targetOriginal is {} targetDeclaration &&
                 sourceOriginal is {} sourceDeclaration &&
-                IsNullArgumentCandidate(targetDeclaration) &&
+                targetDeclaration.DeclaringSyntaxReferences.Length != 0 &&
+                sourceDeclaration.DeclaringSyntaxReferences.Length != 0 &&
+                SymbolEqualityComparer.Default.Equals(targetDeclaration.ContainingAssembly, owner.Assembly) &&
+                SymbolEqualityComparer.Default.Equals(sourceDeclaration.ContainingAssembly, owner.Assembly) &&
+                (IsNullArgumentCandidate(targetDeclaration) || IsNullableHierarchyInput(targetDeclaration)) &&
                 IsNullArgumentCandidate(sourceDeclaration) &&
                 (!(targetDeclaration is IParameterSymbol{IsParams: true}) || paramsElement) &&
                 (

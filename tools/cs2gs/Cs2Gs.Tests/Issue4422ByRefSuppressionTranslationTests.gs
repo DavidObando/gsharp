@@ -201,6 +201,44 @@ public class Runner {
         AssertCompilesWithoutGS0612(printed)
     }
 
+    @Theory
+    @InlineData("out _")
+    @InlineData("out var _")
+    func OutDiscard_DoesNotBlockByReferenceSuppression(discard string) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private static void Use(ref string key, out int value) { value = 0; }
+    public void Go() { Use(ref key!, DISCARD); }
+}`.Replace("DISCARD", discard)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Fact
+    func UnderscoreVariable_IsNotTreatedAsAnOutDiscard() {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? _;
+    private static void Use(ref string key, out string value) { value = "ok"; }
+    public void Go() { Use(ref key!, out _); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+    }
+
     @Fact
     func MethodNamedNameof_DoesNotHideAnotherByReferenceMismatch() {
         let source = `

@@ -145,7 +145,8 @@ partial class CSharpToGSharpTranslator {
                     coordinatedArguments,
                     isExtensionReceiverInArgs,
                     nullableThisExtension,
-                    () -> this.TranslateInvocationCore(invocation, snapshotDelegateTarget)!!
+                    () -> this.TranslateInvocationCore(invocation, snapshotDelegateTarget)!!,
+                    deferReceiverAssertion: deferReceiverAssertion
                 )
             }
             return this.TranslateInvocationCore(invocation, snapshotDelegateTarget)
@@ -2212,6 +2213,16 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     continue
                 }
+                if other.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword) &&
+                    (
+                    other.Expression is DeclarationExpressionSyntax{Designation: DiscardDesignationSyntax} ||
+                        Unparenthesize(other.Expression) is IdentifierNameSyntax{
+                        Identifier: {ValueText: "_"}
+                    } discard &&
+                        this.IsTrueDiscard(discard)
+                ) {
+                    continue
+                }
                 let parameter = this.GetArgumentParameter(other)
                 if other.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
                     parameter != nil &&
@@ -2502,6 +2513,19 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             )
+            if IsNullOrSuppressedNull(argument.Expression) &&
+                targetParameter is IParameterSymbol{IsParams: true} pinnedParams &&
+                ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
+                this.context.Compilation,
+                pinnedParams,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) &&
+                this.TryGetExpandedParamsElementTarget(argument, pinnedParams, out var pinnedElement, out _) &&
+                pinnedElement != nil &&
+                pinnedElement.IsReferenceType &&
+                !NullabilityImportAdapter.IsDeclaredNullable(pinnedElement) {
+                return DefaultValueExpression(this.typeMapper.Map(pinnedElement, this.context, argument.GetLocation()))
+            }
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
                 targetParameter is {} tupleParameter &&
@@ -12688,12 +12712,15 @@ partial class CSharpToGSharpTranslator {
             }
             return op.Arguments.Any(
                 (argument IArgumentOperation) ->
-                argument.ArgumentKind != ArgumentKind.DefaultValue && !this.ArgumentIsInert(argument.Value)
+                argument.ArgumentKind != ArgumentKind.DefaultValue &&
+                    argument.Value.Syntax is not AnonymousFunctionExpressionSyntax &&
+                    !this.ArgumentIsInert(argument.Value)
             )
         }
 
         private func ArgumentIsInert(value IOperation) bool -> switch value {
-            case _ is ILiteralOperation or IDefaultValueOperation: true
+            case _ is ILiteralOperation or IDefaultValueOperation or IAnonymousFunctionOperation: true
+            case delegateCreation is IDelegateCreationOperation when delegateCreation.Target is IAnonymousFunctionOperation: true
             case local is ILocalReferenceOperation: local.Local.RefKind == RefKind.None
             case parameter is IParameterReferenceOperation: parameter.Parameter.RefKind == RefKind.None
             case field is IFieldReferenceOperation: field.Field.IsConst
@@ -12900,7 +12927,8 @@ partial class CSharpToGSharpTranslator {
             nullableThisExtension bool,
             translateCall() -> GExpression,
             overrideExtReceiver GExpression? = nil,
-            overrideExtReceiverType ITypeSymbol? = nil
+            overrideExtReceiverType ITypeSymbol? = nil,
+            deferReceiverAssertion bool = false
         ) GExpression {
             let prologue = List[GStatement]()
             let callExpr = this.BuildCoordinatedHandlerCall(
@@ -12912,7 +12940,8 @@ partial class CSharpToGSharpTranslator {
                 prologue,
                 translateCall,
                 overrideExtReceiver,
-                overrideExtReceiverType
+                overrideExtReceiverType,
+                deferReceiverAssertion
             )
             if prologue.Count == 0 {
                 return callExpr
@@ -12997,7 +13026,8 @@ partial class CSharpToGSharpTranslator {
             prologue List[GStatement],
             translateCall() -> GExpression,
             overrideExtReceiver GExpression? = nil,
-            overrideExtReceiverType ITypeSymbol? = nil
+            overrideExtReceiverType ITypeSymbol? = nil,
+            deferReceiverAssertion bool = false
         ) GExpression {
             let isSourceCallee = switch this.context.SemanticModel.GetOperation(callSyntax) {
                 case invOp is IInvocationOperation: !invOp.TargetMethod.DeclaringSyntaxReferences.IsDefaultOrEmpty
@@ -13233,6 +13263,13 @@ partial class CSharpToGSharpTranslator {
                 for var i = 0; i <= lastSpillIndex; i++ {
                     let argOp = operationArguments[i]
                     if argOp.ArgumentKind == ArgumentKind.DefaultValue || IsEmptyParamsArgument(argOp) {
+                        continue
+                    }
+                    if deferReceiverAssertion &&
+                        lastCoordinatedIndex < 0 &&
+                        argOp.Syntax is ArgumentSyntax lambdaArgument &&
+                        Unparenthesize(lambdaArgument.Expression) is AnonymousFunctionExpressionSyntax lambda &&
+                        this.IsExpressionTreeLambda(lambda) {
                         continue
                     }
                     if i == 0 && isExtensionReceiverInArgs && overrideExtReceiver != nil {

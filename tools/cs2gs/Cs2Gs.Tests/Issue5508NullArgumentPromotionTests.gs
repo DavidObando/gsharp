@@ -247,6 +247,63 @@ public static class Demo {
     }
 
     @Fact
+    func NullableBaseInput_ForwardedNullWidensItsOverride() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Base { public virtual bool Accept(string? parent) => ReferenceEquals(parent, null); }
+public class Derived : Base { public override bool Accept(string child) => ReferenceEquals(child, null); }
+public static class Demo {
+    static bool Forward(Base b, string value) => b.Accept(value);
+    public static string Run() => Forward(new Derived(), null!).ToString();
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("value string?", printed, StringComparison.Ordinal)
+        Assert.Contains("parent string?", printed, StringComparison.Ordinal)
+        Assert.Contains("child string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ParamsElementAndArrayReferenceHierarchy_ArePinnedTogether() {
+        let compilation = Compile("Positions", NullableContextOptions.Enable, nil, ("Positions.cs", `
+public class Base { public virtual int Count(params string[] values) => values.Length; }
+public class Derived : Base { public override int Count(string[] values) => values.Length; }
+public static class Demo { public static int Run() { Base b = new Derived(); return b.Count("a", null!); } }
+`))
+        let parent = compilation.GetTypeByMetadataName("Base")!!
+            .GetMembers("Count")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        let child = compilation.GetTypeByMetadataName("Derived")!!
+            .GetMembers("Count")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        Assert.True(parent.IsParams, "parent must be params")
+        Assert.True(
+            ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(compilation, parent, nil),
+            "parent must be pinned"
+        )
+        Assert.True(
+            ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(compilation, child, nil),
+            "child must be pinned"
+        )
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+public class Base { public virtual int Count(params string[] values) => values.Length; }
+public class Derived : Base { public override int Count(string[] values) => values.Length; }
+public static class Demo {
+    public static string Run() { Base b = new Derived(); return b.Count("a", null!).ToString(); }
+}
+`, strictIl: true, expectedOutput: "2")
+        Assert.DoesNotContain("values ...string?", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("values []string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
     func InterfaceHierarchy_WidensBothImplementations() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
@@ -326,7 +383,7 @@ public class Derived : Base {
     }
 
     @Fact
-    func CrossProjectMetadataReference_ResolvesToTheEmittedBase() {
+    func CrossProjectMetadataReference_PinsTheImportedBase() {
         let library = Compile("Library", NullableContextOptions.Enable, nil, ("Base.cs", `
 public class Base { public virtual bool Accept(string parent) => true; }
 `))
@@ -355,8 +412,8 @@ public class Derived : Base {
             .OfType[IMethodSymbol]()
             .Single()
             .Parameters[0]
-        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
-        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
     }
 
     @Fact
@@ -1172,7 +1229,7 @@ namespace Demo
 
     /// Row 37.
     @Fact
-    func AssemblyKeyedIntermediate_ResolvesToLinkedSourceAtEveryStep() {
+    func PrebuiltReference_DoesNotForwardThroughLinkedSource() {
         let state = `
 namespace Demo
 {
@@ -1206,7 +1263,7 @@ namespace Demo
             )
         )
         Assert.DoesNotContain("Stored!!", printed)
-        Assert.Contains("func Read() Node?", printed)
+        Assert.Contains("func Read() Node -> State.Stored", printed)
     }
 
     /// Row 38.
