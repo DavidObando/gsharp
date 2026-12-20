@@ -2351,7 +2351,15 @@ internal class ConversionClassifier {
                     ) {
                         rejectedArgument
                     } else {
-                        BindImplicitInArgument(location, argument, inPointee, parameter: nil)
+                        BindImplicitInArgument(
+                            location,
+                            argument,
+                            inPointee,
+                            parameter: nil,
+                            importedRefReadonly: RefCapabilities.GetParameterRefKind(
+                                parameters[paramIndex]
+                            ) == RefKind.RefReadOnly
+                        )
                     }
                 } else if parameterType.IsByRef && ByRefStorageMatching.TryGetStorageType(argument) is {} storageType {
                     // Issue #5558: an explicit address at an imported by-reference
@@ -4480,11 +4488,8 @@ internal class ConversionClassifier {
         if parameter != nil && parameter.RefKind != RefKind.None {
             if argument is BoundAddressOfExpression addr {
                 // An in-pointer parameter can instead consume the raw pointer value through an implicit readonly temporary.
-                if addr.IsUnmanaged && (parameter.RefKind is RefKind.In or RefKind.RefReadOnly) && Conversion.Classify(
-                    addr.Type,
-                    expectedType
-                )
-                    .IsImplicit {
+                if addr.IsUnmanaged && RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                    Conversion.Classify(addr.Type, expectedType).IsImplicit {
                     return BindImplicitInArgument(location, argument, expectedType, parameter)
                 }
                 // A ref-kind parameter gives bare address-of its managed-reference context, including inside unsafe code.
@@ -4542,7 +4547,7 @@ internal class ConversionClassifier {
                 // Issue #377: a by-ref interpolated-string handler argument is
                 // lowered to the handler local's address later.
                 return BindConversion(location, argument, expectedType, callParameter: parameter)
-            } else if parameter.RefKind is RefKind.In or RefKind.RefReadOnly {
+            } else if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                 // Issue #4400: an `in` parameter given a plain argument (no
                 // call-site modifier) is passed by readonly reference.
                 return BindImplicitInArgument(location, argument, expectedType, parameter)
@@ -4626,9 +4631,7 @@ internal class ConversionClassifier {
                     storageNullable = true
                     mismatchStorageType = leaf.ReadStorage
                 }
-                if branchParameterNullable &&
-                    parameter.RefKind != RefKind.In &&
-                    parameter.RefKind != RefKind.RefReadOnly &&
+                if branchParameterNullable && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
                     !nestedMismatch &&
                     !storageNullable &&
                     !parameterNullable {
@@ -4660,7 +4663,7 @@ internal class ConversionClassifier {
             reason = "a nested type argument or element differs in nullability, and both views share one object"
         } else if storageNullable && refKind != RefKind.Out {
             reason = "a nil in the storage reaches the callee as a non-null value"
-        } else if parameterNullable && refKind != RefKind.In && refKind != RefKind.RefReadOnly {
+        } else if parameterNullable && !RefCapabilities.IsReadOnlyParameterKind(refKind) {
             reason = "the callee may store nil into storage declared non-null"
         }
         if reason != nil {
@@ -4668,7 +4671,7 @@ internal class ConversionClassifier {
                 "out"
             } else {
                 (
-                    if refKind is RefKind.In or RefKind.RefReadOnly {
+                    if RefCapabilities.IsReadOnlyParameterKind(refKind) {
                         "in"
                     } else {
                         "ref"
@@ -4784,7 +4787,8 @@ internal class ConversionClassifier {
         location TextLocation,
         argument BoundExpression,
         expectedType TypeSymbol,
-        parameter ParameterSymbol?
+        parameter ParameterSymbol?,
+        importedRefReadonly bool = false
     ) BoundExpression {
         var argument = argument
         let isDeferredBranchy = ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out _)
@@ -4811,6 +4815,11 @@ internal class ConversionClassifier {
         let converted = BindConversion(location, argument, expectedType, callParameter: parameter)
         if converted is BoundErrorExpression || converted.Type == TypeSymbol.Error {
             return converted
+        }
+        if (parameter?.RefKind == RefKind.RefReadOnly || importedRefReadonly) &&
+            argument.Syntax != nil &&
+            !(argument.Syntax is RefArgumentExpressionSyntax) {
+            Diagnostics.ReportRefReadonlyArgumentWithoutModifier(location)
         }
         return CreateImplicitInReference(converted, expectedType)
     }
@@ -4867,7 +4876,7 @@ internal class ConversionClassifier {
         if !IsPlainValueArgument(argument) {
             return argument
         }
-        if parameter.RefKind is RefKind.In or RefKind.RefReadOnly {
+        if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
             let value = if argument is BoundDefaultExpression{Type: var defaultType} &&
                 defaultType == TypeSymbol.Error {
                 cast[BoundExpression](BoundDefaultExpression(argument.Syntax, expectedType))
@@ -4963,7 +4972,15 @@ internal class ConversionClassifier {
                 ) {
                     rejectedArgument
                 } else {
-                    BindImplicitInArgument(location, argument, pointeeType, parameter: nil)
+                    BindImplicitInArgument(
+                        location,
+                        argument,
+                        pointeeType,
+                        parameter: nil,
+                        importedRefReadonly: RefCapabilities.GetParameterRefKind(
+                            parameters[paramIndex]
+                        ) == RefKind.RefReadOnly
+                    )
                 }
             } else if paramIndex < parameters.Length && parameterType != nil {
                 if TryRejectClrPlatformContainerArgument(

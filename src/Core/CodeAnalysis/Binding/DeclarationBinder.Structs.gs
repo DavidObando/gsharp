@@ -1333,6 +1333,9 @@ internal partial class DeclarationBinder {
     ) != 0
 
     private func ValidateComImportMembers(syntax StructDeclarationSyntax) {
+        if syntax.Deinitializer is {} deinitializer && $scope.ConditionalCompilation.IsActive(deinitializer) {
+            Diagnostics.ReportComImportManagedMember(deinitializer.DeinitKeyword.Location)
+        }
         for method in $scope.ConditionalCompilation.Filter(syntax.Methods) {
             if method.Body != nil {
                 Diagnostics.ReportComImportManagedMember(method.Identifier.Location)
@@ -1400,6 +1403,9 @@ internal partial class DeclarationBinder {
             )
         )
         if IsComImportClass(structSymbol) {
+            if baseClassSymbol != nil || importedBaseType != nil {
+                Diagnostics.ReportComImportBaseClass(syntax.Identifier.Location)
+            }
             if syntax.HasPrimaryConstructor ||
                 syntax.IsData ||
                 $scope.ConditionalCompilation.Filter(syntax.Constructors).Any() ||

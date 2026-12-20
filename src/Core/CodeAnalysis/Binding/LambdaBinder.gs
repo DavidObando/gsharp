@@ -2832,7 +2832,12 @@ internal class LambdaBinder {
             adapterParameters.Add(parameter)
             var argument BoundExpression = BoundVariableExpression(nil, parameter)
             if refKind != RefKind.None {
-                argument = BoundAddressOfExpression(nil, argument, unmanaged: false, isReadOnly: refKind == RefKind.In)
+                argument = BoundAddressOfExpression(
+                    nil,
+                    argument,
+                    unmanaged: false,
+                    isReadOnly: RefCapabilities.IsReadOnlyParameterKind(refKind)
+                )
             }
             arguments.Add(
                 if refKind == RefKind.None {
@@ -3193,7 +3198,7 @@ internal class LambdaBinder {
                         nil,
                         receiverArgument,
                         unmanaged: false,
-                        isReadOnly: function.Parameters[0].RefKind == RefKind.In
+                        isReadOnly: RefCapabilities.IsReadOnlyParameterKind(function.Parameters[0].RefKind)
                     )
                 } else if !object.ReferenceEquals(receiverArgument.Type, receiverParameterType) {
                     receiverArgument = BoundConversionExpression(nil, receiverParameterType, receiverArgument)
@@ -3230,7 +3235,7 @@ internal class LambdaBinder {
                     nil,
                     argument,
                     unmanaged: false,
-                    isReadOnly: parameter.RefKind == RefKind.In
+                    isReadOnly: RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)
                 )
             }
             arguments.Add(argument)

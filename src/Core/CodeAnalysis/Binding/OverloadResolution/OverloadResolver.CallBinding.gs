@@ -2931,23 +2931,25 @@ internal partial class OverloadResolver {
                     deferredTarget != nil {
                     if MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(expectedType, out _) {
                         let targetedTree = bindExpressionWithTargetType(deferredLambda, expectedType)
-                        boundArguments[i] = if parameter.RefKind == RefKind.In {
+                        boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                             conversions.BindImplicitInArgument(lambdaLoc, targetedTree, expectedType, parameter)
                         } else {
                             targetedTree
                         }
-                        hasErrors |= parameter.RefKind == RefKind.In && boundArguments[i] is BoundErrorExpression
+                        hasErrors |= RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                            boundArguments[i] is BoundErrorExpression
                         continue
                     }
                     let targeted = bindLambdaWithTarget!!(deferredLambda, deferredTarget)
                     // Issue #4400: at an `in` delegate parameter the target-
                     // bound lambda is a value; pass it by readonly reference.
-                    boundArguments[i] = if parameter.RefKind == RefKind.In {
+                    boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                         conversions.BindImplicitInArgument(lambdaLoc, targeted, expectedType, parameter)
                     } else {
                         conversions.BindConversion(lambdaLoc, targeted, expectedType)
                     }
-                    hasErrors |= parameter.RefKind == RefKind.In && boundArguments[i] is BoundErrorExpression
+                    hasErrors |= RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                        boundArguments[i] is BoundErrorExpression
                     continue
                 }
                 boundArguments[i] = (argument = bindExpression(deferredLambda))
@@ -2962,7 +2964,7 @@ internal partial class OverloadResolver {
             } else {
                 default(LambdaExpressionSyntax?)
             }
-            if (parameter.RefKind is RefKind.None or RefKind.In) &&
+            if ((parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind))) &&
                 TryConvertLambdaArgumentWithTarget(
                 argument,
                 expectedType,
@@ -2978,7 +2980,8 @@ internal partial class OverloadResolver {
                 )
                 // Issue #4400: at an `in` delegate parameter the target-typed
                 // lambda is a value; pass it by readonly reference.
-                boundArguments[i] = if parameter.RefKind == RefKind.In && !(typedLambda is BoundErrorExpression) {
+                boundArguments[i] = if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                    !(typedLambda is BoundErrorExpression) {
                     conversions.CreateImplicitInReference(
                         typedLambda,
                         Invariant.Required(

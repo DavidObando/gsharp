@@ -398,7 +398,7 @@ internal partial class ExpressionBinder {
             // ADR-0060: address-of an `in` parameter would let callers write
             // through the pointer, defeating the read-only contract. Report
             // GS0237 instead of the generic "cannot take address of constant".
-            if readOnlyVariable is ParameterSymbol inParam && inParam.RefKind == RefKind.In {
+            if readOnlyVariable is ParameterSymbol inParam && RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(syntax.OperatorToken.Location, inParam.Name)
             } else {
                 Diagnostics.ReportCannotTakeAddressOfConstant(syntax.OperatorToken.Location, readOnlyVariable.Name)
@@ -4923,14 +4923,18 @@ internal partial class ExpressionBinder {
                     var hasRefKindOrReadOnlyMismatch = false
                     if argument.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                        if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                        if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            paramRefKind,
+                            explicitRefKind
+                        ) {
                             hasRefKindOrReadOnlyMismatch = true
                         }
-                    } else if paramRefKind != RefKind.In &&
+                    } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
                         (argument is BoundAddressOfExpression || argument is BoundConditionalAddressExpression) &&
                         RefCapabilities.IsReadOnlyStorage(argument) {
                         hasRefKindOrReadOnlyMismatch = true
-                    } else if paramRefKind != RefKind.In && ConversionClassifier.IsPlainValueArgument(argument) &&
+                    } else if !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
+                        ConversionClassifier.IsPlainValueArgument(argument) &&
                         !ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument) &&
                         !InterpolatedStringHandlerInfo.IsHandlerType(
                         clrParameterType.GetElementType() ?? clrParameterType

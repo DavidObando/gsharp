@@ -286,7 +286,9 @@ internal class MemberLookup {
                 result.Add((property, synthetic, isApplicable))
                 continue
             }
-            if isApplicable && parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+            if isApplicable && parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(
+                parameterRefKind
+            ) {
                 isApplicable = false
             }
             if isApplicable &&
@@ -413,9 +415,13 @@ internal class MemberLookup {
                     let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[paramIndex])
                     if boundArguments[i].Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                        if explicitRefKind != RefKind.None &&
-                            explicitRefKind != parameterRefKind &&
-                            !(explicitRefKind == RefKind.Ref && parameterRefKind == RefKind.In) {
+                        if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                            parameterRefKind,
+                            explicitRefKind
+                        ) &&
+                            !(
+                            explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(parameterRefKind)
+                        ) {
                             candidateApplicable = false
                             break
                         }
@@ -433,7 +439,7 @@ internal class MemberLookup {
                         parameterTypes.Add(parameterType)
                         continue
                     }
-                    if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+                    if parameterRefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(parameterRefKind) {
                         candidateApplicable = false
                         break
                     }

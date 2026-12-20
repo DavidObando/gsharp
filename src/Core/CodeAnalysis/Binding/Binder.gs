@@ -12875,7 +12875,7 @@ partial class Binder {
                 syntax,
                 BoundVariableExpression(syntax, parameter),
                 unmanaged: false,
-                isReadOnly: parameter.RefKind == RefKind.In
+                isReadOnly: RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind)
             )
         }
 

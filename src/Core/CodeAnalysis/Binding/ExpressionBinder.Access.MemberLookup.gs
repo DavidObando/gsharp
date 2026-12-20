@@ -4745,8 +4745,9 @@ internal partial class ExpressionBinder {
                 let selectedIndexer = writeIndexer
                 let paramType = SubstituteIndexerType(selectedIndexer.Parameters[0].Type, writeSubstitution)
                 let ConvertWriteIndex = func () BoundExpression {
-                    if boundIndexOverride != nil &&
-                        selectedIndexer.Parameters[0].RefKind == RefKind.In &&
+                    if boundIndexOverride != nil && RefCapabilities.IsReadOnlyParameterKind(
+                        selectedIndexer.Parameters[0].RefKind
+                    ) &&
                         (boundIndexOverride is BoundAddressOfExpression || boundIndexOverride.Type is ByRefTypeSymbol) {
                         return boundIndexOverride
                     }
@@ -8117,7 +8118,7 @@ internal partial class ExpressionBinder {
                         continue
                     }
                     let rk = cand.Indexer.Parameters[0].RefKind
-                    if rk != RefKind.None && rk != RefKind.In {
+                    if rk != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(rk) {
                         continue
                     }
                     if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -8162,7 +8163,7 @@ internal partial class ExpressionBinder {
                             continue
                         }
                         let rk = p.Parameters[0].RefKind
-                        if rk != RefKind.None && rk != RefKind.In {
+                        if rk != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(rk) {
                             continue
                         }
                         if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -8300,7 +8301,7 @@ internal partial class ExpressionBinder {
         ]()
         for cand in arityUsers {
             var beatenByRelatedByValue = false
-            if cand.Indexer.Parameters[0].RefKind == RefKind.In {
+            if RefCapabilities.IsReadOnlyParameterKind(cand.Indexer.Parameters[0].RefKind) {
                 for other in arityUsers {
                     if other.Indexer.Parameters[0].RefKind == RefKind.None &&
                         (
@@ -10249,7 +10250,7 @@ internal partial class ExpressionBinder {
                     let otherSynth = entry.Key
                     if object.ReferenceEquals(otherSynth, selected) ||
                         otherSynth.Parameters.Length == 0 ||
-                        otherSynth.Parameters[0].RefKind != RefKind.In {
+                        !RefCapabilities.IsReadOnlyParameterKind(otherSynth.Parameters[0].RefKind) {
                         continue
                     }
                     let otherOrigin = entry.Value
@@ -11152,7 +11153,7 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        if param.RefKind != RefKind.None && param.RefKind != RefKind.In {
+        if param.RefKind != RefKind.None && !RefCapabilities.IsReadOnlyParameterKind(param.RefKind) {
             return false
         }
         if indexArg is BoundDefaultExpression && indexArg.Type == TypeSymbol.Error {

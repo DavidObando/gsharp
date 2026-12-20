@@ -10913,7 +10913,7 @@ internal partial class StatementBinder {
             // Aliasing a read-only binding would let the alias mutate it; mirror
             // the existing `&readonly` rejection (GS9005 / GS0237 for `in`).
             if initializer is BoundVariableExpression{Variable: ParameterSymbol inParam} &&
-                inParam.RefKind == RefKind.In {
+                RefCapabilities.IsReadOnlyParameterKind(inParam.RefKind) {
                 Diagnostics.ReportCannotAssignToInParameter(refModifierLoc, inParam.Name)
             } else {
                 Diagnostics.ReportCannotTakeAddressOfConstant(refModifierLoc, syntax.Initializer!!.ToString())

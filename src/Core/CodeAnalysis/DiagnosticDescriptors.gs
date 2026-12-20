@@ -10,7 +10,7 @@ internal shared class DiagnosticDescriptors {
     internal const ObsoleteUseDetailMessageFormat string = ": '{0}'"
     internal const EntryPointNameCaseHintMessageFormat string = " Did you mean 'Main'? Entry-point names are case-sensitive, so '{0}' is not an entry point."
     internal let ComImportRequiresGuid DiagnosticDescriptor = DiagnosticDescriptor(
-        "GS0651",
+        "GS0655",
         DiagnosticSeverity.Error,
         "A @ComImport type must also have a @Guid attribute."
     )
@@ -28,6 +28,16 @@ internal shared class DiagnosticDescriptors {
         "GS0654",
         DiagnosticSeverity.Error,
         "A @ComImport class member must be abstract or external."
+    )
+    internal let ComImportBaseClass DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0656",
+        DiagnosticSeverity.Error,
+        "A @ComImport class cannot declare an explicit base class."
+    )
+    internal let RefReadonlyArgumentWithoutModifier DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0657",
+        DiagnosticSeverity.Warning,
+        "An argument to a 'ref readonly' parameter should be passed with 'in' or 'ref'."
     )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",

@@ -1944,7 +1944,13 @@ internal partial class OverloadResolver {
             } else {
                 default(LambdaExpressionSyntax?)
             }
-            if (extension.Parameters[i + 1].RefKind is RefKind.None or RefKind.In) &&
+            if (
+                (
+                    extension.Parameters[i + 1].RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(
+                        extension.Parameters[i + 1].RefKind
+                    )
+                )
+            ) &&
                 TryConvertLambdaArgumentWithTarget(
                 permutedArgument,
                 expectedType,
@@ -2543,7 +2549,7 @@ internal partial class OverloadResolver {
             } else {
                 default(LambdaExpressionSyntax?)
             }
-            if (parameter.RefKind is RefKind.None or RefKind.In) &&
+            if ((parameter.RefKind == RefKind.None || RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind))) &&
                 TryConvertLambdaArgumentWithTarget(
                 permutedArguments[i],
                 expectedType,

@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
+import Microsoft.CodeAnalysis.CSharp
 import System
 import System.Collections.Generic
 import System.IO
@@ -259,7 +260,7 @@ public class ImportedClass { }`, "comclass6599cs")
         let source = "import System.Runtime.InteropServices\n@ComImport\npublic " + kind + " Missing { }"
         let (code, output) = fixture.TryCompile(source, "missingguid6599", false)
         Assert.NotEqual(0, code)
-        Assert.Contains("(2,1,2,11): error GS0651", output)
+        Assert.Contains("(2,1,2,11): error GS0655", output)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "missingguid6599.dll")))
     }
 
@@ -468,6 +469,54 @@ func Bad(in value int32) { Api.Write(in value) }`, "readonlybad6599", false, "/r
         Assert.Contains("error GS", badOutput)
     }
 
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func RefReadonlyConvertedConstants_AreAccepted(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace ReadonlyConstants6599 {
+    public class Api {
+        public long Long(ref readonly long value) => value;
+        public byte Byte(ref readonly byte value) => value;
+    }
+}`, "ReadonlyConstants6599")
+        let (code, output) = fixture.TryCompile(`import System
+import ReadonlyConstants6599
+let api = Api()
+Console.WriteLine(api.Long(42))
+Console.WriteLine(api.Byte(42))`, "readonlyconstantsconsumer6599", true, "/r:" + producer)
+        Assert.True(code == 0, output)
+        Assert.Equal(2, output.Split("warning GS0657", StringSplitOptions.None).Length - 1)
+        Assert.Equal("42\n42\n", fixture.Run(Path.Combine(fixture.Directory, "readonlyconstantsconsumer6599.dll")))
+        let (explicitCode, explicitOutput) = fixture.TryCompile(`import ReadonlyConstants6599
+let api = Api()
+var value int64 = 42
+api.Long(in value)
+api.Long(ref value)`, "readonlyexplicit6599", true, "/r:" + producer)
+        Assert.True(explicitCode == 0, explicitOutput)
+        Assert.DoesNotContain("GS0657", explicitOutput)
+        let refs = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator).Select(
+            (path string) -> cast[Microsoft.CodeAnalysis.MetadataReference](
+                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)
+            )
+        )
+        let cs = CSharpCompilation.Create(
+            "ReadonlyConstantsOracle6599",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`class Api {
+    long Long(ref readonly long value) => value;
+    byte Byte(ref readonly byte value) => value;
+    void Test() { Long(42); Byte(42); }
+}`)},
+            refs,
+            CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
+        )
+        Assert.Equal(
+            2,
+            cs.GetDiagnostics().Count((diagnostic Microsoft.CodeAnalysis.Diagnostic) -> diagnostic.Id == "CS9193")
+        )
+    }
+
     @Fact
     func InOutRef_IsNotAnOutDeconstructionSlot() {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -496,6 +545,7 @@ let (a, b) = Bad()`, "deconstructbad6599", true, "/r:" + producer)
     @InlineData("public prop P int32 { get { return 1 } }")
     @InlineData("public prop P int32 { get; set; }")
     @InlineData("public event E System.EventHandler?")
+    @InlineData("deinit { }")
     @InlineData("shared { public func M() void { } }")
     @InlineData("shared { @LibraryImport(\"native\") public func M() void; }")
     func ComImportManagedMember_IsRejected(member string) {
@@ -534,6 +584,32 @@ let (a, b) = Bad()`, "deconstructbad6599", true, "/r:" + producer)
         let (code, output) = fixture.TryCompile(source, "compartial6599", false)
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0654", output)
+    }
+
+    @Theory
+    @InlineData("open class Base { }", "Base")
+    @InlineData("", "System.Exception")
+    func ComImportExplicitBase_IsRejected(declaration string, baseType string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\n" +
+            declaration +
+            "\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
+            "public class Imported : " +
+            baseType +
+            " { }"
+        let (code, output) = fixture.TryCompile(source, "combase6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0656", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "combase6599.dll")))
+    }
+
+    @Fact
+    func ComImportInterfaceImplementation_IsAllowed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        fixture.Compile(`import System.Runtime.InteropServices
+public interface IMarker { }
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public class Imported : IMarker { }`, "cominterface6599", false)
     }
 
     @Fact

@@ -1198,21 +1198,22 @@ internal partial class OverloadResolver {
                 functionType.ParameterTypes[slot]
             }
             if paramRefKind != RefKind.None {
-                if explicitRefKind != RefKind.None && explicitRefKind != paramRefKind {
+                if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                    paramRefKind,
+                    explicitRefKind
+                ) {
                     return false
                 }
                 let hasAddress = isByRefArgument ||
                     argument is BoundAddressOfExpression ||
                     argument is BoundConditionalAddressExpression
-                if hasAddress && paramRefKind != RefKind.In && argument != nil && RefCapabilities.IsReadOnlyStorage(
-                    argument
-                ) {
+                if hasAddress && !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) &&
+                    argument != nil &&
+                    RefCapabilities.IsReadOnlyStorage(argument) {
                     return false
                 }
-                if (paramRefKind != RefKind.In || hasAddress) && ByRefStorageMatching.TryGetStorageType(
-                    argument,
-                    paramRefKind
-                ) is {} storageType {
+                if (!RefCapabilities.IsReadOnlyParameterKind(paramRefKind) || hasAddress) &&
+                    ByRefStorageMatching.TryGetStorageType(argument, paramRefKind) is {} storageType {
                     if !TypeSymbol.ContainsTypeParameter(paramType) && ByRefStorageMatching.IsExactStorageMatch(
                         storageType,
                         paramType
@@ -1221,7 +1222,7 @@ internal partial class OverloadResolver {
                     }
                     continue
                 }
-                if !hasAddress && paramRefKind != RefKind.In {
+                if !hasAddress && !RefCapabilities.IsReadOnlyParameterKind(paramRefKind) {
                     return false
                 }
                 if hasAddress {
@@ -2330,7 +2331,7 @@ internal partial class OverloadResolver {
                 // nullability, as in C#.
                 if cand.Parameters[slot + parameterOffset].RefKind != RefKind.None &&
                     (
-                    cand.Parameters[slot + parameterOffset].RefKind != RefKind.In ||
+                    !RefCapabilities.IsReadOnlyParameterKind(cand.Parameters[slot + parameterOffset].RefKind) ||
                         boundArguments[i]?.Type is ByRefTypeSymbol
                 ) &&
                     ByRefStorageMatching.TryGetStorageType(
@@ -2662,16 +2663,13 @@ internal partial class OverloadResolver {
                     boundArguments[i]?.Type is ByRefTypeSymbol ||
                     boundArguments[i] is BoundAddressOfExpression ||
                     boundArguments[i] is BoundConditionalAddressExpression
-                if hasAddress &&
-                    parameter.RefKind != RefKind.In &&
+                if hasAddress && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
                     boundArguments[i] != nil &&
                     RefCapabilities.IsReadOnlyStorage(boundArguments[i]) {
                     return false
                 }
-                if (parameter.RefKind != RefKind.In || hasAddress) && ByRefStorageMatching.TryGetStorageType(
-                    boundArguments[i],
-                    parameter.RefKind
-                ) is {} storageType {
+                if (!RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) || hasAddress) &&
+                    ByRefStorageMatching.TryGetStorageType(boundArguments[i], parameter.RefKind) is {} storageType {
                     let byRefParameterType = if substitution != nil {
                         GSharp.Core.CodeAnalysis.Binding.Binder.SubstituteType(parameter.Type, substitution)
                     } else {
@@ -2683,7 +2681,7 @@ internal partial class OverloadResolver {
                     }
                     continue
                 }
-                if !hasAddress && parameter.RefKind != RefKind.In {
+                if !hasAddress && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                     return false
                 }
                 if hasAddress {
@@ -3385,12 +3383,12 @@ internal partial class OverloadResolver {
             let hasAddress = isByRefArgument ||
                 argument is BoundAddressOfExpression ||
                 argument is BoundConditionalAddressExpression
-            if hasAddress && parameter.RefKind != RefKind.In && argument != nil && RefCapabilities.IsReadOnlyStorage(
-                argument
-            ) {
+            if hasAddress && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) &&
+                argument != nil &&
+                RefCapabilities.IsReadOnlyStorage(argument) {
                 return false
             }
-            if !hasAddress && parameter.RefKind != RefKind.In {
+            if !hasAddress && !RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
                 return false
             }
         }

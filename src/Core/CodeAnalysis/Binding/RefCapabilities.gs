@@ -737,7 +737,7 @@ internal shared class RefCapabilities {
                 effective
             }
         }
-        if parameter.RefKind is RefKind.Ref or RefKind.In or RefKind.RefReadOnly {
+        if (parameter.RefKind == RefKind.Ref || IsReadOnlyParameterKind(parameter.RefKind)) {
             return ParameterRefScope.Caller
         }
         return effective

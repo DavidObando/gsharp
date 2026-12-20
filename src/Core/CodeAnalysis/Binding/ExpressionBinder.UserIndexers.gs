@@ -554,7 +554,7 @@ internal partial class ExpressionBinder {
             } else {
                 conversions.BindCallArgumentWithRefKind(location, bound, parameterType, parameter, argumentIndex + 1)
             }
-        } else if parameter.RefKind == RefKind.In {
+        } else if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
             var bound BoundExpression
             if preBound != nil &&
                 !IsDeferredBranchyArgumentPlaceholder(preBound, out _) &&
@@ -719,7 +719,7 @@ internal partial class ExpressionBinder {
             }
         }
         let defaultArgument = OverloadResolver.CreateOptionalUserDefaultArgument(parameter, parameterType, callerInfo)
-        if parameter.RefKind == RefKind.In {
+        if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) {
             return conversions.CreateImplicitInReference(defaultArgument, parameterType)
         }
         return defaultArgument

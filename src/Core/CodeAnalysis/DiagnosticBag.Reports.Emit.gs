@@ -459,6 +459,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     internal func ReportComImportInstanceInitialization(location TextLocation) ->
     Report(location, DiagnosticDescriptors.ComImportInstanceInitialization)
 
+    internal func ReportRefReadonlyArgumentWithoutModifier(location TextLocation) ->
+    Report(location, DiagnosticDescriptors.RefReadonlyArgumentWithoutModifier)
+
+    internal func ReportComImportBaseClass(location TextLocation) ->
+    Report(location, DiagnosticDescriptors.ComImportBaseClass)
+
     internal func ReportComImportManagedMember(location TextLocation) ->
     Report(location, DiagnosticDescriptors.ComImportManagedMember)
 

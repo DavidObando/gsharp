@@ -6889,9 +6889,9 @@ internal shared class ClrOverloadResolution {
                         conv = ImplicitConversionKind.InterpolatedStringToFormattable
                     } else if constantNarrowingArgumentCheck != nil &&
                         (
-                        !paramTypes[i].IsByRef || RefCapabilities.GetParameterRefKind(
-                            parameters[paramIndex]
-                        ) == RefKind.In
+                        !paramTypes[i].IsByRef || RefCapabilities.IsReadOnlyParameterKind(
+                            RefCapabilities.GetParameterRefKind(parameters[paramIndex])
+                        )
                     ) &&
                         constantNarrowingArgumentCheck(i, paramTypes[i]) {
                         // Issue #1311: a constant integer argument that fits a
@@ -6904,9 +6904,9 @@ internal shared class ClrOverloadResolution {
                         conv = ImplicitConversionKind.ConstantNarrowing
                     } else if structuralProjectionArgumentCheck != nil &&
                         (
-                        !paramTypes[i].IsByRef || RefCapabilities.GetParameterRefKind(
-                            parameters[paramIndex]
-                        ) == RefKind.In
+                        !paramTypes[i].IsByRef || RefCapabilities.IsReadOnlyParameterKind(
+                            RefCapabilities.GetParameterRefKind(parameters[paramIndex])
+                        )
                     ) &&
                         structuralProjectionArgumentCheck(i, paramTypes[i]) {
                         // Issue #4006: the same question the #3989 gate above
