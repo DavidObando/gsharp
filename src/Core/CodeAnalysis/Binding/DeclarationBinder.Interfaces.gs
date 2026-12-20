@@ -735,15 +735,16 @@ internal partial class DeclarationBinder {
                 // they emit as real CustomAttribute rows on the interface
                 // PropertyDef, mirroring the class-property path.
                 if !propSyntax.Annotations.IsDefaultOrEmpty {
-                    propSymbol.SetAttributes(
-                        BindAttributes(
-                            propSyntax.Annotations,
-                            AttributeTargetKind.Property,
-                            Binder.PropertyDeclarationAllowedTargets,
-                            "a property declaration",
-                            AttributeTargets.Property
-                        )
+                    let propertyAttributes = BindAttributes(
+                        propSyntax.Annotations,
+                        AttributeTargetKind.Property,
+                        Binder.PropertyDeclarationAllowedTargets,
+                        "a property declaration",
+                        AttributeTargets.Property
                     )
+                    propSymbol.SetAttributes(propertyAttributes)
+                    this.AddMethodTargetAttributes(propertyAttributes, propSymbol.GetterSymbol)
+                    this.AddMethodTargetAttributes(propertyAttributes, propSymbol.SetterSymbol)
                     ValidateUnscopedRefPlacement(propSymbol, interfaceSymbol)
                 }
                 propertiesBuilder.Add(propSymbol)
@@ -827,15 +828,17 @@ internal partial class DeclarationBinder {
                 // emit as CustomAttribute rows on the interface EventDef,
                 // mirroring the class-event path.
                 if !eventSyntax.Annotations.IsDefaultOrEmpty {
-                    eventSymbol.SetAttributes(
-                        BindAttributes(
-                            eventSyntax.Annotations,
-                            AttributeTargetKind.Event,
-                            Binder.EventDeclarationAllowedTargets,
-                            "an event declaration",
-                            AttributeTargets.Event
-                        )
+                    let eventAttributes = BindAttributes(
+                        eventSyntax.Annotations,
+                        AttributeTargetKind.Event,
+                        Binder.EventDeclarationAllowedTargets,
+                        "an event declaration",
+                        AttributeTargets.Event
                     )
+                    eventSymbol.SetAttributes(eventAttributes)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.AddMethodSymbol)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.RemoveMethodSymbol)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.RaiseMethodSymbol)
                 }
                 eventsBuilder.Add(eventSymbol)
             }

@@ -268,6 +268,13 @@ internal class TypeDefEmitter {
             if (field.OriginalDefinition ?? field).MarshalAsMetadata != nil {
                 attrs |= FieldAttributes.HasFieldMarshal
             }
+            attrs |= FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    KnownAttributes.GetFieldMarshallingAttributes(field),
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let handle = this
                 .emitCtx
                 .Metadata
@@ -327,6 +334,13 @@ internal class TypeDefEmitter {
             if prop.BackingField!!.IsReadOnly {
                 attributes |= FieldAttributes.InitOnly
             }
+            attributes |= FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    KnownAttributes.GetFieldMarshallingAttributes(prop.BackingField!!),
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             attributes = WithFieldMarshalling(prop.BackingField!!, attributes)
             let backingHandle = this
                 .emitCtx
@@ -364,11 +378,18 @@ internal class TypeDefEmitter {
             // field would reject at runtime (FieldAccessException); `family`
             // grants the necessary derived-class (and cross-assembly subclass)
             // access while still hiding the field from unrelated types.
+            let fieldAttributes = FieldAttributes.Family | FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    KnownAttributes.GetFieldMarshallingAttributes(ev.BackingField!!),
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let backingHandle = this
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Family),
+                attributes: WithFieldMarshalling(ev.BackingField!!, fieldAttributes),
                 name: this.emitCtx.Metadata.GetOrAddString(ev.BackingField!!.Name),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
             )
@@ -397,6 +418,13 @@ internal class TypeDefEmitter {
                 if (staticField.OriginalDefinition ?? staticField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
+                attrs |= FieldAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        staticField.Attributes,
+                        AttributeTargetKind.Field,
+                        PseudoAttributeMetadataKind.Field
+                    )
+                )
                 let handle = this
                     .emitCtx
                     .Metadata
@@ -432,6 +460,13 @@ internal class TypeDefEmitter {
                 if (constField.OriginalDefinition ?? constField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
+                attrs |= FieldAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        constField.Attributes,
+                        AttributeTargetKind.Field,
+                        PseudoAttributeMetadataKind.Field
+                    )
+                )
                 let handle = this
                     .emitCtx
                     .Metadata
@@ -463,14 +498,18 @@ internal class TypeDefEmitter {
                 structSym,
                 prop.BackingField!!
             )
+            let backingAttributes = FieldAttributes.Assembly | FieldAttributes.Static | FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    KnownAttributes.GetFieldMarshallingAttributes(prop.BackingField!!),
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let backingHandle = this
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: WithFieldMarshalling(
-                    prop.BackingField!!,
-                    FieldAttributes.Assembly | FieldAttributes.Static
-                ),
+                attributes: WithFieldMarshalling(prop.BackingField!!, backingAttributes),
                 name: this.emitCtx.Metadata.GetOrAddString(backingName),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
             )
@@ -492,11 +531,18 @@ internal class TypeDefEmitter {
             let sigBlob = BlobBuilder()
             this.encodeTypeSymbol(BlobEncoder(sigBlob).FieldSignature(), ev.Type)
             let backingName = ExplicitInterfaceMetadataNaming.GetBackingFieldMetadataName(structSym, ev.BackingField!!)
+            let backingAttributes = FieldAttributes.Private | FieldAttributes.Static | FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    KnownAttributes.GetFieldMarshallingAttributes(ev.BackingField!!),
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let backingHandle = this
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Private | FieldAttributes.Static),
+                attributes: WithFieldMarshalling(ev.BackingField!!, backingAttributes),
                 name: this.emitCtx.Metadata.GetOrAddString(backingName),
                 signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
             )
@@ -614,6 +660,13 @@ internal class TypeDefEmitter {
             ) | TypeAttributes.BeforeFieldInit | typeAccessibility
             baseType = this.wellKnown.ValueTypeRef
         }
+        typeAttrs |= TypeAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                structSym.Attributes,
+                AttributeTargetKind.Type,
+                PseudoAttributeMetadataKind.Type
+            )
+        )
         return (typeAttrs, baseType)
     }
 
@@ -721,6 +774,13 @@ internal class TypeDefEmitter {
             if (field.OriginalDefinition ?? field).MarshalAsMetadata != nil {
                 attrs |= FieldAttributes.HasFieldMarshal
             }
+            attrs |= FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    KnownAttributes.GetFieldMarshallingAttributes(field),
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let handle = this
                 .emitCtx
                 .Metadata
@@ -776,6 +836,13 @@ internal class TypeDefEmitter {
             typeAttrs = TypeAttributes.SequentialLayout | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.BeforeFieldInit | TypeAttributes.NestedPrivate
             baseType = this.wellKnown.ValueTypeRef
         }
+        typeAttrs |= TypeAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                structSym.Attributes,
+                AttributeTargetKind.Type,
+                PseudoAttributeMetadataKind.Type
+            )
+        )
         // Nested types have no namespace in ECMA-335 metadata.
         // ADR-0140 / issue #2131: drop `beforefieldinit` on a nested type that
         // declares a `shared { init { … } }` static-initializer block.
@@ -849,7 +916,13 @@ internal class TypeDefEmitter {
         } else {
             this.emitCtx.Metadata.GetOrAddString(enumSym.PackageName ?? string.Empty)
         }
-        let typeAttrs = TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.AutoLayout | (
+        let typeAttrs = TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.AutoLayout | TypeAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                enumSym.Attributes,
+                AttributeTargetKind.Type,
+                PseudoAttributeMetadataKind.Type
+            )
+        ) | (
             if enumNested {
                 AccessibilityMap.MapNestedTypeAccessibility(enumSym.Accessibility)
             } else {
@@ -909,6 +982,13 @@ internal class TypeDefEmitter {
             if member.MarshalAsMetadata != nil {
                 attributes |= FieldAttributes.HasFieldMarshal
             }
+            attributes |= FieldAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    member.Attributes,
+                    AttributeTargetKind.Field,
+                    PseudoAttributeMetadataKind.Field
+                )
+            )
             let memberFieldHandle = this
                 .emitCtx
                 .Metadata
@@ -948,7 +1028,13 @@ internal class TypeDefEmitter {
         } else {
             this.emitCtx.Metadata.GetOrAddString(ifaceSym.PackageName ?? string.Empty)
         }
-        let typeAttrs = TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | (
+        let typeAttrs = TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.AutoLayout | TypeAttributes.AnsiClass | TypeAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                ifaceSym.Attributes,
+                AttributeTargetKind.Type,
+                PseudoAttributeMetadataKind.Type
+            )
+        ) | (
             if ifaceNested {
                 AccessibilityMap.MapNestedTypeAccessibility(ifaceSym.Accessibility)
             } else {
@@ -990,6 +1076,13 @@ internal class TypeDefEmitter {
                 if (staticField.OriginalDefinition ?? staticField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
+                attrs |= FieldAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        staticField.Attributes,
+                        AttributeTargetKind.Field,
+                        PseudoAttributeMetadataKind.Field
+                    )
+                )
                 let fieldHandle = this
                     .emitCtx
                     .Metadata
@@ -1066,9 +1159,13 @@ internal class TypeDefEmitter {
         let firstFieldHandle = MetadataTokens.FieldDefinitionHandle(
             this.emitCtx.Metadata.GetRowCount(TableIndex.Field) + 1
         )
-        let typeAttrs = TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.AutoLayout | AccessibilityMap.MapTypeAccessibility(
-            delegateSym.Accessibility
-        )
+        let typeAttrs = TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.AutoLayout | TypeAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                delegateSym.Attributes,
+                AttributeTargetKind.Type,
+                PseudoAttributeMetadataKind.Type
+            )
+        ) | AccessibilityMap.MapTypeAccessibility(delegateSym.Accessibility)
         let delegateTypeDef = this
             .emitCtx
             .Metadata
@@ -1297,13 +1394,27 @@ internal class TypeDefEmitter {
         let returnHandle = this.AddReturnRow(nullability, method.Type, method.ReturnRefKind, method)
         var firstParamHandle = this.AddRefKindAwareParameterRows(method.Parameters, out var paramHandles)
         firstParamHandle = returnHandle ?? firstParamHandle
-        let attrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot
+        var attrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot
+        attrs |= MethodAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                method.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.Method
+            )
+        )
+        let implAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                method.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.MethodImpl
+            )
+        )
         let handle = this
             .emitCtx
             .Metadata
             .AddMethodDefinition(
             attributes: attrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            implAttributes: implAttrs,
             name: this.emitCtx.Metadata.GetOrAddString(method.Name),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: -1,
@@ -1346,8 +1457,25 @@ internal class TypeDefEmitter {
             return nil
         }
         var attributes = attributes
-        if owner is FunctionSymbol function && function.ReturnMarshalAsMetadata != nil {
-            attributes |= ParameterAttributes.HasFieldMarshal
+        if owner is FunctionSymbol function {
+            if function.ReturnMarshalAsMetadata != nil {
+                attributes |= ParameterAttributes.HasFieldMarshal
+            }
+            attributes |= ParameterAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    function.Attributes,
+                    AttributeTargetKind.Return,
+                    PseudoAttributeMetadataKind.Parameter
+                )
+            )
+        } else if owner is DelegateTypeSymbol delegateType {
+            attributes |= ParameterAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    delegateType.Attributes,
+                    AttributeTargetKind.Return,
+                    PseudoAttributeMetadataKind.Parameter
+                )
+            )
         }
         let handle = ParameterMetadataEmitter.AddReturnParameter(this.emitCtx, attributes)
         if returnRefKind == RefKind.RefReadOnly {
@@ -1439,6 +1567,20 @@ internal class TypeDefEmitter {
         var firstParamHandle = this.AddRefKindAwareParameterRows(method.Parameters, out var paramHandles)
         firstParamHandle = returnHandle ?? firstParamHandle
         var attrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.NewSlot
+        attrs |= MethodAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                method.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.Method
+            )
+        )
+        let implAttrs = MethodImplAttributes.IL | MethodImplAttributes.Managed | MethodImplAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                method.Attributes,
+                AttributeTargetKind.Method,
+                PseudoAttributeMetadataKind.MethodImpl
+            )
+        )
         if !hasBody {
             attrs |= MethodAttributes.Abstract
         }
@@ -1447,7 +1589,7 @@ internal class TypeDefEmitter {
             .Metadata
             .AddMethodDefinition(
             attributes: attrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            implAttributes: implAttrs,
             name: this.emitCtx.Metadata.GetOrAddString(method.Name),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
             bodyOffset: if hasBody {

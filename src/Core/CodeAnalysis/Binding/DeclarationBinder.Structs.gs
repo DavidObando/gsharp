@@ -2780,15 +2780,16 @@ internal partial class DeclarationBinder {
                 }
                 // Bind annotations
                 if !propSyntax.Annotations.IsDefaultOrEmpty {
-                    propertySymbol.SetAttributes(
-                        BindAttributes(
-                            propSyntax.Annotations,
-                            AttributeTargetKind.Property,
-                            Binder.PropertyDeclarationAllowedTargets,
-                            "a property declaration",
-                            AttributeTargets.Property
-                        )
+                    let propertyAttributes = BindAttributes(
+                        propSyntax.Annotations,
+                        AttributeTargetKind.Property,
+                        Binder.PropertyDeclarationAllowedTargets,
+                        "a property declaration",
+                        AttributeTargets.Property
                     )
+                    propertySymbol.SetAttributes(propertyAttributes)
+                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.GetterSymbol)
+                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.SetterSymbol)
                 }
                 // ADR-0184: runs AFTER the accessor symbols are built above,
                 // which is what lets it push @UnscopedRef down onto them and
@@ -2805,6 +2806,20 @@ internal partial class DeclarationBinder {
                 structSymbol.SetInheritedPositionalProperties(inheritedPositionalBuilder.ToImmutable())
             }
             structSymbol.SetProperties(propertiesBuilder.ToImmutable())
+        }
+    }
+
+    private func AddMethodTargetAttributes(attributes ImmutableArray[BoundAttribute], accessor FunctionSymbol?) {
+        if accessor == nil || attributes.IsDefaultOrEmpty {
+            return
+        }
+        let methodAttributes = attributes.Where(
+            (attribute BoundAttribute) ->
+            attribute.Target == AttributeTargetKind.Method
+        )
+            .ToImmutableArray()
+        if !methodAttributes.IsDefaultOrEmpty {
+            accessor.SetAttributes(accessor.Attributes.AddRange(methodAttributes))
         }
     }
 
@@ -3035,15 +3050,17 @@ internal partial class DeclarationBinder {
                 }
                 // Bind annotations
                 if !eventSyntax.Annotations.IsDefaultOrEmpty {
-                    eventSymbol.SetAttributes(
-                        BindAttributes(
-                            eventSyntax.Annotations,
-                            AttributeTargetKind.Event,
-                            Binder.EventDeclarationAllowedTargets,
-                            "an event declaration",
-                            AttributeTargets.Event
-                        )
+                    let eventAttributes = BindAttributes(
+                        eventSyntax.Annotations,
+                        AttributeTargetKind.Event,
+                        Binder.EventDeclarationAllowedTargets,
+                        "an event declaration",
+                        AttributeTargets.Event
                     )
+                    eventSymbol.SetAttributes(eventAttributes)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.AddMethodSymbol)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.RemoveMethodSymbol)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.RaiseMethodSymbol)
                 }
                 eventsBuilder.Add(eventSymbol)
             }
@@ -3828,15 +3845,16 @@ internal partial class DeclarationBinder {
                     }
                 }
                 if !propSyntax.Annotations.IsDefaultOrEmpty {
-                    propertySymbol.SetAttributes(
-                        BindAttributes(
-                            propSyntax.Annotations,
-                            AttributeTargetKind.Property,
-                            Binder.PropertyDeclarationAllowedTargets,
-                            "a property declaration",
-                            AttributeTargets.Property
-                        )
+                    let propertyAttributes = BindAttributes(
+                        propSyntax.Annotations,
+                        AttributeTargetKind.Property,
+                        Binder.PropertyDeclarationAllowedTargets,
+                        "a property declaration",
+                        AttributeTargets.Property
                     )
+                    propertySymbol.SetAttributes(propertyAttributes)
+                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.GetterSymbol)
+                    this.AddMethodTargetAttributes(propertyAttributes, propertySymbol.SetterSymbol)
                     ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 }
                 Binder.AttachDocumentation(propertySymbol, propSyntax)
@@ -3967,15 +3985,17 @@ internal partial class DeclarationBinder {
                     eventSymbol.RaiseMethodSymbol!!.StaticOwnerType = structSymbol
                 }
                 if !eventSyntax.Annotations.IsDefaultOrEmpty {
-                    eventSymbol.SetAttributes(
-                        BindAttributes(
-                            eventSyntax.Annotations,
-                            AttributeTargetKind.Event,
-                            Binder.EventDeclarationAllowedTargets,
-                            "an event declaration",
-                            AttributeTargets.Event
-                        )
+                    let eventAttributes = BindAttributes(
+                        eventSyntax.Annotations,
+                        AttributeTargetKind.Event,
+                        Binder.EventDeclarationAllowedTargets,
+                        "an event declaration",
+                        AttributeTargets.Event
                     )
+                    eventSymbol.SetAttributes(eventAttributes)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.AddMethodSymbol)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.RemoveMethodSymbol)
+                    this.AddMethodTargetAttributes(eventAttributes, eventSymbol.RaiseMethodSymbol)
                 }
                 Binder.AttachDocumentation(eventSymbol, eventSyntax)
                 staticEventsBuilder.Add(eventSymbol)

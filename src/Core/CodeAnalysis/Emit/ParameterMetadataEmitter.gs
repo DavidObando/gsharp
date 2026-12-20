@@ -30,7 +30,13 @@ internal shared class ParameterMetadataEmitter {
         attributes ParameterAttributes = ParameterAttributes.None,
         fallbackName string = ""
     ) ParameterHandle {
-        var attributes = attributes
+        var attributes = attributes | ParameterAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                parameter.Attributes,
+                AttributeTargetKind.Param,
+                PseudoAttributeMetadataKind.Parameter
+            )
+        )
         if parameter.RefKind == RefKind.Out {
             attributes |= ParameterAttributes.Out
         } else if parameter.RefKind == RefKind.In {
