@@ -60,6 +60,10 @@ ownership is independent of whether the collection reference is nullable.
 A single `CanWiden` decision requires complete source-scope discovery and a
 compatible consumer for every read. Scalar and element keys use the same full
 run traversal and parameter/contract aliases, including setter `value` reads.
+A write-only scalar field/property seeded only by its own null initializer has
+no observed nullable consumer and keeps its declared contract and existing value
+bridges. Parameter-forwarded stores, positional aliases and source hierarchies
+still join the closure.
 Collection storage and propagation consult that same decision; local aliases and
 indexers cannot independently widen an unapproved null-flow position. Approved
 null-flow seeds and established CLR/provider/covariant projections are separate

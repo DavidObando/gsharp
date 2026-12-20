@@ -5478,6 +5478,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                     candidate,
                     out var candidateReads
                 ) &&
+                    // Write-only storage has no observed null consumer; keep its declared contract and bridges.
+                (
+                    candidate.StartsWith("element:", StringComparison.Ordinal) || hierarchy.ContainsKey(candidate) ||
+                        !seeds.Contains(candidate) || candidateReads.Count != 0 || !declarations.TryGetValue(
+                        candidate,
+                        out var storageDeclarations
+                    ) ||
+                        !storageDeclarations.All((symbol ISymbol) -> symbol is IFieldSymbol or IPropertySymbol)
+                ) &&
                     candidateReads.All(
                     (read(Safe bool, Slot string?)) -> read.Safe || read.Slot != nil && widened.Contains(read.Slot)
                 )
