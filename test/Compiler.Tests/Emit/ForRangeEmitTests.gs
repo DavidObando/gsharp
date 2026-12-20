@@ -97,6 +97,94 @@ for k, v in d {
         )
     }
 
+    /// A class that derives from an imported dictionary and declares no enumerator iterates as its base:
+    /// `for k, v` gives the base's keys and values.
+    @Fact
+    func DictionaryRange_OverClassDerivedFromImportedDictionary() {
+        let source = `package P
+import System
+import System.Collections.Generic
+import System.Collections.ObjectModel
+
+class Table(d Dictionary[string, int32]) : ReadOnlyDictionary[string, int32](d) {}
+
+for k, v in Table(Dictionary[string, int32]{ "a": 1 }) {
+  Console.WriteLine("$k=$v")
+}
+for pair in Table(Dictionary[string, int32]{ "b": 2 }) {
+  Console.WriteLine("${pair.Key}=${pair.Value}")
+}`
+        Assert.Equal("a=1${Environment.NewLine}b=2${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    /// The imported base may be generic over the derived class's own type parameters.
+    @Fact
+    func DictionaryRange_OverGenericClassDerivedFromImportedDictionary() {
+        let source = `package P
+import System
+import System.Collections.Generic
+import System.Collections.ObjectModel
+
+class Table[K notnull, V](d Dictionary[K, V]) : ReadOnlyDictionary[K, V](d) {}
+
+for k, v in Table[string, int32](Dictionary[string, int32]{ "a": 1 }) {
+  Console.WriteLine("$k=$v")
+}`
+        Assert.Equal("a=1${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    /// The imported base may sit more than one G# class up the hierarchy.
+    @Fact
+    func EnumerableRange_OverClassWhoseAncestorDerivesFromImportedCollection() {
+        let source = `package P
+import System
+import System.Collections.Generic
+import System.Collections.ObjectModel
+
+open class Items(l List[int32]) : ReadOnlyCollection[int32](l) {}
+class Leaf(l List[int32]) : Items(l) {}
+
+for item in Leaf(List[int32]{ 7, 8 }) {
+  Console.WriteLine(item)
+}`
+        Assert.Equal("7${Environment.NewLine}8${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    /// A class's own `GetEnumerator` still decides the loop when its base is an imported collection.
+    @Fact
+    func EnumerableRange_OwnGetEnumeratorWinsOverImportedBase() {
+        let source = `package P
+import System
+import System.Collections.Generic
+import System.Collections.ObjectModel
+
+class Items(l List[int32]) : ReadOnlyCollection[int32](l) {
+    func GetEnumerator() IEnumerator[int32] -> List[int32]{ 99 }.GetEnumerator()
+}
+
+for item in Items(List[int32]{ 1 }) {
+  Console.WriteLine(item)
+}`
+        Assert.Equal("99${Environment.NewLine}", CompileAndRun(source))
+    }
+
+    /// A non-generic imported base that offers only the `GetEnumerator` pattern iterates as `object`.
+    @Fact
+    func EnumerableRange_OverClassDerivedFromNonGenericImportedCollection() {
+        let source = `package P
+    import System
+    import System.Collections
+
+    class Bag : ArrayList {}
+
+    let bag = Bag()
+    bag.Add("x")
+    for item in bag {
+      Console.WriteLine(item)
+    }`
+        Assert.Equal("x${Environment.NewLine}", CompileAndRun(source))
+    }
+
     // ---- P2-1 regression tests: for-range over an IEnumerable must wrap the
     // enumerator loop in try/finally Dispose, matching Roslyn's `foreach`
     // lowering. Resource-owning enumerators (StreamReader-backed
