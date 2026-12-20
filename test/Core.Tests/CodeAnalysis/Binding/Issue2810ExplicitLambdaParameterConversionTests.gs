@@ -9,11 +9,10 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System.Collections.Generic
 import System.Collections.Immutable
-import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 class Issue2810ExplicitLambdaParameterConversionTests {
@@ -117,13 +116,7 @@ class Wrapped(val int32) {
 }`
 
         private func Bind(source string) ImmutableArray[Diagnostic] {
-            using let references = ReferenceResolver.WithReferences(
-                Directory.EnumerateFiles(
-                    RuntimeEnvironment.GetRuntimeDirectory(),
-                    "*.dll",
-                    SearchOption.TopDirectoryOnly
-                )
-            )
+            using let references = ReferenceResolver.WithReferences(HostRuntime.Assemblies())
             let compilation = Compilation(references, SyntaxTree.Parse(SourceText.From(source)))
             return compilation
                 .SyntaxTrees

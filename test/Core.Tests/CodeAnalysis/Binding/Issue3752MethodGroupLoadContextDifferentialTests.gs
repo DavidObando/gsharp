@@ -9,11 +9,10 @@ import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Immutable
-import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #3752 (issue #3705, family 3; #3684's "F13") — a method-group
@@ -191,9 +190,7 @@ import System
         /// `/reference:` compile.
         /// @returns A MetadataLoadContext-backed resolver.
         private func MetadataLoadContextResolver() ReferenceResolver {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let refPaths = Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-            return ReferenceResolver.WithReferences(refPaths)
+            return ReferenceResolver.WithReferences(HostRuntime.Assemblies())
         }
     }
 }

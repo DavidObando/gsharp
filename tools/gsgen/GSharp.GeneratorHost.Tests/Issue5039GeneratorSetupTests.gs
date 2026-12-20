@@ -5,6 +5,7 @@
 package GSharp.GeneratorHost.Tests
 
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.GeneratorHost
 import GSharp.Gsgen.Cli
 import GSharp.Workers
@@ -31,10 +32,12 @@ import Xunit
 
 /// Real analyzer loading and repeated host requests for issue #5039.
 open class Issue5039GeneratorSetupTests : IDisposable {
-    private let directory string = Path.Combine(Path.GetTempPath(), "gsgen-5039", Guid.NewGuid().ToString("N"))
+    private let directory string
 
     init() {
-        Directory.CreateDirectory(directory)
+        let requested = Path.Combine(Path.GetTempPath(), "gsgen-5039", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(requested)
+        directory = CanonicalDirectory(requested)
     }
 
     func Dispose() {
@@ -325,7 +328,7 @@ class Container {
     }
 
     @Fact
-    func Net11AspNetGenerators_LoadFromTargetingPack() {
+    func Net11AspNetGenerators_LoadAndGenerateMappedInterceptor() {
         let packs = Path.GetFullPath(
             Path.Combine(
                 System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(),
@@ -354,6 +357,44 @@ class Container {
         using let discovery = GeneratorRunner.Discover(paths)
         Assert.Empty(discovery.Failures)
         Assert.NotEmpty(discovery.Generators)
+        let corePacks = Path.Combine(Path.GetDirectoryName(packs)!!, "Microsoft.NETCore.App.Ref")
+        let corePack = Directory
+            .GetDirectories(corePacks, "11.*")
+            .OrderByDescending(
+            (path string) -> if Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) {
+                version
+            } else {
+                Version(0, 0)
+            }
+        )
+            .First()
+        let references = Directory
+            .GetFiles(Path.Combine(corePack, "ref", "net11.0"), "*.dll")
+            .Concat(Directory.GetFiles(Path.Combine(pack, "ref", "net11.0"), "*.dll"))
+            .ToArray()
+        using let resolver = ReferenceResolver.WithReferences(references)
+        let source = `package App
+import System
+import Microsoft.AspNetCore.Builder
+import Microsoft.AspNetCore.Routing
+func Test(app IEndpointRouteBuilder) {
+    let handler Func[string] = () -> "healthy"
+    app.MapGet("/health", handler)
+}`
+        let tree = GsSyntaxTree.Parse(GsSourceText.From(source, "Input.gs"))
+        using let compilation = GsCompilation(resolver, tree){IsLibrary = true}
+        let roslynReferences = references.Select(
+            (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+        )
+            .ToArray()
+        let result = GeneratorHostRunner.RunDiscovered(compilation, roslynReferences, discovery)
+        Assert.Empty(result.Failures)
+        Assert.Empty(result.HostDiagnostics)
+        Assert.Contains(
+            result.GeneratedGsFiles,
+            (file(HintName string, GSharpSource string)) ->
+            file.GSharpSource.Contains("InterceptsLocationAttribute(int32(1), \"gsharp-v1:", StringComparison.Ordinal)
+        )
     }
 
     @Fact
@@ -431,7 +472,8 @@ class Container {
         )
         let source = GeneratorSource.Replace("\"__VERSION__|\"", "Dependency.Marker.Next().ToString() + \"|\"")
         let secondDependency = Path.Combine(secondDirectory, "Dependency.dll")
-        if varyDirectoryCasing && !OperatingSystem.IsWindows() {
+        let distinctDirectories = !File.Exists(secondDependency)
+        if distinctDirectories {
             File.Copy(dependency, secondDependency)
         }
         let first = Path.Combine(firstDirectory, "First.dll")
@@ -455,7 +497,7 @@ class Container {
         let generated = GeneratedFiles().Select(File.ReadAllText).ToArray()
         Assert.Equal(2, generated.Length)
         Assert.Contains(generated, (text string) -> text.Contains("1|||on", StringComparison.Ordinal))
-        let secondValue = if varyDirectoryCasing && !OperatingSystem.IsWindows() {
+        let secondValue = if distinctDirectories {
             "1|||on"
         } else {
             "2|||on"
@@ -467,6 +509,36 @@ class Container {
                 StringComparison.Ordinal
             )
         )
+    }
+
+    @Fact
+    func SymlinkedAnalyzer_ResolvesDependenciesBesideTheLink() {
+        if OperatingSystem.IsWindows() {
+            return
+        }
+        let physical = Path.Combine(directory, "physical")
+        let packageDirectory = Path.Combine(directory, "package")
+        Directory.CreateDirectory(physical)
+        Directory.CreateDirectory(packageDirectory)
+        let dependency = Path.Combine(packageDirectory, "Dependency.dll")
+        CompileDll(
+            "namespace Dependency { public static class Marker { public static int Next() => 42; } }",
+            dependency,
+            "Dependency"
+        )
+        let analyzer = Path.Combine(physical, "Generator.dll")
+        CompileDll(
+            GeneratorSource.Replace("\"__VERSION__|\"", "Dependency.Marker.Next().ToString() + \"|\""),
+            analyzer,
+            "Generator",
+            dependency
+        )
+        let link = Path.Combine(packageDirectory, "Generator.dll")
+        File.CreateSymbolicLink(link, analyzer)
+        let gs = Write("Input.gs", "package App\n@Obsolete\npartial class Foo {}")
+        let stdout = Run(Arguments(gs, link), MetadataReferenceCache())
+        Assert.DoesNotContain("GS9203", stdout, StringComparison.Ordinal)
+        Assert.Contains("42|||on", File.ReadAllText(Assert.Single(GeneratedFiles())))
     }
 
     @Fact
@@ -1017,6 +1089,20 @@ class Container {
             )
             Assert.True(context.IsCollectible)
             return WeakReference(context)
+        }
+
+        private func CanonicalDirectory(path string) string {
+            let full = Path.GetFullPath(path)
+            let root = Path.GetPathRoot(full)!!
+            var current = root
+            for segment in full.Substring(root.Length).Split(
+                Path.DirectorySeparatorChar,
+                StringSplitOptions.RemoveEmptyEntries
+            ) {
+                current = Path.Combine(current, segment)
+                current = Directory.ResolveLinkTarget(current, returnFinalTarget: true)?.FullName ?? current
+            }
+            return current
         }
 
         private func Collect() {

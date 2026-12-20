@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -88,10 +89,7 @@ class BookMeta : IBookMeta {
 }`
         let (dllPath, siblingDll) = CompileLibraryWithSiblingCs(csSource, gSource, "ProbeRef2380b")
         try {
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let resolver = PathAssemblyResolver(
-                Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{dllPath, siblingDll})
-            )
+            let resolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{dllPath, siblingDll}))
             using let mlc = MetadataLoadContext(resolver, "System.Private.CoreLib")
             let asm = mlc.LoadFromAssemblyPath(dllPath)
             let type = asm.GetType("Probe.BookMeta") ?? throw InvalidOperationException("type not found")
@@ -276,10 +274,7 @@ class Notifier : INotifier {
 }`
         let (dllPath, siblingDll) = CompileLibraryWithSiblingCs(csSource, gSource, "ProbeRef2380g")
         try {
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let resolver = PathAssemblyResolver(
-                Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{dllPath, siblingDll})
-            )
+            let resolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{dllPath, siblingDll}))
             using let mlc = MetadataLoadContext(resolver, "System.Private.CoreLib")
             let asm = mlc.LoadFromAssemblyPath(dllPath)
             let type = asm.GetType("Probe.Notifier") ?? throw InvalidOperationException("type not found")

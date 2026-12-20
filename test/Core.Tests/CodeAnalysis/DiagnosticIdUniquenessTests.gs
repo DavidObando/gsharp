@@ -205,6 +205,7 @@ open class DiagnosticIdUniquenessTests {
             ["GS0410"] = "Retired",
             ["GS0419"] = "Reserved",
             ["GS0625"] = "Retired",
+            ["GS0650"] = "Error",
             ["GS9100"] = "Warning",
             ["GS9200"] = "Error",
             ["GS9201"] = "Reserved",
@@ -216,6 +217,7 @@ open class DiagnosticIdUniquenessTests {
             ["GS9207"] = "Info",
             ["GS9208"] = "Error",
             ["GS9209"] = "Error",
+            ["GS9210"] = "Error",
             ["GS9998"] = "Error",
             ["GS9999"] = "Error"
         }

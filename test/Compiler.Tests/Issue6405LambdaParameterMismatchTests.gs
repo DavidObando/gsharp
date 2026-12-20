@@ -1,5 +1,6 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Tests
 import System
 import System.IO
 import System.Linq
@@ -36,11 +37,7 @@ func Check() {
         Assert.Equal([]string{"GS0155 int32", "GS0155 string", "GS0155 int32", "GS0155 int32"}, errors)
     }
 
-    private func RuntimeRefArgs()[]string -> Directory
-        .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-        .OrderBy((path string) -> path, StringComparer.Ordinal)
-        .Select((path string) -> "/r:" + path)
-        .ToArray()
+    private func RuntimeRefArgs()[]string -> HostRuntime.Assemblies().Select((path string) -> "/r:" + path).ToArray()
 
     private func ErrorPattern() Regex -> Regex(`Rejected6405_[^\(]+\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
 

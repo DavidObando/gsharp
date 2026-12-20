@@ -18,6 +18,145 @@ import Xunit
 /// types are rewritten to explicit `ToString()` calls.
 open class StringConcatenationTranslationTests {
     @Fact
+    func CompoundStringAssignment_PreservesConversionsAndEvaluation() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public static class Demo {
+    static int Count;
+    static int Next() { Count++; return 7; }
+    public static string Run() {
+        string trace = "";
+        trace += Next();
+        trace += null;
+        object? missing = null;
+        trace += missing;
+        int? none = null;
+        int? some = 8;
+        trace += none;
+        trace += some;
+        return trace + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "78:1")
+        Assert.Contains("Concat(object?(Next()))", printed, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("object", "string text = \"x\"; text += Missing()!;")
+    @InlineData("string", "string text = \"x\"; text += (Missing()!);")
+    @InlineData("object", "string text = Missing()! + \"x\";")
+    @InlineData("string", "string text = \"x\" + Missing()!;")
+    func BuiltInConcatenation_SuppressedNullOperandStaysNull(operandType string, statement string) {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public static class Demo {
+    static int Count;
+    static ` + operandType + `? Missing() { Count++; return null; }
+    public static string Run() {
+        ` + statement + `
+        return text + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "x:1")
+        Assert.DoesNotContain("Missing()!!", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func SuppressedOperandBehindUserDefinedConversion_KeepsAssertion() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public string Name = "v";
+    public static implicit operator string(Value value) => value.Name;
+}
+public static class Demo {
+    static Value? Find(bool hit) => hit ? new Value() : null;
+    public static string Run() {
+        bool flag = true;
+        string text = "x" + (flag ? Find(true)! : "");
+        text += (flag ? (Find(true)!) : "");
+        flag = false;
+        return text + ("y" + (flag ? Find(false)! : "z"));
+    }
+}
+`, strictIl: true, expectedOutput: "xvvyz")
+    }
+
+    @Fact
+    func CompoundStringAssignment_UsesSelectedImplicitConversion() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public static implicit operator string(Value? value) => value == null ? "nil" : "converted";
+    public override string ToString() => "wrong";
+}
+public static class Demo {
+    public static string Run() {
+        string result = "";
+        result += new Value();
+        Value? missing = null;
+        result += missing;
+        return result;
+    }
+}
+`, strictIl: true, expectedOutput: "convertednil")
+    }
+
+    @Fact
+    func CompoundStringAssignment_NullableLeftAndSideEffectsMatchCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public override string ToString() { Demo.Text = "changed"; return "rhs"; }
+}
+public static class Demo {
+    public static string? Text;
+    public static string Run() {
+        Text = null;
+        Text += 7;
+        Text += new Value();
+        return Text;
+    }
+}
+`, strictIl: true, expectedOutput: "7rhs")
+    }
+
+    @Fact
+    func StringConcatenation_UsesSelectedOperators() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public static string operator +(string left, Value right) => "operator";
+    public override string ToString() => "wrong";
+}
+public static class Demo {
+    public static string Run() { string text = ""; text += new Value(); return text + ":" + ("" + new Value()); }
+}
+`, strictIl: true, expectedOutput: "operator:operator")
+    }
+
+    @Fact
+    func CompoundStringAssignment_BoxesStructWithoutMutatingOriginal() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Counter {
+    public int Count;
+    public override string ToString() { Count++; return Count.ToString(); }
+}
+public static class Demo {
+    public static string Run() {
+        Counter counter = default;
+        counter.Count = 3;
+        string text = "";
+        text += counter;
+        return text + ":" + counter.Count;
+    }
+}
+`, strictIl: true, expectedOutput: "4:3")
+    }
+
+    @Fact
     func UserObjectConcatenatedWithString_GetsToStringCall() {
         let printed = TranslateUnit(`
 namespace Demo

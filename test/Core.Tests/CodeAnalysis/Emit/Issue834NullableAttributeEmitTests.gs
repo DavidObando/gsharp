@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.ObjectModel
@@ -402,10 +403,7 @@ class Runner[T ICancellation] {
             )
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
-        let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-        let metadataResolver = PathAssemblyResolver(
-            Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{modelPath, libraryPath})
-        )
+        let metadataResolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{modelPath, libraryPath}))
         {
             using let metadataContext = MetadataLoadContext(metadataResolver, "System.Private.CoreLib")
             let assembly = metadataContext.LoadFromAssemblyPath(libraryPath)

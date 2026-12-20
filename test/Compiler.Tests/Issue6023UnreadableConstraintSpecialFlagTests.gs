@@ -8,6 +8,7 @@ import GSharp.Compiler
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.Tests
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import System
 import System.Collections.Generic
@@ -31,7 +32,7 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
     ) {
         using let dependency = CSharpFixture(DependencySource, assemblyName: "Constraint6023.B")
         using let library = Library(dependency)
-        let references = RuntimeReferences().Concat([]string{library.AssemblyPath}).ToArray()
+        let references = HostRuntime.Assemblies().Concat([]string{library.AssemblyPath}).ToArray()
         let result = Compile(library.DirectoryPath, expression, references)
         Assert.True(result.ExitCode != 0, result.Output)
         Assert.Contains("Consumer.gs(1,1,1,1): warning GS9100:", result.Output)
@@ -53,7 +54,7 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
     ) {
         using let dependency = CSharpFixture(DependencySource, assemblyName: "Constraint6023.B")
         using let library = Library(dependency)
-        let paths = RuntimeReferences().Concat([]string{library.AssemblyPath}).ToArray()
+        let paths = HostRuntime.Assemblies().Concat([]string{library.AssemblyPath}).ToArray()
         using let context = MetadataLoadContext(PathAssemblyResolver(paths), coreAssemblyName: "System.Private.CoreLib")
         let assembly = context.LoadFromAssemblyPath(library.AssemblyPath)
         let api = assembly.GetType("Constraint6023.Api")!!
@@ -77,7 +78,10 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
     func Driver_DistinguishesSatisfyingBounds_FromAnUnderReferencedSpecialViolation() {
         using let dependency = CSharpFixture(DependencySource, assemblyName: "Constraint6023.B")
         using let library = Library(dependency)
-        let references = RuntimeReferences().Concat([]string{library.AssemblyPath, dependency.AssemblyPath}).ToArray()
+        let references = HostRuntime
+            .Assemblies()
+            .Concat([]string{library.AssemblyPath, dependency.AssemblyPath})
+            .ToArray()
         let result = Compile(library.DirectoryPath, `Api.Class(Good())
     Api.Struct(GoodStruct())
     Api.New(Good())
@@ -91,7 +95,7 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
         Assert.DoesNotContain("GS9100", result.Output)
         Assert.True(File.Exists(result.AssemblyPath), result.Output)
         IlVerifier.Verify(result.AssemblyPath, references)
-        let incomplete = RuntimeReferences().Concat([]string{library.AssemblyPath}).ToArray()
+        let incomplete = HostRuntime.Assemblies().Concat([]string{library.AssemblyPath}).ToArray()
         let explicitCalls = []string{"Api.Class[int32](42)", "Api.Struct[string](\"x\")", "Api.New[string](\"x\")"}
         let explicitSpans = []string{"(4,9,4,25)", "(4,9,4,28)", "(4,9,4,25)"}
         for var i = 0; i < explicitCalls.Length; i++ {
@@ -132,16 +136,6 @@ open class Issue6023UnreadableConstraintSpecialFlagTests {
             []MetadataReference{MetadataReference.CreateFromFile(dependency.AssemblyPath)},
             assemblyName: "Constraint6023.A"
         )
-
-        private func RuntimeReferences()[]string {
-            let directory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let paths = Directory
-                .GetFiles(directory, "*.dll")
-                .OrderBy((path string) -> path, StringComparer.Ordinal)
-                .ToArray()
-            Assert.NotEmpty(paths)
-            return paths
-        }
 
         private func Compile(directory string, expression string, references[]string)(
             ExitCode int32,

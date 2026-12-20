@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests.Emit
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import GsCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
 import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import Microsoft.CodeAnalysis
@@ -76,10 +77,7 @@ func Make() []MarkerAttribute {
             // Directly confirm the emitted TypeRef targets the PUBLIC
             // duplicate, not merely that ilverify tolerates the output — the
             // metadata identity is the thing issue #4233 actually regressed.
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let mlcPaths = Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly).Concat(
-                []string{outPath, internalPath, publicPath}
-            )
+            let mlcPaths = HostRuntime.Assemblies().Concat([]string{outPath, internalPath, publicPath})
             using let mlc = MetadataLoadContext(
                 PathAssemblyResolver(mlcPaths),
                 coreAssemblyName: "System.Private.CoreLib"

@@ -2830,7 +2830,13 @@ open class Compilation : IDisposable {
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
         }
-        let configuredDiagnostics = allDiagnostics
+        let priorDiagnosticCount = program.Diagnostics.Length
+        program = InvocationInterceptorLowerer.Lower(program, GlobalScope.Functions)
+        let interceptionDiagnostics = program.Diagnostics.Skip(priorDiagnosticCount).ToImmutableArray()
+        let configuredDiagnostics = allDiagnostics.AddRange(interceptionDiagnostics)
+        if interceptionDiagnostics.Any((diagnostic Diagnostic) -> diagnostic.IsError) {
+            return (nil, program, configuredDiagnostics)
+        }
         let documentationDiagnostics = ValidateDocumentation(program)
         // Issue #5767: fold each conversion of a constant floating operand to its literal before
         // capture boxing and the async and iterator rewriters replace a `const` local read with a

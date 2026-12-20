@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -317,8 +318,7 @@ namespace System.Runtime.CompilerServices
             }
             // Fallback when running on .NET 11 runtime directly.
             if Environment.Version.Major >= 11 {
-                let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                return Directory.GetFiles(runtimeDir, "*.dll")
+                return HostRuntime.Assemblies()
             }
             throw InvalidOperationException("Could not locate .NET 11 reference assemblies.")
         }

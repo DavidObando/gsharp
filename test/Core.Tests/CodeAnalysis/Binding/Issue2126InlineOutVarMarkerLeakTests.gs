@@ -9,11 +9,11 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Immutable
 import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// Regression tests for issue #2126: the overload-resolution sentinel type
@@ -125,9 +125,7 @@ class BookDbContext {
         /// reproduce issue #2126: with only a handful of assemblies the leaking
         /// `Enum.TryParse` candidate is not projected through the load context.
         private func MetadataLoadContextResolver() ReferenceResolver {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let paths = Directory.GetFiles(runtimeDir, "*.dll")
-            return ReferenceResolver.WithReferences(paths)
+            return ReferenceResolver.WithReferences(HostRuntime.Assemblies())
         }
 
         private func EmitWithMlc(source string) ImmutableArray[Diagnostic] {

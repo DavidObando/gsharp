@@ -5,6 +5,7 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.IO
@@ -282,9 +283,10 @@ import System.Linq
 
 func Run(items List[int32]) int32 -> items.Sum()
 `)
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let rspLines = List[string]{"/target:library", "/assemblyname:SepSample"}
-            for dll in Directory.GetFiles(runtimeDir, "System*.dll") {
+            for dll in HostRuntime.Assemblies().Where(
+                (path string) -> Path.GetFileName(path).StartsWith("System", StringComparison.OrdinalIgnoreCase)
+            ) {
                 rspLines.Add("/r:" + dll)
             }
             rspLines.Add(source)

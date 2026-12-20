@@ -13,12 +13,12 @@ import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
 import GSharp.Core.Tests.CodeAnalysis.Symbols
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #6405: when an explicitly typed lambda parameter does not accept the
@@ -637,9 +637,7 @@ func Check() {
     let b = Array.ConvertAll(converter: (s int32) -> s.ToString(), array: []string{"a"})
 }
 `
-        using let references = ReferenceResolver.WithReferences(
-            Directory.EnumerateFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll", SearchOption.TopDirectoryOnly)
-        )
+        using let references = ReferenceResolver.WithReferences(HostRuntime.Assemblies())
         let tree = SyntaxTree.Parse(SourceText.From(source, "issue6405_r1_controls.gs"))
         let compilation = Compilation(references, tree)
         let errors = compilation
@@ -3432,12 +3430,7 @@ func Main() {
             SyntaxTree,
             Compilation
         ) {
-            let refPaths = Directory.EnumerateFiles(
-                RuntimeEnvironment.GetRuntimeDirectory(),
-                "*.dll",
-                SearchOption.TopDirectoryOnly
-            )
-                .Concat(extraReferences ?? Array.Empty[string]())
+            let refPaths = HostRuntime.Assemblies().Concat(extraReferences ?? Array.Empty[string]())
             using let references = ReferenceResolver.WithReferences(refPaths)
             let tree = SyntaxTree.Parse(SourceText.From(source, fileName))
             let compilation = Compilation(references, tree)
