@@ -579,7 +579,7 @@ abstract class BoundTreeRewriter {
     /// @returns The rewritten default expression.
     protected open func RewriteDefaultExpression(node BoundDefaultExpression) BoundExpression {
         return if ForceClone {
-            BoundDefaultExpression(node.Syntax, node.Type)
+            node.WithType(node.Type)
         } else {
             node
         }
@@ -1642,7 +1642,7 @@ abstract class BoundTreeRewriter {
         return if !ForceClone && builder == nil && copySource == node.CopySource {
             node
         } else {
-            BoundStructLiteralExpression(
+            node.Rebuild(
                 node.Syntax,
                 node.StructType,
                 builder?.ToImmutable() ?? node.Initializers,

@@ -51,6 +51,10 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             "sdk": ".NET 10 SDK",
         }, indent=2) + "\n")
         (tmp / "website/versions.json").write_text('["0.5", "0.4"]\n')
+        (tmp / "website/static/llms.txt").write_text(
+            "- Published SDK & templates: `Gsharp.NET.Sdk/0.5.767` / `Gsharp.Templates::0.5.767` (.NET 10 SDK)\n"
+            "dotnet new install Gsharp.Templates::0.5.767\n"
+        )
         (tmp / "website/static/downloads/trail-0.5.767.zip").write_bytes(b"PK-trail")
         (tmp / "website/static/downloads/concurrency-patterns-0.5.767.zip").write_bytes(b"PK-conc")
         (tmp / "build/check-release-version-refs.py").write_text(
@@ -111,6 +115,11 @@ class BumpWebsiteReleaseTests(unittest.TestCase):
             self.assertIn("trail-0.5.767.zip", (root / "build/check-release-version-refs.py").read_text())
             self.assertIn("Gsharp.NET.Sdk/0.5.812", (root / "samples/Trail/Trail.gsproj").read_text())
             self.assertIn("Gsharp.Templates::0.5.812", (root / ".devcontainer/devcontainer.json").read_text())
+            self.assertEqual(
+                (root / "website/static/llms.txt").read_text(),
+                "- Published SDK & templates: `Gsharp.NET.Sdk/0.5.812` / `Gsharp.Templates::0.5.812` (.NET 10 SDK)\n"
+                "dotnet new install Gsharp.Templates::0.5.812\n",
+            )
             self.assertIn("snapshot is based on `v0.5.812`", (root / "docs/docs-authoring.md").read_text())
             self.assertIn("refreshed from `v0.5.812`", (root / "website/README.md").read_text())
 

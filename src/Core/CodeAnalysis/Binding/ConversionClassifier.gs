@@ -6497,6 +6497,7 @@ internal class ConversionClassifier {
                 }
             }
             let literal = BoundStructLiteralExpression(expression.Syntax, userType, initializers.ToImmutable())
+            RequiredMembersMetadata.RecordProjectionAssignments(literal, initializerSlots)
             return BoundBlockExpression(expression.Syntax, statements.ToImmutable(), literal)
         }
         let construction BoundExpression = switch plan!!.Construction.Kind {
@@ -6565,6 +6566,15 @@ internal class ConversionClassifier {
             )
             default: throw InvalidOperationException("Unsupported structural projection construction.")
         }
+        if construction is BoundDefaultExpression zero && MetadataTypeSymbolQueries.TryGetReflectionType(
+            targetType,
+            binderCtx.References,
+            out var projectedClrType,
+            allowSymbolicErasure: true
+        ) {
+            zero.RequiredMemberConstructionType = projectedClrType
+        }
+        RequiredMembersMetadata.RecordProjectionAssignments(construction, initializerSlots)
         if plan!!.InitializerSlots.IsDefaultOrEmpty {
             return BoundBlockExpression(expression.Syntax, statements.ToImmutable(), construction)
         }

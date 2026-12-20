@@ -1,4 +1,4 @@
-# ADR-0235: Project invocations and honor generator interceptors
+# ADR-0237: Project invocations and honor generator interceptors
 
 - **Status**: Accepted
 - **Date**: 2026-12-18
@@ -37,7 +37,7 @@ Invocation-driven generators can observe supported calls and replace them at exe
 Editing a source file invalidates its mapped locations and requires generator execution again.
 Incremental binding records call-site dependencies on interceptor targets and rebinds callers when mappings or targets change.
 The mapping order is deterministic for the same source inputs.
-ASP.NET request-delegate generator output still requires [#6623](https://github.com/DavidObando/gsharp/issues/6623) and [#6624](https://github.com/DavidObando/gsharp/issues/6624).
+The prerequisites for ASP.NET request-delegate generator output, [#6623](https://github.com/DavidObando/gsharp/issues/6623) and [#6624](https://github.com/DavidObando/gsharp/issues/6624), have landed.
 NativeAOT acceptance remains open in [#6605](https://github.com/DavidObando/gsharp/issues/6605).
 
 ## Alternatives considered

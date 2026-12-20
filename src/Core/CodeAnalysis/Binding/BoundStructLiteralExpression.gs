@@ -96,12 +96,33 @@ class BoundStructLiteralExpression : BoundExpression {
         }
     }
 
+    internal func Rebuild(
+        syntax SyntaxNode?,
+        structType StructSymbol,
+        initializers ImmutableArray[BoundFieldInitializer],
+        copySource BoundExpression?,
+        isZeroInitialization bool,
+        resultType TypeSymbol?
+    ) BoundStructLiteralExpression -> BoundStructLiteralExpression(
+        syntax,
+        structType,
+        initializers,
+        copySource,
+        isZeroInitialization,
+        resultType
+    ){RequiredMemberAssignments = RequiredMemberAssignments}
+
     prop StructType StructSymbol {
         get;
     }
 
     prop Initializers ImmutableArray[BoundFieldInitializer] {
         get;
+    }
+
+    internal prop RequiredMemberAssignments ImmutableArray[MemberInfo] {
+        get;
+        set;
     }
 
     /// Gets the whole-value copy or class-clone source, when this expression

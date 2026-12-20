@@ -121,6 +121,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0206](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0206-explicit-snapshot-and-selected-location-receivers.md) | Withdrawn | Explicit snapshot and selected-location receiver modes | Historical design exploring explicit capability-slot receiver modes; withdrawn without implementation. |
 | [0214](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0214-imported-inline-field-initializers.md) | Accepted | Constructor-owned data struct construction | Routes cross-assembly data-struct construction and inline field initialization through constructor-owned initialization contracts. |
 | [0218](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0218-data-class-primary-collection-shape.md) | Accepted | Data-class primary collection declaration shape | Extends the cross-assembly declaration-shape metadata payload to cover a data class's own primary storage. *(Shares number `0218` with ADR-0218 release publish jobs.)* |
+| [0235](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0235-rewrite-safe-imported-type-markers.md) | Accepted | Rewrite-safe imported type markers | Identifies imported type semantics and primary storage by metadata name so assembly rewriting can renumber rows without changing their meaning. |
 
 ## Generics and functions
 
@@ -239,6 +240,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0188](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0188-heap-storable-managed-references.md) | Accepted | Heap-storable managed references alongside borrowed ref contracts | Keeps borrowed CLR `ref` contracts intact while introducing an explicit heap-storable, GC-retained location handle. |
 | [0226](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0226-pinvoke-return-marshalling-overrides.md) | Accepted | P/Invoke return marshalling overrides | Extends ADR-0096 `@MarshalAs` validation and descriptor emission to P/Invoke return positions. |
 | [0228](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0228-top-level-by-ref-like-entry-point-local-storage.md) | Accepted | Entry-point-local storage for top-level by-ref-like (`ref struct`) bindings | Admits top-level `ref struct` bindings in executable compilations by storing them as entry-point locals instead of static fields. |
+| [0236](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0236-imported-required-members.md) | Accepted | Imported required members | Checks imported required-member construction and preserves unsupported-feature and obsolete diagnostics. |
 
 ## Emit and tooling
 
@@ -282,7 +284,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0229](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0229-speculative-statement-diagnostics.md) | Proposed | Speculative statement diagnostics | Defines `GetSpeculativeStatementDiagnostics` semantics as matching the diagnostics of the source text with the statement inserted. |
 | [0233](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0233-cs2gs-effective-type-funnel.md) | Accepted | `cs2gs` effective-type funnel and `GSA0010` enforcement | Establishes a single canonical `EffectiveTypeResolver` funnel in `Cs2Gs.Translator` enforced by analyzer `GSA0010`. |
 | [0234](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0234-attribute-driven-use-site-analysis.md) | Accepted | Attribute-driven use-site analysis | Reports experimental and obsolete API use and gates trim, AOT, and single-file diagnostics through the SDK. |
-| [0235](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0235-generator-invocation-interception.md) | Accepted | Project invocations and honor generator interceptors | Maps generated interceptor locations to supported G# call sites. |
+| [0237](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0237-generator-invocation-interception.md) | Accepted | Project invocations and honor generator interceptors | Maps generated interceptor locations to supported G# call sites. |
 
 ## Build and source identity
 

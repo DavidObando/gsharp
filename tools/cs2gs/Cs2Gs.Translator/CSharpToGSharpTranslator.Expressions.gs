@@ -13369,31 +13369,26 @@ partial class CSharpToGSharpTranslator {
                     targetPath,
                     this.context.SiblingCompilations
                 )
-                let operatorReturnsNullable = NullabilityImportAdapter.IsDeclaredNullable(
-                    TranslationContext.GetRawCSharpReturnType(conversionOperator, RawRoslynTypeReason.SyntaxDispatch)
-                ) ||
-                    this.ShouldPromoteToNullableReference(conversionOperator)
-                if targetRequiresNonNull && operatorReturnsNullable {
-                    var resultType GTypeReference? = this.MapDelegateLikeReturnType(
+                if targetRequiresNonNull {
+                    let resultType = this.MapDelegateLikeReturnType(
                         conversionOperator,
                         isAsync: false,
                         value.GetLocation()
                     )
-                    if !resultType!!.IsNullable {
-                        resultType = MakeNullable(resultType)
+                    if resultType?.IsNullable == true {
+                        let converted GExpression = EnsureNonNullAssertion(
+                            ConversionExpression(resultType, bridgedElement)
+                        )!!
+                        this.state.MaterializedConversionResults[converted] = conversionOperator
+                        bridgedElement = this.ReportStoreBridge(
+                            value,
+                            elementAccess,
+                            converted,
+                            targetSymbol,
+                            elementType,
+                            projection: projection
+                        )!!
                     }
-                    let converted GExpression = EnsureNonNullAssertion(
-                        ConversionExpression(resultType, bridgedElement)
-                    )!!
-                    this.state.MaterializedConversionResults[converted] = conversionOperator
-                    bridgedElement = this.ReportStoreBridge(
-                        value,
-                        elementAccess,
-                        converted,
-                        targetSymbol,
-                        elementType,
-                        projection: projection
-                    )!!
                 }
                 return bridgedElement
             }
