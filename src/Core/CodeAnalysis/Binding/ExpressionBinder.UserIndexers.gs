@@ -542,7 +542,7 @@ internal partial class ExpressionBinder {
                     let _ = BindRefArgumentExpression(refArgument, parameter)
                 }
                 BoundErrorExpression(syntax)
-            } else if argumentRefKind != parameter.RefKind {
+            } else if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argumentRefKind) {
                 Diagnostics.ReportRefKindMismatch(
                     location,
                     argumentIndex + 1,

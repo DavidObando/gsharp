@@ -6159,7 +6159,7 @@ internal partial class ExpressionBinder {
                 let rawArg = boundIndices[k]
                 if rawArg.Syntax is RefArgumentExpressionSyntax refArgument {
                     let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
-                    if argumentRefKind != rk {
+                    if !RefCapabilities.IsCompatibleArgumentRefKind(rk, argumentRefKind) {
                         Diagnostics.ReportRefKindMismatch(
                             argLoc,
                             k + 1,

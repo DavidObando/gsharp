@@ -1659,15 +1659,30 @@ internal shared class RefCapabilities {
         if !parameter.ParameterType.IsByRef {
             return RefKind.None
         }
-        return ClassifyParameterRefKind(true, parameter.IsIn, parameter.IsOut, HasReadOnlyParameterMarker(parameter))
+        return ClassifyParameterRefKind(
+            true,
+            parameter.IsIn,
+            parameter.IsOut,
+            HasReadOnlyParameterMarker(parameter),
+            HasRequiresLocationParameterMarker(parameter)
+        )
     }
 
-    internal func ClassifyParameterRefKind(isByRef bool, isIn bool, isOut bool, isReadOnly bool) RefKind {
+    internal func ClassifyParameterRefKind(
+        isByRef bool,
+        isIn bool,
+        isOut bool,
+        isReadOnly bool,
+        requiresLocation bool
+    ) RefKind {
         if !isByRef {
             return RefKind.None
         }
         if isReadOnly {
             return RefKind.In
+        }
+        if requiresLocation {
+            return RefKind.RefReadOnly
         }
         if isOut && !isIn {
             return RefKind.Out
@@ -1675,21 +1690,12 @@ internal shared class RefCapabilities {
         return RefKind.Ref
     }
 
-    internal func GetFunctionPointerParameterRefKind(parameter ParameterInfo) RefKind {
-        if parameter.ParameterType.IsByRef &&
-            (
-            parameter.GetOptionalCustomModifiers().Any(
-                (modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute"
-            ) ||
-                SafeGetCustomAttributesData(parameter).Any(
-                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.RequiresLocationAttribute"
-            )
-        ) {
-            return RefKind.RefReadOnly
-        }
-        return GetParameterRefKind(parameter)
-    }
+    internal func IsReadOnlyParameterKind(kind RefKind) bool -> kind is RefKind.In or RefKind.RefReadOnly
+
+    internal func IsCompatibleArgumentRefKind(parameter RefKind, argument RefKind) bool -> parameter == argument ||
+        (parameter == RefKind.RefReadOnly && argument is RefKind.In or RefKind.Ref)
+
+    internal func GetFunctionPointerParameterRefKind(parameter ParameterInfo) RefKind -> GetParameterRefKind(parameter)
 
     /// Returns whether an imported parameter carries `[ScopedRef]`.
     /// @param parameter The imported parameter.
@@ -2303,6 +2309,22 @@ internal shared class RefCapabilities {
             return parameter.GetRequiredCustomModifiers().Any(
                 (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute" ||
                     modifier.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
+        } catch {
+            return false
+        }
+    }
+
+    private func HasRequiresLocationParameterMarker(parameter ParameterInfo) bool {
+        if SafeGetCustomAttributesData(parameter).Any(
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+            "System.Runtime.CompilerServices.RequiresLocationAttribute"
+        ) {
+            return true
+        }
+        try {
+            return parameter.GetOptionalCustomModifiers().Any(
+                (modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute"
             )
         } catch {
             return false

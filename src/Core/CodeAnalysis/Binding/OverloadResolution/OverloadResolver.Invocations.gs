@@ -806,8 +806,8 @@ internal partial class OverloadResolver {
                     parameter.RefKind != RefKind.None {
                     argumentRefKind = parameter.RefKind
                 }
-                if argumentRefKind != parameter.RefKind {
-                    if parameter.RefKind == RefKind.In && argumentRefKind == RefKind.None {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argumentRefKind) {
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argumentRefKind == RefKind.None {
                         // Issue #4400: pass a readonly reference, as in C#. An
                         // untyped lambda is target-bound first, exactly as at
                         // a by-value delegate parameter.

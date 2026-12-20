@@ -808,6 +808,8 @@ internal shared class DiagnosticPayloads {
                     builder.Append("out ")
                 } else if RefCapabilities.GetParameterRefKind(parameter) == RefKind.In {
                     builder.Append("in ")
+                } else if RefCapabilities.GetParameterRefKind(parameter) == RefKind.RefReadOnly {
+                    builder.Append("ref readonly ")
                 } else {
                     builder.Append("ref ")
                 }

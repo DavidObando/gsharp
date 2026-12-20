@@ -1354,7 +1354,8 @@ internal partial class OverloadResolver {
                     parameter.RefKind != RefKind.None {
                     argRefKind = parameter.RefKind
                 }
-                if argRefKind != parameter.RefKind && !(parameter.RefKind == RefKind.In && argRefKind == RefKind.None) {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argRefKind) &&
+                    !(RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argRefKind == RefKind.None) {
                     Diagnostics.ReportRefKindMismatch(
                         refArgumentLocation,
                         i + 1,
@@ -2403,7 +2404,8 @@ internal partial class OverloadResolver {
                     parameter.RefKind != RefKind.None {
                     argRefKind = parameter.RefKind
                 }
-                if argRefKind != parameter.RefKind && !(parameter.RefKind == RefKind.In && argRefKind == RefKind.None) {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argRefKind) &&
+                    !(RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argRefKind == RefKind.None) {
                     Diagnostics.ReportRefKindMismatch(
                         argLocation,
                         i + 1,

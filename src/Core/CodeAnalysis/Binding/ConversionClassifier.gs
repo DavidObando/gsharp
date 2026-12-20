@@ -8224,7 +8224,7 @@ internal class ConversionClassifier {
         /// @param parameter The imported CLR parameter.
         /// @returns `true` for an `in` or `ref readonly` parameter.
         func IsImplicitInClrParameter(parameter ParameterInfo) bool ->
-        RefCapabilities.GetParameterRefKind(parameter) == RefKind.In
+        RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter))
 
         /// Issue #5543: the CLR type that a plain value argument converts to at an imported parameter. This is
         /// the pointee of an `in` or `ref readonly` slot, and the parameter type otherwise. Function-literal

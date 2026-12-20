@@ -4820,7 +4820,7 @@ internal shared class ClrOverloadResolution {
                 }
                 try {
                     let initialBoundKind = if parameters[i].ParameterType.IsByRef &&
-                        RefCapabilities.GetParameterRefKind(parameters[i]) != RefKind.In {
+                        !RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameters[i])) {
                         ClrInferenceBoundKind.Exact
                     } else {
                         ClrInferenceBoundKind.Lower
@@ -5392,7 +5392,7 @@ internal shared class ClrOverloadResolution {
             object.ReferenceEquals(source, DeferredBranchyArgumentType)
     ) &&
         target.IsByRef &&
-        RefCapabilities.GetParameterRefKind(parameter) == RefKind.In {
+        RefCapabilities.IsReadOnlyParameterKind(RefCapabilities.GetParameterRefKind(parameter)) {
         ImplicitConversionKind.Identity
     } else {
         ClassifyImplicit(target, source, supplementaryInterfaceCheck)

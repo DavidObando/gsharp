@@ -3049,8 +3049,8 @@ internal partial class OverloadResolver {
                         )
                     }
                 }
-                if argRefKind != parameter.RefKind {
-                    if parameter.RefKind == RefKind.In && argRefKind == RefKind.None {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argRefKind) {
+                    if RefCapabilities.IsReadOnlyParameterKind(parameter.RefKind) && argRefKind == RefKind.None {
                         // Issue #4400 (ADR-0060 amendment): `in` without the
                         // call-site modifier passes a readonly reference, as in
                         // C# — the lvalue's own address, or a spilled temp's.

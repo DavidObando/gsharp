@@ -16047,6 +16047,7 @@ partial class Binder {
             case RefKind.Ref: "ref"
             case RefKind.Out: "out"
             case RefKind.In: "in"
+            case RefKind.RefReadOnly: "ref readonly"
             default: "none"
         }
 

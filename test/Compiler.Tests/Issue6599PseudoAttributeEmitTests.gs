@@ -5,6 +5,7 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Tests
 import System
 import System.Collections.Generic
@@ -411,6 +412,60 @@ Console.WriteLine(Api.Read(in value))`, "refconsumer6599", true, "/r:" + produce
             Assert.Contains("error GS", output)
             Assert.False(File.Exists(Path.Combine(fixture.Directory, "readonlyconsumer6599.dll")))
         }
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func RefReadonlyImportedMethods_RoundTripAndAreSame(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+namespace ReadonlyDirections6599 {
+    public static class Api {
+        public static int Read(ref readonly int value) => value;
+        public static void Write([In] ref int value) { value++; }
+    }
+}`, "ReadonlyDirections6599")
+        let api = EmittedFixture.Load(producer).GetType("ReadonlyDirections6599.Api", throwOnError: true)!!
+        let parameter = api.GetMethod("Read")!!.GetParameters()[0]
+        Assert.True(parameter.IsIn)
+        Assert.Contains(
+            parameter.GetCustomAttributesData(),
+            (a CustomAttributeData) ->
+            a.AttributeType.FullName == "System.Runtime.CompilerServices.RequiresLocationAttribute"
+        )
+        Assert.Equal(RefKind.Ref, RefCapabilities.GetParameterRefKind(api.GetMethod("Write")!!.GetParameters()[0]))
+        using let resolver = ReferenceResolver.WithReferences([]string{producer})
+        if mode == MetadataModelMode.Handles {
+            Assert.True(resolver.TryResolveTypeSymbol("ReadonlyDirections6599.Api", out var symbol))
+            let handleApi = Assert.IsType[MetadataTypeSymbol](symbol)
+            let handleParameter = handleApi.GetMethods("Read").Single().Signature.Parameters[0]
+            Assert.Equal(
+                RefKind.RefReadOnly,
+                DeclarationBinderHandleQueries.GetMetadataParameterRefKind(handleParameter)
+            )
+        }
+        Assert.Equal(RefKind.RefReadOnly, RefCapabilities.GetParameterRefKind(parameter))
+        let consumer = fixture.Compile(`import System
+import System.Runtime.CompilerServices
+import ReadonlyDirections6599
+func main() {
+var value = 42
+let ref readonly observed = value
+Console.WriteLine(Api.Read(in observed))
+Console.WriteLine(Api.Read(ref value))
+Console.WriteLine(Api.Read(value))
+Api.Write(ref value)
+Console.WriteLine(Unsafe.AreSame(in observed, in value))
+Console.WriteLine(value)
+}
+main()`, "readonlydirectionsconsumer6599", true, "/r:" + producer)
+        Assert.Equal("42\n42\n42\nTrue\n43\n", fixture.Run(consumer))
+        let (badCode, badOutput) = fixture.TryCompile(`import ReadonlyDirections6599
+func Bad(in value int32) { Api.Write(in value) }`, "readonlybad6599", false, "/r:" + producer)
+        Assert.NotEqual(0, badCode)
+        Assert.Contains("error GS", badOutput)
     }
 
     @Fact

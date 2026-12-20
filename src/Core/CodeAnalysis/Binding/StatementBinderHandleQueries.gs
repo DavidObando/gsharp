@@ -2627,9 +2627,9 @@ internal shared class StatementBinderHandleQueries {
             upperBounds[i] = List[TypeSymbol]()
         }
         let receiverParam = openParams[0]
-        let topVariance = if receiverParam.ParameterType.IsByRef && RefCapabilities.GetParameterRefKind(
-            receiverParam
-        ) != RefKind.In {
+        let topVariance = if receiverParam.ParameterType.IsByRef && !RefCapabilities.IsReadOnlyParameterKind(
+            RefCapabilities.GetParameterRefKind(receiverParam)
+        ) {
             GenericParameterAttributes.None
         } else {
             GenericParameterAttributes.Covariant

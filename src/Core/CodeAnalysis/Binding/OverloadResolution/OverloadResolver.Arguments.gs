@@ -1051,7 +1051,11 @@ internal partial class OverloadResolver {
                 let defersToReadOnlyDiagnostic = explicitRefKind == RefKind.In &&
                     (rk == RefKind.Ref || rk == RefKind.Out) &&
                     RefCapabilities.IsReadOnlyStorage(arguments[i])
-                if explicitRefKind != RefKind.None && explicitRefKind != rk && !defersToReadOnlyDiagnostic {
+                if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                    rk,
+                    explicitRefKind
+                ) &&
+                    !defersToReadOnlyDiagnostic {
                     let parameterName = if parameters != nil && i < parameters.Length && !string.IsNullOrEmpty(
                         parameters[i].Name
                     ) {
@@ -1299,7 +1303,9 @@ internal partial class OverloadResolver {
                     if !DeclarationBinder.TypeSignaturesEquivalent(captured.Type, parameterType) {
                         captured = BoundConversionExpression(captured.Syntax, parameterType, captured)
                     }
-                } else if RefCapabilities.GetParameterRefKind(constructorParameters[2 + i]) == RefKind.In {
+                } else if RefCapabilities.IsReadOnlyParameterKind(
+                    RefCapabilities.GetParameterRefKind(constructorParameters[2 + i])
+                ) {
                     var parameterType = ClrNullability.GetParameterTypeSymbol(constructorParameters[2 + i])
                     if TypeSymbol.TryGetPointeeType(parameterType, out var pointeeType) {
                         parameterType = pointeeType

@@ -56,6 +56,15 @@ internal class MetadataParameter {
         MetadataAttributes.IsReadOnlyName
     )
 
+    internal prop HasRequiresLocationAttribute bool -> module != nil &&
+        !Handle.IsNil &&
+        MetadataAttributes.HasAttribute(
+        module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.RequiresLocationName
+    )
+
     internal prop IsOptional bool -> (Attributes & ParameterAttributes.Optional) != 0
 
     /// Gets whether the parameter carries `[System.ParamArrayAttribute]` (ADR-0209 Q9).

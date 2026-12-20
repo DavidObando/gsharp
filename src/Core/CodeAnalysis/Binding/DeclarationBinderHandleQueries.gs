@@ -1904,7 +1904,9 @@ internal shared class DeclarationBinderHandleQueries {
         parameter.IsOut,
         parameter.HasReadOnlyAttribute ||
             HasRequiredModifier(parameterType, InAttributeFullName) ||
-            HasRequiredModifier(parameterType, "System.Runtime.CompilerServices.IsReadOnlyAttribute")
+            HasRequiredModifier(parameterType, "System.Runtime.CompilerServices.IsReadOnlyAttribute"),
+        parameter.HasRequiresLocationAttribute ||
+            HasModifier(parameterType, "System.Runtime.CompilerServices.RequiresLocationAttribute", false)
     )
 
     /// Computes the return (cref:RefKind) of a handle-backed (cref:MetadataMethodSymbol).
@@ -2762,15 +2764,24 @@ internal shared class DeclarationBinderHandleQueries {
         default: typeof(object)
     }
 
-    private func HasRequiredModifier(type TypeSymbol, expectedFullName string) bool {
+    private func HasRequiredModifier(type TypeSymbol, expectedFullName string) bool ->
+    HasModifier(type, expectedFullName, true)
+
+    private func HasModifier(type TypeSymbol, expectedFullName string, isRequired bool) bool {
         for modifier in MetadataModifiers.Of(type) {
-            if modifier.IsRequired && MetadataTypeSymbolQueries.HasFullName(modifier.Type, expectedFullName) {
+            if modifier.IsRequired == isRequired && MetadataTypeSymbolQueries.HasFullName(
+                modifier.Type,
+                expectedFullName
+            ) {
                 return true
             }
         }
         if MetadataModifiers.Strip(type) is ByRefTypeSymbol byRef {
             for modifier in MetadataModifiers.Of(byRef.PointeeType) {
-                if modifier.IsRequired && MetadataTypeSymbolQueries.HasFullName(modifier.Type, expectedFullName) {
+                if modifier.IsRequired == isRequired && MetadataTypeSymbolQueries.HasFullName(
+                    modifier.Type,
+                    expectedFullName
+                ) {
                     return true
                 }
             }

@@ -5311,7 +5311,7 @@ internal partial class ExpressionBinder {
             }
             if syntax is RefArgumentExpressionSyntax refArgument {
                 let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
-                if argumentRefKind != expectedRefKind {
+                if !RefCapabilities.IsCompatibleArgumentRefKind(expectedRefKind, argumentRefKind) {
                     let parameterName = if i < indexParameters.Length {
                         indexParameters[i].Name ?? "index"
                     } else {
@@ -11114,7 +11114,7 @@ internal partial class ExpressionBinder {
         let rawSyntax = argSyntax ?? argExpr.Syntax
         if rawSyntax is RefArgumentExpressionSyntax refArgument {
             let argumentRefKind = Binder.GetRefKindFromModifier(refArgument.RefKindModifier)
-            if argumentRefKind != parameter.RefKind {
+            if !RefCapabilities.IsCompatibleArgumentRefKind(parameter.RefKind, argumentRefKind) {
                 Diagnostics.ReportRefKindMismatch(
                     location,
                     argumentIndex + 1,
