@@ -278,6 +278,12 @@ class BoundProgram {
         init;
     }
 
+    /// Call-site dependencies recorded before bodies are lowered and retained across forks.
+    internal prop InterceptionUseSites IReadOnlyDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]]? {
+        get;
+        init;
+    }
+
     /// Gets the functions in (cref:SymbolSourceOrderComparer) order. The sort runs
     /// once per program and is shared by every pass that walks it.
     /// The binder supplies its already sorted post-inference view.

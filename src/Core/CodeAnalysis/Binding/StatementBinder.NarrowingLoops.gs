@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -5775,6 +5776,22 @@ internal partial class StatementBinder {
 
     // ---------------------------------------------------------------- call-effect summaries (#5326)
 
+    // Syntax-only scans cannot validate a replacement, so a matching location is conservative.
+    private func CallMayWrite(syntax CallExpressionSyntax?) bool -> binderCtx.Services.MightIntercept(syntax)
+
+    // A nil root asks whether the bound call itself must be treated as opaque source code.
+    private func CallMayWrite(callNode BoundExpression, root VariableSymbol?) bool {
+        let services = binderCtx.Services
+        services.EnsureInterceptorDiscovery()
+        if services.InterceptorLocationKeys != nil &&
+            callNode is BoundCallOperationExpression call &&
+            CallMayWrite(InvocationInterception.CallSyntax(call.Syntax)) &&
+            InvocationInterceptorLowerer.SelectedTarget(call, services.AttributeUseSiteInterceptors) != nil {
+            return true
+        }
+        return root != nil && CallEffectsMayOverwriteRoot(callNode, root.Type)
+    }
+
     /// Issue #5326: decides whether [`callNode`](paramref) can transitively write storage that may hold
     /// a by-reference parameter of type [`rootType`](paramref).
     internal func CallEffectsMayOverwriteRoot(callNode BoundExpression, rootType TypeSymbol) bool {
@@ -5791,6 +5808,11 @@ internal partial class StatementBinder {
     private func AnalyzeBoundCallEffects(callNode BoundExpression, visiting HashSet[FunctionSymbol]) CallEffectSummary {
         if callNode is BoundCallOperationExpression{IsElidedConditionalCall: true} {
             return CallEffectSummary()
+        }
+        if CallMayWrite(callNode, nil) {
+            let unknown = CallEffectSummary()
+            unknown.WritesAnyStorage = true
+            return unknown
         }
         switch callNode {
             case binary is BoundClrBinaryOperatorExpression {
@@ -6265,6 +6287,9 @@ internal partial class StatementBinder {
         rootType TypeSymbol,
         visiting HashSet[FunctionSymbol]
     ) bool {
+        if CallMayWrite(call.Syntax) {
+            return true
+        }
         if call.Kind == RegionCallKind.NamedInvocation {
             if call.CalleeName is not{} name {
                 return true
@@ -11973,6 +11998,12 @@ internal partial class StatementBinder {
                 return
             }
             case call is CallExpressionSyntax {
+                // The syntax summary cannot validate the bound replacement; a matching mapping must
+                // conservatively account for any effects it could have after interception.
+                if CallMayWrite(call) {
+                    summary.WritesAnyStorage = true
+                    return
+                }
                 for arg in call.Arguments {
                     let unwrappedArg = if arg is NamedArgumentExpressionSyntax namedArg {
                         namedArg.Expression

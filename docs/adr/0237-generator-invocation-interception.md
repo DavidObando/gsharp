@@ -1,0 +1,50 @@
+# ADR-0237: Project invocations and honor generator interceptors
+
+- **Status**: Accepted
+- **Date**: 2026-12-18
+- **Issues**: [#6605](https://github.com/DavidObando/gsharp/issues/6605), [#6607](https://github.com/DavidObando/gsharp/issues/6607)
+- **Related**: [ADR-0145](0145-source-generator-host-native-gsharp.md)
+
+## Context
+
+Declaration-only projection does not expose call sites to invocation-driven source generators.
+A generated C# interceptor refers to a projected C# location, not the original G# source.
+The compiler must not silently use a stale or incompatible interceptor.
+
+## Decision
+
+The generator host adds projected invocation witnesses to its C# declaration projection.
+It orders them by source identity and maps Roslyn interceptor locations back to the original G# call.
+A mapped identity contains the source file name, source checksum, and call position.
+The compiler rejects ambiguous identities instead of selecting a call by hash iteration order.
+The host translates generated C# as before, after it replaces projected location data with the mapped identity.
+
+Before execution lowering, gsc validates mapped `System.Runtime.CompilerServices.InterceptsLocationAttribute` attributes.
+It substitutes a compatible static interceptor for the original static call and preserves argument evaluation order.
+Interceptor parameters must accept the original parameter contracts, and interceptor results must satisfy the original return contract; no extra platform nil check is inserted.
+Methods with conditional nullability or other code-analysis flow-contract attributes are rejected because substitution does not yet preserve those contracts.
+It reports GS0650 for duplicate, stale, unsupported, or incompatible mappings.
+The host reports GS9210 when it cannot map an intercepted projected location.
+The current implementation supports only the call and signature shapes that it validates; it does not claim general C# interceptor compatibility.
+It omits delegate witnesses for method groups, open types, unrecoverable handlers, or handlers with parameter attributes, defaults, scoped or variadic parameters, or unsupported by-reference signatures.
+Supported by-reference witnesses use the handler's parameter names and the target delegate's types and modifiers; ordinary variant delegate conversions preserve their declared target type.
+It also omits pointer witnesses and types that cannot be safely spelled, accessed by the global helper, or parsed in the projected C#.
+The original call remains unchanged in those cases. Calls in field, static, and base-constructor initializers are not projected or intercepted.
+
+## Consequences
+
+Invocation-driven generators can observe supported calls and replace them at execution.
+Editing a source file invalidates its mapped locations and requires generator execution again.
+Narrowing treats intercepted calls as opaque source calls: globals, reachable member and alias storage, and escaped captures can be changed.
+Syntax-only loop and transitive summaries conservatively treat matching mapped locations as unknown.
+Incremental binding records call-site dependencies on interceptor targets and rebinds callers when mappings or targets change.
+When no interceptors exist, it avoids recording those dependencies and locates affected member bodies if an interceptor is later added.
+The mapping order is deterministic for the same source inputs.
+The prerequisites for ASP.NET request-delegate generator output, [#6623](https://github.com/DavidObando/gsharp/issues/6623) and [#6624](https://github.com/DavidObando/gsharp/issues/6624), have landed.
+NativeAOT acceptance remains open in [#6605](https://github.com/DavidObando/gsharp/issues/6605).
+
+## Alternatives considered
+
+Declaration-only projection cannot serve invocation-driven generators.
+ASP.NET-specific rewriting would couple the host to one generator and would not provide general call-site interception.
+Silently ignoring stale or incompatible locations could emit incorrect behavior.

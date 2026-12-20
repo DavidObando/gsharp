@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -92,15 +93,7 @@ Console.WriteLine(response.StatusCode)`
                 let srcPath = Path.Combine(tempDir, "test.gs")
                 let outPath = Path.Combine(tempDir, "test.dll")
                 File.WriteAllText(srcPath, source)
-                let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                let references = Directory
-                    .EnumerateFiles(runtimeDir!!, "*.dll", SearchOption.TopDirectoryOnly)
-                    .Where(
-                    (p string) -> Path.GetFileName(p).StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(Path.GetFileName(p), "mscorlib.dll", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(Path.GetFileName(p), "netstandard.dll", StringComparison.OrdinalIgnoreCase)
-                )
-                    .ToArray()
+                let references = HostRuntime.SystemAssemblies()
                 Assert.NotEmpty(references)
                 using let compileOut = StringWriter()
                 using let compileErr = StringWriter()

@@ -1321,6 +1321,9 @@ internal partial class DeclarationBinder {
     ) bool {
         value = nil
         type = nil
+        if binderCtx.Services.HasPrematureBody(syntax) {
+            return false
+        }
         switch syntax {
             case LiteralExpressionSyntax, DefinedExpressionSyntax {
                 if bindExpression(syntax) is BoundLiteralExpression bl {

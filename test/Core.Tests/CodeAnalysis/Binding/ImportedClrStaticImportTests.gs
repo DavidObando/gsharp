@@ -9,10 +9,10 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System.Collections.Immutable
 import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// ADR-0134 (extended): a non-alias type import whose dotted target names a
@@ -67,9 +67,7 @@ func compute() float64 -> Sqrt(4.0)`
         }
 
         private func Emit(source string) ImmutableArray[Diagnostic] {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let paths = Directory.GetFiles(runtimeDir, "*.dll")
-            let references = ReferenceResolver.WithReferences(paths)
+            let references = ReferenceResolver.WithReferences(HostRuntime.Assemblies())
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, tree)
             using let peStream = MemoryStream()

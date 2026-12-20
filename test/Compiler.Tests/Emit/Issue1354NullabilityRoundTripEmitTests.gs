@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests.Emit
 import GSharp.Compiler
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import System
 import System.IO
 import System.Linq
@@ -105,8 +106,7 @@ class Holder {
 }`
             let dllPath = CompileLibrary(source)
             try {
-                let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-                let resolver = PathAssemblyResolver(Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{dllPath}))
+                let resolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{dllPath}))
                 using let mlc = MetadataLoadContext(resolver, "System.Private.CoreLib")
                 let asm = mlc.LoadFromAssemblyPath(dllPath)
                 let holder = asm.GetType("Probe.Holder") ??

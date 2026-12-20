@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
 import System
@@ -174,7 +175,7 @@ stderr:
                     "/reference:" + contractPath,
                     "/nowarn:GS9100"
                 }
-                for reference in BclReferences.Value {
+                for reference in HostRuntime.Assemblies() {
                     args.Add("/reference:" + reference)
                 }
                 args.Add(srcPath)
@@ -248,18 +249,5 @@ stderr:
                 value.Split(Path.PathSeparator).Where(File.Exists)
             }
         }
-
-        private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            () -> {
-                let runtimeDirectory string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                return if string.IsNullOrEmpty(runtimeDirectory) || !Directory.Exists(runtimeDirectory) {
-                    cast[IReadOnlyList[string]](Array.Empty[string]())
-                } else {
-                    cast[IReadOnlyList[string]](
-                        Directory.EnumerateFiles(runtimeDirectory, "*.dll", SearchOption.TopDirectoryOnly).ToList()
-                    )
-                }
-            }
-        )
     }
 }

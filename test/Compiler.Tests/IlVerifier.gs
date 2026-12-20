@@ -623,12 +623,8 @@ internal shared class IlVerifier {
     private func BuildDefaultRuntimeReferences() IReadOnlyList[string] {
         // The host runtime directory is the simplest stable source of refs that
         // matches what Compiler.Tests typically passes to gsc via /reference:.
-        let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)
-        if string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir) {
-            return Array.Empty[string]()
-        }
         let refs = List[string]()
-        for path in Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly) {
+        for path in HostRuntime.Assemblies() {
             let name = Path.GetFileName(path)
             if name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
                 name,
