@@ -14,6 +14,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Runtime.CompilerServices
+import System.Text
 
 internal enum ImportedInheritanceMode {
     Unknown,
@@ -30,10 +31,15 @@ internal shared class ImportedAssemblySemantics {
     private data class AssemblySemantics(
         TypesByMetadataToken ImmutableDictionary[int32, ImportedTypeSemantics],
         MagicCollectionFieldsByMetadataToken ImmutableDictionary[int32, ImmutableDictionary[string, string]],
+        TypesByName ImmutableDictionary[string, ImportedTypeSemantics],
+        MagicCollectionFieldsByName ImmutableDictionary[string, ImmutableDictionary[string, string]],
+        HasStableMarkers bool,
         FriendAssemblies ImmutableHashSet[string]
     ) : IEquatable[AssemblySemantics] { }
 
     const TypeSemanticsMetadataKey string = "GSharp.TypeSemantics"
+    internal const StableTypeSemanticsPrefix string = "GSharp.TypeSemantics.v2:"
+    internal const StableMagicCollectionFieldsPrefix string = "GSharp.MagicCollectionFields.v2:"
     /// Issue #3329: the metadata key for the per-type magic-collection-field
     /// marker — recorded for EVERY gsc-compiled value-type struct with at
     /// least one ADR-0159 magic-collection-typed field (map/slice/fixed
@@ -87,10 +93,11 @@ internal shared class ImportedAssemblySemantics {
             return false
         }
         try {
-            return Cache
-                .GetValue(type.Assembly, ReadAssemblySemantics)
-                .TypesByMetadataToken
-                .TryGetValue(type.MetadataToken, out semantics)
+            let markers = Cache.GetValue(type.Assembly, ReadAssemblySemantics)
+            if markers.HasStableMarkers {
+                return GetDefinitionName(type) is {} name && markers.TypesByName.TryGetValue(name, out semantics)
+            }
+            return markers.TypesByMetadataToken.TryGetValue(type.MetadataToken, out semantics)
         } catch {
             return false
         }
@@ -104,11 +111,18 @@ internal shared class ImportedAssemblySemantics {
         if type == nil {
             return false
         }
-        let token = MetadataTokens.GetToken(type.Handle)
-        return MetadataCache
-            .GetValue(type.Module, ReadMetadataModuleSemantics)
-            .TypesByMetadataToken
-            .TryGetValue(token, out semantics)
+        let markers = MetadataCache.GetValue(type.Module, ReadMetadataModuleSemantics)
+        return if markers.HasStableMarkers {
+            markers.TypesByName.TryGetValue(type.FullName, out semantics)
+        } else {
+            markers.TypesByMetadataToken.TryGetValue(MetadataTokens.GetToken(type.Handle), out semantics)
+        }
+    }
+
+    private func GetDefinitionName(type Type) string? -> if type.IsConstructedGenericType {
+        type.GetGenericTypeDefinition().FullName
+    } else {
+        type.FullName
     }
 
     internal func TryDetectCSharpRecordSemantics(
@@ -135,6 +149,9 @@ internal shared class ImportedAssemblySemantics {
         }
         let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
         let fields = ClrTypeUtilities.SafeGetFields(type, flags)
+        if GetPrimaryFieldName(semantics, index) is {} fieldName {
+            return fields.FirstOrDefault((field FieldInfo) -> field.Name == fieldName)
+        }
         let tokens = semantics.PrimaryConstructorParameterFieldTokens
         if !tokens.IsDefaultOrEmpty && index < tokens.Length && tokens[index] != 0 {
             return fields.FirstOrDefault(
@@ -226,7 +243,8 @@ internal shared class ImportedAssemblySemantics {
             return nil
         }
         let tokens = semantics.PrimaryConstructorParameterFieldTokens
-        if !tokens.IsDefaultOrEmpty && index < tokens.Length && tokens[index] != 0 {
+        if GetPrimaryFieldName(semantics, index) != nil ||
+            (!tokens.IsDefaultOrEmpty && index < tokens.Length && tokens[index] != 0) {
             return nil
         }
         let names = semantics.PrimaryConstructorParameterNames
@@ -272,6 +290,15 @@ internal shared class ImportedAssemblySemantics {
         return nil
     }
 
+    private func GetPrimaryFieldName(semantics ImportedTypeSemantics, index int32) string? {
+        let names = semantics.PrimaryConstructorParameterFieldNames
+        return if !names.IsDefaultOrEmpty && index < names.Length && names[index].Length != 0 {
+            names[index]
+        } else {
+            nil
+        }
+    }
+
     /// Checks CLR eligibility, C# 15 closed-type metadata, and the declaring G# assembly's inheritance policy.
     /// @param type The imported base class.
     /// @returns Whether a different compilation may derive from the class.
@@ -297,10 +324,14 @@ internal shared class ImportedAssemblySemantics {
             return false
         }
         try {
-            return Cache
-                .GetValue(type.Assembly, ReadAssemblySemantics)
-                .MagicCollectionFieldsByMetadataToken
-                .TryGetValue(type.MetadataToken, out fieldKinds)
+            let markers = Cache.GetValue(type.Assembly, ReadAssemblySemantics)
+            if markers.HasStableMarkers {
+                return GetDefinitionName(type) is {} name && markers.MagicCollectionFieldsByName.TryGetValue(
+                    name,
+                    out fieldKinds
+                )
+            }
+            return markers.MagicCollectionFieldsByMetadataToken.TryGetValue(type.MetadataToken, out fieldKinds)
         } catch {
             return false
         }
@@ -601,19 +632,61 @@ internal shared class ImportedAssemblySemantics {
         return (namesBuilder.ToImmutable(), tokensBuilder.ToImmutable(), propertiesBuilder.ToImmutable())
     }
 
+    private class MarkerBuilder {
+        private let typesByToken Dictionary[int32, ImportedTypeSemantics] = Dictionary[int32, ImportedTypeSemantics]()
+        private let fieldsByToken Dictionary[int32, ImmutableDictionary[string, string]] = Dictionary[
+            int32,
+            ImmutableDictionary[string, string]
+        ]()
+        private let typesByName Dictionary[string, ImportedTypeSemantics] = Dictionary[string, ImportedTypeSemantics](
+            StringComparer.Ordinal
+        )
+        private let fieldsByName Dictionary[string, ImmutableDictionary[string, string]] = Dictionary[
+            string,
+            ImmutableDictionary[string, string]
+        ](StringComparer.Ordinal)
+        private var hasStableMarkers bool
+
+        func Add(key string?, value string?) {
+            if key == TypeSemanticsMetadataKey {
+                if TryParseTypeSemantics(value, out var semantics) {
+                    typesByToken[semantics.MetadataToken] = semantics
+                }
+            } else if key == MagicCollectionFieldsMetadataKey {
+                if TryParseMagicCollectionFields(value, out var token, out var fields) {
+                    fieldsByToken[token] = fields
+                }
+            } else if key != nil && key.StartsWith(StableTypeSemanticsPrefix, StringComparison.Ordinal) {
+                hasStableMarkers = true
+                if TryParseTypeSemantics(value, out var semantics, stable: true) {
+                    typesByName[key.Substring(StableTypeSemanticsPrefix.Length)] = semantics
+                }
+            } else if key != nil && key.StartsWith(StableMagicCollectionFieldsPrefix, StringComparison.Ordinal) {
+                hasStableMarkers = true
+                if TryParseMagicCollectionFields(value, out _, out var fields) {
+                    fieldsByName[key.Substring(StableMagicCollectionFieldsPrefix.Length)] = fields
+                }
+            }
+        }
+
+        func Build(friends ImmutableHashSet[string]) AssemblySemantics -> AssemblySemantics(
+            typesByToken.ToImmutableDictionary(),
+            fieldsByToken.ToImmutableDictionary(),
+            typesByName.ToImmutableDictionary(StringComparer.Ordinal),
+            fieldsByName.ToImmutableDictionary(StringComparer.Ordinal),
+            hasStableMarkers,
+            friends
+        )
+    }
+
     private func ReadAssemblySemantics(assembly Assembly) AssemblySemantics {
-        let typesByToken = Dictionary[int32, ImportedTypeSemantics]()
-        let magicCollectionFieldsByToken = Dictionary[int32, ImmutableDictionary[string, string]]()
+        let markers = MarkerBuilder()
         let friends = HashSet[string](StringComparer.Ordinal)
         var attributes IList[CustomAttributeData]
         try {
             attributes = assembly.GetCustomAttributesData()
         } catch {
-            return AssemblySemantics(
-                typesByToken.ToImmutableDictionary(),
-                magicCollectionFieldsByToken.ToImmutableDictionary(),
-                friends.ToImmutableHashSet(StringComparer.Ordinal)
-            )
+            return markers.Build(friends.ToImmutableHashSet(StringComparer.Ordinal))
         }
         for attribute in attributes {
             let attributeName = attribute.AttributeType?.FullName
@@ -623,15 +696,7 @@ internal shared class ImportedAssemblySemantics {
                 }
                 let key = attribute.ConstructorArguments[0].Value as string
                 let value = attribute.ConstructorArguments[1].Value as string
-                if string.Equals(key, TypeSemanticsMetadataKey, StringComparison.Ordinal) {
-                    if TryParseTypeSemantics(value, out var semantics) {
-                        typesByToken[semantics.MetadataToken] = semantics
-                    }
-                } else if string.Equals(key, MagicCollectionFieldsMetadataKey, StringComparison.Ordinal) {
-                    if TryParseMagicCollectionFields(value, out var typeToken, out var fieldKinds) {
-                        magicCollectionFieldsByToken[typeToken] = fieldKinds
-                    }
-                }
+                markers.Add(key, value)
                 continue
             }
             if !string.Equals(attributeName, InternalsVisibleToAttributeFullName, StringComparison.Ordinal) ||
@@ -645,11 +710,7 @@ internal shared class ImportedAssemblySemantics {
                 }
             }
         }
-        return AssemblySemantics(
-            typesByToken.ToImmutableDictionary(),
-            magicCollectionFieldsByToken.ToImmutableDictionary(),
-            friends.ToImmutableHashSet(StringComparer.Ordinal)
-        )
+        return markers.Build(friends.ToImmutableHashSet(StringComparer.Ordinal))
     }
 
     // Issue #3329: payload shape is "typeToken|field1:kind1,field2:kind2,...";
@@ -681,7 +742,11 @@ internal shared class ImportedAssemblySemantics {
         return true
     }
 
-    private func TryParseTypeSemantics(value string?, @NotNullWhen(true) out semantics ImportedTypeSemantics?) bool {
+    private func TryParseTypeSemantics(
+        value string?,
+        @NotNullWhen(true) out semantics ImportedTypeSemantics?,
+        stable bool = false
+    ) bool {
         semantics = nil
         if string.IsNullOrWhiteSpace(value) {
             return false
@@ -699,12 +764,26 @@ internal shared class ImportedAssemblySemantics {
         // parse failure — it just carries no token.
         var primaryParameterNames = ImmutableArray[string].Empty
         var primaryParameterFieldTokens = ImmutableArray[int32].Empty
+        var primaryParameterFieldNames = ImmutableArray[string].Empty
         if parts[3].Length != 0 {
             let entries = parts[3].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             let namesBuilder = ImmutableArray.CreateBuilder[string](entries.Length)
             let tokensBuilder = ImmutableArray.CreateBuilder[int32](entries.Length)
+            let fieldsBuilder = ImmutableArray.CreateBuilder[string](entries.Length)
             for entry in entries {
                 let colon = entry.IndexOf(':')
+                if stable {
+                    if colon < 0 {
+                        return false
+                    }
+                    namesBuilder.Add(entry.Substring(0, colon))
+                    try {
+                        fieldsBuilder.Add(Encoding.UTF8.GetString(Convert.FromBase64String(entry.Substring(colon + 1))))
+                    } catch (FormatException) {
+                        return false
+                    }
+                    continue
+                }
                 if colon < 0 {
                     namesBuilder.Add(entry)
                     tokensBuilder.Add(0)
@@ -721,6 +800,7 @@ internal shared class ImportedAssemblySemantics {
             }
             primaryParameterNames = namesBuilder.ToImmutable()
             primaryParameterFieldTokens = tokensBuilder.ToImmutable()
+            primaryParameterFieldNames = fieldsBuilder.ToImmutable()
         }
         let inheritanceMode = if parts.Length > 4 {
             (
@@ -740,7 +820,8 @@ internal shared class ImportedAssemblySemantics {
             IsData: isData,
             PrimaryConstructorParameterNames: primaryParameterNames,
             PrimaryConstructorParameterFieldTokens: primaryParameterFieldTokens,
-            InheritanceMode: inheritanceMode
+            InheritanceMode: inheritanceMode,
+            PrimaryConstructorParameterFieldNames: primaryParameterFieldNames
         )
         return true
     }
@@ -959,8 +1040,7 @@ internal shared class ImportedAssemblySemantics {
     }
 
     private func ReadMetadataModuleSemantics(module MetadataModule) AssemblySemantics {
-        let typesByToken = Dictionary[int32, ImportedTypeSemantics]()
-        let magicCollectionFieldsByToken = Dictionary[int32, ImmutableDictionary[string, string]]()
+        let markers = MarkerBuilder()
         let reader = module.Reader
         for attrHandle in reader.GetCustomAttributes(EntityHandle.AssemblyDefinition) {
             let attribute = reader.GetCustomAttribute(attrHandle)
@@ -980,24 +1060,12 @@ internal shared class ImportedAssemblySemantics {
                 }
                 let key = blob.ReadSerializedString()
                 let value = blob.ReadSerializedString()
-                if string.Equals(key, TypeSemanticsMetadataKey, StringComparison.Ordinal) {
-                    if TryParseTypeSemantics(value, out var semantics) {
-                        typesByToken[semantics.MetadataToken] = semantics
-                    }
-                } else if string.Equals(key, MagicCollectionFieldsMetadataKey, StringComparison.Ordinal) {
-                    if TryParseMagicCollectionFields(value, out var typeToken, out var fieldKinds) {
-                        magicCollectionFieldsByToken[typeToken] = fieldKinds
-                    }
-                }
+                markers.Add(key, value)
             } catch (BadImageFormatException) {
                 continue
             }
         }
-        return AssemblySemantics(
-            typesByToken.ToImmutableDictionary(),
-            magicCollectionFieldsByToken.ToImmutableDictionary(),
-            module.FriendAssemblies
-        )
+        return markers.Build(module.FriendAssemblies)
     }
 
     private func NormalizeAssemblyName(value string?) string? {
@@ -1020,5 +1088,6 @@ internal data class ImportedTypeSemantics(
     PrimaryConstructorParameterNames ImmutableArray[string],
     PrimaryConstructorParameterFieldTokens ImmutableArray[int32] = default(ImmutableArray[int32]),
     InheritanceMode ImportedInheritanceMode = ImportedInheritanceMode.Unknown,
-    PrimaryConstructorProperties ImmutableArray[PropertyInfo] = default(ImmutableArray[PropertyInfo])
+    PrimaryConstructorProperties ImmutableArray[PropertyInfo] = default(ImmutableArray[PropertyInfo]),
+    PrimaryConstructorParameterFieldNames ImmutableArray[string] = default(ImmutableArray[string])
 ) : IEquatable[ImportedTypeSemantics] { }
