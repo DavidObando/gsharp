@@ -62,6 +62,71 @@ public static class C
         }
     }
 
+    @Fact
+    func SuppressedSwitchPattern_PreservesGoverningOutVariable() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("message")] private const int Old = 1;
+    private static int Get(out int x) { x = 2; return 1; }
+    public static int Use() => (Get(out var x) switch {
+#pragma warning disable CS0618
+        Old => 10,
+#pragma warning restore CS0618
+        _ => 0
+    }) + x;
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.DoesNotContain(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        Assert.Equal(12, Convert.ToInt32(type_.GetMethod("Use")!!.Invoke(nil, nil)))
+    }
+
+    @Fact
+    func CustomObsoleteId_DoesNotSuppressErrorWithSameId() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("warning", DiagnosticId = "CS0618")] private static int Warn() => 1;
+    [Obsolete("fatal", true, DiagnosticId = "CS0618")] private static int Fatal() => 2;
+#pragma warning disable CS0618
+    public static int Use() => Warn() + Fatal();
+#pragma warning restore CS0618
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.Contains(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "CS0618" &&
+                d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.Contains(
+            result.Diagnostics,
+            (d Diagnostic) -> d.Id == "CS0618" && d.IsError && d.Message.Contains("fatal")
+        )
+    }
+
     @Theory
     @InlineData("CS0612", "")
     @InlineData("CS0618", "message")

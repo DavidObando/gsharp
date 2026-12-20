@@ -1038,7 +1038,8 @@ partial class CSharpToGSharpTranslator {
                         guards,
                         mutableBindings,
                         node.GoverningExpression,
-                        guardDeclarations
+                        // A suppression block would hide variables declared by the governing expression.
+                        nil
                     )
                 } finally {
                     this.activeSwitchEvaluationCache = previousSwitchCache
@@ -2986,7 +2987,7 @@ partial class CSharpToGSharpTranslator {
             guards List[GExpression],
             mutableBindings List[(Symbol ILocalSymbol, MatchedValue GExpression)],
             receiverSyntax ExpressionSyntax,
-            declarations List[GStatement]
+            declarations List[GStatement]?
         ) GPattern? {
             let previous = this.patternSuppressionDeclarations
             this.patternSuppressionDeclarations = declarations

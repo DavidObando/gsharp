@@ -722,6 +722,7 @@ partial class CSharpToGSharpTranslator {
                     csharpId
                 }
                 ids.Remove(target)
+                ids.Remove(csharpId)
             }
             for sourceId in activeDirectives.Keys.ToList() {
                 let target = if CSharpPragmaDiagnosticIds.TryGetValue(sourceId, out var mapped) {
