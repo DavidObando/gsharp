@@ -28,6 +28,12 @@ internal shared class RetiredBuiltins {
             "x"
         }
         let isChannel = receiverType != nil && ChannelTypeSymbol.TryGetChannelShape(receiverType, out _, out _, out _)
+        var nativeSliceIsReadOnly = false
+        let isNativeSlice = receiverType != nil && NativeSliceTypes.TryGetElement(
+            receiverType,
+            out _,
+            out nativeSliceIsReadOnly,
+        )
         switch name {
             case "len" {
                 if receiverType is MapTypeSymbol {
@@ -40,7 +46,7 @@ internal shared class RetiredBuiltins {
                 }
             }
             case "cap" {
-                return if isChannel {
+                return if isChannel || isNativeSlice {
                     "use '$receiver.Capacity' instead."
                 } else {
                     "'cap' has no replacement: a slice ('[]T') is a fixed CLR array whose capacity is its length, '$receiver.Length'."
@@ -52,6 +58,12 @@ internal shared class RetiredBuiltins {
                         argumentTexts[1]
                     } else {
                         "v"
+                    }
+                    if isNativeSlice && !nativeSliceIsReadOnly {
+                        return "use '$receiver.Append($element)' instead."
+                    }
+                    if isNativeSlice {
+                        return "a 'readonly slice[T]' cannot grow; append to the 'slice[T]' it was taken from."
                     }
                     return "a slice ('[]T') is a fixed CLR array; keep a growable 'List[T]' and call '$receiver.Add($element)' instead."
                 }
