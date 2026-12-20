@@ -859,6 +859,7 @@ internal shared class ClrOverloadResolution {
         // the underlying enumerable.
         let candidateList = candidates as IReadOnlyCollection[T] ?? candidates.ToList()
         CallCandidateRecorder.RecordMethods(candidateList)
+        let expandedCandidates = List[T]()
         for rawCandidate in candidateList {
             if object.ReferenceEquals(rawCandidate, nil) {
                 continue
@@ -873,6 +874,7 @@ internal shared class ClrOverloadResolution {
             // such as JsonSerializer.Serialize(string) appears "not found". Treat
             // these candidates as simply not applicable and keep evaluating the
             // rest.
+            let normalStart = applicable.Count
             try {
                 EvaluateCandidate(
                     rawCandidate,
@@ -910,66 +912,70 @@ internal shared class ClrOverloadResolution {
                 ) {
                     firstMissingRef = unprojectableInfo
                 }
+                expandedCandidates.Add(rawCandidate)
+                continue
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
+                expandedCandidates.Add(rawCandidate)
+                continue
+            }
+            var hasUsableNormalForm = false
+            for var i = normalStart; i < applicable.Count; i++ {
+                if !HasDelegateRefKindMismatch(applicable[i].Conversions) &&
+                    !HasUserDefinedConversionNullabilityMismatch(applicable[i].Conversions) {
+                    hasUsableNormalForm = true
+                    break
+                }
+            }
+            if !hasUsableNormalForm {
+                expandedCandidates.Add(rawCandidate)
+            }
+        }
+        // Each candidate contributes its normal form if applicable, otherwise its expanded form.
+        for rawCandidate in expandedCandidates {
+            try {
+                EvaluateExpandedParamsCandidate(
+                    rawCandidate,
+                    argTypes,
+                    explicitTypeArgs,
+                    projectTypeArgument,
+                    applicable,
+                    interpolatedStringArgs,
+                    argumentNames,
+                    recoverTypeArgSymbols,
+                    supplementaryInterfaceCheck,
+                    constantNarrowingArgumentCheck,
+                    structuralProjectionArgumentCheck,
+                    delegateArgumentCheck,
+                    methodGroupInference,
+                    methodGroupArgumentCheck,
+                    erasedArgumentMismatchCheck,
+                    explicitTypeArgIsGenuine,
+                    explicitTypeArgumentMismatchCheck,
+                    deferredInferenceArgs,
+                    openLiteralArgumentCheck,
+                    symbolicArgTypes,
+                    symbolicArgumentConversionClassifier,
+                    trailingParameterCountToIgnore,
+                    missingArgHierarchy
+                )
+            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
+                ex,
+                out var expandedUnprojectableInfo
+            ) {
+                if firstMissingRef == nil &&
+                    ShouldRecordUnprojectableMissingRef(
+                    rawCandidate,
+                    argTypes,
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    expanded: true
+                ) {
+                    firstMissingRef = expandedUnprojectableInfo
+                }
                 continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
                 continue
-            }
-        }
-        // Issue #506: when no candidate applies in its normal (non-expanded)
-        // form, attempt C#-style `params T[]` expansion. The expanded form is
-        // only ever considered as a fallback so that a normal-form candidate
-        // always beats an expanded-form one (C# §7.5.3.2 better-function-member
-        // rule).
-        if !HasCandidateWithoutDiagnosticOnlyMismatch(applicable) {
-            for rawCandidate in candidateList {
-                if object.ReferenceEquals(rawCandidate, nil) {
-                    continue
-                }
-                try {
-                    EvaluateExpandedParamsCandidate(
-                        rawCandidate,
-                        argTypes,
-                        explicitTypeArgs,
-                        projectTypeArgument,
-                        applicable,
-                        interpolatedStringArgs,
-                        argumentNames,
-                        recoverTypeArgSymbols,
-                        supplementaryInterfaceCheck,
-                        constantNarrowingArgumentCheck,
-                        structuralProjectionArgumentCheck,
-                        delegateArgumentCheck,
-                        methodGroupInference,
-                        methodGroupArgumentCheck,
-                        erasedArgumentMismatchCheck,
-                        explicitTypeArgIsGenuine,
-                        explicitTypeArgumentMismatchCheck,
-                        deferredInferenceArgs,
-                        openLiteralArgumentCheck,
-                        symbolicArgTypes,
-                        symbolicArgumentConversionClassifier,
-                        trailingParameterCountToIgnore,
-                        missingArgHierarchy
-                    )
-                } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
-                    ex,
-                    out var expandedUnprojectableInfo
-                ) {
-                    if firstMissingRef == nil &&
-                        ShouldRecordUnprojectableMissingRef(
-                        rawCandidate,
-                        argTypes,
-                        trailingParameterCountToIgnore?(rawCandidate) ?? 0,
-                        expanded: true
-                    ) {
-                        firstMissingRef = expandedUnprojectableInfo
-                    }
-                    continue
-                } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
-                    continue
-                }
             }
         }
         if applicable.Count == 0 ||
@@ -1099,20 +1105,6 @@ internal shared class ClrOverloadResolution {
     ) bool {
         for candidate in candidates {
             if !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func HasCandidateWithoutDiagnosticOnlyMismatch[T MethodBase](
-        candidates List[
-            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
-        ]
-    ) bool {
-        for candidate in candidates {
-            if !HasDelegateRefKindMismatch(candidate.Conversions) &&
-                !HasUserDefinedConversionNullabilityMismatch(candidate.Conversions) {
                 return true
             }
         }
@@ -6121,7 +6113,7 @@ internal shared class ClrOverloadResolution {
     /// @param target The candidate delegate parameter type.
     /// @param source The argument's natural delegate type.
     /// @returns `true` when the numeric-widening return conversion applies.
-    private func IsDelegateReturnNumericWidening(target Type, source Type) bool {
+    internal func IsDelegateReturnNumericWidening(target Type, source Type) bool {
         if !ClrTypeUtilities.IsDelegateType(target) || !ClrTypeUtilities.IsDelegateType(source) {
             return false
         }
@@ -6137,9 +6129,15 @@ internal shared class ClrOverloadResolution {
         if ClrTypeUtilities.AreSame(targetReturn, sourceReturn) {
             return false
         }
-        // The source's return type must implicitly widen to the target's return
-        // type per the lossless numeric-widening lattice (directional only).
-        if !IsNumericWidening(sourceReturn, targetReturn) {
+        let sourceUnderlying = NullableLifting.GetValueTypeNullableUnderlyingClr(sourceReturn)
+        let targetUnderlying = NullableLifting.GetValueTypeNullableUnderlyingClr(targetReturn)
+        if sourceUnderlying != nil && targetUnderlying == nil {
+            return false
+        }
+        let sourceNumeric = sourceUnderlying ?? sourceReturn
+        let targetNumeric = targetUnderlying ?? targetReturn
+        if !IsNumericWidening(sourceNumeric, targetNumeric) &&
+            !(targetUnderlying != nil && ClrTypeUtilities.AreSame(sourceNumeric, targetNumeric)) {
             return false
         }
         // Parameter signatures must match exactly (by name, cross-context safe).
@@ -6939,7 +6937,11 @@ internal shared class ClrOverloadResolution {
                 if conv != ImplicitConversionKind.None {
                     let delegateFit = delegateArgumentCheck?(i, paramTypes[i])
                     if delegateFit == ImplicitConversionKind.None &&
-                        !IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine) {
+                        (
+                        argTypes[i] is {} sourceDelegate &&
+                            IsDelegateReturnNumericWidening(paramTypes[i], sourceDelegate) ||
+                            !IsErasedGenericParameterSlot(rawCandidate, paramIndex, explicitTypeArgIsGenuine)
+                    ) {
                         ok = false
                         break
                     }
@@ -7105,6 +7107,12 @@ internal shared class ClrOverloadResolution {
         trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
         missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
+        let rawParameters = rawCandidate.GetParameters()
+        let rawIgnored = Math.Clamp(trailingParameterCountToIgnore?(rawCandidate) ?? 0, 0, rawParameters.Length)
+        let rawParamsIndex = rawParameters.Length - rawIgnored - 1
+        if rawParamsIndex < 0 || !IsParamsArrayParameter(rawParameters[rawParamsIndex]) {
+            return
+        }
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
         var resolvedTypeArgSymbols = default(ImmutableArray[TypeSymbol?])
@@ -7293,12 +7301,17 @@ internal shared class ClrOverloadResolution {
             }
             candidate = cast[T](cast[MethodBase](closed))
         }
-        var parameters = candidate.GetParameters()
-        let ignoredTrailingParameters = Math.Clamp(
-            trailingParameterCountToIgnore?(candidate) ?? 0,
-            0,
-            parameters.Length
-        )
+        let unchangedCandidate = object.ReferenceEquals(candidate, rawCandidate)
+        var parameters = if unchangedCandidate {
+            rawParameters
+        } else {
+            candidate.GetParameters()
+        }
+        let ignoredTrailingParameters = if unchangedCandidate {
+            rawIgnored
+        } else {
+            Math.Clamp(trailingParameterCountToIgnore?(candidate) ?? 0, 0, parameters.Length)
+        }
         if ignoredTrailingParameters > 0 {
             parameters = parameters[.. ^ignoredTrailingParameters]
         }
@@ -7464,7 +7477,11 @@ internal shared class ClrOverloadResolution {
             if conv != ImplicitConversionKind.None {
                 let delegateFit = delegateArgumentCheck?(i, target)
                 if delegateFit == ImplicitConversionKind.None &&
-                    !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
+                    (
+                    argTypes[i] is {} sourceDelegate &&
+                        IsDelegateReturnNumericWidening(target, sourceDelegate) ||
+                        !IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine)
+                ) {
                     return
                 }
                 if delegateFit == ImplicitConversionKind.DelegateRefKindMismatch {
@@ -7960,6 +7977,88 @@ internal shared class ClrOverloadResolution {
             nonDominated
         } else {
             applicable
+        }
+        // When argument target types are identical, the non-generic rule precedes
+        // the normal-form rule; neither rule can override better conversions.
+        if pool.Count > 1 {
+            let tiedPreferred = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ]()
+            for candidate in pool {
+                var dominated = false
+                for other in pool {
+                    if candidate.IsExpanded == other.IsExpanded || object.ReferenceEquals(
+                        candidate.Method,
+                        other.Method
+                    ) ||
+                        !HaveIdenticalSymbolicTargets(
+                        ArgumentTargets(
+                            candidate.Method,
+                            candidate.Mapping,
+                            candidate.IsExpanded,
+                            candidate.ParamTypes.Length
+                        ),
+                        ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
+                    ) {
+                        continue
+                    }
+                    let candidateGeneric = IsGenericMethod(candidate.Method)
+                    let otherGeneric = IsGenericMethod(other.Method)
+                    if candidateGeneric &&
+                        !otherGeneric ||
+                        candidateGeneric == otherGeneric &&
+                        candidate.IsExpanded &&
+                        !other.IsExpanded {
+                        dominated = true
+                        break
+                    }
+                }
+                if !dominated {
+                    tiedPreferred.Add(candidate)
+                }
+            }
+            if tiedPreferred.Count > 0 && tiedPreferred.Count < pool.Count {
+                pool = tiedPreferred
+            }
+            if pool.Count == 1 {
+                return Result[T].Single(
+                    pool[0].Method,
+                    BuildMappingArray(pool[0].Mapping, argumentNames),
+                    pool[0].IsExpanded
+                )
+            }
+        }
+        // The legacy tie-break phases below assume equivalent argument targets.
+        // Mixed forms with incomparable conversions must not reach those phases:
+        // a smaller parameter count or a non-generic method cannot win them.
+        for candidate in pool {
+            for other in pool {
+                if candidate.IsExpanded != other.IsExpanded &&
+                    !HaveIdenticalSymbolicTargets(
+                    ArgumentTargets(
+                        candidate.Method,
+                        candidate.Mapping,
+                        candidate.IsExpanded,
+                        candidate.ParamTypes.Length
+                    ),
+                    ArgumentTargets(other.Method, other.Mapping, other.IsExpanded, other.ParamTypes.Length)
+                ) {
+                    return Result[T].AmbiguousResult(
+                        pool.Select(
+                            (
+                                item(
+                                    Method T,
+                                    Conversions[]ImplicitConversionKind,
+                                    ParamTypes[]Type,
+                                    Mapping[]?int32,
+                                    IsExpanded bool
+                                )
+                            ) -> item.Method
+                        )
+                            .ToImmutableArray()
+                    )
+                }
+            }
         }
         // Phase 2a — issue #327: prefer the candidate that does not rely on
         // omitted optional/default parameters (the smallest parameter count).
@@ -8892,6 +8991,15 @@ internal shared class ClrOverloadResolution {
                     cmp = 0
                 }
             }
+            if sources[i] is {} sourceDelegate && ClrTypeUtilities.IsDelegateType(sourceDelegate) &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(symbolsA[i], out var functionA) &&
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(symbolsB[i], out var functionB) &&
+                functionA != nil &&
+                functionB != nil &&
+                HaveIdenticalSymbolicTargets(functionA.ParameterTypes, functionB.ParameterTypes) &&
+                CompareNumericDelegateReturns(paramsA[i], paramsB[i], sources[i]) is {} numericDelegateTarget {
+                cmp = numericDelegateTarget
+            }
             if symbolicSources != nil &&
                 i < symbolicSources.Count &&
                 symbolsA[i] != TypeSymbol.Error &&
@@ -8978,6 +9086,43 @@ internal shared class ClrOverloadResolution {
         case RefKind.None: 0
         case RefKind.In: 1
         default: 2
+    }
+
+    private func CompareNumericDelegateReturns(paramA Type, paramB Type, source Type?) int32? {
+        if source == nil || !ClrTypeUtilities.IsDelegateType(source) || !ClrTypeUtilities.IsDelegateType(paramA) ||
+            !ClrTypeUtilities.IsDelegateType(paramB) || !ClrLoadContext.TryGetDelegateSignature(
+            source,
+            out _,
+            out var sourceReturn
+        ) ||
+            !ClrLoadContext.TryGetDelegateSignature(paramA, out _, out var returnA) ||
+            !ClrLoadContext.TryGetDelegateSignature(paramB, out _, out var returnB) ||
+            sourceReturn == nil ||
+            returnA == nil ||
+            returnB == nil ||
+            !NumericWideningLattice.IsNumericPrimitive(sourceReturn.FullName) {
+            return nil
+        }
+        let underlyingA = NullableLifting.GetValueTypeNullableUnderlyingClr(returnA)
+        let underlyingB = NullableLifting.GetValueTypeNullableUnderlyingClr(returnB)
+        let numericA = underlyingA ?? returnA
+        let numericB = underlyingB ?? returnB
+        if !NumericWideningLattice.IsNumericPrimitive(numericA.FullName) || !NumericWideningLattice.IsNumericPrimitive(
+            numericB.FullName
+        ) {
+            return nil
+        }
+        let aToB = (underlyingA == nil || underlyingB != nil) &&
+            (ClrTypeUtilities.AreSame(numericA, numericB) || IsNumericWidening(numericA, numericB))
+        let bToA = (underlyingB == nil || underlyingA != nil) &&
+            (ClrTypeUtilities.AreSame(numericA, numericB) || IsNumericWidening(numericB, numericA))
+        return if aToB == bToA {
+            0
+        } else if aToB {
+            -1
+        } else {
+            1
+        }
     }
 
     internal func CompareConversions(

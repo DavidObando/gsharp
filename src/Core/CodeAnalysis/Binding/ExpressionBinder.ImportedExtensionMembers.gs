@@ -7247,38 +7247,39 @@ internal partial class ExpressionBinder {
             } else {
                 cast[IReadOnlyList[string?]](argumentNames)
             }
+            let RecoverSymbols = func (method MethodInfo, isExpanded bool) ImmutableArray[TypeSymbol?] {
+                let refinedArgs = RefineSymbolicArgsForMethodGroups(
+                    method,
+                    arguments,
+                    argSymbols,
+                    receiverArgCount: 0,
+                    isExpanded: isExpanded,
+                    argumentNames: nullableArgNames,
+                    parameterMapping: default(ImmutableArray[int32]),
+                    methodGroupSlots: out var groupSlots
+                )
+                groupSlots = MergeMethodGroupArgumentSlots(
+                    arguments,
+                    receiverArgCount: 0,
+                    refinedArgs.Length,
+                    groupSlots
+                )
+                return MemberLookup.BuildSymbolicMethodTypeArgs(
+                    method,
+                    default(ImmutableArray[TypeSymbol]),
+                    refinedArgs,
+                    isExpanded,
+                    nullableArgNames,
+                    groupSlots
+                )
+            }
             return ClrOverloadResolution.Resolve(
                 methods,
                 argTypes,
                 explicitTypeArgs: nil,
                 $scope.References!!.MapClrTypeToReferences,
                 argumentNames: argNameList,
-                recoverTypeArgSymbols: (method MethodInfo, isExpanded bool) -> {
-                    let refinedArgs = RefineSymbolicArgsForMethodGroups(
-                        method,
-                        arguments,
-                        argSymbols,
-                        receiverArgCount: 0,
-                        isExpanded: isExpanded,
-                        argumentNames: nullableArgNames,
-                        parameterMapping: default(ImmutableArray[int32]),
-                        methodGroupSlots: out var groupSlots
-                    )
-                    groupSlots = MergeMethodGroupArgumentSlots(
-                        arguments,
-                        receiverArgCount: 0,
-                        refinedArgs.Length,
-                        groupSlots
-                    )
-                    return MemberLookup.BuildSymbolicMethodTypeArgs(
-                        method,
-                        default(ImmutableArray[TypeSymbol]),
-                        refinedArgs,
-                        isExpanded,
-                        nullableArgNames,
-                        groupSlots
-                    )
-                },
+                recoverTypeArgSymbols: RecoverSymbols,
                 constantNarrowingArgumentCheck: constCheck,
                 structuralProjectionArgumentCheck: MakeStructuralProjectionArgumentCheck(
                     arguments,
@@ -7297,7 +7298,16 @@ internal partial class ExpressionBinder {
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments),
                 interpolatedStringArgs: interpolatedStringArgs,
                 symbolicArgTypes: argSymbols,
-                symbolicArgumentConversionClassifier: effectiveClassifier
+                symbolicArgumentConversionClassifier: effectiveClassifier,
+                symbolicParameterType: (method MethodBase, index int32, isExpanded bool) -> {
+                    var typeArgs = default(ImmutableArray[TypeSymbol?])
+                    if method is MethodInfo info {
+                        if !symByMethod.TryGetValue(info, out typeArgs) || typeArgs.IsDefaultOrEmpty {
+                            typeArgs = RecoverSymbols(info, isExpanded)
+                        }
+                    }
+                    return MemberLookup.GetClrMethodParameterTypeSymbol(targetTypeSym, method, index, typeArgs)
+                }
             )
         }
         // Check if all candidates share the same receiver pattern and closed receiver type.

@@ -345,6 +345,135 @@ Console.WriteLine(MetadataTokens.GetToken(MetadataTokens.TypeDefinitionHandle(1)
     }
 
     @Fact
+    func ExpandedAndNormalCandidatesUseBetterConversions() {
+        // Roslyn C# 13 selects the array, span, and array overloads respectively.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.ObjectOrArray(1))
+Console.WriteLine(Contracts.ObjectOrSpan(1))
+Console.WriteLine(Contracts.LongOrArray(1))
+`, "array\nspan\narray\n")
+    }
+
+    @Fact
+    func ExpandedErasedElementDoesNotCompeteWithNormalCollection() {
+        AssertRuntime(`import System
+import System.Collections.Generic
+import System.Collections.Immutable
+class Local { }
+let target = ImmutableArray.CreateRange([]Local{})
+let items = List[Local]()
+items.Add(Local())
+Console.WriteLine(target.AddRange(items).Length)
+`, "1\n")
+    }
+
+    @Fact
+    func NormalFormBreaksOnlyEqualConversionTies() {
+        // Roslyn C# 13 prefers the non-generic overload first, then normal form.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.GenericOrArray(1))
+Console.WriteLine(Contracts.OptionalOrArray(1))
+`, "array\nnormal\n")
+    }
+
+    @Fact
+    func MixedFormsWithIncomparableConversionsStayAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            // Roslyn C# 13 reports CS0121: each overload has a better conversion.
+            let (exit, log) = fixture.Compile(`import Probe
+func f() string -> Contracts.CrossedConversions(1, 1)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func NumericLambdaTargetsPreferTheClosestReturnType() {
+        // Roslyn C# 13 chooses long over decimal and nullable decimal.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.NumericDelegate((x uint32) -> x))
+Console.WriteLine(Contracts.DecimalDelegate((x uint32) -> x))
+Console.WriteLine(Contracts.NullableLongOnly((x uint32) -> x))
+`, "long\ndecimal\n7\n")
+    }
+
+    @Fact
+    func StoredDelegateCannotBeWidenedWithoutAnAdapter() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, _) = fixture.Compile(`import System
+import Probe
+func f() int64? {
+    let stored Func[uint32, uint32] = (x uint32) -> x
+    return Contracts.NullableLongOnly(stored)
+}
+`, library: true)
+            Assert.NotEqual(0, exit)
+        }
+    }
+
+    @Fact
+    func IncomparableLiftedLambdaReturnTargetsStayAmbiguous() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            // Roslyn C# 13 reports CS0121 for nullable long versus decimal.
+            let (exit, log) = fixture.Compile(`import Probe
+func f() string -> Contracts.NumericIncomparable((x uint32) -> x)
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func NumericLambdaRankingPreservesSymbolicParameterTypes() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B]().Numeric(x -> uint32(1))
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Dual[A, A]().Numeric(x -> uint32(1)))
+`, "long\n")
+    }
+
+    @Fact
+    func StaticExtensionEmptyTailRetainsReceiverSymbols() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import Probe
+class A { }
+class B { }
+func f() string -> Dual[A, B].BlockPick()
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+        }
+        AssertRuntime(`import System
+import Probe
+class A { }
+Console.WriteLine(Dual[A, A].BlockPick())
+`, "span\n")
+    }
+
+    @Fact
     func StringConvertsToNormalFormSpan() {
         AssertRuntime(`import System
 import Probe
@@ -775,6 +904,8 @@ namespace Probe {
   public string PickOptional(U? first = default, params ReadOnlySpan<int> xs) => "span";
   public string Pick(params T[] xs) => "array";
   public string Pick(params ReadOnlySpan<U> xs) => "span";
+  public string Numeric(Func<T, long> f) => "long";
+  public string Numeric(Func<U, decimal> f) => "decimal";
   public string this[params T[] xs] => "array";
   public string this[params ReadOnlySpan<U> xs] => "span";
   public string this[int marker, params T[] xs] => "array";
@@ -793,6 +924,10 @@ namespace Probe {
  public class WriteOnlyExtended { public string Last = ""; }
  public static class MoreExtensions {
   extension<T>(List<T>) { public static int CountItems(params ReadOnlySpan<T> xs) => xs.Length; }
+  extension<T, U>(Dual<T, U>) {
+   public static string BlockPick(params T[] xs) => "array";
+   public static string BlockPick(params ReadOnlySpan<U> xs) => "span";
+  }
   extension(WriteOnlyExtended x) {
    public int this[params int[] xs] { set => x.Last = "array:" + value; }
    public int this[params ReadOnlySpan<int> xs] { set => x.Last = "span:" + value; }
@@ -809,6 +944,26 @@ namespace Probe {
  public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
  public static class Contracts {
+  public static string ObjectOrArray(object x) => "object";
+  public static string ObjectOrArray(params int[] xs) => "array";
+  public static string ObjectOrSpan(object x) => "object";
+  public static string ObjectOrSpan(params ReadOnlySpan<int> xs) => "span";
+  public static string LongOrArray(long x) => "long";
+  public static string LongOrArray(params int[] xs) => "array";
+  public static string GenericOrArray<T>(T x) => "generic";
+  public static string GenericOrArray(params int[] xs) => "array";
+  public static string OptionalOrArray(int x, int y = 0) => "normal";
+  public static string OptionalOrArray(params int[] xs) => "array";
+  public static string CrossedConversions(int a, object b) => "normal";
+  public static string CrossedConversions(object a, int b, params int[] tail) => "expanded";
+  public static string NumericDelegate(Func<uint, long> f) => "long";
+  public static string NumericDelegate(Func<uint, decimal> f) => "decimal";
+  public static string NumericDelegate(Func<uint, decimal?> f) => "nullable decimal";
+  public static string DecimalDelegate(Func<uint, decimal> f) => "decimal";
+  public static string DecimalDelegate(Func<uint, decimal?> f) => "nullable decimal";
+  public static long? NullableLongOnly(Func<uint, long?> f) => f(7);
+  public static string NumericIncomparable(Func<uint, long?> f) => "nullable long";
+  public static string NumericIncomparable(Func<uint, decimal> f) => "decimal";
   public static R Map<T, R>(Func<T, R> f, params List<T> xs) => f(xs[0]);
   public static R MapSequence<T, R>(Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
   public static R MapSpan<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<T> xs) => f(xs[0]);

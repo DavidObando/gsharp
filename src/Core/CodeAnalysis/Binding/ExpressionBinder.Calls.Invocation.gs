@@ -2013,7 +2013,7 @@ internal partial class ExpressionBinder {
                         continue
                     }
                 }
-                {
+                if requireNonDeferredApplicability || hasExplicitTypeArgs || isExpandedParams || hasParams {
                     let resolveForwardedParamClrType = (paramIdx int32) -> {
                         if !AllMethodTypeParametersResolved(
                             openParamsForNullability[paramIdx].ParameterType,

@@ -5177,6 +5177,17 @@ internal partial class ExpressionBinder {
                         }
                     }
                     let bareNativeTarget = nativeTarget.StripToBareShape()
+                    if isExpandedParams &&
+                        bareNativeTarget is StructSymbol &&
+                        !symbolicConversion.IsImplicit &&
+                        !(
+                        nativeConversions?.ClassifyArgumentConversion(boundArguments[argIndex], nativeTarget)
+                            .IsImplicit ??
+                            false
+                    ) &&
+                        !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
+                        return ClrOverloadResolution.ImplicitConversionKind.None
+                    }
                     if Conversion.RequiresSymbolicTypeArgumentIdentity(sourceType) &&
                         (
                         !bareNativeTarget.ConstructedTypeArguments.IsDefaultOrEmpty ||
@@ -5943,6 +5954,14 @@ internal partial class ExpressionBinder {
                 }
                 if !ClrTypeUtilities.IsDelegateType(delegateType) {
                     return nil
+                }
+                if argument is not BoundFunctionLiteralExpression &&
+                    argument.Type.StripToBareShape() is not FunctionTypeSymbol && MemberLookup.TryProjectErasedClrType(
+                    argument.Type,
+                    out var sourceDelegate
+                ) &&
+                    ClrOverloadResolution.IsDelegateReturnNumericWidening(delegateType, sourceDelegate) {
+                    return ClrOverloadResolution.ImplicitConversionKind.None
                 }
                 // Issue #5536: a function value keeps its delegate, so a parameter that needs a new body is not
                 // applicable. A function literal binds its body to the parameter and keeps return adaptation.
