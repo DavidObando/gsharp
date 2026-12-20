@@ -1095,6 +1095,15 @@ internal shared class IncrementalForkPlanner {
                     treePairs.Count
                 )
             }
+            // The mapping changes effects in the targeted body without changing its syntax.
+            // Rebind fully when any narrowing summary could depend on that body.
+            if baseProgram.DeltaSnapshot?.CallEffects.IsEmpty != true || baseScope.TopLevelCallEffects != nil {
+                return Miss(
+                    IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                    "Interceptor mapping changed while call-effect dependencies exist.",
+                    treePairs.Count
+                )
+            }
             let sites = baseProgram.InterceptionUseSites
             let coveredKeys = HashSet[string](StringComparer.Ordinal)
             if sites != nil {

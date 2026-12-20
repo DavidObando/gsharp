@@ -396,6 +396,191 @@ class InterceptsLocationAttribute : Attribute {
     @InlineData(false, true)
     @InlineData(true, false)
     @InlineData(true, true)
+    func InterceptedCall_InvalidatesRefAliasNarrowing(transitive bool, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = `package App
+class Box { public var Item string? = "ok" }
+shared class Calls { public func Touch(b Box) int32 -> 1 }
+func Wrapper(b Box) int32 -> Calls.Touch(b)
+func Run(ref s string?, b Box) int32 {
+    if s == nil { return 0 }
+    ` + (
+            if transitive {
+                "Wrapper(b)"
+            } else {
+                "Calls.Touch(b)"
+            }
+        ) + `
+    return s.Length
+}`
+        let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let touches = user
+            .Root
+            .DescendantNodesAndSelf()
+            .OfType[GsCallExpressionSyntax]()
+            .Where((call GsCallExpressionSyntax) -> call.Identifier.ValueText == "Touch")
+            .ToArray()
+        let touch = if transitive {
+            touches[0]
+        } else {
+            touches[touches.Length - 1]
+        }
+        let key = InvocationInterception.Key(touch)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let interceptor = GsSyntaxTree.Parse(
+            SourceText.From(
+                "package App\nshared class Interceptor {\n" +
+                    "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
+                    key +
+                    "\")\n" +
+                    "public func Replace(b Box) int32 { b.Item = nil\n return 1 }\n}",
+                "Interceptor.gs"
+            )
+        )
+        using let original = GsCompilation([]GsSyntaxTree{user, declaration}){IsLibrary = true}
+        using let originalImage = MemoryStream()
+        let originalResult = original.Emit(originalImage)
+        Assert.True(originalResult.Success, string.Join("\n", originalResult.Diagnostics))
+        VerifyIl(originalImage.ToArray())
+        using let changed = GsCompilation([]GsSyntaxTree{user, declaration, interceptor}){IsLibrary = true}
+        using let image = MemoryStream()
+        let result = changed.Emit(image)
+        Assert.False(result.Success, string.Join("\n", result.Diagnostics))
+        let errors = result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158").ToArray()
+        Assert.True(errors.Length == 1, string.Join("\n", result.Diagnostics))
+        let error = errors[0]
+        Assert.Equal("Length", error.Location.Text!!.ToString(error.Location.Span))
+        Assert.Equal(0, image.Length)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func TopLevelInterceptor_InvalidatesRefAliasNarrowing(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = `package App
+class Box { public var Item string? = "ok" }
+shared class Calls { public func Touch(b Box) int32 -> 1 }
+let f = func(ref s string?, b Box) int32 {
+    if s == nil { return 0 }
+    Calls.Touch(b)
+    return s.Length
+}`
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = caller
+            .Root
+            .DescendantNodesAndSelf()
+            .OfType[GsCallExpressionSyntax]()
+            .First((node GsCallExpressionSyntax) -> node.Identifier.ValueText == "Touch")
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let prefix = "package App\nshared class Interceptor {\n"
+        let method = "public func Replace(b Box) int32 { b.Item = nil\n return 1 }\n}"
+        let before = GsSyntaxTree.Parse(SourceText.From(prefix + method, "Interceptor.gs"))
+        let after = GsSyntaxTree.Parse(
+            SourceText.From(
+                prefix + "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n" + method,
+                "Interceptor.gs"
+            )
+        )
+        using let original = GsCompilation([]GsSyntaxTree{caller, declaration, before})
+        using let image = MemoryStream()
+        let baseline = original.Emit(image)
+        Assert.True(baseline.Success, string.Join("\n", baseline.Diagnostics))
+        using let fork = original.Fork(before, after)
+        using let fresh = GsCompilation([]GsSyntaxTree{caller, declaration, after})
+        let expected = fresh
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+            .ToArray()
+        let actual = fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158").ToArray()
+        Assert.True(expected.Length == 1, string.Join("\n", fresh.GetDiagnostics()))
+        Assert.Equal(
+            expected.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start),
+            actual.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start)
+        )
+        using let removed = fork.Fork(after, before)
+        Assert.DoesNotContain(removed.GetDiagnostics(), (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func IncrementalInterceptorMapping_RefreshesTransitiveNarrowing(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = `package App
+class Box { public var Item string? = "ok" }
+shared class Calls { public func Touch(b Box) int32 -> 1 }
+func Wrapper(b Box) int32 -> Calls.Touch(b)
+func Run(ref s string?, b Box) int32 {
+    if s == nil { return 0 }
+    Wrapper(b)
+    return s.Length
+}`
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = caller
+            .Root
+            .DescendantNodesAndSelf()
+            .OfType[GsCallExpressionSyntax]()
+            .First((node GsCallExpressionSyntax) -> node.Identifier.ValueText == "Touch")
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let method = "public func Replace(b Box) int32 { b.Item = nil\n return 1 }\n}"
+        let prefix = "package App\nshared class Interceptor {\n"
+        let before = GsSyntaxTree.Parse(SourceText.From(prefix + method, "Interceptor.gs"))
+        let after = GsSyntaxTree.Parse(
+            SourceText.From(
+                prefix + "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n" + method,
+                "Interceptor.gs"
+            )
+        )
+        using let original = GsCompilation([]GsSyntaxTree{caller, declaration, before}){IsLibrary = true}
+        Assert.DoesNotContain(original.GetDiagnostics(), (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+        using let fork = original.Fork(before, after)
+        using let fresh = GsCompilation([]GsSyntaxTree{caller, declaration, after}){IsLibrary = true}
+        let expected = fresh
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+            .ToArray()
+        let actual = fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158").ToArray()
+        Assert.Single(expected)
+        Assert.Equal(
+            expected.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start),
+            actual.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start)
+        )
+        using let removed = fork.Fork(after, before)
+        Assert.DoesNotContain(removed.GetDiagnostics(), (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+    }
+
+    @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
     func ConvertedCall_UsesInterceptorForRequiresDiagnostics(riskyTarget bool, handles bool) {
         using let mode = MetadataModel.Override(
             if handles {

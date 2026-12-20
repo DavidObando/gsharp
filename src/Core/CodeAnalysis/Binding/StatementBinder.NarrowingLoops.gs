@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -5791,6 +5792,13 @@ internal partial class StatementBinder {
     private func AnalyzeBoundCallEffects(callNode BoundExpression, visiting HashSet[FunctionSymbol]) CallEffectSummary {
         if callNode is BoundCallOperationExpression{IsElidedConditionalCall: true} {
             return CallEffectSummary()
+        }
+        let services = binderCtx.Services
+        if callNode is BoundCallOperationExpression call && services.MightIntercept(call.Syntax) &&
+            InvocationInterceptorLowerer.SelectedTarget(call, services.AttributeUseSiteInterceptors) != nil {
+            let unknown = CallEffectSummary()
+            unknown.WritesAnyStorage = true
+            return unknown
         }
         switch callNode {
             case binary is BoundClrBinaryOperatorExpression {
@@ -11973,6 +11981,12 @@ internal partial class StatementBinder {
                 return
             }
             case call is CallExpressionSyntax {
+                // The syntax summary cannot validate the bound replacement; a matching mapping must
+                // conservatively account for any effects it could have after interception.
+                if binderCtx.Services.MightIntercept(call) {
+                    summary.WritesAnyStorage = true
+                    return
+                }
                 for arg in call.Arguments {
                     let unwrappedArg = if arg is NamedArgumentExpressionSyntax namedArg {
                         namedArg.Expression

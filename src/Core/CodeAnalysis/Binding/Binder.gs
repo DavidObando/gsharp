@@ -8880,6 +8880,17 @@ partial class Binder {
                 let tlsBinder = Binder(binder.$scope, synthesizedEntryPoint)
                 tlsBinder.binderCtx.IsLibrary = isLibrary
                 let tlsServices = binder.$scope.GetBindingServices()
+                let tlsContexts = CreateUseSiteContexts(
+                    binder.$scope.GetDeclaredStructs(),
+                    binder.$scope.GetDeclaredInterfaces(),
+                    binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
+                    binder.$scope.GetDeclaredDelegates(),
+                    binder.$scope.GetDeclaredEnums(),
+                    binder.$scope.GetDeclaredVariables()
+                )
+                tlsServices.SetInterceptors(
+                    InvocationInterceptorLowerer.CandidateFunctions(tlsContexts.Values.OfType[FunctionSymbol]())
+                )
                 // Clear summaries warmed by BindPendingFieldInitializers so transitive callees
                 // (e.g. Wrapper -> Leaf) are traversed and recorded in TopLevelCallEffects (#6178).
                 tlsServices.ClearCallEffectSummaries()
@@ -9065,8 +9076,11 @@ partial class Binder {
                 enums,
                 variables
             )
-            binder.binderCtx.Services.AttributeUseSiteInterceptors = InvocationInterceptorLowerer.CandidateFunctions(
-                binder.useSiteContexts.Values.OfType[FunctionSymbol]()
+            binder
+                .binderCtx
+                .Services
+                .SetInterceptors(
+                InvocationInterceptorLowerer.CandidateFunctions(binder.useSiteContexts.Values.OfType[FunctionSymbol]())
             )
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
@@ -10509,10 +10523,10 @@ partial class Binder {
                 globalScope.Enums,
                 globalScope.Variables
             )
-            parentScope.GetBindingServices()
-                .AttributeUseSiteInterceptors = InvocationInterceptorLowerer
-                .CandidateFunctions(
-                parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
+            parentScope.GetBindingServices().SetInterceptors(
+                InvocationInterceptorLowerer.CandidateFunctions(
+                    parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
+                )
             )
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
             parentScope.GetBindingServices().AttributeUseSiteModuleAttributes = globalScope.ModuleAttributes

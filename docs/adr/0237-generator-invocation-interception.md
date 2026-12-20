@@ -35,6 +35,7 @@ The original call remains unchanged in those cases. Calls in field, static, and 
 
 Invocation-driven generators can observe supported calls and replace them at execution.
 Editing a source file invalidates its mapped locations and requires generator execution again.
+Narrowing treats intercepted calls as having unknown effects, including through transitive call summaries.
 Incremental binding records call-site dependencies on interceptor targets and rebinds callers when mappings or targets change.
 When no interceptors exist, it avoids recording those dependencies and locates affected member bodies if an interceptor is later added.
 The mapping order is deterministic for the same source inputs.

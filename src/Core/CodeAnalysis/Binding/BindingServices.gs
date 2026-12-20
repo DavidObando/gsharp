@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Analyzers
+import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import System
@@ -78,6 +79,19 @@ internal class BindingServices {
     var BodyBindingOptions BodyBindingOptions
     internal var AttributeUseSiteOptions BodyBindingOptions
     internal var AttributeUseSiteInterceptors ImmutableArray[FunctionSymbol] = ImmutableArray[FunctionSymbol].Empty
+    internal var InterceptorLocationKeys HashSet[string]?
+
+    internal func SetInterceptors(candidates ImmutableArray[FunctionSymbol]) {
+        AttributeUseSiteInterceptors = candidates
+        InterceptorLocationKeys = if candidates.IsDefaultOrEmpty {
+            nil
+        } else {
+            InvocationInterceptorLowerer.TargetKeys(candidates)
+        }
+    }
+
+    internal func MightIntercept(syntax SyntaxNode?) bool -> InterceptorLocationKeys is {} keys &&
+        InvocationInterception.Key(syntax) is {} key && keys.Contains(key)
     internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
         ReferenceEqualityComparer.Instance
     )
