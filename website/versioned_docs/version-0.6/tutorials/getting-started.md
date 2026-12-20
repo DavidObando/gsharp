@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Tutorial: Getting started
 
-Build a small data model and observe how values behave. You will create a point, copy it with one change, and compare the original with another point.
+Already verified your setup with [Quickstart: Hello, G#](../getting-started/quickstart.md)? This hands-on tutorial builds your first real G# data model and observes how values behave. You will create a `Point` data class, copy it with one change using `with`, and compare the original with another point by structural equality.
 
 ## Prerequisites
 
@@ -53,12 +53,14 @@ String interpolation puts the coordinate values into the printed message. The se
 dotnet run
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 (3, 0)
 True
 ```
+
+</CodeOutput>
 
 Try changing the copied `X` value or adding a `Y` update. The first output changes; the comparison of the unchanged original still prints `True`.
 

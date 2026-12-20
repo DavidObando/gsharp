@@ -1596,6 +1596,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0650 | Error | An interceptor location is stale, unsupported, duplicated, or has an incompatible signature, nullability, flow, or escape contract. | Regenerate the source and use a supported static interceptor. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
+| GS0699 | Error | An interface event has an unsupported accessor list or explicit interface qualifier. | Remove the explicit interface qualifier; declare both `add` and `remove` with bodies, or omit the accessor list. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

@@ -114,6 +114,19 @@ public static class Probe
         Assert.Contains("() -> local!!.Count", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ExpressionTree_ExplicitSuppressionWithEffectfulArgument_DoesNotSpill() {
+        let printed = Translate(`#nullable enable
+using System;
+using System.Linq.Expressions;
+public class Node { public bool Test(int value) => true; }
+public static class Probe {
+    static int Mark() => 1;
+    public static Expression<Func<Node?, bool>> Tree() => n => n!.Test(Mark());
+}`)
+        Assert.DoesNotContain("__handler", printed, StringComparison.Ordinal)
+    }
+
     shared {
         private func Translate(source string, roundTripOnlyReason string? = nil) string {
             let project = CSharpProjectLoader.LoadInMemory([](string, source string){("BookLibrary.cs", source)})

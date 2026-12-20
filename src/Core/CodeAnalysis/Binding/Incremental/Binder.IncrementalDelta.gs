@@ -1202,7 +1202,10 @@ partial class Binder {
                     let block = cast[BlockStatementSyntax](bodySyntax)
                     return (member.Package?.Name, block, nil, block.OpenBraceToken.Location, nil)
                 }
-                case MemberBindKind.InterfacePropertySetter {
+                case MemberBindKind.InterfacePropertySetter,
+                MemberBindKind.InterfaceEventAdd,
+                MemberBindKind
+                    .InterfaceEventRemove {
                     let block = cast[BlockStatementSyntax](bodySyntax)
                     return (member.Package?.Name, block, nil, nil, nil)
                 }

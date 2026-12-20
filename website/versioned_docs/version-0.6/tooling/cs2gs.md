@@ -91,6 +91,7 @@ Useful `migrate` options:
 | `--stop-after <stage>` | Run the stages up to and including `translate`, `compile`, `ilverify` or `test-parity` (the default). `compile` includes the redundant-`!!` cleanup, so the migrated tree is final without running test parity. |
 | `--translate-only` | Run only the translate stage, and write a `validation-context.json` for each project so `cs2gs validate` can run the other stages later. |
 | `--format` | Run the canonical formatter over emitted G#. This is the default. |
+| `-h`, `--help` | Print the usage of every command and exit. |
 | `--no-format` | Keep the printer's own layout instead of the canonical one. The emitted G# is the same program either way; only its line breaks differ. |
 
 The exit code is non-zero if any project fails a stage.
