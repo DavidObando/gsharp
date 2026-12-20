@@ -50,6 +50,44 @@ those translator fallbacks or enable ref-returning literals. See
 [`generic-local-recursion.md`](../../docs/generic-local-recursion.md) for exact
 visibility, overload rules and exclusions.
 
+## Null-flow widening
+
+Authored `null` and `null!` can widen translated-source declarations to nullable
+references, including positional constructor parameters and their generated
+properties, and collection elements (`List<T>` → `List<T?>`). Collection-element
+ownership is independent of whether the collection reference is nullable.
+
+A single `CanWiden` decision requires complete source-scope discovery and a
+compatible consumer for every read. Scalar and element keys use the same full
+run traversal and parameter/contract aliases, including setter `value` reads.
+A write-only scalar field/property seeded only by its own null initializer has
+no observed nullable consumer and keeps its declared contract and existing value
+bridges. Parameter-forwarded stores, positional aliases and source hierarchies
+still join the closure.
+Collection storage and propagation consult that same decision; local aliases and
+indexers cannot independently widen an unapproved null-flow position. Approved
+null-flow seeds and established CLR/provider/covariant projections are separate
+contributions, unioned in the declaration/value flow. An unseeded position is not
+a pinned position: pre-existing repairs survive unless this closure explicitly
+rejects the connected position. Literal-null local initializers already projected
+on main remain legacy seeds; they still join and respect any new producer alias
+closure. Conditional, switch and coalescing inputs connect
+every branch producer before the closure is decided. New reference-element
+widening is limited to exact BCL `List<T>`, one-dimensional arrays and
+`IEnumerable<T>`, with source-owned incoming producers. Custom collection runtime
+types and imported container inputs pin the closure, even in nullable-enabled C#.
+Source-only virtual/override/interface hierarchies widen all-or-none through the
+same decision; any imported member pins the connected hierarchy. Local-function
+parameters participate through their own bodies; opaque captures still pin. Guard-dominated
+reads retain main's non-null forwarding behavior. Imported or fixed contracts,
+and unclassified reads such as enumeration,
+patterns and opaque captures, pin the connected declarations. This may leave an
+explicit null argument as a compile error; adding a throwing G# `!!` is not a
+substitute for C# null pass-through. Deconstructed collection elements pin until
+their consumers are classified, and initializer conversions must satisfy the
+conversion operator's input contract. Authored expression-tree suppressions
+retain the emitted-member rule rather than the injected-bridge exemption.
+
 ## Build
 
 ```sh

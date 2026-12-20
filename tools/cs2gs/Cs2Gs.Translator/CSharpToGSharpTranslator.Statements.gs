@@ -439,6 +439,14 @@ partial class CSharpToGSharpTranslator {
                                     System.StringComparer.Ordinal
                                 )
                                 nestedPositions.Remove("")
+                                if declaredLocal != nil {
+                                    nestedPositions.RemoveWhere(
+                                        (position string) -> !this.ObliviousContainerFlowState().AllowsPosition(
+                                            declaredLocal,
+                                            position
+                                        )
+                                    )
+                                }
                                 if nestedPositions.Count > 0 {
                                     type = PromoteNestedPositions(type, declaredType, nestedPositions, "")
                                 }

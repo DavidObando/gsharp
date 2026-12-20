@@ -136,7 +136,7 @@ namespace Demo
     }
 
     /// Pinning is reachability, so the order of the declarations cannot change it: `A` forwards to
-    /// a sink pinned by a local-function read and to `B`, `B` forwards back to `A`, both store into `Stored`, and
+    /// a sink pinned by an opaque local-function capture and to `B`, `B` forwards back to `A`, both store into `Stored`, and
     /// only `B` receives the null. Both parameters are pinned and `Stored` is not widened.
     /// @param aFirst Whether `A` is declared before `B`.
     @Theory
@@ -149,7 +149,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual void Take(Node n) { void Local(Node x) { } Local(n); } }
+    public class Sink { public virtual void Take(Node n) { void Local() { _ = object.ReferenceEquals(n, null); } Local(); } }
     public class Holder
     {
         public Node Stored = new Node();
@@ -214,7 +214,7 @@ namespace Demo
     }
 
     /// A linked source file is one declaration in every project that compiles it. `Forward.cs` is
-    /// linked into A, whose sink can be widened, and into B, whose sink is pinned by a local-function read. The parameter is
+    /// linked into A, whose sink can be widened, and into B, whose sink is pinned by an opaque local-function capture. The parameter is
     /// pinned in both translations and for a consumer that sees it through A's emitted reference,
     /// which therefore bridges its own maybe-null argument instead of passing a `Node?` to `Node`.
     @Fact
@@ -236,7 +236,7 @@ namespace Demo
         let b = CompileFiles("B", nil, ("Forward.cs", forward), ("SinkB.cs", `
 namespace Demo
 {
-    public class Sinks { public virtual void Sink(Node value) { void Local(Node x) { } Local(value); } }
+    public class Sinks { public virtual void Sink(Node value) { void Local() { _ = object.ReferenceEquals(value, null); } Local(); } }
 }`))
         let image = MemoryStream()
         Assert.True(a.Emit(image).Success)
@@ -340,7 +340,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual string Take(Node n) { string Local(Node x) => "taken"; return Local(n); } }
+    public class Sink { public virtual string Take(Node n) { string Local() { _ = object.ReferenceEquals(n, null); return "taken"; } return Local(); } }
     public class Holder
     {
         private readonly Node stored;
@@ -442,7 +442,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual string Take(Node n) { string Local(Node x) => "taken"; return Local(n); } }
+    public class Sink { public virtual string Take(Node n) { string Local() { _ = object.ReferenceEquals(n, null); return "taken"; } return Local(); } }
     public static class Fwd { public static string Forward(Node p) => new Sink().Take(p); }
 }`))
         let image = MemoryStream()
@@ -481,6 +481,592 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
+    @Theory
+    @InlineData(false, false)
+    @InlineData(true, false)
+    @InlineData(false, true)
+    @InlineData(true, true)
+    func PositionalPatternCaptures_PinUntilEveryConsumerIsProven(nested bool, literal bool) {
+        let pattern = if nested {
+            "new Envelope(Empty()) is Envelope(Entry(var item, _))"
+        } else {
+            "Empty() is Entry(var item, _)"
+        }
+        let compilation = CompileFiles("App", nil, ("Patterns.cs", `
+public class Node { }
+public record Entry(Node Item, int Id);
+public record Envelope(Entry Inner);
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static Entry Empty() => new Entry(` + (
+                    if literal {
+                        "null!"
+                    } else {
+                        "default(Node)!"
+                    }
+                ) + `, 0);
+    public static string Run() => ` + pattern + ` ? new Sink().Take(item) : "none";
+}`))
+        let printed = TranslateFile(compilation, "Patterns.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("Item Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+        if !literal {
+            Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ForeachElements_PinUntilTheirConsumersAreProven(literal bool) {
+        let compilation = CompileFiles("App", nil, ("Enumeration.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static List<Node> Create() => new List<Node> { ` + (
+                    if literal {
+                        "null!"
+                    } else {
+                        "default(Node)!"
+                    }
+                ) + ` };
+    public static string Run() {
+        string result = "";
+        foreach (var item in Create()) result += new Sink().Take(item);
+        return result;
+    }
+}`))
+        let printed = TranslateFile(compilation, "Enumeration.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        if !literal {
+            Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func LocalContainerAliases_CannotBackPropagatePastAnUnapprovedClosure(initializer bool) {
+        let alias = if initializer {
+            "var items = Create(); items = new List<Node> { default(Node)! };"
+        } else {
+            "List<Node> items = new() { default(Node)! }; items = Create();"
+        }
+        let compilation = CompileFiles("App", nil, ("Aliases.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node value) { Compare(value, value); return "taken"; } }
+public static class Use {
+    static List<Node> Create() => new List<Node> { default(Node)! };
+    public static string Run() {
+        ` + alias + `
+        _ = items.Count;
+        return new Sink().Take(Create()[0]);
+    }
+}`))
+        let printed = TranslateFile(compilation, "Aliases.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("Create() List[Node?]", printed)
+        Assert.DoesNotContain("[0]!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func CustomCollectionRuntimeTypes_PinTheirInitializerInput() {
+        let compilation = CompileFiles("App", nil, ("Bag.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Bag<T> : List<T> {
+    public new virtual void Add(T value) { }
+}
+public static class Use {
+    static List<Node> Create(Node value) => new Bag<Node> { value };
+    public static string Run() => Create(default(Node)!).Count.ToString();
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let create = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Create").OfType[IMethodSymbol]().Single()
+        Assert.False(
+            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+        )
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, create.Parameters[0], repository))
+        let printed = TranslateFile(compilation, "Bag.cs", repository)
+        Assert.DoesNotContain("value Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("0", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ImportedContainerIncoming_PinsTheSourceClosure(nullableEnabled bool) {
+        let library = CompileFiles("IncomingLib", nil, ("Interop.cs", `
+using System.Collections.Generic;
+namespace Incoming { public static class Interop { public static List<string> Read() => new List<string> { "imported" }; } }
+`))
+        let path = Path.GetFullPath(
+            "out/artifacts/null-widening-incoming-" + Guid.NewGuid().ToString("N") + "/IncomingLib.dll"
+        )
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!!)
+        try {
+            {
+                using let image = File.Create(path)
+                Assert.True(library.Emit(image).Success)
+            }
+            let compilation = CompileFiles(
+                "App",
+                MetadataReference.CreateFromFile(path),
+                (
+                    "Incoming.cs",
+                    (
+                        if nullableEnabled {
+                            "#nullable enable"
+                        } else {
+                            "#nullable disable"
+                        }
+                    ) +
+                        `
+using System.Collections.Generic;
+using Incoming;
+public static class Use {
+    static List<string> Create(string value) => new List<string> { value };
+    static int Count(List<string> items) => items.Count;
+    public static int Run() => Count(Create(default(string)!)) + Count(Interop.Read());
+}`
+                )
+            )
+            let repository = []CSharpCompilation{compilation}
+            let count = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Count").OfType[IMethodSymbol]().Single()
+            Assert.False(
+                ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                    compilation,
+                    count.Parameters[0],
+                    repository
+                )
+            )
+            let printed = TranslateFile(compilation, "Incoming.cs", repository)
+            Assert.DoesNotContain("List[string?]", printed)
+            Assert.DoesNotContain("!!", printed)
+            let result = EmittedOracle.Evaluate(printed + "\nUse.Run()", []string{path})
+            Assert.Empty(result.Diagnostics)
+            Assert.Null(result.UnhandledException)
+            Assert.Equal(2, result.Value)
+        } finally {
+            Directory.Delete(Path.GetDirectoryName(path)!!, recursive: true)
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func UnboundSameNamedConsumers_PinScalarAndElementKeys(container bool) {
+        let resultType = if container {
+            "List<Node>"
+        } else {
+            "Node"
+        }
+        let returned = if container {
+            "new List<Node> { value }"
+        } else {
+            "value"
+        }
+        let typedRead = if container {
+            "_ = factory.Create(default(Node)!).Count;"
+        } else {
+            "_ = factory.Create(default(Node)!);"
+        }
+        let compilation = CompileFiles("App", nil, ("Unbound.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Factory {
+    public ` + resultType + ` Create(Node value) => ` + returned + `;
+}
+public static class Use {
+    public static void Run() {
+        var factory = new Factory();
+        ` + typedRead + `
+        dynamic unknown = factory;
+        _ = unknown.Create(default(Node)!);
+    }
+}`))
+        let create = compilation.GetTypeByMetadataName("Factory")!!
+            .GetMembers("Create")
+            .OfType[IMethodSymbol]()
+            .Single()
+        let repository = []CSharpCompilation{compilation}
+        Assert.False(
+            if container {
+                ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+            } else {
+                ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, create, repository)
+            }
+        )
+    }
+
+    @Theory
+    @InlineData("setter")
+    @InlineData("partial")
+    func ElementDiscovery_CoversSetterAndPartialParameterAliases(scenario string) {
+        let declaration = if scenario == "setter" {
+            "public class Holder { public List<Node> Items { get => new List<Node>(); set { new Sink().Take(value[0]); } } }"
+        } else {
+            "public static partial class Use { public static partial string Count(List<Node> first); public static partial string Count(List<Node> second) => new Sink().Take(second[0]); }"
+        }
+        let body = if scenario == "setter" {
+            "new Holder { Items = new List<Node> { default(Node)! } }; return \"taken\";"
+        } else {
+            "return Count(Create(default(Node)!));"
+        }
+        let compilation = CompileFiles("App", nil, ("Scopes.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node value) { Compare(value, value); return "taken"; } }
+` + declaration + `
+public static partial class Use { static List<Node> Create(Node value) => new List<Node> { value }; public static string Run() { ` + body + ` } }
+`))
+        let repository = []CSharpCompilation{compilation}
+        let slot ISymbol = if scenario == "setter" {
+            compilation.GetTypeByMetadataName("Holder")!!.GetMembers("Items").Single()
+        } else {
+            compilation.GetTypeByMetadataName("Use")!!
+                .GetMembers("Count")
+                .OfType[IMethodSymbol]()
+                .Single()
+                .Parameters[0]
+        }
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, slot, repository))
+        let printed = TranslateFile(compilation, "Scopes.cs", repository)
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func DeconstructedCollectionElements_PinWithoutTheirOwnConsumerProof() {
+        let compilation = CompileFiles("App", nil, ("CollectionDeconstruction.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public record Entry(List<Node> Items, int Id);
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    static Entry Empty() => new Entry(Create(default(Node)!), 0);
+    public static string Run() {
+        var (items, id) = Empty();
+        return new Sink().Take(items[0]);
+    }
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let create = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Create").OfType[IMethodSymbol]().Single()
+        Assert.False(
+            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+        )
+        let printed = TranslateFile(compilation, "CollectionDeconstruction.cs", repository)
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func InitializerConversions_UseTheOperatorsInputContract(suppressed bool) {
+        let compilation = CompileFiles("App", nil, ("Conversion.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Payload {
+    public static implicit operator Node(Payload input) {
+        new Sink().Take(input);
+        return new Node();
+    }
+}
+public class Sink { public virtual string Take(Payload value) => "taken"; }
+public static class Use {
+    static List<Node> Create(Payload value) => new List<Node> { ` + (
+                    if suppressed {
+                        "((value!))"
+                    } else {
+                        "value"
+                    }
+                ) + ` };
+    public static string Run() => Create(default(Payload)!).Count.ToString();
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let parameter = compilation.GetTypeByMetadataName("Use")!!
+            .GetMembers("Create")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, parameter, repository))
+        let printed = TranslateFile(compilation, "Conversion.cs", repository)
+        Assert.DoesNotContain("value Payload?", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("1", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData("lambda")
+    @InlineData("linq")
+    @InlineData("ref-local")
+    @InlineData("pattern")
+    @InlineData("generic")
+    func UnclassifiedElementReads_PinTheWholeClosure(shape string) {
+        let body = switch shape {
+            case "lambda": "Func<List<Node>> make = () => Create(); return new Sink().Take(make()[0]);"
+            case "linq": "return new Sink().Take(Create().First());"
+            case "ref-local": "var list = Create(); ref var alias = ref list; return new Sink().Take(alias[0]);"
+            case "pattern": "return Create() is [var item] ? new Sink().Take(item) : \"none\";"
+            default: "return new Sink().Take(Identity(Create())[0]);"
+        }
+        let compilation = CompileFiles("App", nil, ("Unknown.cs", `
+using System;
+using System.Collections.Generic;
+using System.Linq;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static List<Node> Create() => new List<Node> { default(Node)! };
+    static T Identity<T>(T value) => value;
+    public static string Run() { ` + body + ` }
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let create = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Create").OfType[IMethodSymbol]().Single()
+        Assert.False(
+            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+        )
+        let printed = TranslateFile(compilation, "Unknown.cs", repository)
+        Assert.DoesNotContain("List[Node?]", printed)
+    }
+
+    @Fact
+    func PositionalCollectionContract_DoesNotReenterItsConstructorParameter() {
+        let compilation = CompileFiles("App", nil, ("Record.cs", `
+using System.Collections.Generic;
+public record Entry(List<string> Items);
+public static class Use {
+    static int Count(string value) => value == null ? 0 : 1;
+    public static int Run() => new Entry(new List<string> { "x" }).Items.Count + Count(null!);
+}`))
+        let printed = TranslateFile(compilation, "Record.cs", []CSharpCompilation{compilation})
+        Assert.Contains("Items List[string]", printed)
+        Assert.Equal("1", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func SuppressedSourceStore_WidensWithoutAddingARuntimeCheck() {
+        let compilation = CompileFiles("App", nil, ("Holder.cs", `
+public class Node { }
+public class Holder {
+    public Holder(Node value) { Stored = value!; }
+    public Node Stored { get; }
+}
+public static class Use {
+    public static string Run() => new Holder(default(Node)!).Stored == null ? "nil" : "value";
+}`))
+        let printed = TranslateFile(compilation, "Holder.cs", []CSharpCompilation{compilation})
+        Assert.Contains("Stored Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("nil", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func ImportedFixedCollectionConsumer_KeepsSourceElementsAndConstructionPinned() {
+        let library = CompileFiles("Library", nil, ("Library.cs", `
+using System.Collections.Generic;
+public class Node { }
+public static class Sink {
+    public static string Take(List<Node> items) => items[0] == null ? "nil" : "value";
+}`))
+        let image = MemoryStream()
+        Assert.True(library.Emit(image).Success)
+        image.Position = 0
+        let app = CompileFiles("App", MetadataReference.CreateFromStream(image), ("Use.cs", `
+using System.Collections.Generic;
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    public static string Run() => Sink.Take(Create(default(Node)!));
+}`))
+        let printed = TranslateFile(app, "Use.cs", []CSharpCompilation{app})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal(
+            "nil",
+            CompileAndRun(
+                []string{TranslateFile(library, "Library.cs", []CSharpCompilation{library}), printed},
+                "Use.Run()"
+            ).Trim()
+        )
+    }
+
+    @Theory
+    @InlineData("field", true)
+    @InlineData("property", true)
+    @InlineData("virtual-property", true)
+    @InlineData("parameter", true)
+    @InlineData("indexer", true)
+    @InlineData("virtual-parameter", true)
+    func DeconstructionDestinations_JoinOrPinTheSharedClosure(kind string, widened bool) {
+        let holder = switch kind {
+            case "field": "public class Holder { public Node Value; }"
+            case "property": "public class Holder { public Node Value { get; set; } }"
+            case "virtual-property": "public class Holder { public virtual Node Value { get; set; } }"
+            case "indexer": "public class Holder { public Node Value; public virtual Node this[int index] { get => Value; set => Value = value; } }"
+            default: ""
+        }
+        let store = if kind is "parameter" or "virtual-parameter" {
+            "public class Store { public " +
+                (
+                if kind == "virtual-parameter" {
+                    "virtual "
+                } else {
+                    ""
+                }
+            ) +
+                "string Take(Node value) { int id; (value, id) = new Entry(default(Node)!, 0); return value == null ? \"nil\" : \"value\"; } }"
+        } else {
+            "public class Store { public string Take(Node ignored) { var holder = new Holder(); int id; (" +
+                (
+                if kind == "indexer" {
+                    "holder[0]"
+                } else {
+                    "holder.Value"
+                }
+            ) +
+                ", id) = new Entry(default(Node)!, 0); return holder.Value == null ? \"nil\" : \"value\"; } }"
+        }
+        let compilation = CompileFiles(
+            "App",
+            nil,
+            (
+                "Destinations.cs",
+                "public class Node {} public record Entry(Node Item, int Id); " +
+                    holder +
+                    store +
+                    "public static class Use { public static string Run() => new Store().Take(new Node()); }"
+            )
+        )
+        let printed = TranslateFile(compilation, "Destinations.cs", []CSharpCompilation{compilation})
+        Assert.Equal(widened, printed.Contains("Item Node?", StringComparison.Ordinal))
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("nil", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func WrappedCollectionElementReadIntoAFixedConsumer_KeepsTheClosurePinned(suppressed bool) {
+        let call = if suppressed {
+            "(Create(default(Node)!)!)"
+        } else {
+            "((Create(default(Node)!)))"
+        }
+        let compilation = CompileFiles("App", nil, ("Elements.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node item) { Compare(item, item); return "taken"; } }
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    public static string Run() => new Sink().Take(` + call + `[0]);
+}`))
+        let printed = TranslateFile(compilation, "Elements.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("[0]!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func CollectionLocalsAtTheSameOffsetInDifferentTrees_DoNotShareWidening(pathless bool) {
+        let first = `
+using System.Collections.Generic;
+public static class A {
+    public static int Count(string value) { List<string> items = new List<string> { value }; return items.Count; }
+    public static int Run() => Count(null!);
+}`
+        let second = `
+using System.Collections.Generic;
+public static class B {
+    public static int Count(string value) { List<string> items = new List<string> { value }; return items.Count; }
+    public static int Run() => Count("x");
+}`
+        let compilation = CompileFiles(
+            "App",
+            nil,
+            (
+                if pathless {
+                    ""
+                } else {
+                    "A.cs"
+                },
+                first
+            ),
+            (
+                if pathless {
+                    ""
+                } else {
+                    "B.cs"
+                },
+                second
+            )
+        )
+        let printed = compilation
+            .SyntaxTrees
+            .Select(
+            (tree SyntaxTree) -> {
+                let model = compilation.GetSemanticModel(tree)
+                return GSharpPrinter.Print(
+                    CSharpToGSharpTranslator().TranslateDocument(
+                        LoadedDocument(tree.FilePath, tree, model),
+                        TranslationContext(
+                            compilation,
+                            model,
+                            tree.FilePath,
+                            repositoryCompilations: []CSharpCompilation{compilation}
+                        )
+                    )
+                )
+            }
+        )
+            .ToArray()
+        Assert.Contains("List[string?]", printed[0])
+        Assert.DoesNotContain("List[string?]", printed[1])
+        Assert.Equal("2", CompileAndRun(printed, "A.Run() + B.Run()").Trim())
+    }
+
+    @Fact
+    func DeconstructedReadIntoASourceConsumer_WidensTheClosureWithoutThrowing() {
+        let compilation = CompileFiles("App", nil, ("Entry.cs", `
+public class Node { }
+public record Entry(Node Item, int Id);
+public static class Use {
+    static Entry Empty() => new Entry(null!, 0);
+    static string Take(Node item) => "taken";
+    public static string Run() { var (item, id) = Empty(); return Take(item) + id; }
+}`))
+        let printed = TranslateFile(compilation, "Entry.cs", []CSharpCompilation{compilation})
+        Assert.Contains("Item Node?", printed)
+        Assert.Contains("Take(item Node?)", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken0", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func CollectionElementReadIntoAPinnedConsumer_KeepsTheClosurePinned() {
+        let compilation = CompileFiles("App", nil, ("Elements.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node item) { Compare(item, item); return "taken"; } }
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    public static string Run() => new Sink().Take(Create(default(Node)!)[0]);
+}`))
+        let printed = TranslateFile(compilation, "Elements.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
     /// A positional record property is also read by the record's synthesized `Deconstruct`, whose
     /// locals G# infers from the property and asserts at their later reads. A deconstruction
     /// therefore pins the positional parameter, and the program passes the null on as C# does.
@@ -491,7 +1077,7 @@ namespace Demo
 {
     public class Node { }
     public record Entry(Node Item, int Id);
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class Use
     {
         public static Entry Null() => new Entry(default(Node)!, 0);
@@ -561,7 +1147,7 @@ namespace Demo
 {
     public class Node { }
     public record Entry(Node Item, int Id);
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class Make { public static Entry Null() => new Entry(default(Node)!, 0); }
 }`))
         let image = MemoryStream()
@@ -599,7 +1185,7 @@ namespace Demo
 {
     public class Node { }
     public record Entry(Node Item, int Id);
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class Use
     {
         public static Entry Null() => new Entry(default(Node)!, 0);
@@ -708,7 +1294,7 @@ namespace Demo
         let b = CompileFiles("B", nil, ("Entry.cs", entry), ("SinkB.cs", `
 namespace Demo
 {
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class MakeB { public static Entry Make() => new Entry(new Node(), 1); }
 }`))
         let image = MemoryStream()
@@ -910,7 +1496,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sinks { public virtual string Accept(Node node) { string Local(Node x) => "virtual"; return Local(node); } }
+    public class Sinks { public virtual string Accept(Node node) { string Local() { _ = object.ReferenceEquals(node, null); return "virtual"; } return Local(); } }
     public static class Flow
     {
         public static string ThroughLocal(Sinks sinks, Node node) { var copy = node; return sinks.Accept(copy); }
