@@ -39,7 +39,7 @@ public static class Demo {
     }
 }
 `, strictIl: true, expectedOutput: "78:1")
-        Assert.Contains("Next().ToString()", printed, StringComparison.Ordinal)
+        Assert.Contains("Concat(object?(Next()))", printed, StringComparison.Ordinal)
     }
 
     @Fact
@@ -79,6 +79,40 @@ public static class Demo {
     }
 }
 `, strictIl: true, expectedOutput: "7rhs")
+    }
+
+    @Fact
+    func CompoundStringAssignment_UsesSelectedOperator() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public static string operator +(string left, Value right) => "operator";
+    public override string ToString() => "wrong";
+}
+public static class Demo {
+    public static string Run() { string text = ""; text += new Value(); return text; }
+}
+`, strictIl: true, expectedOutput: "operator")
+    }
+
+    @Fact
+    func CompoundStringAssignment_BoxesStructWithoutMutatingOriginal() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Counter {
+    public int Count;
+    public override string ToString() { Count++; return Count.ToString(); }
+}
+public static class Demo {
+    public static string Run() {
+        Counter counter = default;
+        counter.Count = 3;
+        string text = "";
+        text += counter;
+        return text + ":" + counter.Count;
+    }
+}
+`, strictIl: true, expectedOutput: "4:3")
     }
 
     @Fact

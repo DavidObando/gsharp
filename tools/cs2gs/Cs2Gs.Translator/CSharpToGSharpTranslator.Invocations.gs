@@ -13555,7 +13555,41 @@ partial class CSharpToGSharpTranslator {
                                     () -> this.TranslateExpression(extRecvExpr)
                                 )!!
                                 let extName = this.NewHandlerTempName()
-                                if extRefKind == RefKind.Ref {
+                                let bridgedReceiver = if extRefKind == RefKind.In &&
+                                    argOp.Parameter?.ContainingSymbol is IMethodSymbol extension &&
+                                    this.TryGetStaticExtensionHelper(extension, out _, out _) {
+                                    this.BridgeInExtensionReceiver(extRecvExpr, translatedExtRecv, extension, prologue)
+                                } else {
+                                    translatedExtRecv
+                                }
+                                if bridgedReceiver is UnaryExpression{Operator: "in ", Operand: {} bridgedStorage} {
+                                    prologue.Add(
+                                        LocalDeclarationStatement(
+                                            BindingKind.Let,
+                                            extName,
+                                            type: nil,
+                                            bridgedStorage,
+                                            isRefAlias: true,
+                                            isReadOnlyRefAlias: true
+                                        )
+                                    )
+                                    let extId = IdentifierExpression(extName)
+                                    this
+                                        .state
+                                        .HoistedHandlerReceivers[extRecvExpr] = (UnaryExpression("in ", extId), false)
+                                    addedReceivers.Add(extRecvExpr)
+                                    captures.Arguments[0] = CallSiteCapturedArgument(
+                                        extId,
+                                        argOp.Parameter,
+                                        TranslationContext.GetRawCSharpParameterType(
+                                            argOp.Parameter!!,
+                                            RawRoslynTypeReason.OverloadResolution
+                                        ),
+                                        extRecvExpr,
+                                        isRefAlias: true,
+                                        isReadOnlyAlias: true
+                                    )
+                                } else if extRefKind == RefKind.Ref {
                                     prologue.Add(
                                         LocalDeclarationStatement(
                                             BindingKind.Var,
@@ -15113,8 +15147,18 @@ partial class CSharpToGSharpTranslator {
             receiverType ITypeSymbol? = nil,
             forceTemporary bool = false
         ) GExpression? {
-            let original = method.ReducedFrom ?? method
-            if original.Parameters.Length == 0 || original.Parameters[0].RefKind != RefKind.In {
+            let original = if method.MethodKind == MethodKind.ReducedExtension && method.ReducedFrom is {} reduced {
+                if method.IsGenericMethod {
+                    reduced.ConstructedFrom.Construct(method.TypeArguments.ToArray())
+                } else {
+                    reduced
+                }
+            } else {
+                method
+            }
+            if receiver is UnaryExpression{Operator: "in "} ||
+                original.Parameters.Length == 0 ||
+                original.Parameters[0].RefKind != RefKind.In {
                 return receiver
             }
             let source = receiverType ?? this.context.GetRawCSharpExpressionType(

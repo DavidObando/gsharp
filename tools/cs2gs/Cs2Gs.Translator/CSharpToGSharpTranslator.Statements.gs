@@ -9081,7 +9081,11 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.SyntaxDispatch
             )
             if assignment.IsKind(SyntaxKind.AddAssignmentExpression) &&
-                leftType?.SpecialType == SpecialType.System_String {
+                leftType?.SpecialType == SpecialType.System_String &&
+                this
+                .context
+                .SemanticModel
+                .GetOperation(assignment) is ICompoundAssignmentOperation{OperatorMethod: nil} {
                 if IsNullOrSuppressedNull(assignment.Right) {
                     return LiteralExpression.String("")
                 }
@@ -9096,7 +9100,14 @@ partial class CSharpToGSharpTranslator {
                     )
                     return ConversionExpression(convertedType, rhs, isCheckedReferenceCast: true)
                 }
-                return this.CoerceConcatOperand(assignment.Right, rhs)
+                if rightType?.SpecialType == SpecialType.System_String ||
+                    rightType?.SpecialType == SpecialType.System_Char {
+                    return rhs
+                }
+                return InvocationExpression(
+                    MemberAccessExpression(TypeExpression(NamedTypeReference("string")), "Concat"),
+                    []GExpression{ConversionExpression(MakeNullable(NamedTypeReference("object")), rhs)}
+                )
             }
             if TryGetNumericKind(leftType, out var leftUnderlying) &&
                 TryGetNumericKind(rightType, out var rightUnderlying) &&

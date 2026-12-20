@@ -5410,7 +5410,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             changed = false
             let dropped = List[string]()
             for candidate in widened {
+                // A forwarding edge alone does not reopen a fixed virtual dispatch slot.
                 if blocked.Contains(candidate) ||
+                    (
+                    !seeds.Contains(candidate) && !hierarchy.ContainsKey(candidate) && declarations[candidate].Any(
+                        (symbol ISymbol) -> symbol is IParameterSymbol{ContainingSymbol: IMethodSymbol{IsVirtual: true}}
+                    )
+                ) ||
                     (
                     hierarchy.TryGetValue(candidate, out var peers) && peers.Any(
                         (peer string) -> !widened.Contains(peer)
