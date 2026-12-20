@@ -61,7 +61,7 @@ internal class InvocationProjection : BoundTreeWalker {
     }
 
     protected override func VisitImportedCallExpression(node BoundImportedCallExpression) {
-        if InvocationInterception.CallSyntax(node.Syntax) != nil {
+        if !node.IsElidedConditionalCall && InvocationInterception.CallSyntax(node.Syntax) != nil {
             calls.Add(node)
         }
         base.VisitImportedCallExpression(node)

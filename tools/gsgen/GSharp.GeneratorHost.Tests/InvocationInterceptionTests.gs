@@ -23,13 +23,15 @@ import Xunit
 
 open class InvocationInterceptionTests {
     @Theory
-    @InlineData(false, false, false)
-    @InlineData(true, false, false)
-    @InlineData(false, true, false)
-    @InlineData(false, false, true)
-    @InlineData(true, false, true)
-    @InlineData(false, true, true)
-    func InvocationGenerator_ProjectsMapsAndReplacesTheOriginalCall(stale bool, wrongSignature bool, handles bool) {
+    @InlineData(false, false, false, false)
+    @InlineData(true, false, false, false)
+    @InlineData(false, true, false, false)
+    @InlineData(false, false, true, false)
+    @InlineData(true, false, true, false)
+    @InlineData(false, true, true, false)
+    @InlineData(false, false, false, true)
+    @InlineData(false, false, true, true)
+    func InvocationGenerator_ProjectsMapsAndReplacesTheOriginalCall(stale bool, wrongSignature bool, handles bool, constants bool) {
         using let mode = MetadataModel.Override(
             if handles {
                 MetadataModelMode.Handles
@@ -55,7 +57,7 @@ shared class Program {
         let result = GeneratorHostRunner.Run(
             input,
             CSharpProjectLoader.RuntimeReferences(),
-            []IIncrementalGenerator{ProbeGenerator()}
+            []IIncrementalGenerator{ProbeGenerator(constants)}
         )
         Assert.Empty(result.Failures)
         Assert.Empty(result.HostDiagnostics)
@@ -110,6 +112,72 @@ shared class Program {
         } finally {
             context.Unload()
         }
+    }
+
+    @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
+    func ImportedGenericOwner_InterceptorUsesSubstitutedParameter(wrongSignature bool, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc }
+        )
+        using let fixture = ScopedFixture()
+        let user = GsSyntaxTree.Parse(SourceText.From(`package App
+import Fixture
+public struct Payload {}
+shared class Program { public func Run() int32 -> Api[Payload].Consume(Payload{}) }`, "Input.gs"))
+        let call = Assert.Single(user.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]())
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let parameter = if wrongSignature { "object?" } else { "App.Payload" }
+        let interceptor = GsSyntaxTree.Parse(SourceText.From(
+            "package Generated\nshared class Interceptor {\n" +
+                "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n" +
+                "public func Replace(value " + parameter + ") int32 -> 42\n}",
+            "Interceptor.gs"
+        ))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location, fixture.Path})
+        using let compilation = GsCompilation(references, user, declaration, interceptor){IsLibrary = true}
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        if wrongSignature {
+            Assert.Contains(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0650" && d.IsError)
+            Assert.Equal(0, image.Length)
+        } else {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            let context = AssemblyLoadContext("generic-interceptor-test", isCollectible: true)
+            try {
+                image.Position = 0
+                let assembly = context.LoadFromStream(image)
+                Assert.Equal(42, assembly.GetType("App.Program")!!.GetMethod("Run")!!.Invoke(nil, nil))
+            } finally { context.Unload() }
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func Projection_OmitsElidedConditionalCalls(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles { MetadataModelMode.Handles } else { MetadataModelMode.Mlc }
+        )
+        using let fixture = ScopedFixture()
+        let source = GsSyntaxTree.Parse(SourceText.From(`package App
+import Fixture
+func Run() {
+    ScopedApi.Conditional()
+    ScopedApi.Always()
+}`, "Input.gs"))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location, fixture.Path})
+        using let compilation = GsCompilation(references, source){IsLibrary = true}
+        Assert.DoesNotContain(compilation.GetDiagnostics(), (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.DoesNotContain("ScopedApi.Conditional", projection, StringComparison.Ordinal)
+        Assert.Contains("ScopedApi.Always", projection, StringComparison.Ordinal)
     }
 
     @Theory
@@ -1696,7 +1764,7 @@ func Run() string {
 
         init() {
             let tree = CSharpSyntaxTree.ParseText(
-                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; } }"
+                "#nullable enable\nnamespace Fixture { public static class ScopedApi { public static int Scoped(scoped System.Span<int> value) => value.Length; public static bool Flow([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? value) => value != null; [System.Diagnostics.Conditional(\"NEVER_DEFINED_GSGEN\")] public static void Conditional() {} public static void Always() {} } public class Api<T> { public static int Consume(T value) => 0; } }"
             )
             let compilation = CSharpCompilation.Create(
                 "ScopedFixture",
@@ -1730,6 +1798,10 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
     }
 
     private class ProbeGenerator : IIncrementalGenerator {
+        private let useConstants bool
+
+        init(useConstants bool = false) { this.useConstants = useConstants }
+
         func Initialize(context IncrementalGeneratorInitializationContext) {
             context.RegisterSourceOutput(
                 context.CompilationProvider,
@@ -1744,9 +1816,13 @@ internal class Bad { [System.Runtime.CompilerServices.InterceptsLocation(1, "unm
                             let location = model.GetInterceptableLocation(invocation)!!
                             output.AddSource(
                                 "Interceptors.g.cs",
-                                "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { [System.Runtime.CompilerServices.InterceptsLocation(1, " +
-                                    SymbolDisplay.FormatLiteral(location.Data, true) +
-                                    ")] public static string Replace(string? a, string? b) => b + a; } }"
+                                "namespace System.Runtime.CompilerServices { [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = true)] internal sealed class InterceptsLocationAttribute : System.Attribute { public InterceptsLocationAttribute(int version, string data) {} } } namespace Generated { internal static class Interceptors { " +
+                                    (if useConstants {
+                                        "const int Version = 1; const string LocationData = " + SymbolDisplay.FormatLiteral(location.Data, true) + "; [System.Runtime.CompilerServices.InterceptsLocation(Version, LocationData)]"
+                                    } else {
+                                        "[System.Runtime.CompilerServices.InterceptsLocation(1, " + SymbolDisplay.FormatLiteral(location.Data, true) + ")]"
+                                    }) +
+                                    " public static string Replace(string? a, string? b) => b + a; } }"
                             )
                         }
                     }

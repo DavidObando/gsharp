@@ -33,20 +33,24 @@ internal class InterceptorLocations : CSharpSyntaxRewriter {
             let arguments = node.ArgumentList?.Arguments
             if arguments is {} args &&
                 args.Count == 2 &&
-                args[0].Expression is LiteralExpressionSyntax version &&
-                version.Token.Value is int32 value &&
+                model.GetConstantValue(args[0].Expression) is {HasValue: true, Value: int32 value} &&
                 value == 1 &&
-                args[1].Expression is LiteralExpressionSyntax data &&
-                data.Token.Value is string encoded {
+                model.GetConstantValue(args[1].Expression) is {HasValue: true, Value: string encoded} {
                 if !locations.TryGetValue(encoded, out var mapped) {
                     HasUnmappedLocation = true
                     return node
                 }
+                let updated = args.Replace(
+                    args[0],
+                    args[0].WithExpression(
+                        SyntaxFactory.LiteralExpression(SyntaxKind.NumericLiteralExpression, SyntaxFactory.Literal(value))
+                    )
+                )
                 return node.WithArgumentList(
                     node.ArgumentList!!.WithArguments(
-                        args.Replace(
-                            args[1],
-                            args[1].WithExpression(
+                        updated.Replace(
+                            updated[1],
+                            updated[1].WithExpression(
                                 SyntaxFactory.LiteralExpression(
                                     SyntaxKind.StringLiteralExpression,
                                     SyntaxFactory.Literal(mapped)

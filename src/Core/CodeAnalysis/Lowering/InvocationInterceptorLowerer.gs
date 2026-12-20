@@ -57,9 +57,9 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 .Method
                 .GetParameters()
                 .Select(
-                (parameter System.Reflection.ParameterInfo) -> RefCapabilities.CreateParameterSymbol(
+                (parameter System.Reflection.ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
                     parameter,
-                    ClrNullability.GetParameterTypeSymbol(parameter),
+                    imported.Function.GetParameterType(index),
                     "arg"
                 )
             )
