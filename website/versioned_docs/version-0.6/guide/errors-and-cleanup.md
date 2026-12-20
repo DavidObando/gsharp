@@ -45,6 +45,12 @@ to `name`, `catch (Type)` names the type it handles without binding anything,
 broad catches for top-level reporting or cleanup.
 
 ```gsharp
+// hide-start
+import System.Net.Http
+func process(request string) {}
+func retryLater(request string) {}
+let request = "GET /orders"
+// hide-end
 try {
     process(request)
 } catch (e HttpRequestException) when e.StatusCode == System.Net.HttpStatusCode.TooManyRequests {
@@ -71,6 +77,11 @@ A pattern variable definitely assigned when the filter succeeds is visible
 throughout the handler:
 
 ```gsharp
+// hide-start
+try {
+    throw InvalidOperationException("outer", ArgumentException("bad", "count"))
+}
+// hide-end
 catch (e InvalidOperationException)
     when e.InnerException is ArgumentException arg {
     Console.WriteLine(arg.ParamName)
@@ -92,6 +103,11 @@ keeping its original throw site. Re-throwing the caught binder instead
 re-threw it, which loses the frames that actually failed.
 
 ```gsharp
+// hide-start
+import System.IO
+func process(order string) {}
+let order = "A-17"
+// hide-end
 try {
     process(order)
 } catch (e IOException) {
@@ -110,6 +126,12 @@ a nested `catch` re-raises that inner exception, not the outer one.
 Use nullable types and `nil` for expected absence. Use exceptions for failure paths that interrupt normal control flow. `??` is the null-coalescing operator, `?.` is null-conditional access, and `!!` asserts non-null.
 
 ```gsharp
+// hide-start
+class User {
+    var Name string = ""
+}
+let user User? = nil
+// hide-end
 let display = user?.Name ?? "anonymous"
 ```
 
@@ -118,6 +140,8 @@ let display = user?.Name ?? "anonymous"
 `defer call` schedules a call to run when the current scope exits. The parser accepts an expression, but binding requires a call. Keep deferred calls short and side-effect focused, such as unlocking, closing, or logging.
 
 ```gsharp
+// hide-next-line
+let gate = System.Threading.Lock()
 gate.Enter()
 defer gate.Exit()
 ```
@@ -129,6 +153,10 @@ Here `gate` is a lock-like receiver supplied by the surrounding program; both op
 `using` introduces a variable declaration whose value must be disposable. It is a resource-scope statement rather than an expression.
 
 ```gsharp
+// hide-start
+import System.IO
+let path = Environment.ProcessPath!!
+// hide-end
 using let stream = File.OpenRead(path)
 ```
 

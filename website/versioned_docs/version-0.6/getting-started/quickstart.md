@@ -6,7 +6,7 @@ sidebar_position: 2
 
 # Quickstart: Hello, G#
 
-Run a small program, understand its parts, then make a change. If you have not installed G# yet, follow the [installation guide](install.md) first.
+Verify your installation by running a minimal "Hello, world!" program and confirming that `dotnet run` (or direct `gsc`) works on your machine. If you have not installed G# yet, follow the [installation guide](install.md) first. Once this runs, move on to the [Tour of G#](../tour/basics.md) or the [first data-model tutorial](../tutorials/getting-started.md).
 
 ## The program
 
@@ -36,11 +36,13 @@ From the project directory:
 dotnet run
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 Hello, world!
 ```
+
+</CodeOutput>
 
 Change the message and run it again. `dotnet run` builds the project when needed; a separate `dotnet build` is useful when you want to compile without executing.
 

@@ -19,9 +19,13 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 Hello, world!
 ```
+
+</CodeOutput>
 
 `Console` comes from the .NET `System` namespace. The compiler also has an implicit `System` import by default; `/noimplicitimports` disables it.
 
@@ -30,19 +34,13 @@ Hello, world!
 G# has `var`, `let`, and `const` declarations. `var` is mutable and may be declared with an explicit type and no initializer, which gives it the type's zero value. `let` is for values that are initialized once, including deconstruction forms. `const` is for compile-time constants.
 
 ```gsharp
-package Tour.Basics.Variables
+var total = 0
+let name = "G#"
+const answer = 42
 
-import System
-
-func Main() {
-    var total = 0
-    let name = "G#"
-    const answer = 42
-
-    total = total + answer
-    Console.WriteLine(name)
-    Console.WriteLine(total)
-}
+total = total + answer
+Console.WriteLine(name)
+Console.WriteLine(total)
 ```
 
 Zero values are useful when a variable will be assigned later:
@@ -67,10 +65,14 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 x=0 flag=False text=[]
 x=42 flag=True text=[set]
 ```
+
+</CodeOutput>
 
 ## Functions
 
@@ -96,10 +98,14 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 5
 10
 ```
+
+</CodeOutput>
 
 ### Variadic parameters
 
@@ -127,11 +133,15 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 15
 0
 60
 ```
+
+</CodeOutput>
 
 The emitted method carries `[System.ParamArrayAttribute]` so it is consumable from C# / F# / VB as if it had been declared with `params T[]`.
 
@@ -155,11 +165,15 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 Hello, world!
 answer = 42
 $ stays literal
 ```
+
+</CodeOutput>
 
 ## Nullable fallback with `??`
 

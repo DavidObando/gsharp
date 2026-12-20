@@ -14,7 +14,7 @@ In this tutorial, you will call .NET `Task` APIs from `async func`,
 ## Prerequisites
 
 - A working G# project.
-- Familiarity with `scope` and `async func` from [Concurrency](./concurrency).
+- Familiarity with `scope` and `async func` from [Concurrency](concurrency.md).
 
 ## 1. Write an async function
 
@@ -46,13 +46,15 @@ runAll().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 a = 6
 b = 8
 done
 ```
+
+</CodeOutput>
 
 Here `.Wait()` waits for `runAll()`. Wrapping the same call in `scope` does not
 register the task as an owned child. A `scope` joins children launched with `go`;
@@ -98,7 +100,7 @@ driver().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 i = 42
@@ -106,6 +108,8 @@ b = True
 f = 4.5
 done
 ```
+
+</CodeOutput>
 
 ## 3. Await inside loops
 
@@ -132,7 +136,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 tick 1
@@ -140,6 +144,8 @@ tick 2
 tick 3
 done
 ```
+
+</CodeOutput>
 
 Multiple awaits in one iteration also resume correctly:
 
@@ -164,7 +170,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 a 0
@@ -173,6 +179,8 @@ a 1
 b 1
 done
 ```
+
+</CodeOutput>
 
 Nested loops work the same way:
 
@@ -200,7 +208,7 @@ loopy().Wait()
 Console.WriteLine("done")
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 i=0 j=0
@@ -209,6 +217,8 @@ i=1 j=0
 i=1 j=1
 done
 ```
+
+</CodeOutput>
 
 ## 4. Use `sequence[T]` for synchronous iterators
 
@@ -261,13 +271,15 @@ async func consume() {
 consume().Wait()
 ```
 
-Expected output:
+<CodeOutput>
 
 ```text
 1
 2
 3
 ```
+
+</CodeOutput>
 
 When you need to call into .NET async APIs, use `async func` and
 `await`. When you want a lazy stream of values, use `sequence[T]`
@@ -283,3 +295,7 @@ synchronously or `async sequence[T]` for asynchronous pulls.
   shapes — no special handling required.
 - Sequences use `yield`; async sequences are consumed with `await for`
   and interoperate with `IAsyncEnumerable[T]`.
+
+## Next steps
+
+Continue with [.NET interop](dotnet-interop.md).
