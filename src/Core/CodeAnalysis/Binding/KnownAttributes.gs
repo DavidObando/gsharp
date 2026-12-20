@@ -263,6 +263,64 @@ internal shared class KnownAttributes {
         }
     }
 
+    /// Checks the recognized use-site attributes on a CLR member in one metadata read.
+    func HasUseSiteAttribute(
+        member MemberInfo,
+        enableTrimAnalyzer bool,
+        enableAotAnalyzer bool,
+        enableSingleFileAnalyzer bool,
+        moduleCache Dictionary[Module, UseSiteAttributeInfo?]
+    ) bool {
+        var attributes IList[CustomAttributeData]
+        try {
+            attributes = member.GetCustomAttributesData()
+        } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
+            return false
+        }
+        if HasUseSiteAttribute(attributes, enableTrimAnalyzer, enableAotAnalyzer, enableSingleFileAnalyzer) {
+            return true
+        }
+        try {
+            let module = member.Module
+            if moduleCache.TryGetValue(module, out var experimental) {
+                return experimental != nil
+            }
+            let found = TryReadClrUseSiteAttribute(
+                module.Assembly.GetCustomAttributesData,
+                UseSiteAttributeKind.Experimental,
+                out var info
+            ) ||
+                TryReadClrUseSiteAttribute(module.GetCustomAttributesData, UseSiteAttributeKind.Experimental, out info)
+            moduleCache[module] = info
+            return found
+        } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
+            return false
+        }
+    }
+
+    private func HasUseSiteAttribute(
+        attributes IList[CustomAttributeData],
+        enableTrimAnalyzer bool,
+        enableAotAnalyzer bool,
+        enableSingleFileAnalyzer bool
+    ) bool {
+        for attribute in attributes {
+            try {
+                let name = attribute.AttributeType.FullName
+                if name == FullName(UseSiteAttributeKind.Obsolete) ||
+                    name == FullName(UseSiteAttributeKind.Experimental) ||
+                    (enableTrimAnalyzer && name == FullName(UseSiteAttributeKind.RequiresUnreferencedCode)) ||
+                    (enableAotAnalyzer && name == FullName(UseSiteAttributeKind.RequiresDynamicCode)) ||
+                    (enableSingleFileAnalyzer && name == FullName(UseSiteAttributeKind.RequiresAssemblyFiles)) {
+                    return true
+                }
+            } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
+                continue
+            }
+        }
+        return false
+    }
+
     /// Tests a set of bound source attributes for the same diagnostic use-site marker.
     func HasUseSiteAttribute(attributes ImmutableArray[BoundAttribute], kind UseSiteAttributeKind, id string?) bool {
         if attributes.IsDefaultOrEmpty {

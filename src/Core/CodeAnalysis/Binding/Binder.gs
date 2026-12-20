@@ -7200,6 +7200,8 @@ partial class Binder {
                 case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
                 default: symbolCandidate
             }
+        } else if candidate is MemberInfo memberCandidate {
+            memberCandidate
         } else {
             return
         }
@@ -7414,6 +7416,39 @@ partial class Binder {
         return found
     }
 
+    private func HasUseSiteAttribute(target object) bool {
+        let options = binderCtx.Services.AttributeUseSiteOptions
+        if target is MemberInfo member {
+            let key = (member, options.EnableTrimAnalyzer, options.EnableAotAnalyzer, options.EnableSingleFileAnalyzer)
+            let cache = binderCtx.Services.AttributeUseSitePresenceCache
+            if cache.TryGetValue(key, out var present) {
+                return present
+            }
+            present = KnownAttributes.HasUseSiteAttribute(
+                member,
+                options.EnableTrimAnalyzer,
+                options.EnableAotAnalyzer,
+                options.EnableSingleFileAnalyzer,
+                binderCtx.Services.AttributeUseSiteModuleCache
+            )
+            cache[key] = present
+            return present
+        }
+        return TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out _) ||
+            TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out _) ||
+            (
+            options.EnableTrimAnalyzer &&
+                TryGetUseSiteAttribute(target, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
+        ) ||
+            (
+            options.EnableAotAnalyzer && TryGetUseSiteAttribute(target, UseSiteAttributeKind.RequiresDynamicCode, out _)
+        ) ||
+            (
+            options.EnableSingleFileAnalyzer &&
+                TryGetUseSiteAttribute(target, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+        )
+    }
+
     private func CallerHasUseSiteAttribute(kind UseSiteAttributeKind, diagnosticId string?) bool {
         for context in GetLexicalUseSiteSymbols() {
             if KnownAttributes.HasUseSiteAttribute(context.Attributes, kind, diagnosticId) {
@@ -7480,6 +7515,19 @@ partial class Binder {
     }
 
     private func QueueUseSite(location TextLocation, target object, displayName string) {
+        let pendingTarget = switch target {
+            case imported is ImportedFunctionSymbol: imported.Method
+            case imported is ImportedConstructorSymbol: imported.Constructor
+            case imported is ImportedClassSymbol: imported.ClassType
+            case imported is ImportedTypeSymbol: imported.Type
+            case field is FieldSymbol when field.ImportedMember is {} member: member
+            case property is PropertySymbol when property.ImportedMember is {} member: member
+            case function is FunctionSymbol when function.ImportedMember is {} member: member
+            default: target
+        }
+        if !HasUseSiteAttribute(pendingTarget) {
+            return
+        }
         let captured = if useSitePremises is {} capturedPremises && capturedPremises.TryGetValue(
             (location, target),
             out var premise
@@ -7491,7 +7539,7 @@ partial class Binder {
 
         let selection = PendingUseSite(
             location,
-            target,
+            pendingTarget,
             displayName,
             function,
             binderCtx.CurrentContainingType,
@@ -7513,23 +7561,6 @@ partial class Binder {
         let previousOwner = binderCtx.CurrentContainingType
         try {
             for pending in pendingUseSites {
-                let options = binderCtx.Services.AttributeUseSiteOptions
-                if !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Obsolete, out _) &&
-                    !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Experimental, out _) &&
-                    (
-                    !options.EnableTrimAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
-                ) &&
-                    (
-                    !options.EnableAotAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresDynamicCode, out _)
-                ) &&
-                    (
-                    !options.EnableSingleFileAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
-                ) {
-                    continue
-                }
                 function = pending.Context
                 binderCtx.CurrentContainingType = pending.Owner
                 var functionSpan = int32.MaxValue
