@@ -472,6 +472,54 @@ func Bad(in value int32) { Api.Write(in value) }`, "readonlybad6599", false, "/r
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func VirtualRefReadonlyImportedMethods_PreserveKind(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace VirtualReadonly6599 {
+    public interface IApi { int Read(ref readonly int value); }
+    public abstract class AbstractApi { public abstract int Read(ref readonly int value); }
+    public class Api : AbstractApi, IApi { public override int Read(ref readonly int value) => value; }
+}`, "VirtualReadonly6599")
+        let assembly = EmittedFixture.Load(producer)
+        using let resolver = ReferenceResolver.WithReferences([]string{producer})
+        for name in[]string{"IApi", "AbstractApi", "Api"} {
+            let fullName = "VirtualReadonly6599." + name
+            let parameter = assembly.GetType(fullName, throwOnError: true)!!.GetMethod("Read")!!.GetParameters()[0]
+            Assert.Contains(
+                parameter.GetCustomAttributesData(),
+                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                "System.Runtime.CompilerServices.RequiresLocationAttribute"
+            )
+            Assert.Contains(
+                parameter.GetRequiredCustomModifiers(),
+                (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute"
+            )
+            Assert.Equal(RefKind.RefReadOnly, RefCapabilities.GetParameterRefKind(parameter))
+            if mode == MetadataModelMode.Handles {
+                Assert.True(resolver.TryResolveTypeSymbol(fullName, out var symbol))
+                let type = Assert.IsType[MetadataTypeSymbol](symbol)
+                let handleParameter = type.GetMethods("Read").Single().Signature.Parameters[0]
+                Assert.Equal(
+                    RefKind.RefReadOnly,
+                    DeclarationBinderHandleQueries.GetMetadataParameterRefKind(handleParameter)
+                )
+            }
+        }
+        let (code, output) = fixture.TryCompile(`import System
+import VirtualReadonly6599
+let api = Api()
+var value = 42
+Console.WriteLine(api.Read(ref value))
+Console.WriteLine(api.Read(in value))
+Console.WriteLine(api.Read(value))`, "virtualreadonlyconsumer6599", true, "/r:" + producer)
+        Assert.True(code == 0, output)
+        Assert.Equal(1, output.Split("warning GS0657", StringSplitOptions.None).Length - 1)
+        Assert.Equal("42\n42\n42\n", fixture.Run(Path.Combine(fixture.Directory, "virtualreadonlyconsumer6599.dll")))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func RefReadonlyConvertedConstants_AreAccepted(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()

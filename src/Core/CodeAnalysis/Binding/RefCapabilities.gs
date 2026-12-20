@@ -1678,11 +1678,11 @@ internal shared class RefCapabilities {
         if !isByRef {
             return RefKind.None
         }
-        if isReadOnly {
-            return RefKind.In
-        }
         if requiresLocation {
             return RefKind.RefReadOnly
+        }
+        if isReadOnly {
+            return RefKind.In
         }
         if isOut && !isIn {
             return RefKind.Out

@@ -1903,9 +1903,12 @@ internal shared class DeclarationBinderHandleQueries {
         parameter.IsIn,
         parameter.IsOut,
         parameter.HasReadOnlyAttribute ||
+            HasRequiredModifier(parameter.Type, InAttributeFullName) ||
+            HasRequiredModifier(parameter.Type, "System.Runtime.CompilerServices.IsReadOnlyAttribute") ||
             HasRequiredModifier(parameterType, InAttributeFullName) ||
             HasRequiredModifier(parameterType, "System.Runtime.CompilerServices.IsReadOnlyAttribute"),
         parameter.HasRequiresLocationAttribute ||
+            HasModifier(parameter.Type, "System.Runtime.CompilerServices.RequiresLocationAttribute", false) ||
             HasModifier(parameterType, "System.Runtime.CompilerServices.RequiresLocationAttribute", false)
     )
 
