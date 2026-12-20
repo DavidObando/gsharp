@@ -142,6 +142,9 @@ shared class GSharpFormatter {
             let operandSeparators = List[int32]()
             var previous LayoutToken? = nil
             var separatorAlreadyEmitted = false
+            // The clause groups of a `for init; cond; post` header, wrapped in one group at its end.
+            let clauses = List[Doc]()
+            var output = completed
             var index = start
             while index < end {
                 let current = tokens[index]
@@ -151,7 +154,9 @@ shared class GSharpFormatter {
                     GetBreakCount(previous, current, suppressLeadingBreak && index == start)
                 }
                 if breakCount > 0 {
-                    FlushSegment(completed, segment, operandSeparators, groupSegments)
+                    FlushSegment(output, segment, operandSeparators, groupSegments)
+                    CloseClauses(completed, clauses)
+                    output = completed
                     AddHardLines(completed, breakCount)
                     previous = nil
                 } else if previous != nil && !separatorAlreadyEmitted {
@@ -179,8 +184,8 @@ shared class GSharpFormatter {
                     1 < end &&
                     !matchingDelimiters.ContainsKey(index) {
                     segment.Add(Doc.Text(current.Text))
-                    FlushSegment(completed, segment, operandSeparators, group: true)
-                    completed.Add(Doc.Line)
+                    FlushSegment(output, segment, operandSeparators, group: true)
+                    output.Add(Doc.Line)
                     previous = current
                     separatorAlreadyEmitted = true
                     index++
@@ -193,7 +198,9 @@ shared class GSharpFormatter {
                             segment.Add(Doc.Text(" "))
                             segment.Add(Doc.Text(tokens[close].Text))
                         } else {
-                            FlushSegment(completed, segment, operandSeparators, groupSegments)
+                            FlushSegment(output, segment, operandSeparators, groupSegments || clauses.Count > 0)
+                            CloseClauses(completed, clauses)
+                            output = completed
                             let inner = BuildRange(index + 1, close, suppressLeadingBreak: true, groupSegments: true)
                             completed.Add(Doc.Nest(4, Doc.Concat(Doc.HardLine, inner)))
                             completed.Add(Doc.HardLine)
@@ -246,7 +253,7 @@ shared class GSharpFormatter {
                         // while an over-wide short chain can still break at `.`.
                         // The arguments of a grouped prefix nest only when that prefix breaks at its dots.
                         if ShouldGroupMemberCallPrefix(index, close) && segment.Count > 0 {
-                            let prefix = GroupMemberCallPrefix(completed, segment, operandSeparators)
+                            let prefix = GroupMemberCallPrefix(output, segment, operandSeparators)
                             segment.Add(Doc.NestIfBroken(prefix, 4, delimited))
                         } else if ShouldNestLinkArguments(index, close) {
                             segment.Add(Doc.Nest(4, delimited))
@@ -259,16 +266,32 @@ shared class GSharpFormatter {
                     continue
                 }
                 segment.Add(Doc.Text(current.Text))
+                // A clause `;` (`for init; cond; post`) ends the clause's group, so a broken
+                // condition does not break the operators of the next clause; the last clause gets
+                // its group at the body's `{`.
+                if current.Token.Kind == SyntaxKind.SemicolonToken && index + 1 < end {
+                    FlushSegment(clauses, segment, operandSeparators, group: true)
+                    output = clauses
+                    // The break between clauses belongs to neither clause's group.
+                    if GetBreakCount(current, tokens[index + 1], false) == 0 {
+                        clauses.Add(Separator(current, tokens[index + 1]))
+                        separatorAlreadyEmitted = true
+                    }
+                    previous = current
+                    index++
+                    continue
+                }
                 if current.IsLineComment {
-                    FlushSegment(completed, segment, operandSeparators, groupSegments)
-                    completed.Add(Doc.HardLine)
+                    FlushSegment(output, segment, operandSeparators, groupSegments)
+                    output.Add(Doc.HardLine)
                     previous = nil
                 } else {
                     previous = current
                 }
                 index++
             }
-            FlushSegment(completed, segment, operandSeparators, groupSegments || groupElements)
+            FlushSegment(output, segment, operandSeparators, groupSegments || groupElements || clauses.Count > 0)
+            CloseClauses(completed, clauses)
             return Doc.Concat(completed)
         }
 
@@ -990,6 +1013,16 @@ shared class GSharpFormatter {
                 segment.RemoveRange(start, segment.Count - start)
                 segment.Add(prefix)
                 return prefix
+            }
+
+            // CloseClauses adds the clause groups of a header as one group, so that the header
+            // breaks between its clauses only when it does not fit on one line.
+            private func CloseClauses(completed List[Doc], clauses List[Doc]) {
+                if clauses.Count == 0 {
+                    return
+                }
+                completed.Add(Doc.Group(Doc.Concat(clauses)))
+                clauses.Clear()
             }
 
             private func AddHardLines(completed List[Doc], count int32) {

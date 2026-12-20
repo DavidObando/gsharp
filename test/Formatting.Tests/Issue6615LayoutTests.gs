@@ -91,6 +91,29 @@ var greet Action = func() {
 `)
     }
 
+    @Fact
+    func Format_BreaksALongForHeaderBetweenClausesAndKeepsThePostClauseWhole() {
+        AssertFormats(`func Run(count int32, ready bool, items []string) {
+    for var index = 0; index < count && ready && items.Length > index && items[index] != "a very long stop marker"; index = index + 1 {
+        Console.WriteLine(index)
+    }
+    for var index = 0; index < count; index = index + 1 {
+        Console.WriteLine(index)
+    }
+}
+`, `func Run(count int32, ready bool, items []string) {
+    for var index = 0;
+        index < count && ready && items.Length > index && items[index] != "a very long stop marker";
+        index = index + 1 {
+        Console.WriteLine(index)
+    }
+    for var index = 0; index < count; index = index + 1 {
+        Console.WriteLine(index)
+    }
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
