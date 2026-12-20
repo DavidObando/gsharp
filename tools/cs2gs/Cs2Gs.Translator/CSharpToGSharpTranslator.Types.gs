@@ -53,9 +53,42 @@ partial class CSharpToGSharpTranslator {
             return IdentifierExpression(name)
         }
 
-        private func TranslateLambda(
+        private func TranslateLambdaWithDelegateType(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol? = nil
+        ) GExpression {
+            if lambda is ParenthesizedLambdaExpressionSyntax{ReturnType: not nil} && !this.IsExpressionTreeLambda(
+                lambda
+            ) {
+                let delegateType = this.GetLambdaTargetDelegateType(lambda) ?? this.context.GetRawCSharpExpressionType(
+                    lambda,
+                    RawRoslynTypeReason.CSharpConversionClassification
+                )
+                as INamedTypeSymbol
+                if delegateType != nil &&
+                    !delegateType.IsAnonymousType &&
+                    delegateType.DelegateInvokeMethod is {} invoke {
+                    // Give generic inference the delegate type even when the lambda body has no result type.
+                    let target = this.typeMapper.MapNominalDelegate(delegateType, this.context, lambda.GetLocation())
+                    // An async void lambda needs a literal with an explicit void result.
+                    let effectiveInvoke = if invoke.ReturnsVoid && lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) {
+                        invoke
+                    } else {
+                        exactTargetInvoke
+                    }
+                    return ConversionExpression(
+                        target,
+                        this.TranslateLambda(lambda, effectiveInvoke),
+                        isCheckedReferenceCast: true
+                    )
+                }
+            }
+            return this.TranslateLambda(lambda, exactTargetInvoke)
+        }
+
+        private func TranslateLambda(
+            lambda AnonymousFunctionExpressionSyntax,
+            exactTargetInvoke IMethodSymbol?
         ) GExpression {
             let parameters = List[Parameter]()
             let projectedParameters = List[IParameterSymbol]()
@@ -1581,7 +1614,7 @@ partial class CSharpToGSharpTranslator {
                     func () IReadOnlyList[GStatement] {
                         if expression is Microsoft.CodeAnalysis.CSharp.Syntax.ThrowExpressionSyntax throwExpression {
                             return []GStatement{
-                                cast[GStatement](ThrowStatement(this.TranslateExpression(throwExpression.Expression)))
+                                cast[GStatement](ThrowStatement(this.TranslateThrowOperand(throwExpression.Expression)))
                             }
                         }
                         return this.TranslateExpressionStatements(expression, hoistPostfix: false)!!.ToList()

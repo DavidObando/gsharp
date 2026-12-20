@@ -1460,7 +1460,7 @@ blanket-rejection at GS0211 has been retired.
 | GS0324 | Error | Function `{name}` is annotated `@DllImport` but has a managed body; P/Invoke declarations must use a `;` body. | `@DllImport("libc") func F() int32 { return 0 }`. |
 | GS0325 | Error | Function `{name}` has no body; only `@DllImport`- or `@LibraryImport`-annotated functions may use a `;` body marker. | `func F() int32;` with neither `@DllImport` nor `@LibraryImport`. |
 | GS0326 | Error | `@DllImport` or `@LibraryImport` (the attribute actually used) is not supported on this function shape (`{reason}`). | `@DllImport("libc") async func F() int32;` — async functions, generic functions, instance/extension methods, members of generic types, and ref-returning functions are all disallowed. A static member in a class or struct `shared { … }` block is supported. |
-| GS0327 | Error | `@DllImport` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
+| GS0327 | Error | `@DllImport` or `@StructLayout` `CharSet` value `{value}` is not recognised; valid values are `CharSet.Ansi`, `CharSet.Unicode`, `CharSet.Auto`, and `CharSet.None`. | `@DllImport("libc", CharSet: "Utf8")`. |
 | GS0328 | Error | `@DllImport` `CallingConvention` value `{value}` is not recognised; valid values are `CallingConvention.Winapi`, `Cdecl`, `StdCall`, `ThisCall`, and `FastCall`. | `@DllImport("libc", CallingConvention: "MyCall")`. |
 | GS0329 | Error | `@DllImport` `EntryPoint` must be a non-empty string. | `@DllImport("libc", EntryPoint: "")`. |
 
@@ -1917,7 +1917,7 @@ Cause/fix:
   type is blittable iff every field is a primitive integer / float, a
   pointer (`*T`), or a blittable nested struct. `bool`, `char`,
   `string`, `decimal`, slices, sequences, and unannotated classes are
-  non-blittable in v1. Per-field `[MarshalAs]` is not supported in this release.
+  non-blittable. Fields with `@MarshalAs` are conservatively treated as non-blittable; formatted aggregate runtime marshalling is not yet supported.
 - **GS0350** — `@FieldOffset` accepts a non-negative `int32` literal
   (typically `0`, `4`, `8`, …); other forms (negative, non-integer,
   expression) are rejected.
@@ -2027,52 +2027,31 @@ field and call `GC.KeepAlive(<delegate>)` at the end of the scope.
 
 ## P/Invoke `@MarshalAs` parameter override diagnostics (GS0357 – GS0360)
 
-G# now honours `@MarshalAs(UnmanagedType.…)`
-on a P/Invoke parameter (`@DllImport` or `@LibraryImport`), emitting a
-CLR `FieldMarshal` table row per ECMA-335 II.23.4 so the runtime
-marshaller picks up the explicit override at the unmanaged boundary.
-The v1 supported `UnmanagedType` set is: `LPStr`, `LPWStr`,
-`LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`,
-`I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`,
-`Struct`, `ByValTStr`, `ByValArray`. Anything else (`CustomMarshaler`,
-`IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is
-rejected.
+G# encodes `@MarshalAs(UnmanagedType.…)` on fields, parameters and returns as CLR `FieldMarshal` metadata (ECMA-335 II.23.4). The annotation can also describe managed method and delegate signatures.
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| GS0357 | Error | `@MarshalAs` UnmanagedType `{value}` is not in the v1 supported set. Supported values: `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr`, `ByValArray`. |
+| GS0357 | Error | The `@MarshalAs` unmanaged type is not a defined `UnmanagedType` value. |
 | GS0358 | Error | `@MarshalAs(UnmanagedType.{X})` is not valid on parameter `{name}` of type `{T}`. The per-UnmanagedType type-compatibility table defines which G# types each marshaller accepts. |
-| GS0359 | Error | `@MarshalAs(UnmanagedType.{X})` on parameter `{name}` requires the `{arg}` named argument. `ByValTStr` and `ByValArray` require `SizeConst:`; `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. |
-| GS0360 | Error | `@MarshalAs` on parameter `{name}` is not supported: `{reason}`. Two reasons fire today — the enclosing function is not a P/Invoke declaration, or the parameter is a `string` on a `@LibraryImport` (use the function-wide `StringMarshalling:` knob instead). |
+| GS0359 | Error | `@MarshalAs(UnmanagedType.{X})` requires `{arg}`. `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. |
+| GS0360 | Error | `@MarshalAs` is not supported for this combination, such as a `@LibraryImport` string override or inline-field marshalling on a parameter or return. |
 
 Cause/fix:
 
-- **GS0357 — unsupported UnmanagedType.** Pick a value from the v1
-  supported set above. `CustomMarshaler` and `IUnknown`-style COM
-  interop are deliberately deferred; raw function pointers already
- Have first-class syntax (`unmanaged[CC] (...) -> R`,).
+- **GS0357 — unsupported UnmanagedType.** Use a defined `UnmanagedType` value.
 - **GS0358 — type mismatch.** Each `UnmanagedType` only accepts a
   narrow set of G# parameter types — strings for `LPStr` /
   `LPWStr` / `LPUTF8Str` / `BStr` / `ByValTStr`; integers (or
-  `bool` / `char`) for `I1`…`U8`; slices for `LPArray` /
+  `bool` / `char` / enums) for `I1`…`U8`; slices for `LPArray` /
   `SafeArray` / `ByValArray`; struct values for `Struct`. Either
   change the parameter type to match the marshaller, or drop the
  `@MarshalAs` and let the default marshalling rule apply.
-- **GS0359 — missing required knob.** Inline / sized forms need a
-  compile-time element count. `ByValTStr(SizeConst: N)`,
-  `ByValArray(SizeConst: N)`, `LPArray(SizeConst: N)` or
-  `LPArray(SizeParamIndex: i)`.
-- **GS0360 — rejected combination.** `@MarshalAs` has no meaning on
-  a managed (non-P/Invoke) function — the runtime never reads
-  `FieldMarshal` rows for managed methods. On `@LibraryImport`
-  string parameters, the function-wide `StringMarshalling:` knob is
-  the only lever — `@LibraryImport(StringMarshalling:
-  StringMarshalling.Utf8)` (or `Utf16`) replaces a per-parameter
-  `@MarshalAs(UnmanagedType.LPUTF8Str)` / `LPWStr`.
+- **GS0359 — missing required knob.** Specify `SizeConst` for `ByValTStr`, or `MarshalType` or `MarshalTypeRef` for `CustomMarshaler`.
+- **GS0360 — rejected combination.** Use the function-wide `StringMarshalling` setting for a `@LibraryImport` string. Inline field forms cannot describe parameters or returns.
 
 Pseudo-custom attribute: `@MarshalAs` is encoded
 exclusively as a `FieldMarshal` table row + the `HasFieldMarshal`
-flag on the Param row. The emitter does *not* also write a
+flag on the Field or Param row. The emitter does *not* also write a
 `CustomAttribute` row for it — this matches C#'s `[MarshalAs]`
 treatment and keeps the metadata byte-for-byte interoperable with
 `ildasm`, ILSpy, and decompilers.
@@ -2462,6 +2441,7 @@ above retain their longer explanations and examples.
 | GS0645 | Error | Runtime Async emission (`/runtime-async+`, `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>`, or `<Features>runtime-async=on</Features>`) was explicitly enabled against a target framework whose core libraries do not expose `System.Runtime.CompilerServices.AsyncHelpers` (with all 10 required suspension entry points) and `MethodImplOptions.Async` (`0x2000`), such as `net10.0` or earlier. | Target `.NET 11` (`net11.0`) or newer, or disable `/runtime-async+`. |
 | GS0646 | Error | User source manually applied `@MethodImpl(MethodImplOptions.Async)` (or raw bit `0x2000`). Only the compiler's Runtime Async emitter may set `MethodImplAttributes.Async` (`0x2000`). | Remove `MethodImplOptions.Async` (and bit `0x2000`) from `@MethodImpl`; opt into Runtime Async emission with `/runtime-async+` or `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>` instead. |
 | GS0647 | Error | An imported type, base class, interface, constraint, or member signature depends on a type defined in an assembly that is not referenced by the compilation (C# spells the same rule CS0012). | Add a reference (`/r:`, `<Reference>`, or `<PackageReference>`) to the assembly named in the diagnostic. |
+| GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

@@ -438,6 +438,7 @@ def bump_website_release(
         "samples/ConcurrencyPatterns/gsharp/Patterns.gsproj",
         "samples/ConcurrencyPatterns/README.md",
         "docs/sdk-usage.md",
+        "website/static/llms.txt",
         ".devcontainer/devcontainer.json",
     ):
         file_path = root / rel_path

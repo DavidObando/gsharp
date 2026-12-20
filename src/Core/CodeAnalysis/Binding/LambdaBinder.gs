@@ -2162,6 +2162,7 @@ internal class LambdaBinder {
                 adapterParameter.SetExplicitDefaultValue(original.ExplicitDefaultValue)
             }
             adapterParameter.SetAttributes(original.Attributes)
+            PInvokeBinder.BindParameterMarshalAs(adapterParameter, Diagnostics)
             adapterParameters.Add(adapterParameter)
             observableParameters.Add(adapterParameter)
             let adapterRead = BoundVariableExpression(nil, adapterParameter)
@@ -3451,6 +3452,7 @@ internal class LambdaBinder {
         let attributes = bindParameterAttributes(syntax)
         if !attributes.IsDefaultOrEmpty {
             parameter.SetAttributes(attributes)
+            PInvokeBinder.BindParameterMarshalAs(parameter, Diagnostics)
             let annotation BoundAttribute? = attributes.FirstOrDefault(KnownAttributes.IsUnscopedRef)
             if annotation == nil {
                 return

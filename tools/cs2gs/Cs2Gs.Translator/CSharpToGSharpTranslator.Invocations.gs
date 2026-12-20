@@ -2791,9 +2791,9 @@ partial class CSharpToGSharpTranslator {
                 (effectiveInvoke != nil || this.TryGetConvertedDelegateInvoke(lambda, out effectiveInvoke)) {
                 return this.typeMapper.WithMetadataImportCollisionQualification(
                     () -> if this.LambdaNeedsExactTarget(lambda, effectiveInvoke) {
-                        this.TranslateLambda(lambda, effectiveInvoke)
+                        this.TranslateLambdaWithDelegateType(lambda, effectiveInvoke)
                     } else {
-                        this.TranslateLambda(lambda)
+                        this.TranslateLambdaWithDelegateType(lambda)
                     }
                 )
             }
@@ -11912,7 +11912,10 @@ partial class CSharpToGSharpTranslator {
                 sourceType ITypeSymbol?,
                 sourceSyntax Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
                 isRefAlias bool,
-                isReadOnlyAlias bool
+                isReadOnlyAlias bool,
+                effectiveType GTypeReference? = nil,
+                sourceOperation IOperation? = nil,
+                initializer GExpression? = nil
             ) {
                 Expr = expr
                 Parameter = parameter
@@ -11920,6 +11923,9 @@ partial class CSharpToGSharpTranslator {
                 SourceSyntax = sourceSyntax
                 IsRefAlias = isRefAlias
                 IsReadOnlyAlias = isReadOnlyAlias
+                EffectiveType = effectiveType
+                SourceOperation = sourceOperation
+                Initializer = initializer
             }
 
             let Expr GExpression
@@ -11928,6 +11934,9 @@ partial class CSharpToGSharpTranslator {
             let SourceSyntax Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
             let IsRefAlias bool
             let IsReadOnlyAlias bool
+            let EffectiveType GTypeReference?
+            let SourceOperation IOperation?
+            let Initializer GExpression?
         }
 
         private class CallSiteHandlerCaptureState {
@@ -13243,7 +13252,9 @@ partial class CSharpToGSharpTranslator {
                                         extRecvType,
                                         extRecvExpr,
                                         isRefAlias: false,
-                                        isReadOnlyAlias: false
+                                        isReadOnlyAlias: false,
+                                        effectiveType: tempType,
+                                        sourceOperation: argOp.Value
                                     )
                                 }
                             }
@@ -13264,7 +13275,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         continue
                     }
-                    if argOp.Syntax is not ArgumentSyntax argSyntax {
+                    let argSyntax = if argOp.ArgumentKind == ArgumentKind.Explicit {
+                        ResolveOperationArgumentSyntax(argOp)
+                    } else {
+                        argOp.Syntax as ArgumentSyntax
+                    }
+                    if argSyntax == nil {
                         if (
                             argOp.ArgumentKind == ArgumentKind.ParamArray ||
                                 argOp.ArgumentKind == ArgumentKind.ParamCollection
@@ -13626,7 +13642,10 @@ partial class CSharpToGSharpTranslator {
                                         ),
                                         argSyntax.Expression,
                                         isRefAlias: false,
-                                        isReadOnlyAlias: false
+                                        isReadOnlyAlias: false,
+                                        effectiveType: tempType,
+                                        sourceOperation: argOp.Value,
+                                        initializer: translatedInArg
                                     )
                                 }
                                 return nil
@@ -13672,7 +13691,10 @@ partial class CSharpToGSharpTranslator {
                                 ),
                                 argSyntax.Expression,
                                 isRefAlias: false,
-                                isReadOnlyAlias: false
+                                isReadOnlyAlias: false,
+                                effectiveType: argTempType,
+                                sourceOperation: argOp.Value,
+                                initializer: translatedArg
                             )
                             return nil
                         }
@@ -13906,7 +13928,10 @@ partial class CSharpToGSharpTranslator {
                             capturedArg.SourceSyntax,
                             ctorArg.Parameter,
                             handlerOp.Syntax.GetLocation(),
-                            isDeferredReceiver: false
+                            isDeferredReceiver: false,
+                            effectiveType: capturedArg.EffectiveType,
+                            sourceOperation: capturedArg.SourceOperation,
+                            initializer: capturedArg.Initializer
                         )
                     }
                     // Fallback: check enclosing call operation for omitted DefaultValue argument.
@@ -13996,7 +14021,10 @@ partial class CSharpToGSharpTranslator {
             sourceSyntax Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
             parameter IParameterSymbol?,
             location Location,
-            isDeferredReceiver bool
+            isDeferredReceiver bool,
+            effectiveType GTypeReference? = nil,
+            sourceOperation IOperation? = nil,
+            initializer GExpression? = nil
         ) GExpression {
             if parameter == nil {
                 return captured
@@ -14044,22 +14072,44 @@ partial class CSharpToGSharpTranslator {
                     location
                 )
             }
-            let sourceMayBeNull = NullabilityImportAdapter.IsDeclaredNullable(sourceType) ||
-                (
+            let hasUserDefinedConversion = sourceOperation is IConversionOperation &&
                 sourceSyntax != nil &&
+                this.GetUserDefinedConversionInputOperator(sourceSyntax, sourceType, out _) != nil
+            let nullableConvertedValue = hasUserDefinedConversion && ObliviousNullabilityAnalyzer.IsDirectlyNullable(
+                sourceOperation,
+                this.context.SemanticModel,
+                respectNullGuards: true
+            )
+            let initializerValue = UnwrapTranslatedValue(initializer)
+            let alreadyChecked = initializerValue is NonNullAssertionExpression &&
+                (
+                !hasUserDefinedConversion ||
+                    this.state.MaterializedConversionResults.ContainsKey(initializer!!) ||
+                    this.state.MaterializedConversionResults.ContainsKey(initializerValue)
+            )
+            let sourceMayBeNull = if effectiveType != nil {
+                effectiveType.IsNullable
+            } else if alreadyChecked {
+                false
+            } else {
+                NullabilityImportAdapter.IsDeclaredNullable(sourceType) ||
+                    nullableConvertedValue ||
                     (
-                    this.YieldsValueNilableBeyondItsCSharpType(sourceSyntax) || this.IsTranslatorWidenedDeclaration(
-                        this.context.GetSymbolInfo(sourceSyntax).Symbol
-                    ) ||
+                    sourceSyntax != nil &&
                         (
-                        isDeferredReceiver &&
+                        this.YieldsValueNilableBeyondItsCSharpType(sourceSyntax) || this.IsTranslatorWidenedDeclaration(
+                            this.context.GetSymbolInfo(sourceSyntax).Symbol
+                        ) ||
                             (
-                            this.ReceiverNeedsNullForgiveness(sourceSyntax, isDereferenceReceiver: true) ||
-                                this.ReceiverIsNullableReferenceFieldOrProperty(sourceSyntax)
+                            isDeferredReceiver &&
+                                (
+                                this.ReceiverNeedsNullForgiveness(sourceSyntax, isDereferenceReceiver: true) ||
+                                    this.ReceiverIsNullableReferenceFieldOrProperty(sourceSyntax)
+                            )
                         )
                     )
                 )
-            )
+            }
             if TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.OverloadResolution)
                 .IsReferenceType &&
                 sourceMayBeNull &&
@@ -14088,7 +14138,7 @@ partial class CSharpToGSharpTranslator {
                         EnsureNonNullAssertion(result),
                         parameter,
                         targetIsForwardedParameter: true,
-                        forwardedValueType: sourceType
+                        forwardedNullableConversionResult: nullableConvertedValue
                     )!!
                 }
             }

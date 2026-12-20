@@ -9,6 +9,11 @@ internal shared class DiagnosticDescriptors {
     internal const NonVoidFallthroughGuardMessage string = "Compiler-generated guard reached: non-void function fell through without returning a value."
     internal const ObsoleteUseDetailMessageFormat string = ": '{0}'"
     internal const EntryPointNameCaseHintMessageFormat string = " Did you mean 'Main'? Entry-point names are case-sensitive, so '{0}' is not an entry point."
+    internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0649",
+        DiagnosticSeverity.Error,
+        "Invalid @StructLayout {0} value '{1}'."
+    )
     internal let ManagedReference DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0604",
         DiagnosticSeverity.Error,

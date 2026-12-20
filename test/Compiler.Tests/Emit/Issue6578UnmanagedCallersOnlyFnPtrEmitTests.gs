@@ -185,6 +185,163 @@ unsafe func Main() {
     }
 
     @Theory
+    @InlineData(
+        "[MarshalAs(UnmanagedType.U1)] public int Value;",
+        "@MarshalAs(UnmanagedType.U1) var Value int32",
+        "Ansi",
+        false
+    )
+    @InlineData(
+        "[MarshalAs(UnmanagedType.I4)] public int Value;",
+        "@MarshalAs(UnmanagedType.I4) var Value int32",
+        "Ansi",
+        true
+    )
+    @InlineData("public char Value;", "var Value char", "Unicode", true)
+    @InlineData("public char Value;", "var Value char", "Ansi", false)
+    @InlineData(
+        "[MarshalAs(UnmanagedType.U2)] public char Value;",
+        "@MarshalAs(UnmanagedType.U2) var Value char",
+        "Ansi",
+        true
+    )
+    func SourceAndImportedCallbackFields_Agree(csField string, gsField string, charSet string, accepted bool) {
+        let contract = `using System.Runtime.InteropServices;
+namespace Contracts {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.` + charSet + `)]
+    public struct Payload { ` + csField + ` }
+}`
+        using let fixture = CSharpFixture(contract, allowUnsafe: true)
+        let imported = `import System.Runtime.InteropServices
+@UnmanagedCallersOnly func Param(value Contracts.Payload) int32 { return 7 }
+@UnmanagedCallersOnly func Return(value int32) Contracts.Payload { return default(Contracts.Payload) }
+`
+        let source = `import System.Runtime.InteropServices
+@StructLayout(LayoutKind.Sequential, CharSet: CharSet.` + charSet + `)
+struct Payload { ` + gsField + ` }
+@UnmanagedCallersOnly func Param(value Payload) int32 { return 7 }
+@UnmanagedCallersOnly func Return(value int32) Payload { return default(Payload) }
+`
+        let importedResult = Compile(
+            fixture.DirectoryPath,
+            "CallbackImportedParity",
+            imported,
+            fixture.AssemblyPath,
+            false
+        )
+        let sourceResult = Compile(fixture.DirectoryPath, "CallbackSourceParity", source, fixture.AssemblyPath, false)
+        if accepted {
+            Assert.True(importedResult.Code == 0, importedResult.Diagnostics)
+            Assert.True(sourceResult.Code == 0, sourceResult.Diagnostics)
+        } else {
+            Assert.NotEqual(0, importedResult.Code)
+            Assert.NotEqual(0, sourceResult.Code)
+            Assert.Equal(2, Regex.Matches(importedResult.Diagnostics, "error GS0648:").Count)
+            Assert.Equal(2, Regex.Matches(sourceResult.Diagnostics, "error GS0648:").Count)
+        }
+    }
+
+    @Theory
+    @InlineData("int32", false)
+    @InlineData("float64", true)
+    func GenericCallbackFieldMarshal_UsesDefinitionAndSubstitutedType(type string, accepted bool) {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `import System.Runtime.InteropServices
+struct Box[T] { @MarshalAs(UnmanagedType.R8) var Value T }
+@UnmanagedCallersOnly func Param(value Box[` + type + `]) int32 { return 7 }
+@UnmanagedCallersOnly func Return(value int32) Box[` + type + `] { return default(Box[` + type + `]) }
+`
+        let result = Compile(fixture.DirectoryPath, "GenericCallbackMarshal", source, fixture.AssemblyPath, false)
+        if accepted {
+            Assert.True(result.Code == 0, result.Diagnostics)
+        } else {
+            Assert.NotEqual(0, result.Code)
+            Assert.Equal(2, Regex.Matches(result.Diagnostics, "error GS0648:").Count)
+        }
+    }
+
+    @Fact
+    func GenericPInvokeFieldMarshal_IsNotBlittable() {
+        using let fixture = CSharpFixture(ByRefContract, allowUnsafe: true)
+        let source = `import System.Runtime.InteropServices
+struct Box[T] { @MarshalAs(UnmanagedType.R8) var Value T }
+struct Payload { var Field Box[int32] }
+@DllImport("native") func Param(value Payload) int32;
+`
+        let result = Compile(fixture.DirectoryPath, "GenericPInvokeMarshal", source, fixture.AssemblyPath, false)
+        Assert.NotEqual(0, result.Code)
+        Assert.True(Regex.Matches(result.Diagnostics, "error GS0349:").Count == 1, result.Diagnostics)
+    }
+
+    @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
+    func GenericUnicodeLayout_SourceAndImportedAgree(callback bool, nested bool) {
+        using let fixture = CSharpFixture(`using System.Runtime.InteropServices;
+namespace Contracts {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct Box<T> { public char C; public T V; }
+    public struct Payload { public Box<int> Value; }
+}`, allowUnsafe: true)
+        let source = `import System.Runtime.InteropServices
+@StructLayout(LayoutKind.Sequential, CharSet: CharSet.Unicode)
+struct Box[T] {
+    var C char
+    var V T
+}
+struct Payload { var Value Box[int32] }
+`
+        let type = if nested {
+            "Payload"
+        } else {
+            "Box[int32]"
+        }
+        let annotation = if callback {
+            "@UnmanagedCallersOnly"
+        } else {
+            "@DllImport(\"native\")"
+        }
+        let body = if callback {
+            " { return 7 }"
+        } else {
+            ";"
+        }
+        let local = source + annotation + " func Probe(value " + type + ") int32" + body
+        let imported = "import System.Runtime.InteropServices\n" +
+            annotation +
+            " func Probe(value Contracts." +
+            type +
+            ") int32" +
+            body
+        let localResult = Compile(fixture.DirectoryPath, "GenericUnicodeSource", local, fixture.AssemblyPath, false)
+        let importedResult = Compile(
+            fixture.DirectoryPath,
+            "GenericUnicodeImported",
+            imported,
+            fixture.AssemblyPath,
+            false
+        )
+        if callback {
+            Assert.True(localResult.Code == 0, localResult.Diagnostics)
+            Assert.True(importedResult.Code == 0, importedResult.Diagnostics)
+        } else {
+            Assert.NotEqual(0, localResult.Code)
+            Assert.NotEqual(0, importedResult.Code)
+            let diagnostic = if nested {
+                "GS0349"
+            } else {
+                "GS0323"
+            }
+            Assert.Contains("error " + diagnostic + ":", localResult.Diagnostics)
+            Assert.Contains("error " + diagnostic + ":", importedResult.Diagnostics)
+            Assert.Equal(1, Regex.Matches(localResult.Diagnostics, "error GS[0-9]+:").Count)
+            Assert.Equal(1, Regex.Matches(importedResult.Diagnostics, "error GS[0-9]+:").Count)
+        }
+    }
+
+    @Theory
     @InlineData("Pass")
     @InlineData("RefBridge.PassUnscoped")
     func FunctionPointer_OutRefReturn_CannotEscapeLocal(target string) {

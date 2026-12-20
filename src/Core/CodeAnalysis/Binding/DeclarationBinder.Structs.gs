@@ -744,7 +744,21 @@ internal partial class DeclarationBinder {
         BindStructProperties(syntax, $package, structSymbol, memberBinding)
         StructLayoutBinder.ValidateExplicitLayoutAutoProperties(structSymbol, Diagnostics)
         BindStructEvents(syntax, $package, structSymbol, baseBinding, memberBinding)
+        for property in structSymbol.Properties {
+            if property.OwnsBackingField(structSymbol) {
+                StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
+            }
+        }
+        for eventSymbol in structSymbol.Events {
+            StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
+        }
         BindStructSharedBlock(syntax, $package, structSymbol, fieldBinding, memberBinding)
+        for property in structSymbol.StaticProperties {
+            StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
+        }
+        for eventSymbol in structSymbol.StaticEvents {
+            StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
+        }
         RegisterStructConversionOperators($package, structSymbol, memberBinding.PendingConversionOperators)
         RegisterStructDeferredInitializers($package, structSymbol, fieldBinding)
         RegisterStructInterfaceChecks(syntax, structSymbol, baseBinding)
@@ -927,6 +941,13 @@ internal partial class DeclarationBinder {
                 continue
             }
             let fieldAccessibility = resolveAccessibility(fieldSyntax.AccessibilityModifier)
+            let fieldAttributes = BindAttributes(
+                fieldSyntax.Annotations,
+                AttributeTargetKind.Field,
+                Binder.FieldDeclarationAllowedTargets,
+                "a field declaration",
+                AttributeTargets.Field
+            )
             // ADR-0122 §10 / issue #1035: a fixed-size buffer field
             // `fixed name [N]T` lays out N inline elements and decays to a
             // `*T` to the first element. It is only legal inside an unsafe
@@ -972,6 +993,7 @@ internal partial class DeclarationBinder {
                     declaration: fieldSyntax
                 )
                 fbFieldSymbol.SetFixedBuffer(fbElement, fbLength)
+                fbFieldSymbol.SetAttributes(fieldAttributes)
                 Binder.AttachDocumentation(fbFieldSymbol, fieldSyntax)
                 fields.Add(fbFieldSymbol)
                 continue
@@ -997,17 +1019,7 @@ internal partial class DeclarationBinder {
                     declaration: fieldSyntax
                 )
                 Binder.AttachDocumentation(constFieldSymbol, fieldSyntax)
-                if !fieldSyntax.Annotations.IsDefaultOrEmpty {
-                    constFieldSymbol.SetAttributes(
-                        BindAttributes(
-                            fieldSyntax.Annotations,
-                            AttributeTargetKind.Field,
-                            Binder.FieldDeclarationAllowedTargets,
-                            "a field declaration",
-                            AttributeTargets.Field
-                        )
-                    )
-                }
+                constFieldSymbol.SetAttributes(fieldAttributes)
                 if fieldSyntax.Initializer == nil {
                     Diagnostics.ReportConstFieldRequiresInitializer(fieldSyntax.Identifier.Location, fieldName)
                 } else {
@@ -1029,17 +1041,7 @@ internal partial class DeclarationBinder {
             // use-site diagnostics (e.g. `@Obsolete`) fire on field reads
             // and writes, and #170-style `CustomAttribute` rows are emitted
             // onto the FieldDef.
-            if !fieldSyntax.Annotations.IsDefaultOrEmpty {
-                fieldSymbol.SetAttributes(
-                    BindAttributes(
-                        fieldSyntax.Annotations,
-                        AttributeTargetKind.Field,
-                        Binder.FieldDeclarationAllowedTargets,
-                        "a field declaration",
-                        AttributeTargets.Field
-                    )
-                )
-            }
+            fieldSymbol.SetAttributes(fieldAttributes)
             // Issue #640: remember the initializer syntax for binding after
             // the struct symbol is created (we need the struct in scope for
             // type-correct binding, and the field symbol is needed for keying).
@@ -2071,6 +2073,7 @@ internal partial class DeclarationBinder {
                     if !methodSyntax.Annotations.IsDefaultOrEmpty {
                         let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
+                        PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                     }
                     ValidateUnscopedRefPlacement(methodSymbol)
@@ -3541,6 +3544,7 @@ internal partial class DeclarationBinder {
                     if !methodSyntax.Annotations.IsDefaultOrEmpty {
                         let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
+                        PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
                         ValidateUnscopedRefPlacement(methodSymbol)
                     }
@@ -3571,9 +3575,6 @@ internal partial class DeclarationBinder {
                             methodSyntax.Identifier.Location,
                             methodSymbol.Name
                         )
-                    }
-                    if !isStaticPInvoke {
-                        PInvokeBinder.ReportMarshalAsOnNonPInvokeFunction(methodSyntax, Diagnostics)
                     }
                     // ADR-0063 §11: detect duplicate-signature within the static block.
                     var hasDupSig = false

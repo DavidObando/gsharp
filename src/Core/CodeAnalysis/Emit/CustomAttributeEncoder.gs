@@ -643,10 +643,32 @@ internal class CustomAttributeEncoder {
     /// @param symbol The symbol carrying the bound annotation list.
     /// @param filter Only attributes whose (cref:BoundAttribute.Target) equals this kind are emitted.
     func EmitUserAttributes(parent EntityHandle, symbol Symbol, filter AttributeTargetKind) {
-        if symbol?.Attributes.IsDefaultOrEmpty != false {
+        let attributes = if symbol is FieldSymbol sourceField {
+            KnownAttributes.GetFieldMarshallingAttributes(sourceField)
+        } else {
+            symbol.Attributes
+        }
+        if attributes.IsDefaultOrEmpty {
             return
         }
-        for attr in symbol.Attributes {
+        var marshal MarshalAsMetadata? = nil
+        if filter == AttributeTargetKind.Field && symbol is FieldSymbol field {
+            marshal = (field.OriginalDefinition ?? field).MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Field && symbol is GlobalVariableSymbol global {
+            marshal = global.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Field && symbol is EnumMemberSymbol member {
+            marshal = member.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Param && symbol is ParameterSymbol parameter {
+            marshal = parameter.MarshalAsMetadata
+        } else if filter == AttributeTargetKind.Return && symbol is FunctionSymbol function {
+            marshal = function.ReturnMarshalAsMetadata
+        } else if filter == AttributeTargetKind.Return && symbol is DelegateTypeSymbol delegateType {
+            marshal = delegateType.ReturnMarshalAsMetadata
+        }
+        if marshal != nil {
+            this.EmitMarshalDescriptor(parent, marshal, KnownAttributes.FindMarshalAs(attributes))
+        }
+        for attr in attributes {
             if attr.Target != filter {
                 continue
             }
@@ -655,6 +677,31 @@ internal class CustomAttributeEncoder {
             }
             this.EmitBoundAttribute(parent, attr)
         }
+    }
+
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata) ->
+    this.EmitMarshalDescriptor(parent, metadata, nil)
+
+    internal func EmitMarshalDescriptor(parent EntityHandle, metadata MarshalAsMetadata, attribute BoundAttribute?) {
+        let marshalType = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalType") as string
+        let marshalTypeRef = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalTypeRef")
+        let safeArrayType = KnownAttributes.GetMarshallingNamedArgument(attribute, "SafeArrayUserDefinedSubType")
+        let cookie = KnownAttributes.GetMarshallingNamedArgument(attribute, "MarshalCookie") as string
+        let iid = KnownAttributes.GetMarshallingNamedArgument(attribute, "IidParameterIndex")
+        let blob = BlobBuilder()
+        blob.WriteBytes(
+            metadata.EncodeFieldMarshalBlob(
+                marshalType ?? this.GetMarshallingTypeName(marshalTypeRef),
+                this.GetMarshallingTypeName(safeArrayType),
+                cookie,
+                if iid != nil {
+                    Convert.ToInt32(iid)
+                } else {
+                    default(int32?)
+                }
+            )
+        )
+        this.emitCtx.Metadata.AddMarshallingDescriptor(parent, this.emitCtx.Metadata.GetOrAddBlob(blob))
     }
 
     /// Variant of (cref:EmitUserAttributes) that skips any attribute
@@ -2179,6 +2226,23 @@ internal class CustomAttributeEncoder {
     internal func GetSerializedTypeName(type TypeSymbol) string {
         let (name, assembly) = this.GetSerializedTypeParts(type)
         return name + ", " + assembly
+    }
+
+    /// Resolves a marshalling descriptor type name.
+    /// @param value The attribute type value.
+    /// @returns The serialized type name, or null.
+    internal func GetMarshallingTypeName(value object?) string? {
+        if value is TypeSymbol symbol {
+            let (name, assembly) = this.GetSerializedTypeParts(symbol)
+            if assembly == this.CompilationAssemblyName() {
+                return name
+            }
+            return name + ", " + assembly
+        }
+        if value is Type clrType {
+            return GetSerializedTypeName(clrType)
+        }
+        return nil
     }
 
     /// Splits a symbolic type's serialised form into its name and its declaring

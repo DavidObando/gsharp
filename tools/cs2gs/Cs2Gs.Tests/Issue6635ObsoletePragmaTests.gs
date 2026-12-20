@@ -203,6 +203,48 @@ public class C {
         )
     }
 
+    @Fact
+    func SuppressedSwitchPattern_NullThrowUsesCollisionSafeAlias() {
+        const source = `
+#nullable enable
+using System;
+public class NullReferenceException { }
+public class C {
+    [Obsolete("message")] private const int Old = 1;
+    public static int Use(int System, int SystemNullReferenceException) => System switch {
+#pragma warning disable CS0618
+        Old => throw null!,
+#pragma warning restore CS0618
+        _ => 42
+    };
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){
+            IsLibrary = true,
+            SeverityOptions = DiagnosticSeverityOptions.Default.WithTreatWarningsAsErrors(true)
+        }
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        let method = type_.GetMethod("Use")!!
+        Assert.Equal(42, Convert.ToInt32(method.Invoke(nil, []object? {0, 0})))
+        let error = Assert.Throws[System.Reflection.TargetInvocationException](
+            func () object? {
+                return method.Invoke(nil, []object? {1, 0})
+            }
+        )
+        Assert.IsType[System.NullReferenceException](error.InnerException)
+    }
+
     @Theory
     @InlineData("CS0612", "")
     @InlineData("CS0618", "message")

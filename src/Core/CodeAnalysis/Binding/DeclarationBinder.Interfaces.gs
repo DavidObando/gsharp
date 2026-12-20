@@ -223,6 +223,12 @@ internal partial class DeclarationBinder {
         BindInterfaceProperties(syntax, interfaceSymbol, $package, seenNames)
         BindInterfaceEvents(syntax, interfaceSymbol, $package, seenNames)
         BindInterfaceStaticFields(syntax, interfaceSymbol, $package, seenNames)
+        for property in interfaceSymbol.Properties {
+            StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
+        }
+        for eventSymbol in interfaceSymbol.Events {
+            StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
+        }
         VerifyInterfaceMemberVariance(syntax, interfaceSymbol)
     }
 
@@ -445,6 +451,7 @@ internal partial class DeclarationBinder {
                             AttributeTargets.Method
                         )
                     )
+                    PInvokeBinder.BindFunctionReturnMarshalAs(methodSymbol, Diagnostics)
                     ValidateUnscopedRefPlacement(methodSymbol)
                 }
                 // ADR-0085: reject `open` / `override` modifiers on interface
@@ -1214,6 +1221,7 @@ internal partial class DeclarationBinder {
         )
         if !paramAttrs.IsDefaultOrEmpty {
             parameterSymbol.SetAttributes(paramAttrs)
+            PInvokeBinder.BindParameterMarshalAs(parameterSymbol, Diagnostics)
             ValidateUnscopedRefParameter(parameterSymbol)
         }
     }

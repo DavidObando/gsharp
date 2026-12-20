@@ -1328,7 +1328,8 @@ internal class UserTokenResolver {
         }
         if !this.cache.MethodHandles.TryGetValue(method, out var openDef) &&
             MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
-            let importedMethod MethodInfo? = ReflectionMetadataEmitter.FindImportedMethod(
+            let importedMethod MethodInfo? = (method.ImportedMember as MethodInfo) ??
+                ReflectionMetadataEmitter.FindImportedMethod(
                 containingClr,
                 method,
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
@@ -1408,7 +1409,8 @@ internal class UserTokenResolver {
         if !this.cache.MethodHandles.TryGetValue(method, out var openDef) &&
             !this.cache.FunctionHandles.TryGetValue(method, out openDef) {
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
-                let importedMethod MethodInfo? = ReflectionMetadataEmitter.FindImportedMethod(
+                let importedMethod MethodInfo? = (method.ImportedMember as MethodInfo) ??
+                    ReflectionMetadataEmitter.FindImportedMethod(
                     containingClr,
                     method,
                     BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic

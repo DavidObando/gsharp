@@ -335,13 +335,13 @@ partial class CSharpToGSharpTranslator {
                     return this.TranslateElementAccessCore(elementAccess)
                 }
                 case simpleLambda is SimpleLambdaExpressionSyntax {
-                    return this.TranslateLambda(simpleLambda)
+                    return this.TranslateLambdaWithDelegateType(simpleLambda)
                 }
                 case parenLambda is ParenthesizedLambdaExpressionSyntax {
-                    return this.TranslateLambda(parenLambda)
+                    return this.TranslateLambdaWithDelegateType(parenLambda)
                 }
                 case anonymousMethod is AnonymousMethodExpressionSyntax {
-                    return this.TranslateLambda(anonymousMethod)
+                    return this.TranslateLambdaWithDelegateType(anonymousMethod)
                 }
                 case awaitExpression is AwaitExpressionSyntax {
                     return AwaitExpression(this.TranslateExpression(awaitExpression.Expression))
@@ -614,7 +614,7 @@ partial class CSharpToGSharpTranslator {
                     // G# supports throw-as-expression natively (issue #1153);
                     // map it directly to a G# throw-expression.
                     return ThrowExpression(
-                        this.TranslateExpression(throwExpression.Expression),
+                        this.TranslateThrowOperand(throwExpression.Expression),
                         this.ResolveExpressionType(throwExpression)
                     )
                 }
