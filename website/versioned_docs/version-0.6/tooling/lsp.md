@@ -23,13 +23,14 @@ By default, the server reads LSP messages from standard input and writes respons
 dotnet out/bin/Debug/LanguageServer/GSharp.LanguageServer.dll
 ```
 
-Recognized command-line arguments are:
+Recognized command-line arguments are below. The server ignores other arguments, because an editor client may pass arguments of its own.
 
 | Argument | Behavior |
 | --- | --- |
 | `--pipe=<name>` | Connect to a Windows named pipe or Unix domain socket instead of stdio. |
 | `--log` | Enable protocol logging to `gsharp-lsp-debug.log` in the system temporary directory (for example `/tmp/gsharp-lsp-debug.log` on Linux). |
 | `--log=<path>` | Enable protocol logging to a specific file. |
+| `--debug` | Print the process ID to standard error and wait for a debugger to attach before the server starts. |
 
 VS Code exposes logging through `gsharp.server.log` and `gsharp.server.logPath`.
 
@@ -93,7 +94,7 @@ The VS Code setting `gsharp.coldStartCache.enable` controls the cold-start cache
 
 The server returns a mix of whole-document refactorings and diagnostic-driven quick fixes from `textDocument/codeAction`. Refactorings (such as `Sort imports`) surface whenever they apply; quick fixes only surface when the request range overlaps the originating diagnostic's span.
 
-The quick fixes come from the code-fix providers of `GSharp.Core` (ADR-0227) and from `@GSharpCodeFixProvider` types in the project's analyzer assemblies. Each action carries its diagnostic, and the one machine-applicable fix of a diagnostic is marked `isPreferred`. The server offers a fix only when its edit adds no syntax diagnostic. When the client supports `workspaceEdit.documentChanges`, edits are versioned `TextDocumentEdit`s, so the client rejects an edit for a document that changed. When the client resolves `edit` lazily, the list carries only titles and `data`, and `codeAction/resolve` computes the edit for the same document version. `context.only` filters the kinds.
+The quick fixes come from the code-fix providers of `GSharp.Core` and from `@GSharpCodeFixProvider` types in the project's analyzer assemblies. Each action carries its diagnostic, and the one machine-applicable fix of a diagnostic is marked `isPreferred`. The server offers a fix only when its edit adds no syntax diagnostic. When the client supports `workspaceEdit.documentChanges`, edits are versioned `TextDocumentEdit`s, so the client rejects an edit for a document that changed. When the client resolves `edit` lazily, the list carries only titles and `data`, and `codeAction/resolve` computes the edit for the same document version. `context.only` filters the kinds.
 
 | Diagnostic | Trigger | Offered rewrites |
 | --- | --- | --- |

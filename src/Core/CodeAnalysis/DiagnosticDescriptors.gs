@@ -2733,6 +2733,16 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "Invalid '@UnmanagedCallersOnly' declaration: {0}."
     )
+    internal let RequiredMemberNotInitialized DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0651",
+        DiagnosticSeverity.Error,
+        "Required member '{0}' must be set in the object initializer or by a constructor marked 'SetsRequiredMembers'."
+    )
+    internal let InvalidInterfaceEventAccessors DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0699",
+        DiagnosticSeverity.Error,
+        "Interface event '{0}' must not have an explicit interface qualifier and must have both add and remove bodies, or no accessor list."
+    )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
         DiagnosticSeverity.Error,

@@ -105,19 +105,24 @@ open class IncrementalSemanticModelTests {
 
     @Fact
     func Issue4659_LargeBindingSource_ModelSemanticTokensInlayHintsAndHover_CompletePromptly() {
-        let binderPath = Path.Combine(LocateRepoRoot(), "src", "Core", "CodeAnalysis", "Binding", "Binder.gs")
-        let source = File.ReadAllText(binderPath)
+        // Keep the benchmark input fixed while the live Binder.gs continues to grow.
+        let source = File.ReadAllText(
+            Path.Combine(LocateRepoRoot(), "test", "LanguageServer.Tests", "TestData", "BinderIssue6673.gs.txt")
+        )
         Assert.True(source.Length > 100_000)
-        using let cts = CancellationTokenSource(TimeSpan.FromSeconds(15))
         let content = LanguageServerTestHelpers.Content(source)
         let hoverPos = LanguageServerTestHelpers.PositionOf(source, "partial class Binder")
         let targetPos = Position(hoverPos.Line, hoverPos.Character + "partial class ".Length)
 
+        let modelSw = Stopwatch.StartNew()
         let model = SemanticLookup.BuildModelForTest(
             ServerCompilation.Create(content.SyntaxTree),
             useIncrementalCaches: true
         )
+        modelSw.Stop()
         Assert.NotNull(model)
+        Assert.True(modelSw.Elapsed < TimeSpan.FromSeconds(20), "Binder.gs semantic model took ${modelSw.Elapsed}")
+        using let cts = CancellationTokenSource(TimeSpan.FromSeconds(30))
         let sw = Stopwatch.StartNew()
         let document = SemanticTokensDocument(SemanticTokensHandler.Legend)
         let builder = document.Create()

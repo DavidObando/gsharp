@@ -17,6 +17,7 @@ import System.Reflection
 internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     private let diagnostics DiagnosticBag
     private let reportedLocations HashSet[TextLocation]
+    private let reportedRequiredMembers HashSet[(TextLocation, string)]
     private let reportedDiagnostics List[(Location TextLocation, Message string)]
     private let references ReferenceResolver?
     private var currentAnchor SyntaxNode?
@@ -24,11 +25,13 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
     private init(
         diagnostics DiagnosticBag,
         reportedLocations HashSet[TextLocation],
+        reportedRequiredMembers HashSet[(TextLocation, string)],
         reportedDiagnostics List[(Location TextLocation, Message string)],
         references ReferenceResolver? = nil
     ) {
         this.diagnostics = diagnostics
         this.reportedLocations = reportedLocations
+        this.reportedRequiredMembers = reportedRequiredMembers
         this.reportedDiagnostics = reportedDiagnostics
         this.references = references
     }
@@ -42,11 +45,13 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             references ReferenceResolver? = nil
         ) {
             let reportedLocations = HashSet[TextLocation]()
+            let reportedRequiredMembers = HashSet[(TextLocation, string)]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
-            SeedExistingDiagnostics(diagnostics, reportedLocations, reportedDiagnostics)
+            SeedExistingDiagnostics(diagnostics, reportedLocations, reportedRequiredMembers, reportedDiagnostics)
             let analyzer = CompilerFeatureRequiredAnalyzer(
                 diagnostics,
                 reportedLocations,
+                reportedRequiredMembers,
                 reportedDiagnostics,
                 references
             )
@@ -62,11 +67,18 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             references ReferenceResolver? = nil
         ) {
             let reportedLocations = HashSet[TextLocation]()
+            let reportedRequiredMembers = HashSet[(TextLocation, string)]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
-            SeedExistingDiagnostics(existingDiagnostics, reportedLocations, reportedDiagnostics)
+            SeedExistingDiagnostics(
+                existingDiagnostics,
+                reportedLocations,
+                reportedRequiredMembers,
+                reportedDiagnostics
+            )
             let analyzer = CompilerFeatureRequiredAnalyzer(
                 diagnostics,
                 reportedLocations,
+                reportedRequiredMembers,
                 reportedDiagnostics,
                 references
             )
@@ -84,11 +96,13 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 return
             }
             let reportedLocations = HashSet[TextLocation]()
+            let reportedRequiredMembers = HashSet[(TextLocation, string)]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
-            SeedExistingDiagnostics(diagnostics, reportedLocations, reportedDiagnostics)
+            SeedExistingDiagnostics(diagnostics, reportedLocations, reportedRequiredMembers, reportedDiagnostics)
             let analyzer = CompilerFeatureRequiredAnalyzer(
                 diagnostics,
                 reportedLocations,
+                reportedRequiredMembers,
                 reportedDiagnostics,
                 references
             )
@@ -103,9 +117,20 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             diagnostics DiagnosticBag
         ) {
             let reportedLocations = HashSet[TextLocation]()
+            let reportedRequiredMembers = HashSet[(TextLocation, string)]()
             let reportedDiagnostics = List[(Location TextLocation, Message string)]()
-            SeedExistingDiagnostics(existingDiagnostics, reportedLocations, reportedDiagnostics)
-            let analyzer = CompilerFeatureRequiredAnalyzer(diagnostics, reportedLocations, reportedDiagnostics)
+            SeedExistingDiagnostics(
+                existingDiagnostics,
+                reportedLocations,
+                reportedRequiredMembers,
+                reportedDiagnostics
+            )
+            let analyzer = CompilerFeatureRequiredAnalyzer(
+                diagnostics,
+                reportedLocations,
+                reportedRequiredMembers,
+                reportedDiagnostics
+            )
             for type in types {
                 analyzer.AnalyzeBaseInitializer(type.Declaration, type.BaseConstructorInitializer)
                 for constructor in type.ExplicitConstructors {
@@ -137,6 +162,7 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         private func SeedExistingDiagnostics(
             existingDiagnostics IEnumerable[Diagnostic],
             reportedLocations HashSet[TextLocation],
+            reportedRequiredMembers HashSet[(TextLocation, string)],
             reportedDiagnostics List[(Location TextLocation, Message string)]
         ) {
             // Pre-seed locations already diagnosed during declaration or type-clause binding to avoid duplicates.
@@ -144,7 +170,43 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 if existing.Id == DiagnosticDescriptors.UnsupportedCompilerFeatureRequired.Id {
                     reportedLocations.Add(existing.Location)
                     reportedDiagnostics.Add((existing.Location, existing.Message))
+                } else if existing.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id &&
+                    existing.Properties.TryGetValue(
+                    RequiredMembersMetadata.DiagnosticIdentityProperty,
+                    out var identity
+                ) &&
+                    identity != nil {
+                    reportedRequiredMembers.Add((existing.Location, identity))
                 }
+            }
+        }
+
+        // Body diagnostics are recorded independently for incremental binding; merge their duplicate
+        // initializer reports only when producing the program's public diagnostic list.
+        internal func DeduplicateRequiredDiagnostics(input ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
+            if input.IsDefaultOrEmpty || !input.Any(
+                (d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id
+            ) {
+                return input
+            }
+            let seen = HashSet[(TextLocation, string)]()
+            let result = ImmutableArray.CreateBuilder[Diagnostic]()
+            for diagnostic in input {
+                if diagnostic.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id &&
+                    diagnostic.Properties.TryGetValue(
+                    RequiredMembersMetadata.DiagnosticIdentityProperty,
+                    out var identity
+                ) &&
+                    identity != nil &&
+                    !seen.Add((diagnostic.Location, identity)) {
+                    continue
+                }
+                result.Add(diagnostic)
+            }
+            return if result.Count == input.Length {
+                input
+            } else {
+                result.ToImmutable()
             }
         }
     }
@@ -315,6 +377,38 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         base.VisitListPattern(node)
     }
 
+    private func CheckRequiredMembers(
+        location TextLocation,
+        type Type,
+        constructor ConstructorInfo?,
+        assignments ImmutableArray[MemberInfo]
+    ) bool {
+        if !RequiredMembersMetadata.TryGetMissing(
+            type,
+            constructor,
+            assignments,
+            out var missing,
+            out var hasContract
+        ) {
+            ReportOnce(location, UnsupportedCompilerFeature(type.FullName ?? type.Name, "RequiredMembers"))
+            return false
+        }
+        for member in missing {
+            if !RequiredMembersMetadata.TryGetDiagnosticIdentity(member, out var identity) {
+                ReportOnce(location, UnsupportedCompilerFeature(type.FullName ?? type.Name, "RequiredMembers"))
+                return false
+            }
+            if reportedRequiredMembers.Add((location, identity)) {
+                diagnostics.ReportRequiredMemberNotInitialized(
+                    location,
+                    (member.DeclaringType?.FullName ?? type.Name) + "." + member.Name,
+                    identity
+                )
+            }
+        }
+        return hasContract
+    }
+
     private func CheckExpression(node BoundExpression) {
         let location = node.Syntax?.Location ?? currentAnchor?.Location ?? default(TextLocation)
         switch node {
@@ -325,9 +419,25 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
             }
             case ctor is BoundClrConstructorCallExpression {
+                let validated = CheckRequiredMembers(
+                    location,
+                    if MetadataTypeSymbolQueries.TryGetReflectionType(
+                        ctor.Type,
+                        references,
+                        out var constructedType,
+                        allowSymbolicErasure: true
+                    ) {
+                        constructedType
+                    } else {
+                        Invariant.Required(ctor.Constructor.DeclaringType, "a CLR constructor has a declaring type")
+                    },
+                    ctor.Constructor,
+                    ctor.RequiredMemberAssignments
+                )
                 if CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
                     ctor.Constructor,
-                    out var unsupported
+                    out var unsupported,
+                    requiredMembersValidated: validated
                 ) {
                     ReportOnce(location, unsupported)
                 } else if CompilerFeatureRequiredMetadata.TryGetUnsupportedTypeSymbolFeature(
@@ -483,12 +593,33 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                 }
             }
             case defaultExpr is BoundDefaultExpression {
+                if defaultExpr.RequiredMemberConstructionType is {} clrType {
+                    let _ = CheckRequiredMembers(location, clrType, nil, defaultExpr.RequiredMemberAssignments)
+                }
                 if defaultExpr.Syntax is CallExpressionSyntax || defaultExpr.Syntax is StructLiteralExpressionSyntax {
                     CheckTypeSymbol(location, defaultExpr.Type)
                 }
             }
             case structLit is BoundStructLiteralExpression {
                 if MetadataTypeSymbolQueries.IsImportedAggregate(structLit.StructType) {
+                    if !structLit.IsZeroInitialization &&
+                        structLit.CopySource == nil &&
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(structLit.StructType, out var clrType) {
+                        let constructor = structLit.GetSelectedConstructor() as ConstructorInfo
+                        let validated = CheckRequiredMembers(
+                            location,
+                            clrType,
+                            constructor,
+                            RequiredMembersMetadata.LiteralAssignments(structLit, constructor)
+                        )
+                        if constructor != nil && CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
+                            constructor,
+                            out var unsupported,
+                            requiredMembersValidated: validated
+                        ) {
+                            ReportOnce(location, unsupported)
+                        }
+                    }
                     CheckTypeSymbol(location, structLit.StructType)
                 }
             }

@@ -37,6 +37,9 @@ Use `gsc` debug flags directly or set the matching MSBuild properties in a `.gsp
 | `/embed-` | Disable source embedding. |
 | `/deterministic`, `/deterministic+` | Emit deterministic MVID/PDB IDs and the reproducible debug-directory marker. |
 | `/deterministic-` | Disable deterministic emit. |
+| `/deterministic-source-paths`, `/deterministic-source-paths+` | Emit directory-independent CodeView PDB paths (bare file name) for sidecar PDBs. |
+| `/deterministic-source-paths-` | Preserve absolute local sidecar PDB paths in CodeView entries. |
+| `/pathmap:<K1=V1,K2=V2>` | Remap source path prefixes in Portable PDB document names and omitted `CallerFilePath` arguments and emit a bare CodeView PDB file name. |
 
 ```bash
 gsc Program.gs /out:bin/App.dll /debug:portable /pdb:bin/App.pdb
@@ -47,7 +50,7 @@ gsc Program.gs /out:bin/App.dll /debug:portable /pdb:bin/App.pdb
 The SDK maps standard .NET debug properties to the same compiler flags.
 
 ```xml title="MyApp.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.6.85">
+<Project Sdk="Gsharp.NET.Sdk/0.6.174">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

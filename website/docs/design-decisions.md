@@ -240,6 +240,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0188](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0188-heap-storable-managed-references.md) | Accepted | Heap-storable managed references alongside borrowed ref contracts | Keeps borrowed CLR `ref` contracts intact while introducing an explicit heap-storable, GC-retained location handle. |
 | [0226](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0226-pinvoke-return-marshalling-overrides.md) | Accepted | P/Invoke return marshalling overrides | Extends ADR-0096 `@MarshalAs` validation and descriptor emission to P/Invoke return positions. |
 | [0228](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0228-top-level-by-ref-like-entry-point-local-storage.md) | Accepted | Entry-point-local storage for top-level by-ref-like (`ref struct`) bindings | Admits top-level `ref struct` bindings in executable compilations by storing them as entry-point locals instead of static fields. |
+| [0236](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0236-imported-required-members.md) | Accepted | Imported required members | Checks imported required-member construction and preserves unsupported-feature and obsolete diagnostics. |
 
 ## Emit and tooling
 

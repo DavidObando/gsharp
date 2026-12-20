@@ -65,6 +65,10 @@ DOWNLOADS = "website/static/downloads/"
 # Original assets and independently verified prior-cut bundles retain their provenance.
 # JSON is hashed with canonical LF, just as Git stores it.
 HISTORICAL_FILES = {
+    DOWNLOADS + "trail-0.6.85.zip":
+        "252281f4326aeb2db8c2716f90f9bd23eee9577e066bf148d41b5b917bf2f2e6",
+    DOWNLOADS + "concurrency-patterns-0.6.85.zip":
+        "96270823d8abb488196f076c1eff88a0bc0130364c090276d2dabd54cbe16298",
     DOWNLOADS + "trail-0.5.767.zip":
         "1a67c00832ef1075d28e0d33aeacbc8bd6edaafefafba78681acb08012f18b5e",
     DOWNLOADS + "concurrency-patterns-0.5.767.zip":

@@ -1119,7 +1119,11 @@ internal partial class DeclarationBinder {
                     break
                 }
             }
-            if implementation == nil {
+            if implementation == nil &&
+                (
+                interfaceEvent.AddMethodSymbol?.IsAbstract != false ||
+                    interfaceEvent.RemoveMethodSymbol?.IsAbstract != false
+            ) {
                 Diagnostics.ReportInterfaceMethodNotImplemented(
                     syntax.Identifier.Location,
                     structSymbol,

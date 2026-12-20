@@ -14,7 +14,7 @@ description: "Build, run, test, and package G# projects using the Gsharp.NET.Sdk
 The `Gsharp.Templates` package provides `dotnet new` templates. The console template is the fastest path to a runnable project.
 
 ```bash
-dotnet new install Gsharp.Templates::0.6.85
+dotnet new install Gsharp.Templates::0.6.174
 dotnet new gsharp-console -n MyApp
 cd MyApp
 dotnet build
@@ -34,7 +34,7 @@ The template pins the `Gsharp.NET.Sdk` version into the generated project, sets 
 A `.gsproj` is an SDK-style MSBuild project. The SDK attribute selects G# compilation; the usual .NET properties describe the output.
 
 ```xml title="MyApp.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.6.85">
+<Project Sdk="Gsharp.NET.Sdk/0.6.174">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -117,7 +117,7 @@ under 64 KiB, or fewer than eight body candidates with no body reaching
 
 ## Target frameworks
 
-The template defaults to `net10.0`. The SDK and compiler also support cross-targeting through MSBuild reference assemblies; `net8.0` and `net10.0` are tested end to end, and the `gsc` runtime-config mapping recognizes `net8.0`, `net9.0`, and `net10.0`.
+The template defaults to `net10.0`. The SDK and compiler also support cross-targeting through MSBuild reference assemblies; `net8.0`, `net10.0`, and `net11.0` are supported, and the `gsc` runtime-config mapping derives the `Microsoft.NETCore.App` version directly from any `.NETCoreApp` target framework moniker (`net8.0`, `net9.0`, `net10.0`, `net11.0`, and OS-qualified forms such as `net11.0-windows`).
 
 ```xml
 <PropertyGroup>
@@ -125,7 +125,45 @@ The template defaults to `net10.0`. The SDK and compiler also support cross-targ
 </PropertyGroup>
 ```
 
-The compiler itself is hosted on .NET 10, but it loads the project's reference assemblies through an isolated metadata context so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
+The compiler itself is hosted on .NET 10, and loads the project's reference assemblies through an isolated metadata load context by default (with an opt-in handle-backed metadata reader path under migration) so emitted assemblies carry the target framework's BCL identities rather than the compiler host's identities.
+
+## Conditional compilation symbols
+
+Use `<DefineConstants>` to supply project-wide conditional compilation symbols for `@If` and `@defined("NAME")` predicates. Separate names with semicolons or commas; the SDK forwards them to `gsc` as `/define:<names>`, and changes trigger incremental rebuilds.
+
+```xml
+<PropertyGroup>
+  <DefineConstants>DEBUG;FEATURE_METRICS</DefineConstants>
+</PropertyGroup>
+```
+
+Symbols are case-sensitive, and the compiler defines no symbols implicitly.
+
+## .NET 11 Runtime Async emission
+
+When targeting `net11.0`, you can opt into .NET 11 Runtime Async IL emission (`MethodImplAttributes.Async` with `System.Runtime.CompilerServices.AsyncHelpers`) instead of compiler-synthesized `IAsyncStateMachine` structs. Enable it with the canonical `<GSharpRuntimeAsync>` property or with Roslyn-compatible `<Features>`:
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net11.0</TargetFramework>
+  <GSharpRuntimeAsync>true</GSharpRuntimeAsync>
+</PropertyGroup>
+```
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net11.0</TargetFramework>
+  <Features>$(Features);runtime-async=on</Features>
+</PropertyGroup>
+```
+
+Runtime Async emission is off by default. When both properties are set, an explicit `<GSharpRuntimeAsync>` value takes precedence over `<Features>`. Enabling Runtime Async against a target framework whose core libraries do not expose `AsyncHelpers` (such as `net10.0` or earlier) reports [GS0645](../ref/diagnostics.md).
+
+## ReadyToRun compiler payloads and SDK tools directory
+
+On .NET MSBuild hosts for supported runtime identifiers (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-x64`, and `osx-arm64`), `Gsharp.NET.Sdk` automatically downloads the matching ReadyToRun compiler package (`Gsharp.NET.Sdk.Compiler.<rid>`) to accelerate compiler startup. Set `<GsharpUseReadyToRunCompiler>false</GsharpUseReadyToRunCompiler>` to force the portable IL `gsc.dll` inside `Gsharp.NET.Sdk`.
+
+Because a ReadyToRun compiler executable runs from its own RID package folder rather than alongside the portable SDK tools, the SDK passes `<GsharpSdkToolsDirectory>` to `gsc` via `/sdktoolsdir:<dir>`. `gsc` uses `/sdktoolsdir:` — or the `GSHARP_SDK_TOOLS_DIR` environment variable when invoking `gsc` directly — to locate `gsgen/gsgen.dll` and the portable G# runtime assemblies (`extensions/`, `channels/`, and `values/`). `/sdktoolsdir:` always takes precedence over `GSHARP_SDK_TOOLS_DIR`.
 
 ## References
 
@@ -168,6 +206,10 @@ The SDK uses the standard .NET property names where possible.
 | `EmbedAllSources` | `/embed+` when true. |
 | `GenerateDocumentationFile` / `DocumentationFile` | `/doc:<path>` when documentation output is enabled. |
 | `Deterministic` | `/deterministic+` when true. |
+| `ContinuousIntegrationBuild` / `DeterministicSourcePaths` | `/deterministic-source-paths+` when enabled alongside `Deterministic`. The SDK passes mappings for source roots and uncovered directories separately from `PathMap`. |
+| `PathMap` | `/pathmap:<K1=V1,K2=V2>` for Roslyn-compatible source path prefix remapping. |
+| `DefineConstants` | `/define:<names>` for `@If` / `@defined("NAME")` conditional compilation. |
+| `GSharpRuntimeAsync` / `Features` | `/runtime-async+` when enabled on `net11.0`+. |
 | `NoWarn` | `/nowarn:<ids>`. |
 | `TreatWarningsAsErrors` | `/warnaserror` when true. |
 | `WarningsAsErrors` | `/warnaserror+:<ids>`. |
@@ -245,9 +287,9 @@ An empty manifest does not skip future generator execution. Generators can repor
 
 Set `GSHARP_MEASURE_PHASES` to a JSON file path to record opt-in host phases without changing diagnostic output. Use `{pid}` and `{id}` in the path to separate processes and requests. Reports include discovery, metadata and reference setup, source loading, projection, execution, translation, and output. Nested process-inclusive phase durations are not additive.
 
-`GSharpUseSharedCompilation=true` opts `GsgenTask` into one serial generator worker per MSBuild node and build. The default remains one-shot execution. Each request loads fresh generator instances in collectible package contexts and runs a new driver. Only content-hashed immutable metadata images and host code are reused; previous generator output is never a cache key. The cache caps stored input images at 128 MiB and 512 entries, excluding Roslyn's metadata indexes and object overhead.
+`GSharpUseSharedCompilation` defaults to `true`, running `BuildTask` and `GsgenTask` against one serial worker per MSBuild node and build. Set `<GSharpUseSharedCompilation>false</GSharpUseSharedCompilation>` or `-p:GSharpUseSharedCompilation=false` to opt out to one-shot execution. Each generator request loads fresh generator instances in collectible package contexts and runs a new driver. Only content-hashed immutable metadata images and host code are reused; previous generator output is never a cache key. The cache caps stored input images at 128 MiB and 512 entries, excluding Roslyn's metadata indexes and object overhead. Compiler workers reuse only consumer-independent reference metadata state in a bounded LRU cache keyed by ordered path, size, timestamp, and SHA-256 content fingerprint; compilation-owned state (`InternalsVisibleTo` visibility caches and semantic aggregates) stays isolated per request.
 
-Workers retire after 16 requests, 60 seconds idle, 256 MiB retained managed memory, or 1 GiB working set. These are post-request retirement limits, not limits on an active compilation's peak memory. A worker also retires if an analyzer context cannot unload, a generator leaves helper processes running, a request or finalizer changes Console channels or encodings, or generation used the host's implicit G# reference surface rather than an explicit reference closure. Normal retirement, MSBuild cancellation, and owner disconnection terminate the worker's owned process tree; the next request starts a fresh host. Startup failures or rejected requests explicitly fall back to one-shot execution. A dispatched request is never retried after transport loss.
+Workers retire after 64 requests, 60 seconds idle, 256 MiB retained managed memory, or 1 GiB working set. These are post-request retirement limits, not limits on an active compilation's peak memory. A worker also retires if an analyzer context cannot unload, a generator leaves helper processes running, a request or finalizer changes Console channels or encodings, or generation used the host's implicit G# reference surface rather than an explicit reference closure. Normal retirement, MSBuild cancellation, and owner disconnection terminate the worker's owned process tree; the next request starts a fresh host. Startup failures or rejected requests explicitly fall back to one-shot execution. A dispatched request is never retried after transport loss.
 
 Worker responses use a private named pipe, separate from diagnostic stdout and stderr. The SDK captures both diagnostic streams, including output inherited by generator helper processes, and drains request completion fences before reporting completion. The completion packet carries the compilation result; a retired worker's OS exit code is not that result.
 
@@ -259,7 +301,7 @@ The manifest records owned files, not task success. The SDK stages each request'
 
 A generator that implements a partial method, such as the Regex generator, pairs with a G# declaring part. Write a static one inside a `shared` block; `private shared partial func` is not valid G#:
 
-```gsharp
+```gsharp nocheck
 partial class Patterns {
     shared {
         @GeneratedRegex("\\d+", RegexOptions.IgnoreCase)
@@ -281,7 +323,7 @@ Stray `.cs` `Compile` items produced by other MSBuild targets are partitioned ou
 Use `OutputType` `Library` for reusable assemblies.
 
 ```xml title="MyLibrary.gsproj"
-<Project Sdk="Gsharp.NET.Sdk/0.6.85">
+<Project Sdk="Gsharp.NET.Sdk/0.6.174">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -340,12 +382,12 @@ cp /path/to/Gsharp.NET.Sdk.<version>.nupkg packages/
 dotnet build
 ```
 
-The examples above pin the SDK directly in `Sdk="Gsharp.NET.Sdk/0.6.85"`, so they work outside this repository. Alternatively, use the unversioned `Sdk="Gsharp.NET.Sdk"` with an adjacent `global.json`:
+The examples above pin the SDK directly in `Sdk="Gsharp.NET.Sdk/0.6.174"`, so they work outside this repository. Alternatively, use the unversioned `Sdk="Gsharp.NET.Sdk"` with an adjacent `global.json`:
 
 ```json title="global.json"
 {
   "msbuild-sdks": {
-    "Gsharp.NET.Sdk": "0.6.85"
+    "Gsharp.NET.Sdk": "0.6.174"
   }
 }
 ```

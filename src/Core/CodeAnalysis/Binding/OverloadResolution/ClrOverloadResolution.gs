@@ -9162,6 +9162,16 @@ internal shared class ClrOverloadResolution {
                 if argIsValueType && !argIsUserValueType && !argIsOpenValueTuple {
                     try {
                         let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
+                        if !RequiredMembersMetadata.TryGetMissing(
+                            arg,
+                            ctor,
+                            default(ImmutableArray[MemberInfo]),
+                            out var missingRequired,
+                            out _
+                        ) ||
+                            !missingRequired.IsEmpty {
+                            return false
+                        }
                         if ctor != nil &&
                             ctor.IsPublic &&
                             CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
@@ -9203,8 +9213,14 @@ internal shared class ClrOverloadResolution {
                                 return false
                             }
                             let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
-                            if ctor == nil ||
-                                !ctor.IsPublic ||
+                            if ctor == nil || !ctor.IsPublic || !RequiredMembersMetadata.TryGetMissing(
+                                arg,
+                                ctor,
+                                default(ImmutableArray[MemberInfo]),
+                                out var missingRequired,
+                                out _
+                            ) ||
+                                !missingRequired.IsEmpty ||
                                 CompilerFeatureRequiredMetadata.TryGetUnsupportedConstructorFeature(
                                 ctor,
                                 out _,

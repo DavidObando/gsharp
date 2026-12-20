@@ -15,10 +15,10 @@ G# combines concise aggregate and collection syntax with CLR type identity. Use 
 
 If you type the C# spelling `null` in a value position and no symbol named `null` exists in scope, the binder reports `GS0273` ("`'null'` is not a literal in G#. Did you mean `'nil'`?") and recovers by treating the identifier as `nil`, so target-type contexts (`let x string? = null`, `Foo(null)` where `Foo` takes `T?`, `x == null`) continue to typecheck. The diagnostic is suppressed when `null` resolves to a real symbol (a function, local, or field named `null` is legal because `null` is not a keyword).
 
-## Native protocols {/* #native-protocols-next-adr-0205 */}
+## Native protocols
 
-The bounded native protocol core is available in the published SDK for
-0.5.767. `protocol` is contextual: ordinary identifiers with that name remain
+The bounded native protocol core is available in the published SDK.
+`protocol` is contextual: ordinary identifiers with that name remain
 legal. A protocol currently contains only nongeneric, synchronous, by-value
 method signatures.
 
@@ -40,10 +40,10 @@ Console.WriteLine(p.Next()) // 12
 Console.WriteLine(original.Step) // 30
 ```
 
-Owned class/struct colon claims are checked, not documentary. Exact accessible
-instance witnesses take precedence over exact ordinary by-value extensions.
-Retroactive conformance is also checked at a concrete conversion or probe.
-No nominal interface implementation is added to the original type.
+Owned class/struct colon claims are checked, not documentary. Exact public
+instance witnesses take precedence over exact public ordinary by-value
+extensions. Retroactive conformance is also checked at a concrete conversion or
+probe. No nominal interface implementation is added to the original type.
 
 Concrete insertion evaluates once. A struct is shallow-copied once into mutable
 saved storage; a class retains the evaluated object even if its source variable
@@ -99,7 +99,7 @@ view even when its protocol is the same as the outer input's protocol.
 Existing nominal `interface`, `adapt`, concrete `as` restrictions and ordinary
 pattern/flow rules are unchanged.
 
-See the [native contract boundary](../ref/clr-interop.md#native-protocol-contract-boundary-next)
+See the [native contract boundary](../ref/clr-interop.md#native-protocol-contract-boundary)
 before exposing native signatures across assemblies.
 
 ## Primitive values
@@ -121,6 +121,8 @@ let names = map[int32,string]{1: "one", 2: "two"}
 
 The `[n]T` expression allocates a fresh zero-initialized slice of runtime length `n`; `[n]T{...}` keeps the fixed-count initializer check, and `[]T{...}` infers the length from the initializer. Nullability position matters for arrays and slices: `[]T?` means a non-nil slice whose elements are nullable, `[]?T` means the slice itself is nullable, and `[]?T?` means both. The same rule applies to `[N]T`.
 
+Arrays (`[]T`, `[N]T`) and invariant mutable containers (`List[T]`, `IList[T]`, `map[K, V]`, `Dictionary[K, V]`) are **invariant in element reference nullability**: `[]string` does not convert to `[]string?`, and `List[string]` does not convert to `List[string?]`. This is an intentional soundness difference from C# (where `string?[] b = a` compiles without a nullable warning even though `b[0] = null` would corrupt the non-null `string[]`). For read-only access, accept a covariant interface such as `IReadOnlyList[string?]` or `IEnumerable[string?]`; otherwise declare the source with matching element nullability (`[]string?`) or copy the elements.
+
 Native slice assignment and ranges share storage; element writes are visible through aliases. `Append` returns a new descriptor: retain its result, because growth may allocate new storage. `Clone()` copies elements into independent storage. A readonly slice prevents slot writes, not mutation of referenced objects. Use explicit `slice[T].FromArray(array)` (shares an exact CLR array) / `ToArray()` (copies) boundaries; there is no implicit array/slice conversion. See the [native slice contract](../ref/spec.md#native-shared-storage-slices) and [Tour example](../tour/types.md#arrays-and-slices).
 
 Unsafe code can use raw pointers (`*T`) inside an `unsafe` context. Generic low-level code can constrain `T` with `unmanaged` and use `sizeof(T)`:
@@ -136,6 +138,9 @@ unsafe func bytesFor[T unmanaged](count int32) int32 {
 Any CLR collection type can be constructed and populated in a single expression with a brace-enclosed element list after the construction target. This is G#'s equivalent of C# collection initializers (`new List<int>{1, 2, 3}`) and the named-type counterpart to Swift's `[…]` literals.
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+// hide-end
 let xs = List[int32]{ 1, 2, 3 }                              // sequence
 let hs = HashSet[int32]{ 1, 2, 2, 3 }                        // set — duplicates collapse
 let scores = Dictionary[string, int32]{ "alice": 90, "bob": 85 }   // key: value pairs
@@ -145,6 +150,9 @@ let ages = Dictionary[string, int32]{ ["carol"] = 31 }       // [key] = value en
 The no-parentheses form `List[T]{…}` is shorthand for `List[T](){…}`. To pass constructor arguments — for example a comparer — use the explicit form, mirroring C#'s `new(StringComparer.OrdinalIgnoreCase){ … }`:
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+// hide-end
 let headers = Dictionary[string, int32](StringComparer.OrdinalIgnoreCase){ "Content-Length": 42 }
 Console.WriteLine(headers["content-length"])   // case-insensitive: prints 42
 ```
@@ -162,14 +170,36 @@ package GSharp.Example.DataStruct
 import System
 
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 var p = Point{X: 3, Y: 4}
 var q = Point{X: 3, Y: 4}
 Console.WriteLine(p == q)
 ```
+
+### C# record ABI synthesis
+
+Every declared `data class` and `data struct` synthesizes the C# `record` / `record struct` CLR ABI so G# data types and C# records present the same binary surface:
+
+- **`ToString()` and `PrintMembers(StringBuilder)`:** `ToString()` formats in C# record style (`Point { X = 3, Y = 4 }`, or `Empty { }` when no members print) using the current culture, printing public instance fields and readable non-indexer public instance properties in declaration order (with any data base's `PrintMembers` first). A compatible user-declared `ToString()` or `PrintMembers(StringBuilder)` replaces the synthesized slot.
+- **Equality and `IEquatable<Self>`:** Every data type implements `IEquatable<Self>`, synthesizes structural `Equals(Self)`, `Equals(object)`, `GetHashCode()`, `==`, and `!=` (with `left`/`right` parameters). A `data class` additionally synthesizes `EqualityContract`, a copy constructor `.ctor(T original)`, and `<Clone>$()` (used by `with` / `.copy(...)`); a `data struct` copies by value and omits those three members.
+- **Deconstruction:** Positional data types deconstruct their primary-constructor components; body-only data types deconstruct fields in declaration order followed by auto-properties in declaration order (skipped when empty).
+
+### Constructor-owned `data struct` construction
+
+Fresh `data struct` brace construction (`T{...}`) uses the same constructor-owned three-phase model for both source and imported types:
+
+1. Evaluate explicit primary-constructor arguments once in written order.
+2. Invoke the selected ordinary instance constructor once (running required sound-zero setup, primary storage assignment, declaration initializers in declaration order, and any authored constructor body). Body-only data structs emit a public parameterless `.ctor()` when none is authored; empty primary lists (`data struct S()`) use their `.ctor()`.
+3. Evaluate and assign remaining post-construction body-member entries once in written order.
+
+Omitted primary entries in `T{...}` receive legal zero or sound collection-zero values rather than optional-call defaults (ordinary `T(...)` calls still use declared optional defaults). Readonly `let` fields remain CLR `InitOnly` fields: a constructor may initialize them, while external post-construction brace writes report `GS0127`. Plain `struct` literals keep their existing inline-omitted initialization model, and `default(T)` / `with` / `.copy(...)` do not invoke constructors or replay declaration initializers.
+
+### `data class` primary collection shape
+
+When an imported or source `data class` brace literal or structural spread omits a non-nullable primary collection parameter (`[]T`, `[N]T`, `map[K,V]`, or `sequence[T]`), the compiler synthesizes that declaration's distinct sound zero value rather than `nil` — an empty slice, map, or sequence for `[]T`, `map[K,V]`, and `sequence[T]`, or a fresh zero-initialized array of declared length `N` for `[N]T` (for example, an omitted `[3]int32` has three zero elements) — by reading the `GSharp.MagicCollectionFields` metadata recorded for the data class's own primary storage (including primary auto-property backing fields). If an older compiled library lacks the required collection-shape metadata for an omitted non-nullable primary collection, the compiler reports `GS0267` instead of guessing between slice and fixed-array shapes. Explicit arguments and nullable omissions remain accepted.
 
 
 ## Classes and interfaces
