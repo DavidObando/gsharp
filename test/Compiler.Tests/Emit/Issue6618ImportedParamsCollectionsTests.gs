@@ -260,6 +260,45 @@ func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
         }
     }
 
+    /// Roslyn (C# 13) compares only argument-corresponding parameters before the
+    /// non-generic tie-break, so omitted optional parameters and empty params
+    /// tails do not block it: `OmitMixed(1)` and `TailMixed(1)` pick the
+    /// non-generic overload, and `TailCarrier(1)` picks span. The final
+    /// params-collection rule compares whole carriers, so `TailSpecific(1)` and
+    /// `TailSpecific(1, 2)` pick `params List<T>` over `params IEnumerable<T>`.
+    @Fact
+    func OmittedParametersAndEmptyTailsFollowRoslynTieBreaks() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.OmitMixed(1))
+Console.WriteLine(Contracts.TailMixed(1))
+Console.WriteLine(Contracts.TailCarrier(1))
+Console.WriteLine(Contracts.TailSpecific(1))
+Console.WriteLine(Contracts.TailSpecific(1, 2))
+`, "nongeneric\nnongeneric\nspan\nlist\nlist\n")
+    }
+
+    /// Roslyn reports CS0121 for both calls: the candidates differ only in an
+    /// omitted optional parameter or in an empty params tail's element, and an
+    /// omitted optional parameter does not take part in the more-specific rule.
+    @Theory
+    @InlineData("Contracts.OmitGeneric(1)")
+    @InlineData("Contracts.OmitSpecific(1)")
+    @InlineData("Contracts.TailElement(1)")
+    func OmittedParametersAndEmptyTailsRemainAmbiguous(call string) {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, log) = fixture.Compile(`import System
+import Probe
+func f() string -> ` + call + `
+`, library: true)
+            Assert.NotEqual(0, exit)
+            Assert.Contains("GS0160", log, StringComparison.Ordinal)
+            Assert.Contains("App.gs(3,", log, StringComparison.Ordinal)
+        }
+    }
+
     @Fact
     func NormalFormGenericCandidatesRemainAmbiguous() {
         using let fixture = Fixture()
@@ -1030,6 +1069,20 @@ namespace Probe {
   public static R MapSeedSequence<T, R>(T seed, Func<T, R> f, params IEnumerable<T> xs) => f(System.Linq.Enumerable.First(xs));
   public static R MapNested<T, R>(T seed, Func<T, R> f, params ReadOnlySpan<IEnumerable<T>> xs) => f(System.Linq.Enumerable.First(xs[0]));
   public static string NormalChoice<T, U>(IEnumerable<U>? first, U second, params T[] xs) => "first";
+  public static string OmitGeneric<T>(T x, int y = 0) => "int";
+  public static string OmitGeneric<T>(T x, string y = "") => "string";
+  public static string OmitMixed<T>(T x, int y = 0) => "generic";
+  public static string OmitMixed(int x, string y = "") => "nongeneric";
+  public static string TailMixed<T>(T a, params T[] xs) => "generic";
+  public static string TailMixed(int a, params string[] xs) => "nongeneric";
+  public static string TailCarrier(int a, params int[] xs) => "array";
+  public static string TailCarrier(int a, params ReadOnlySpan<int> xs) => "span";
+  public static string TailElement(int a, params int[] xs) => "int";
+  public static string TailElement(int a, params string[] xs) => "string";
+  public static string OmitSpecific<T>(T x, IEnumerable<T>? y = null) => "enumerable";
+  public static string OmitSpecific<T>(T x, List<T>? y = null) => "list";
+  public static string TailSpecific<T>(T x, params IEnumerable<T> ys) => "enumerable";
+  public static string TailSpecific<T>(T x, params List<T> ys) => "list";
   public static string NormalChoice<T, U>(IEnumerable<T>? first, U second, params T[] xs) => "second";
   public static int PlusOne(int x) => x + 1;
   public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);

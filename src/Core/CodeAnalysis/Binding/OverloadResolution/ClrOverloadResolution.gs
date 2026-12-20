@@ -8228,6 +8228,9 @@ internal shared class ClrOverloadResolution {
                         IgnoredTrailingParameterCount(other.Method),
                         candidate.IsExpanded,
                         other.IsExpanded,
+                        candidate.Mapping,
+                        other.Mapping,
+                        argTypes.Count,
                         rankSymbolicParameterType,
                         rankRecoverTypeArgSymbols
                     ) {
@@ -8632,9 +8635,8 @@ internal shared class ClrOverloadResolution {
     ) ImmutableArray[TypeSymbol] {
         let result = ImmutableArray.CreateBuilder[TypeSymbol]()
         let used = [paramsIndex]bool
-        let element = VariadicCarriers.GetElementType(
-            GetExpandedCarrierSymbol(method, paramsIndex, symbolicParameterType, recoverTypeArgSymbols)
-        )
+        let carrier = GetExpandedCarrierSymbol(method, paramsIndex, symbolicParameterType, recoverTypeArgSymbols)
+        let element = VariadicCarriers.GetElementType(carrier)
         for var i = 0; i < argumentCount; i++ {
             let slot = mapping?[i] ?? i
             if slot >= paramsIndex {
@@ -8649,7 +8651,7 @@ internal shared class ClrOverloadResolution {
                 result.Add(GetExpandedCarrierSymbol(method, i, symbolicParameterType, recoverTypeArgSymbols))
             }
         }
-        result.Add(element)
+        result.Add(carrier)
         return result.ToImmutable()
     }
 
@@ -8705,7 +8707,20 @@ internal shared class ClrOverloadResolution {
         betterTargets ImmutableArray[TypeSymbol],
         worseTargets ImmutableArray[TypeSymbol]
     ) bool {
-        if !HaveIdenticalSymbolicTargets(betterTargets, worseTargets) {
+        // The targets end with the carrier; every preceding target must match.
+        if betterTargets.IsDefaultOrEmpty ||
+            worseTargets.IsDefaultOrEmpty ||
+            !HaveIdenticalSymbolicTargets(
+            betterTargets.RemoveAt(betterTargets.Length - 1),
+            worseTargets.RemoveAt(worseTargets.Length - 1)
+        ) {
+            return false
+        }
+        let betterSymbol = betterTargets[^1]
+        let worseSymbol = worseTargets[^1]
+        if betterSymbol == TypeSymbol.Error ||
+            worseSymbol == TypeSymbol.Error ||
+            ConversionMetadataHelpers.AreSameTypeIdentity(betterSymbol, worseSymbol) {
             return false
         }
         let betterName = if betterCarrier.IsGenericType {
@@ -8717,6 +8732,18 @@ internal shared class ClrOverloadResolution {
             worseCarrier.GetGenericTypeDefinition().FullName
         } else {
             nil
+        }
+        let betterIsSpan = betterName is "System.ReadOnlySpan`1" or "System.Span`1"
+        let worseIsSpan = worseName is "System.ReadOnlySpan`1" or "System.Span`1"
+        if !betterIsSpan && !worseIsSpan {
+            return Conversion.ClassifyNonStructural(betterSymbol, worseSymbol).IsImplicit &&
+                !Conversion.ClassifyNonStructural(worseSymbol, betterSymbol).IsImplicit
+        }
+        if !ConversionMetadataHelpers.AreSameTypeIdentity(
+            VariadicCarriers.GetElementType(betterSymbol),
+            VariadicCarriers.GetElementType(worseSymbol)
+        ) {
+            return false
         }
         return betterName == "System.ReadOnlySpan`1" &&
             worseName == "System.Span`1" ||
@@ -9450,6 +9477,9 @@ internal shared class ClrOverloadResolution {
         trailingParametersToIgnoreFromB int32,
         aExpanded bool,
         bExpanded bool,
+        aMapping[]?int32,
+        bMapping[]?int32,
+        argumentCount int32,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
         recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
     ) bool {
@@ -9473,12 +9503,16 @@ internal shared class ClrOverloadResolution {
         if trailingParametersToIgnoreFromB > 0 {
             pb = pb[.. ^trailingParametersToIgnoreFromB]
         }
-        // Issue #327/#321: optional-parameter omission can leave two applicable
-        // candidates with different parameter counts. Compare only the shared
-        // leading positions (the supplied arguments live there); trailing
-        // optionals do not affect specificity.
+        // Issue #327/#321: like C#, compare only parameters that receive an
+        // argument; omitted optionals and empty params tails do not affect
+        // specificity.
         let shared = Math.Min(pa.Length, pb.Length)
+        let usedA = ArgumentParameterSlots(pa.Length, aMapping, argumentCount)
+        let usedB = ArgumentParameterSlots(pb.Length, bMapping, argumentCount)
         for var i = 0; i < shared; i++ {
+            if !usedA[i] || !usedB[i] {
+                continue
+            }
             // a is "at least as specific" parameter-wise when each of its
             // parameter types is assignable to b's (i.e. a's parameter is
             // more derived or equal).
@@ -9495,6 +9529,17 @@ internal shared class ClrOverloadResolution {
             }
         }
         return true
+    }
+
+    private func ArgumentParameterSlots(parameterCount int32, mapping[]?int32, argumentCount int32)[]bool {
+        let used = [parameterCount]bool
+        for var i = 0; i < argumentCount; i++ {
+            let slot = mapping?[i] ?? i
+            if parameterCount > 0 {
+                used[Math.Min(slot, parameterCount - 1)] = true
+            }
+        }
+        return used
     }
 
     private func IsParameterTypeAtLeastAsSpecific(candidate Type, other Type) bool {

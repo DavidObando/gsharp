@@ -8985,11 +8985,7 @@ internal class MemberLookup {
                     for var i = arguments.Length; i < parameters.Length - 1; i++ {
                         targets.Add(GetIndexerParameterTypeSymbol(targetType, property, i))
                     }
-                    targets.Add(
-                        VariadicCarriers.GetElementType(
-                            GetIndexerParameterTypeSymbol(targetType, property, parameters.Length - 1)
-                        )
-                    )
+                    targets.Add(GetIndexerParameterTypeSymbol(targetType, property, parameters.Length - 1))
                     return targets.ToImmutable()
                 }
                 return ClrOverloadResolution.PreferExpandedCarrier(
