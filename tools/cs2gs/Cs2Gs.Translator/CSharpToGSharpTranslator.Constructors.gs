@@ -3533,7 +3533,9 @@ partial class CSharpToGSharpTranslator {
             if expression is Microsoft.CodeAnalysis.CSharp.Syntax.ThrowExpressionSyntax bareThrow {
                 // `=> throw e` is a diverging body; G# `throw` is a statement, so
                 // emit it directly rather than wrapping a value (ADR-0115 §B).
-                return BlockStatement(List[GStatement]{ThrowStatement(this.TranslateExpression(bareThrow.Expression))})
+                return BlockStatement(
+                    List[GStatement]{ThrowStatement(this.TranslateThrowOperand(bareThrow.Expression))}
+                )
             }
             if isVoid {
                 // A void expression body is an executed statement (often an
