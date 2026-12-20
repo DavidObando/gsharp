@@ -109,7 +109,12 @@ internal class ReleasedSdkDocCompiler(SdkDirectory string) : IDocBlockCompiler {
         Assert.NotNull(process)
         let stdoutTask = process!!.StandardOutput.ReadToEndAsync()
         let stderrTask = process!!.StandardError.ReadToEndAsync()
-        Assert.True(process!!.WaitForExit(120_000), "The released compiler did not finish within 120 seconds.")
+        let finished = process!!.WaitForExit(120_000)
+        if !finished {
+            process!!.Kill(entireProcessTree: true)
+            process!!.WaitForExit()
+        }
+        Assert.True(finished, "The released compiler did not finish within 120 seconds.")
         return (process!!.ExitCode, stdoutTask.Result + stderrTask.Result)
     }
 }
