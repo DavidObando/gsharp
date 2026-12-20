@@ -328,17 +328,6 @@ internal class ObliviousContainerFlow {
         return true
     }
 
-    /// Adds only approved new null-flow seeds; established projections use the legacy merge.
-    @EffectiveTypeFunnel("Approved null-flow contribution union")
-    internal func AddNullFlowDestinationPositions(destination ISymbol, positions HashSet[string]) bool {
-        let approved = this.ElementPositionApproval
-        let contribution = HashSet[string](
-            positions.Where((position string) -> approved != nil && approved(destination, position)),
-            StringComparer.Ordinal
-        )
-        return this.AddDestinationPositions(destination, contribution)
-    }
-
     /// Reads recorded lambda-parameter oblivious positions for [`declaration`](paramref).
     @EffectiveTypeFunnel("Encapsulated ObliviousContainerFlow lambda-parameter read")
     internal func TryGetLambdaParameters(declaration SyntaxNode, out positions HashSet[string]) bool ->
@@ -6530,7 +6519,9 @@ partial class CSharpToGSharpTranslator {
                 let key = SignatureKey(flow, UnreducedDefinition(declaration), compilation) ?? declaration
                 if !IsFrozenContainerPosition(flow.FrozenContainers, declaration, "0") &&
                     !IsFrozenContainerPosition(flow.FrozenContainers, key, "0") {
-                    flow.AddNullFlowDestinationPositions(key, HashSet[string](StringComparer.Ordinal){"0"})
+                    if flow.ElementPositionApproval is {} approved && approved(key, "0") {
+                        flow.AddDestinationPositions(key, HashSet[string](StringComparer.Ordinal){"0"})
+                    }
                 }
             }
             for group in anonymousGroups.Values {
