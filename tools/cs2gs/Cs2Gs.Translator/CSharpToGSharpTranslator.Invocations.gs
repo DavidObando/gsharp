@@ -42,7 +42,7 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateInvocationOnce(invocation InvocationExpressionSyntax) GExpression? {
             let needsReceiverSeam = this.CallRequiresDeferredReceiverAssertion(invocation)
-            let needsFunctionSeam = this.RequiresFunctionArgumentSpillSeam(invocation) || needsReceiverSeam
+            let needsFunctionSeam = this.RequiresFunctionArgumentSpillSeam(invocation)
             let needsHandlerOutSeam = this.CallRequiresHandlerBlockForSyntax(invocation)
             if needsFunctionSeam || needsHandlerOutSeam {
                 this.PredeclareBlockCallOutVariables(invocation.ArgumentList)
@@ -1624,10 +1624,10 @@ partial class CSharpToGSharpTranslator {
             .OfType[InvocationExpressionSyntax]()
             .Any(this.RequiresFunctionArgumentSpillSeam)
 
-        private func RequiresFunctionArgumentSpillSeam(invocation InvocationExpressionSyntax) bool -> invocation
-            .ArgumentList
-            .Arguments
-            .Any((a ArgumentSyntax) -> a.NameColon != nil) &&
+        private func RequiresFunctionArgumentSpillSeam(
+            invocation InvocationExpressionSyntax
+        ) bool -> this.CallRequiresDeferredReceiverAssertion(invocation) ||
+            invocation.ArgumentList.Arguments.Any((a ArgumentSyntax) -> a.NameColon != nil) &&
             this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation operation &&
             this.RequiresFunctionArgumentReassembly(operation.TargetMethod, operation.Arguments) &&
             PermutesExplicitArguments(operation.Arguments)
@@ -2255,7 +2255,16 @@ partial class CSharpToGSharpTranslator {
                 }
                 let otherExpression = Unparenthesize(other.Expression)
                 let otherSymbol = this.context.GetSymbolInfo(otherExpression).Symbol
-                let storage = this.effectiveTypes.GetDeclarationType(otherSymbol).EmittedGSharpType
+                let implicitInTemporary = other.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
+                    (parameter?.RefKind == RefKind.In || parameter?.RefKind == RefKind.RefReadOnlyParameter) &&
+                    !this.IsReadOnlyAddressableStorageOperation(
+                    (this.context.SemanticModel.GetOperation(other) as IArgumentOperation)?.Value
+                )
+                let storage = if implicitInTemporary {
+                    this.effectiveTypes.GetConvertedType(otherExpression).EmittedGSharpType
+                } else {
+                    this.effectiveTypes.GetDeclarationType(otherSymbol).EmittedGSharpType
+                }
                 let target = this.effectiveTypes.GetDeclarationType(parameter).EmittedGSharpType
                 if storage != nil && target != nil && EffectiveType.GTypeReferenceEquals(storage, target) {
                     continue
@@ -2275,10 +2284,19 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let receiver = Unparenthesize(member.Expression)
-                let storage = this
-                    .effectiveTypes
-                    .GetDeclarationType(this.context.GetSymbolInfo(receiver).Symbol)
-                    .EmittedGSharpType
+                let readonlyTemporary = (
+                    extension.Parameters[0].RefKind == RefKind.In ||
+                        extension.Parameters[0].RefKind == RefKind.RefReadOnlyParameter
+                ) &&
+                    !this.IsReadOnlyAddressableStorageOperation(this.context.SemanticModel.GetOperation(receiver))
+                let storage = if readonlyTemporary {
+                    this.effectiveTypes.GetConvertedType(receiver).EmittedGSharpType
+                } else {
+                    this
+                        .effectiveTypes
+                        .GetDeclarationType(this.context.GetSymbolInfo(receiver).Symbol)
+                        .EmittedGSharpType
+                }
                 let target = this.effectiveTypes.GetDeclarationType(extension.Parameters[0]).EmittedGSharpType
                 if storage == nil || target == nil || !EffectiveType.GTypeReferenceEquals(storage, target) {
                     this.context.ReportUnsupported(

@@ -304,6 +304,31 @@ public static class Demo {
     }
 
     @Fact
+    func NullableParamsArray_DoesNotBypassUnsafeElementReads() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using Library;
+public class Base {
+    public virtual string Accept(params string[]? data) => Api.Sink(data![0]);
+}
+public class Derived : Base {
+    public override string Accept(params string[]? data) => Api.Sink(data![0]);
+}
+public static class Demo {
+    public static string Run() {
+        Base first = new Base(), second = new Derived();
+        return first.Accept(null!, "x") + "|" + second.Accept(null!, "x");
+    }
+}
+`, `
+#nullable enable
+namespace Library;
+public static class Api { public static string Sink(string value) => value == null ? "null" : value; }
+`, strictIl: true, expectedOutput: "null|null")
+        Assert.DoesNotContain("data ...string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
     func InterfaceHierarchy_WidensBothImplementations() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable

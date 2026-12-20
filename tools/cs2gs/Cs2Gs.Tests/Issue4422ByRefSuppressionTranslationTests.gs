@@ -264,6 +264,27 @@ public class Runner {
         )
     }
 
+    @Fact
+    func ImplicitInTemporary_DoesNotBlockSuppression() {
+        let source = `
+#nullable enable
+public static class Extensions { public static int Touch(this in int value) => value; }
+public class Runner {
+    private string? key;
+    private static void Use(ref string key, in int value) { }
+    private static void Wide(ref string key, in long value) { }
+    public void Go() { int value = 1; Use(ref key!, 1); Use(ref key!, (1).Touch()); Wide(ref key!, value); }
+}`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(3, CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")"))
+        Assert.DoesNotContain(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
     @Theory
     @InlineData("ref")
     @InlineData("in")

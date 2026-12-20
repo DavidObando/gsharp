@@ -5158,7 +5158,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 declarations[key] = NullArgumentDeclarationsInRun(original, run)
             }
             let type ITypeSymbol? = switch original {
-                case slot is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
+                case slot is IParameterSymbol: ParamsElementType(slot) ?? TranslationContext.GetRawCSharpParameterType(
                     slot,
                     RawRoslynTypeReason.PrePassAnalysis
                 )
@@ -7487,7 +7487,16 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let owner = graph.Owner
         graph.ForwardingBuilt = true
-        let AddEdge = func (target ISymbol?, source ISymbol?, paramsElement bool) {
+        let AddEdge = func (
+            target ISymbol?,
+            source ISymbol?,
+            paramsElement bool,
+            value ExpressionSyntax,
+            model SemanticModel
+        ) {
+            if IsNullGuardDominatedRead(value, model) {
+                return
+            }
             let targetOriginal = OriginalNullArgumentDeclaration(target)
             let sourceOriginal = OriginalNullArgumentDeclaration(source)
             if targetOriginal is {} targetDeclaration &&
@@ -7533,14 +7542,20 @@ internal shared class ObliviousNullabilityAnalyzer {
                     IsForwardedValueShape(assignment.Right) {
                     let target ISymbol? = model.GetSymbolInfo(assignment.Left).Symbol
                     if target is IFieldSymbol or IPropertySymbol {
-                        AddEdge(target, model.GetSymbolInfo(Unwrap(assignment.Right)).Symbol, false)
+                        AddEdge(
+                            target,
+                            model.GetSymbolInfo(Unwrap(assignment.Right)).Symbol,
+                            false,
+                            assignment.Right,
+                            model
+                        )
                     }
                 } else if (node is ReturnStatementSyntax{Expression: {} returned} && IsForwardedValueShape(returned)) {
                     // `return p;` / `return stored;` / `return Other(..);` hands a
                     // value on as the member's result: the result must be as
                     // nullable as what it returns.
                     if ReturnOwner(node) is {} declaration && model.GetDeclaredSymbol(declaration) is {} member {
-                        AddEdge(member, model.GetSymbolInfo(Unwrap(returned)).Symbol, false)
+                        AddEdge(member, model.GetSymbolInfo(Unwrap(returned)).Symbol, false, returned, model)
                     }
                 } else if (node is ArrowExpressionClauseSyntax arrow && IsForwardedValueShape(arrow.Expression)) {
                     if arrow.Parent is {} arrowOwner &&
@@ -7551,7 +7566,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                             arrowOwner is AccessorDeclarationSyntax
                     ) &&
                         model.GetDeclaredSymbol(arrowOwner) is {} member {
-                        AddEdge(member, model.GetSymbolInfo(Unwrap(arrow.Expression)).Symbol, false)
+                        AddEdge(
+                            member,
+                            model.GetSymbolInfo(Unwrap(arrow.Expression)).Symbol,
+                            false,
+                            arrow.Expression,
+                            model
+                        )
                     }
                 } else if NullArgumentList(node) is {} list && list.Arguments.Any(
                     (a ArgumentSyntax) -> a.RefKindKeyword.IsKind(SyntaxKind.None) &&
@@ -7567,14 +7588,22 @@ internal shared class ObliviousNullabilityAnalyzer {
                                 source,
                                 source is IParameterSymbol{IsParams: true} sourceParams &&
                                     parameter.IsParams &&
-                                    SameParamsElement(sourceParams, parameter)
+                                    SameParamsElement(sourceParams, parameter),
+                                value,
+                                model
                             )
                         }
                     }
                     for argument in list.Arguments {
                         if ReadsEnclosingParameterByName(argument.Expression) &&
                             ExpandedParamsParameter(argument, model) is {} expanded {
-                            AddEdge(expanded, model.GetSymbolInfo(Unwrap(argument.Expression)).Symbol, true)
+                            AddEdge(
+                                expanded,
+                                model.GetSymbolInfo(Unwrap(argument.Expression)).Symbol,
+                                true,
+                                argument.Expression,
+                                model
+                            )
                         }
                     }
                 }
@@ -7586,7 +7615,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                     ReadsEnclosingParameterByName(receiver) &&
                     model.GetSymbolInfo(invocation).Symbol is IMethodSymbol{ReducedFrom: {} unreduced} &&
                     unreduced.Parameters.Length > 0 {
-                    AddEdge(unreduced.Parameters[0], model.GetSymbolInfo(Unwrap(receiver)).Symbol, false)
+                    AddEdge(
+                        unreduced.Parameters[0],
+                        model.GetSymbolInfo(Unwrap(receiver)).Symbol,
+                        false,
+                        receiver,
+                        model
+                    )
                 }
             }
         }

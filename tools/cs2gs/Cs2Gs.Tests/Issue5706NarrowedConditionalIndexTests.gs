@@ -252,6 +252,29 @@ public static class Demo {
     }
 
     @Fact
+    func ConditionalAccess_DeferredReceiverStaysInsideItsGuard() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Child { public void Touch(int value) { } }
+public class Holder { public Child? Child; }
+public static class Demo {
+    private static string trace = "";
+    private static int Mark() { trace += "M"; return 1; }
+    public static string Run() {
+        Holder? holder = null;
+        holder?.Child!.Touch(Mark());
+        holder = new Holder();
+        try { holder?.Child!.Touch(Mark()); } catch (NullReferenceException) { trace += "N"; }
+        holder.Child = new Child();
+        holder?.Child!.Touch(Mark());
+        return trace;
+    }
+}
+`, strictIl: true, expectedOutput: "MNM")
+    }
+
+    @Fact
     func NullableReceiver_ExpressionTreeAndEffectfulArgumentRemainRepresentable() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
