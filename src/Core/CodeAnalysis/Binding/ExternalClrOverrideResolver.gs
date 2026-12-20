@@ -1103,7 +1103,7 @@ internal shared class ExternalClrOverrideResolver {
             if clrType.IsByRef {
                 clrType = clrType.GetElementType()!!
             }
-            if clrRefKind != parameters[i].RefKind ||
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(clrRefKind, parameters[i].RefKind) ||
                 !TypeMatches(
                 clrType,
                 parameters[i].Type,

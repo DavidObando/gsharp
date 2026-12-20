@@ -520,6 +520,160 @@ Console.WriteLine(api.Read(value))`, "virtualreadonlyconsumer6599", true, "/r:" 
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func ReadonlySlotImplementedByIn_EmitsMatchingSignature(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace Slots6599 {
+    public abstract class Base { public abstract int Read(ref readonly int value); }
+    public interface I { int Read(ref readonly int value); }
+    public interface IGeneric<T> { int Read(ref readonly T value); }
+}`, "Slots6599")
+        let output = fixture.Compile(`import System
+import Slots6599
+public class Derived : Base { public override func Read(in value int32) int32 -> value + 1 }
+public class Impl : I { public func Read(in value int32) int32 -> value + 2 }
+public class Generic : IGeneric[int32] { public func Read(in value int32) int32 -> value + 3 }
+let d Base = Derived()
+let i I = Impl()
+let g IGeneric[int32] = Generic()
+var value = 40
+Console.WriteLine(d.Read(in value))
+Console.WriteLine(i.Read(in value))
+Console.WriteLine(g.Read(in value))`, "slotconsumer6599", true, "/r:" + producer)
+        Assert.Equal("41\n42\n43\n", fixture.Run(output))
+        let assembly = EmittedFixture.LoadTogether(producer, output)[1]
+        for name in[]string{"Derived", "Impl", "Generic"} {
+            let method = assembly.GetTypes().Single((t Type) -> t.Name == name).GetMethod("Read")!!
+            let modifiers = method.GetParameters()[0].GetRequiredCustomModifiers()
+            Assert.Contains(
+                modifiers,
+                (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute"
+            )
+        }
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
+    func ReadonlyIndexerSlotImplementedByIn_Dispatches(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace IndexSlots6599 {
+    public class Base { public int this[ref readonly int i] => i + 4; }
+    public interface I { int this[ref readonly int i] { get; } }
+}`, "IndexSlots6599")
+        let output = fixture.Compile(`import System
+import IndexSlots6599
+public interface ISource { prop this[in i int32] int32 { get; } }
+public class Inherited : Base, ISource { }
+public class Implementer : I { public prop this[in i int32] int32 { get -> i + 5 } }
+let a ISource = Inherited()
+let b I = Implementer()
+var value = 40
+Console.WriteLine(a[in value])
+Console.WriteLine(b[in value])`, "indexslotsconsumer6599", true, "/r:" + producer)
+        Assert.Equal("44\n45\n", fixture.Run(output))
+    }
+
+    @Theory
+    @InlineData("ref", MetadataModelMode.Mlc)
+    @InlineData("out", MetadataModelMode.Mlc)
+    @InlineData("ref", MetadataModelMode.Handles)
+    @InlineData("out", MetadataModelMode.Handles)
+    func WritableParametersDoNotImplementReadonlySlots(modifier string, mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace SlotsNegative6599 {
+    public interface I { int Read(ref readonly int value); }
+}`, "SlotsNegative6599")
+        let source = "import SlotsNegative6599\npublic class Impl : I { public func Read(" +
+            modifier +
+            " value int32) int32 -> 1 }"
+        let (code, output) = fixture.TryCompile(source, "badslot6599", false, "/r:" + producer)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0187", output)
+    }
+
+    @Theory
+    @InlineData("RequiresLocation", MetadataModelMode.Mlc)
+    @InlineData("IsReadOnly", MetadataModelMode.Mlc)
+    @InlineData("ScopedRef", MetadataModelMode.Mlc)
+    @InlineData("RequiresLocation", MetadataModelMode.Handles)
+    @InlineData("IsReadOnly", MetadataModelMode.Handles)
+    @InlineData("ScopedRef", MetadataModelMode.Handles)
+    func CompilerOwnedRefMarker_OnParameter_IsRejected(marker string, mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.CompilerServices\npublic func Evil(@" +
+            marker +
+            " ref value int32) void { value = 42 }"
+        let (code, output) = fixture.TryCompile(source, "badmarker6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(2,18,", output)
+        Assert.Contains("error GS0700", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "badmarker6599.dll")))
+    }
+
+    @Theory
+    @InlineData("RequiresLocation", MetadataModelMode.Mlc)
+    @InlineData("IsReadOnly", MetadataModelMode.Mlc)
+    @InlineData("RequiresLocation", MetadataModelMode.Handles)
+    @InlineData("IsReadOnly", MetadataModelMode.Handles)
+    func WritableProducerCannotMasqueradeAsReadonly(marker string, mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "package Unsafe6599\nimport System.Runtime.CompilerServices\npublic class Api { shared { public func Evil(@" +
+            marker +
+            " ref value int32) { value = 42 } } }"
+        let (code, output) = fixture.TryCompile(source, "Unsafe6599", false)
+        if code == 0 {
+            let producer = Path.Combine(fixture.Directory, "Unsafe6599.dll")
+            let consumer = fixture.Compile(`package Consumer6599
+import System
+import Unsafe6599
+func Run() {
+    var value = 1
+    let ref readonly observed = value
+    Api.Evil(in observed)
+    Console.WriteLine(value)
+}
+Run()`, "badconsumer6599", true, "/r:" + producer)
+            Assert.Equal("42\n", fixture.Run(consumer))
+        }
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0700", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "Unsafe6599.dll")))
+    }
+
+    @Theory
+    @InlineData("RequiresLocation")
+    @InlineData("IsReadOnly")
+    @InlineData("ScopedRef")
+    func SourceDefinedReservedRefMarker_IsRejected(marker string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "package System.Runtime.CompilerServices\nimport System\npublic class " +
+            marker +
+            "Attribute : Attribute {}\npublic func Evil(@" +
+            marker +
+            " ref value int32) {}"
+        let (code, output) = fixture.TryCompile(source, "sourcebadmarker6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,18,", output)
+        Assert.Contains("error GS0700", output)
+    }
+
+    @Fact
+    func UnrelatedSameNamedAttribute_IsAllowed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        fixture.Compile(`package Example
+import System
+public class RequiresLocationAttribute : Attribute {}
+public func Test(@RequiresLocation ref value int32) {}`, "unrelatedmarker6599", false)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func RefReadonlyConvertedConstants_AreAccepted(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()

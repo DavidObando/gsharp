@@ -792,7 +792,10 @@ internal shared class MethodInfoHelpers {
         }
         for var i = 0; i < sourceParams.Length; i++ {
             let slotParam = substituted.Parameters[i]
-            if ExtractMetadataParameterRefKind(slotParam) != sourceParams[i].RefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                ExtractMetadataParameterRefKind(slotParam),
+                sourceParams[i].RefKind
+            ) {
                 return false
             }
             let effectiveSlotType = PeelMetadataByRef(slotParam.Type)
@@ -878,7 +881,10 @@ internal shared class MethodInfoHelpers {
             } else {
                 MetadataTypeSubstitution.Substitute(set, idxParam.Type, typeMap, context)
             }
-            if ExtractMetadataParameterRefKind(idxParam, idxType) != prop.Parameters[i].RefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                ExtractMetadataParameterRefKind(idxParam, idxType),
+                prop.Parameters[i].RefKind
+            ) {
                 return false
             }
             if !MetadataTypeMatchesSourceType(set, PeelMetadataByRef(idxType), prop.Parameters[i].Type, context) {

@@ -705,6 +705,19 @@ internal shared class PInvokeBinder {
     }
 
     internal func ValidateParameterDirection(parameter ParameterSymbol, diagnostics DiagnosticBag) {
+        for attribute in parameter.Attributes {
+            let type = attribute.AttributeType
+            let fullName = if type is StructSymbol source && source.ContainingType == nil {
+                source.PackageName + "." + source.Name
+            } else {
+                MetadataTypeSymbolQueries.GetFullNameOrName(type)
+            }
+            if fullName == "System.Runtime.CompilerServices.RequiresLocationAttribute" ||
+                fullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute" ||
+                fullName == "System.Runtime.CompilerServices.ScopedRefAttribute" {
+                diagnostics.ReportReservedParameterAttribute(attribute.Syntax.Location, fullName)
+            }
+        }
         let directionFlags = KnownAttributes.GetPseudoAttributeFlags(
             parameter.Attributes,
             AttributeTargetKind.Param,

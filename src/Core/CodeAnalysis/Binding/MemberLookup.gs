@@ -5782,7 +5782,10 @@ internal class MemberLookup {
                 let clrParamType = clrParams[i].ParameterType
                 let gsParam = callable[i]
                 if clrParamType.IsByRef {
-                    if gsParam.RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        gsParam.RefKind,
+                        RefCapabilities.GetParameterRefKind(clrParams[i])
+                    ) ||
                         !ParameterTypeMatchesSubstituted(
                         gsParam.Type,
                         clrParamType.GetElementType(),
@@ -6084,8 +6087,9 @@ internal class MemberLookup {
                 } else {
                     openParameter.ParameterType
                 }
-                if openParameterType == nil || property.Parameters[i].RefKind != RefCapabilities.GetParameterRefKind(
-                    openParameter
+                if openParameterType == nil || !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    property.Parameters[i].RefKind,
+                    RefCapabilities.GetParameterRefKind(openParameter)
                 ) ||
                     !ParameterTypeMatchesSubstituted(property.Parameters[i].Type, openParameterType, symbolicArgs) {
                     return false

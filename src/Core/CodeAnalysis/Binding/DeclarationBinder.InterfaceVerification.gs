@@ -2665,9 +2665,10 @@ internal partial class DeclarationBinder {
                 }
                 var allParamsMatch = true
                 for var i = 0; i < slotParams.Length; i++ {
-                    if DeclarationBinderHandleQueries.GetMetadataParameterRefKind(
-                        candParams[i]
-                    ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i]) ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        DeclarationBinderHandleQueries.GetMetadataParameterRefKind(candParams[i]),
+                        DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i])
+                    ) ||
                         !ConformanceSignaturesEquivalent(
                         DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
                         DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
@@ -4326,8 +4327,9 @@ internal partial class DeclarationBinder {
             return false
         }
         for var i = 0; i < method.Parameters.Length; i++ {
-            if method.Parameters[i].RefKind != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(
-                slotParameters[i]
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                method.Parameters[i].RefKind,
+                DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParameters[i])
             ) {
                 return false
             }
@@ -4384,8 +4386,9 @@ internal partial class DeclarationBinder {
             return false
         }
         for var i = 0; i < property.Parameters.Length; i++ {
-            if property.Parameters[i].RefKind != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(
-                slotParams[i]
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                property.Parameters[i].RefKind,
+                DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i])
             ) {
                 return false
             }
@@ -4852,9 +4855,10 @@ internal partial class DeclarationBinder {
                 }
                 var allParamsMatch = true
                 for var i = 0; i < slotParams.Length; i++ {
-                    if DeclarationBinderHandleQueries.GetMetadataParameterRefKind(
-                        candParams[i]
-                    ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i]) ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        DeclarationBinderHandleQueries.GetMetadataParameterRefKind(candParams[i]),
+                        DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i])
+                    ) ||
                         !ConformanceSignaturesEquivalent(
                         DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
                         DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
@@ -4961,9 +4965,10 @@ internal partial class DeclarationBinder {
                 }
                 var allParamsMatch = true
                 for var i = 0; i < slotSig.Parameters.Length; i++ {
-                    if DeclarationBinderHandleQueries.GetMetadataParameterRefKind(
-                        candSig.Parameters[i]
-                    ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotSig.Parameters[i]) ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        DeclarationBinderHandleQueries.GetMetadataParameterRefKind(candSig.Parameters[i]),
+                        DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotSig.Parameters[i])
+                    ) ||
                         !ConformanceSignaturesEquivalent(
                         DeclarationBinderHandleQueries.PeelMetadataByRef(candSig.Parameters[i].Type),
                         DeclarationBinderHandleQueries.PeelMetadataByRef(slotSig.Parameters[i].Type)
@@ -5364,9 +5369,10 @@ internal partial class DeclarationBinder {
                     if candidateParameterType is ByRefTypeSymbol candidateParameterByRef {
                         candidateParameterType = candidateParameterByRef.PointeeType
                     }
-                    if RefCapabilities.GetParameterRefKind(candidateParameters[i]) != interfaceProperty
-                        .Parameters[i]
-                        .RefKind ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        RefCapabilities.GetParameterRefKind(candidateParameters[i]),
+                        interfaceProperty.Parameters[i].RefKind
+                    ) ||
                         !ConformanceSignaturesEquivalent(
                         interfaceProperty.Parameters[i].Type,
                         candidateParameterType,
@@ -6408,8 +6414,9 @@ internal partial class DeclarationBinder {
                 return false
             }
             for var i = 0; i < slotParams.Length; i++ {
-                if RefCapabilities.GetParameterRefKind(candidateParams[i]) != RefCapabilities.GetParameterRefKind(
-                    slotParams[i]
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    RefCapabilities.GetParameterRefKind(candidateParams[i]),
+                    RefCapabilities.GetParameterRefKind(slotParams[i])
                 ) {
                     return false
                 }

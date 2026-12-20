@@ -1692,6 +1692,9 @@ internal shared class RefCapabilities {
 
     internal func IsReadOnlyParameterKind(kind RefKind) bool -> kind is RefKind.In or RefKind.RefReadOnly
 
+    internal func DeclarationSlotRefKindsCompatible(left RefKind, right RefKind) bool -> left == right ||
+        (IsReadOnlyParameterKind(left) && IsReadOnlyParameterKind(right))
+
     internal func IsCompatibleArgumentRefKind(parameter RefKind, argument RefKind) bool -> parameter == argument ||
         (parameter == RefKind.RefReadOnly && argument is RefKind.In or RefKind.Ref)
 
