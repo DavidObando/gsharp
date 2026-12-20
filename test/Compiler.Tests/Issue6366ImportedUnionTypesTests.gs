@@ -4,6 +4,7 @@ package GSharp.Compiler.Tests
 
 import GSharp.Compiler
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -1885,7 +1886,7 @@ namespace ObliviousUnion6366 {
             let stdout = process.StandardOutput.ReadToEnd()
             let stderr = process.StandardError.ReadToEnd()
             process.WaitForExit()
-            return (process.ExitCode, stdout + stderr)
+            return (process.ExitCode, ProgramOutput.Text(stdout + stderr))
         }
 
         shared {

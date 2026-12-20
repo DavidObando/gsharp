@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -319,7 +320,7 @@ stdout:
 stderr:
 ` + stderr)
                 }
-                Assert.Equal(expected, stdout.ReplaceLineEndings(Environment.NewLine))
+                Assert.Equal(expected, ProgramOutput.Text(stdout))
             } finally {
                 TryDeleteDir(Path.GetDirectoryName(dll))
             }

@@ -5,6 +5,7 @@
 package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System.Text
 import Xunit
 
@@ -235,8 +236,8 @@ func Main() {
 }`, "reproduction-5487", true)
         IlVerifier.Verify(assembly)
         Assert.Equal(
-            Encoding.UTF8.GetBytes("0\n1\n9\n7\n42\nfallback\n0\nfallback\n5\n6\n13\n14\n"),
-            fixture.RunBytes(assembly)
+            "0\n1\n9\n7\n42\nfallback\n0\nfallback\n5\n6\n13\n14\n",
+            ProgramOutput.Text(fixture.RunBytes(assembly))
         )
     }
 }
