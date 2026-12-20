@@ -7041,8 +7041,16 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     private func RegisterNullArgumentSlot(slot ISymbol, key string, run NullArgumentRun) string {
+        let declaration = OriginalNullArgumentDeclaration(slot) ?? slot
+        // A slot first seen during read collection links its linked-source aliases
+        // here, as seeded declarations do before collection.
+        for alias in NullArgumentKeys(declaration) {
+            if alias != key {
+                CanonicalNullArgumentKey(alias, run)
+            }
+        }
         let canonical = CanonicalNullArgumentKey(key, run)
-        run.Slots.TryAdd(canonical, OriginalNullArgumentDeclaration(slot) ?? slot)
+        run.Slots.TryAdd(canonical, declaration)
         return canonical
     }
 

@@ -1278,6 +1278,58 @@ public static class Sinks { public static bool Check(string value) => true; }
         Assert.Equal(printed[0], printed[1])
     }
 
+    @Fact
+    func LinkedLocal_SeededInOneProject_PinsThroughSiblingImportedSink() {
+        let reader = `
+public static class Reader {
+    public static bool Read() {
+        string copy = Storage.Value;
+        return Sinks.Check(copy);
+    }
+}`
+        let imported = Compile("S", NullableContextOptions.Enable, nil, ("Sinks.cs", `
+public static class Sinks { public static bool Check(string value) => value.Length == 0; }
+`))
+        let image = System.IO.MemoryStream()
+        Assert.True(imported.Emit(image).Success)
+        image.Position = 0
+        let a = Compile("A", NullableContextOptions.Enable, nil, ("Reader.cs", reader), ("StorageA.cs", `
+public static class Storage {
+    public static string Value = "";
+    public static void Set(string value) => Value = value;
+    public static void Clear() => Set(null!);
+}
+public static class Sinks { public static bool Check(string value) => value == null; }
+`))
+        let b = Compile(
+            "B",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Reader.cs", reader),
+            ("StorageB.cs", `
+public static class Storage { public static string Value = ""; }
+`)
+        )
+        let siblings = []CSharpCompilation{a, b}
+        let Translate = func (compilation CSharpCompilation, path string) string {
+            let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == path)
+            let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
+            return GSharpPrinter.Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)),
+                    context
+                )
+            )
+        }
+        let readerA = Translate(a, "Reader.cs")
+        let readerB = Translate(b, "Reader.cs")
+        Assert.Equal(readerA, readerB)
+        Assert.DoesNotContain("string?", readerA, StringComparison.Ordinal)
+        let storage = Translate(a, "StorageA.cs")
+        Assert.Contains("var Value string =", storage, StringComparison.Ordinal)
+        Assert.Contains("Set(value string)", storage, StringComparison.Ordinal)
+    }
+
     /// Row 31.
     @Fact
     func GeneratedArrowAndGetterReturningNull_EmitDefault() {
