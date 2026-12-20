@@ -548,6 +548,117 @@ public static class Use {
     @Theory
     @InlineData(false)
     @InlineData(true)
+    func LocalContainerAliases_CannotBackPropagatePastAnUnapprovedClosure(initializer bool) {
+        let alias = if initializer {
+            "var items = Create(); items = new List<Node> { default(Node)! };"
+        } else {
+            "List<Node> items = new() { default(Node)! }; items = Create();"
+        }
+        let compilation = CompileFiles("App", nil, ("Aliases.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public static class Use {
+    static List<Node> Create() => new List<Node> { default(Node)! };
+    public static string Run() {
+        ` + alias + `
+        _ = items.Count;
+        return new Sink().Take(Create()[0]);
+    }
+}`))
+        let printed = TranslateFile(compilation, "Aliases.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("Create() List[Node?]", printed)
+        Assert.DoesNotContain("[0]!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func CustomCollectionRuntimeTypes_PinTheirInitializerInput() {
+        let compilation = CompileFiles("App", nil, ("Bag.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Bag<T> : List<T> {
+    public new virtual void Add(T value) { }
+}
+public static class Use {
+    static List<Node> Create(Node value) => new Bag<Node> { value };
+    public static string Run() => Create(default(Node)!).Count.ToString();
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let create = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Create").OfType[IMethodSymbol]().Single()
+        Assert.False(
+            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+        )
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, create.Parameters[0], repository))
+        let printed = TranslateFile(compilation, "Bag.cs", repository)
+        Assert.DoesNotContain("value Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("0", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ImportedContainerIncoming_PinsTheSourceClosure(nullableEnabled bool) {
+        let library = CompileFiles("IncomingLib", nil, ("Interop.cs", `
+using System.Collections.Generic;
+namespace Incoming { public static class Interop { public static List<string> Read() => new List<string> { "imported" }; } }
+`))
+        let path = Path.GetFullPath(
+            "out/artifacts/null-widening-incoming-" + Guid.NewGuid().ToString("N") + "/IncomingLib.dll"
+        )
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!!)
+        try {
+            {
+                using let image = File.Create(path)
+                Assert.True(library.Emit(image).Success)
+            }
+            let compilation = CompileFiles(
+                "App",
+                MetadataReference.CreateFromFile(path),
+                (
+                    "Incoming.cs",
+                    (
+                        if nullableEnabled {
+                            "#nullable enable"
+                        } else {
+                            "#nullable disable"
+                        }
+                    ) +
+                        `
+using System.Collections.Generic;
+using Incoming;
+public static class Use {
+    static List<string> Create(string value) => new List<string> { value };
+    static int Count(List<string> items) => items.Count;
+    public static int Run() => Count(Create(default(string)!)) + Count(Interop.Read());
+}`
+                )
+            )
+            let repository = []CSharpCompilation{compilation}
+            let count = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Count").OfType[IMethodSymbol]().Single()
+            Assert.False(
+                ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                    compilation,
+                    count.Parameters[0],
+                    repository
+                )
+            )
+            let printed = TranslateFile(compilation, "Incoming.cs", repository)
+            Assert.DoesNotContain("List[string?]", printed)
+            Assert.DoesNotContain("!!", printed)
+            let result = EmittedOracle.Evaluate(printed + "\nUse.Run()", []string{path})
+            Assert.Empty(result.Diagnostics)
+            Assert.Null(result.UnhandledException)
+            Assert.Equal(2, result.Value)
+        } finally {
+            Directory.Delete(Path.GetDirectoryName(path)!!, recursive: true)
+        }
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
     func UnboundSameNamedConsumers_PinScalarAndElementKeys(container bool) {
         let resultType = if container {
             "List<Node>"

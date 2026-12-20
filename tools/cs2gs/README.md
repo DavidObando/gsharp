@@ -60,6 +60,11 @@ ownership is independent of whether the collection reference is nullable.
 A single `CanWiden` decision requires complete source-scope discovery and a
 compatible consumer for every read. Scalar and element keys use the same full
 run traversal and parameter/contract aliases, including setter `value` reads.
+Collection storage and propagation consult that same decision; local aliases and
+indexers cannot independently widen an unapproved position. New reference-element
+widening is limited to exact BCL `List<T>`, one-dimensional arrays and
+`IEnumerable<T>`, with source-owned incoming producers. Custom collection runtime
+types and imported container inputs pin the closure, even in nullable-enabled C#.
 Imported or fixed contracts, and unclassified reads such as enumeration,
 patterns and opaque captures, pin the connected declarations. This may leave an
 explicit null argument as a compile error; adding a throwing G# `!!` is not a

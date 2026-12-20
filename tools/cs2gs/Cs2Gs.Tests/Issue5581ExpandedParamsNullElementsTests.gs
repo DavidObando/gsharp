@@ -18,6 +18,37 @@ import Xunit
 
 class Issue5581ExpandedParamsNullElementsTests {
     @Fact
+    func SourceIndexerElements_UseTheSharedApprovedPositions() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Holder {
+    public List<string> this[int index] => new List<string> { null! };
+}
+public static class P { public static void Main() => Console.Write(new Holder()[0].Count); }
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "List[string?]",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+            }, "1")
+    }
+
+    @Fact
     func SuppressedInitializerElements_JoinTheSameWideningClosure() {
         WithTranslation(`
 #nullable enable

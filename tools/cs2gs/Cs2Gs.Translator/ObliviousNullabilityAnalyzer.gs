@@ -655,6 +655,11 @@ internal shared class ObliviousNullabilityAnalyzer {
             this.Seeds = seeds
             this.Incoming = Dictionary[string, List[string]](StringComparer.Ordinal)
             this.Symbols = Dictionary[string, ISymbol](StringComparer.Ordinal)
+            this.UnsafeIncoming = HashSet[string](StringComparer.Ordinal)
+        }
+
+        prop UnsafeIncoming HashSet[string] {
+            get;
         }
 
         // Issue #5574: the declaration each seed and edge key stands for, so the
@@ -5213,8 +5218,22 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let reads = Dictionary[string, List[(Safe bool, Slot string?)]](StringComparer.Ordinal)
         let complete = HashSet[string](StringComparer.Ordinal)
+        let unsafeIncoming = HashSet[string](StringComparer.Ordinal)
+        for graph in run.Members {
+            for key in graph.UnsafeIncoming {
+                unsafeIncoming.Add(CanonicalNullArgumentKey(key, run))
+            }
+        }
         let CanWiden = func (candidate string) bool {
-            return complete.Contains(candidate) && reads.TryGetValue(candidate, out var candidateReads) &&
+            return !unsafeIncoming.Contains(candidate) &&
+                (
+                !candidate.StartsWith("element:", StringComparison.Ordinal) || !forward.TryGetValue(
+                    candidate,
+                    out var targets
+                ) ||
+                    targets.All((target string) -> widened.Contains(CanonicalNullArgumentKey(target, run)))
+            ) &&
+                complete.Contains(candidate) && reads.TryGetValue(candidate, out var candidateReads) &&
                 candidateReads.All(
                 (read(Safe bool, Slot string?)) -> read.Safe || read.Slot != nil && widened.Contains(read.Slot)
             )
@@ -5688,6 +5707,13 @@ internal shared class ObliviousNullabilityAnalyzer {
             .IsUserDefined &&
             NullArgumentCollectionStorageTarget(collectionCreation, model) is {} collectionTarget &&
             IsNullArgumentCollectionElementCandidate(collectionTarget) &&
+            NullArgumentAllowedContainerElement(
+            TranslationContext.GetRawCSharpExpressionType(
+                model,
+                collectionCreation,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+        ) != nil &&
             NullArgumentCollectionElementKeys(collectionTarget) is {Count: > 0} elementKeys {
             AddNullArgumentRead(
                 reads,
@@ -7091,18 +7117,90 @@ internal shared class ObliviousNullabilityAnalyzer {
             )
             default: default(ITypeSymbol?)
         }
-        return if type is INamedTypeSymbol named &&
-            named.TypeArguments.Length == 1 &&
+        return NullArgumentAllowedContainerElement(type)
+    }
+
+    internal func NullArgumentAllowedContainerElement(type ITypeSymbol?) ITypeSymbol? {
+        if type is IArrayTypeSymbol{Rank: 1} array {
+            return array.ElementType
+        }
+        if type is INamedTypeSymbol{TypeArguments: {Length: 1}} named &&
             named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
-            named.Name is "List" or
-            "IEnumerable" or
-            "ICollection" or
-            "IList" or
-            "IReadOnlyList" or
-            "IReadOnlyCollection" {
-            named.TypeArguments[0]
-        } else {
-            default(ITypeSymbol?)
+            named.Name is ("List" or "IEnumerable") &&
+            named
+            .ContainingAssembly
+            ?.Name is ("System.Private.CoreLib" or "mscorlib" or "System.Runtime" or "System.Collections") &&
+            Convert.ToHexString(named.ContainingAssembly.Identity.PublicKeyToken.ToArray()) is
+        ("7CEC85D7BEA7798E" or "B77A5C561934E089" or "B03F5F7F11D50A3A") {
+            return named.TypeArguments[0]
+        }
+        return nil
+    }
+
+    private func NullArgumentSourceContainerValue(
+        value ExpressionSyntax,
+        model SemanticModel,
+        graphs List[NullArgumentGraph]
+    ) bool {
+        let pending = Stack[ExpressionSyntax]()
+        pending.Push(value)
+        while pending.Count > 0 {
+            let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
+            if expression is BaseObjectCreationExpressionSyntax creation {
+                if NullArgumentAllowedContainerElement(
+                    TranslationContext.GetRawCSharpExpressionType(model, creation, RawRoslynTypeReason.PrePassAnalysis)
+                ) == nil {
+                    return false
+                }
+                if creation.ArgumentList is {} arguments {
+                    for argument in arguments.Arguments {
+                        let argumentType = TranslationContext.GetRawCSharpExpressionType(
+                            model,
+                            argument.Expression,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                        if argumentType is IArrayTypeSymbol or
+                            INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}, IsReferenceType: true} {
+                            pending.Push(argument.Expression)
+                        }
+                    }
+                }
+                continue
+            }
+            if expression is ArrayCreationExpressionSyntax or ImplicitArrayCreationExpressionSyntax {
+                continue
+            }
+            if expression is ConditionalExpressionSyntax conditional {
+                pending.Push(conditional.WhenTrue)
+                pending.Push(conditional.WhenFalse)
+                continue
+            }
+            let symbol = model.GetSymbolInfo(expression).Symbol
+            if symbol == nil ||
+                !IsEmittedByRun(symbol, graphs) ||
+                !IsNullArgumentCollectionElementCandidate(NullArgumentCollectionElementDeclaration(symbol)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func CollectNullArgumentContainerIncoming(
+        target ISymbol?,
+        value ExpressionSyntax,
+        model SemanticModel,
+        graph NullArgumentGraph,
+        graphs List[NullArgumentGraph]
+    ) {
+        let declaration = NullArgumentCollectionElementDeclaration(target)
+        if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration) {
+            return
+        }
+        if !NullArgumentSourceContainerValue(value, model, graphs) {
+            for key in NullArgumentCollectionElementKeys(declaration) {
+                graph.Symbols[key] = declaration
+                graph.UnsafeIncoming.Add(key)
+            }
         }
     }
 
@@ -7706,6 +7804,55 @@ internal shared class ObliviousNullabilityAnalyzer {
             let tree = root.SyntaxTree
             let model = TranslationContext.GetEffectiveSemanticModel(owner, tree)
             for node in TranslationContext.GetEffectiveNodes(root, owner) {
+                if node is EqualsValueClauseSyntax equals && equals.Parent is {} declaredOwner {
+                    let target = model.GetDeclaredSymbol(declaredOwner)
+                    CollectNullArgumentContainerIncoming(target, equals.Value, model, graph, graphs)
+                    AddCollectionElementEdge(
+                        target,
+                        model.GetSymbolInfo(Unwrap(equals.Value, unwrapSuppressions: true)).Symbol
+                    )
+                }
+                if node is AssignmentExpressionSyntax store && store.IsKind(SyntaxKind.SimpleAssignmentExpression) {
+                    CollectNullArgumentContainerIncoming(
+                        model.GetSymbolInfo(store.Left).Symbol,
+                        store.Right,
+                        model,
+                        graph,
+                        graphs
+                    )
+                }
+                if node is ReturnStatementSyntax{Expression: {} incomingReturn} &&
+                    ReturnOwner(node) is {} incomingOwner {
+                    CollectNullArgumentContainerIncoming(
+                        model.GetDeclaredSymbol(incomingOwner),
+                        incomingReturn,
+                        model,
+                        graph,
+                        graphs
+                    )
+                }
+                if node is ArrowExpressionClauseSyntax incomingArrow && incomingArrow.Parent is {} incomingOwner {
+                    CollectNullArgumentContainerIncoming(
+                        model.GetDeclaredSymbol(incomingOwner),
+                        incomingArrow.Expression,
+                        model,
+                        graph,
+                        graphs
+                    )
+                }
+                if CallArgumentList(node) != nil || node is ElementAccessExpressionSyntax {
+                    for incoming in CallArgumentOperations(node, model) {
+                        if incoming.Parameter != nil && incoming.Value.Syntax is ExpressionSyntax incomingValue {
+                            CollectNullArgumentContainerIncoming(
+                                incoming.Parameter,
+                                incomingValue,
+                                model,
+                                graph,
+                                graphs
+                            )
+                        }
+                    }
+                }
                 if node is BaseObjectCreationExpressionSyntax creation &&
                     creation.Initializer is {} initializer &&
                     initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
@@ -7722,7 +7869,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 ) &&
                     IsForwardedValueShape(assignment.Right) {
                     let target ISymbol? = model.GetSymbolInfo(assignment.Left).Symbol
-                    if target is IFieldSymbol or IPropertySymbol {
+                    if target is IFieldSymbol or IPropertySymbol or ILocalSymbol {
                         let source = model.GetSymbolInfo(Unwrap(assignment.Right)).Symbol
                         AddEdge(target, source, false)
                         AddCollectionElementEdge(target, source)

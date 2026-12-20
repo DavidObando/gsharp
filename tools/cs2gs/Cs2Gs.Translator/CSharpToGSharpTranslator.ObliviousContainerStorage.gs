@@ -156,6 +156,19 @@ internal class ObliviousSignatureGroups {
 
 /// Issue #5541: the result of the nested-position flow analysis for one compilation.
 internal class ObliviousContainerFlow {
+    prop ElementPositionApproval Func[ISymbol, string, bool]? {
+        get;
+        set;
+    }
+    internal func AllowsPosition(
+        symbol ISymbol,
+        position string
+    ) bool -> if this.ElementPositionApproval is {} approved {
+        approved(symbol, position)
+    } else {
+        true
+    }
+
     private var hasNullable bool = false
     private var isSealed bool = false
     private let relaxedClassConstraints HashSet[ITypeParameterSymbol] = HashSet[ITypeParameterSymbol](
@@ -285,18 +298,28 @@ internal class ObliviousContainerFlow {
     /// Sets declared oblivious container destination positions for [`symbol`](paramref).
     @EffectiveTypeFunnel("Encapsulated ObliviousContainerFlow destination set")
     internal func SetDestinations(symbol ISymbol, positions HashSet[string]) {
-        this.Destinations[symbol] = positions
+        this.Destinations[symbol] = HashSet[string](
+            positions.Where((position string) -> this.AllowsPosition(symbol, position)),
+            StringComparer.Ordinal
+        )
     }
 
     /// Merges declared destination positions for [`destination`](paramref), returning whether new paths were added.
     @EffectiveTypeFunnel("Encapsulated ObliviousContainerFlow destination merge")
     internal func AddDestinationPositions(destination ISymbol, positions HashSet[string]) bool {
+        let filtered = HashSet[string](
+            positions.Where((position string) -> this.AllowsPosition(destination, position)),
+            StringComparer.Ordinal
+        )
+        if filtered.Count == 0 {
+            return false
+        }
         if this.Destinations.TryGetValue(destination, out var existing) {
             let count = existing.Count
-            existing.UnionWith(positions)
+            existing.UnionWith(filtered)
             return existing.Count > count
         }
-        this.Destinations.Add(destination, HashSet[string](positions, System.StringComparer.Ordinal))
+        this.Destinations.Add(destination, HashSet[string](filtered, System.StringComparer.Ordinal))
         return true
     }
 
@@ -6032,6 +6055,59 @@ partial class CSharpToGSharpTranslator {
 
         private func CollectObliviousContainerFlow(compilation Compilation) ObliviousContainerFlow {
             let flow = ObliviousContainerFlow()
+            let repository = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            // Resolve the whole closure before this flow records or propagates any declaration positions.
+            for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
+                let model = TranslationContext.GetEffectiveSemanticModel(compilation, root.SyntaxTree)
+                for node in TranslationContext.GetEffectiveNodes(root, compilation) {
+                    if node is ParameterSyntax or
+                        MethodDeclarationSyntax or
+                        PropertyDeclarationSyntax or
+                        IndexerDeclarationSyntax or
+                        VariableDeclaratorSyntax {
+                        ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                            compilation as CSharpCompilation,
+                            model.GetDeclaredSymbol(node),
+                            repository
+                        )
+                    }
+                }
+            }
+            flow.ElementPositionApproval = (symbol ISymbol, position string) -> {
+                let type = StorageType(UnreducedDefinition(symbol))
+                if position == "" ||
+                    type == nil ||
+                    type.TypeKind == TypeKind.Delegate ||
+                    type is INamedTypeSymbol{IsTupleType: true} {
+                    return true
+                }
+                let positioned = PositionType(type, position)
+                if positioned?.IsReferenceType != true || NullabilityImportAdapter.IsDeclaredNullable(positioned) {
+                    return true
+                }
+                if type is not IArrayTypeSymbol && type is not INamedTypeSymbol{TypeArguments: {Length: 1}} {
+                    return true
+                }
+                return position == "0" && ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(
+                    type
+                ) != nil &&
+                    (
+                    if symbol is IParameterSymbol{IsParams: true} parameter {
+                        ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
+                            compilation as CSharpCompilation,
+                            parameter,
+                            repository
+                        )
+                    } else {
+                        ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                            compilation as CSharpCompilation,
+                            symbol,
+                            repository
+                        )
+                    }
+                )
+            }
+
             this.activeContainerFlows[compilation] = flow
             try {
                 this.CollectObliviousContainerFlowCore(compilation, flow)
@@ -6083,6 +6159,7 @@ partial class CSharpToGSharpTranslator {
                     if node is ParameterSyntax ||
                         node is MethodDeclarationSyntax ||
                         node is PropertyDeclarationSyntax ||
+                        node is IndexerDeclarationSyntax ||
                         node is VariableDeclaratorSyntax {
                         let declaration = model.GetDeclaredSymbol(node)
                         if declaration != nil && ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
@@ -12700,7 +12777,7 @@ partial class CSharpToGSharpTranslator {
                 let declared = HashSet[string](System.StringComparer.Ordinal)
                 for position in positions.Nullable.Concat(positions.Platform) {
                     let insideDelegate = isDelegate || PositionIsInsideDelegate(destinationType, position)
-                    if position != "" &&
+                    if position != "" && flow.AllowsPosition(destination, position) &&
                         !IsFrozenDelegatePosition(flow.FrozenDelegates, destination, position) &&
                         !IsFrozenContainerPosition(flow.FrozenContainers, destination, position) &&
                         IsPromotablePosition(destinationType, position, includeOblivious: true) &&
@@ -13013,12 +13090,14 @@ partial class CSharpToGSharpTranslator {
                 }
                 let count = existing.Nullable.Count + existing.Platform.Count
                 for pos in positions.Nullable {
-                    if !IsFrozenContainerPosition(flow.FrozenContainers, destination, pos) {
+                    if flow.AllowsPosition(destination, pos) &&
+                        !IsFrozenContainerPosition(flow.FrozenContainers, destination, pos) {
                         existing.Nullable.Add(pos)
                     }
                 }
                 for pos in positions.Platform {
-                    if !IsFrozenContainerPosition(flow.FrozenContainers, destination, pos) {
+                    if flow.AllowsPosition(destination, pos) &&
+                        !IsFrozenContainerPosition(flow.FrozenContainers, destination, pos) {
                         existing.Platform.Add(pos)
                     }
                 }
