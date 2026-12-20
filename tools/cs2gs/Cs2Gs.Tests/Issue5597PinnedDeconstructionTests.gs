@@ -100,49 +100,40 @@ namespace LegacyLib {
 
     @Fact
     func PinnedNullArgument_LocalReadMatchesThePositionalDeclaration() {
-        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Probe.cs", `#nullable enable
-namespace Demo
-{
+        Issue5609AuthorSuppressionTests.AssertRuns(`
+#nullable enable
+namespace Demo {
     public class Node { public override string ToString() => "node"; }
     public record Entry(Node Item, int Id);
-    public static class Use
-    {
+    public static class Use {
         public static Entry Empty() => new Entry(null!, 0);
         public static string Var(Entry entry) { var (item, _) = entry; return item.ToString(); }
         public static string Plain(Entry entry) => entry.Item.ToString();
     }
-}`)})
-        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
-        let document = Assert.Single(project.Documents)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                document,
-                TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-            )
-        )
-        AssertRejected(printed, []string{"GS0154:error:13,33,13,36"})
-        Assert.Equal(`package Demo
-
-import System
-
-open class Node {
-    open override func ToString() string -> "node"
-}
-
-open data class Entry(Item Node, Id int32) : IEquatable[Entry] {
-}
-
-shared class Use {
-    func Empty() Entry -> Entry(nil, 0)
-
-    func Var(entry Entry) string {
-        let (item, _) = entry
-        return item.ToString()
+}`, `
+public static class Host {
+    public static void Main() {
+        try { Demo.Use.Var(Demo.Use.Empty()); }
+        catch (System.NullReferenceException) { System.Console.Write("var|"); }
+        try { Demo.Use.Plain(Demo.Use.Empty()); }
+        catch (System.NullReferenceException) { System.Console.Write("plain"); }
     }
-
-    func Plain(entry Entry) string -> entry.Item.ToString()
-}
-`, printed)
+}`, "var|plain", (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Item Node?",
+                    printed
+                )
+                Assert.Contains(
+                    "item!!.ToString()",
+                    printed
+                )
+                Assert.Contains(
+                    "entry.Item!!.ToString()",
+                    printed
+                )
+            })
     }
 
     @Fact

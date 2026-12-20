@@ -17,6 +17,7 @@ import System.IO
 import System.Linq
 import System.Threading
 import Xunit
+import Xunit.Abstractions
 
 /// ADR-0106 — the incremental LSP `SemanticModel` build. These tests prove
 /// that building the model with the per-tree / per-body memo caches warm
@@ -27,6 +28,12 @@ import Xunit
 /// rather than re-walking them, and that non-body-only edits stay correct.
 @Collection("IncrementalSemanticModel")
 open class IncrementalSemanticModelTests {
+    private let output ITestOutputHelper
+
+    init(output ITestOutputHelper) {
+        this.output = output
+    }
+
     @Fact
     func BodyOnlyEdit_IncrementalModel_MatchesFullRebuild() {
         let project = NewProject()
@@ -105,32 +112,45 @@ open class IncrementalSemanticModelTests {
 
     @Fact
     func Issue4659_LargeBindingSource_ModelSemanticTokensInlayHintsAndHover_CompletePromptly() {
-        let binderPath = Path.Combine(LocateRepoRoot(), "src", "Core", "CodeAnalysis", "Binding", "Binder.gs")
-        let source = File.ReadAllText(binderPath)
+        // Keep the benchmark input fixed while the live Binder.gs continues to grow.
+        let source = File.ReadAllText(
+            Path.Combine(LocateRepoRoot(), "test", "LanguageServer.Tests", "TestData", "BinderIssue6673.gs.txt")
+        )
         Assert.True(source.Length > 100_000)
-        using let cts = CancellationTokenSource(TimeSpan.FromSeconds(15))
         let content = LanguageServerTestHelpers.Content(source)
         let hoverPos = LanguageServerTestHelpers.PositionOf(source, "partial class Binder")
         let targetPos = Position(hoverPos.Line, hoverPos.Character + "partial class ".Length)
 
-        let model = SemanticLookup.BuildModelForTest(
-            ServerCompilation.Create(content.SyntaxTree),
-            useIncrementalCaches: true
-        )
-        Assert.NotNull(model)
+        let compilation = ServerCompilation.Create(content.SyntaxTree)
+        let binderToken = SemanticLookup.FindTokenAt(content.SyntaxTree, SemanticLookup.ToOffset(content, targetPos))
+        let modelSw = Stopwatch.StartNew()
+        let binderSymbol = SemanticLookup.ResolveSymbol(compilation, binderToken)
+        modelSw.Stop()
+        output.WriteLine("ResolveSymbol (model cache warm-up): ${modelSw.Elapsed}")
+        Assert.NotNull(binderSymbol)
+        Assert.Equal("Binder", binderSymbol!!.Name)
+        Assert.True(modelSw.Elapsed < TimeSpan.FromSeconds(6.5), "Binder.gs semantic model took ${modelSw.Elapsed}")
+        using let cts = CancellationTokenSource(TimeSpan.FromSeconds(15))
         let sw = Stopwatch.StartNew()
+        let phase = Stopwatch.StartNew()
         let document = SemanticTokensDocument(SemanticTokensHandler.Legend)
         let builder = document.Create()
-        SemanticTokensComputer.Tokenize(builder, content, cts.Token)
+        SemanticTokensComputer.Tokenize(builder, content, cts.Token, compilation)
         builder.Commit()
         Assert.NotEmpty(document.GetSemanticTokens().Data)
+        output.WriteLine("Tokenize: ${phase.Elapsed}")
+        phase.Restart()
         let hints = InlayHintComputer.ComputeHints(content, ct: cts.Token)
         Assert.NotEmpty(hints)
-        let hover = HoverComputer.ComputeHover(content, targetPos, cts.Token)
+        output.WriteLine("Inlay hints: ${phase.Elapsed}")
+        phase.Restart()
+        let hover = HoverComputer.ComputeHover(content, targetPos, cts.Token, compilation)
         Assert.NotNull(hover)
         Assert.Contains("Binder", hover!!.Contents.ToString(), StringComparison.Ordinal)
+        output.WriteLine("Hover: ${phase.Elapsed}")
         sw.Stop()
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Binder.gs LSP features took ${sw.Elapsed}")
+        output.WriteLine("Feature total: ${sw.Elapsed}")
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "Binder.gs LSP features took ${sw.Elapsed}")
     }
 
     @Fact

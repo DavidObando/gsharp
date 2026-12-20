@@ -159,6 +159,7 @@ open class Issue4612StoreBridgeInventoryTests {
             expected.Remove("TryGetSharedRecordPatternTypeGuard")
             expected["BuildPatternNarrowingReplacement"] = 4
             expected["TranslateExpression"] = 1
+            expected["TranslateReceiverWithNullForgiveness"] = 2
             expected["TranslateRecursivePatternTest"] = 3
             expected["TryBuildNestedNegatedGuardHoist"] = 1
         }
@@ -240,7 +241,7 @@ open class Issue4612StoreBridgeInventoryTests {
             ["TranslateMemberAccess"] = (1, "member-access receiver"),
             ["TranslateNotPatternTest"] = (1, "pattern subject narrowed by the test"),
             ["TranslatePatternTest"] = (1, "pattern subject narrowed by the test"),
-            ["TranslateReceiverWithNullForgiveness"] = (2, "dereference receiver"),
+            ["TranslateReceiverWithNullForgiveness"] = (1, "dereference receiver"),
             ["TranslateRecursivePatternTest"] = (
                 5,
                 "pattern bindings and member receivers narrowed by type or nil guards, including cached record receivers"

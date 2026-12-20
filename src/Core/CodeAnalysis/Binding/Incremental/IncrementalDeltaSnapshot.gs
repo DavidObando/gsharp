@@ -122,6 +122,8 @@ internal enum MemberBindKind {
     InterfaceStaticPrivateMethod,
     InterfacePropertyGetter,
     InterfacePropertySetter,
+    InterfaceEventAdd,
+    InterfaceEventRemove,
     ExplicitConstructor,
     Deinitializer,
     StructPropertyGetter,
@@ -209,8 +211,12 @@ internal sealed class MemberBindDescriptor {
         case MemberBindKind.InterfacePropertySetter,
         MemberBindKind.StructPropertySetter,
         MemberBindKind.StructStaticPropertySetter: Property?.SetterBodySyntax
-        case MemberBindKind.StructEventAdd, MemberBindKind.StructStaticEventAdd: Event?.AddBodySyntax
-        case MemberBindKind.StructEventRemove, MemberBindKind.StructStaticEventRemove: Event?.RemoveBodySyntax
+        case MemberBindKind.InterfaceEventAdd,
+        MemberBindKind.StructEventAdd,
+        MemberBindKind.StructStaticEventAdd: Event?.AddBodySyntax
+        case MemberBindKind.InterfaceEventRemove,
+        MemberBindKind.StructEventRemove,
+        MemberBindKind.StructStaticEventRemove: Event?.RemoveBodySyntax
         case MemberBindKind.StructEventRaise, MemberBindKind.StructStaticEventRaise: Event?.RaiseBodySyntax
         default: default(StatementSyntax?)
     }

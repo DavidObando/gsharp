@@ -34,7 +34,7 @@ import Xunit
 /// | 4 | `Sub(h, Frame p) : base(h, p)` + `new Sub(h, null!)` | both `Frame` | both `Frame?` |
 /// | 5 | no call passes null | `parent Frame` | unchanged (discrimination) |
 /// | 6 | `Parent = parent!;` (author asserts non-null) | unchanged | unchanged: no forwarding |
-/// | 7 | `virtual M(Frame parent)` called with `null!` | `parent Frame` | unchanged: overrides keep the base type |
+/// | 7 | `virtual M(Frame parent)` called with `null!` | `parent Frame` | `parent Frame?` across the source hierarchy (#5524) |
 /// | 8 | `null!` passed from a SIBLING project | `parent Frame` | `parent Frame?` |
 /// | 10 | `nameof(parameter)` beside a `null` argument | translator crash (default argument array) | unchanged output |
 /// | 11 | `return null;` in a generated override of `Payload Read()` | `return nil` (GS0155) | `return default(Payload)` |
@@ -166,9 +166,9 @@ namespace Demo
         Assert.DoesNotContain("Parent Frame?", printed[0])
     }
 
-    /// Row 6: `parent!` is the author's assertion, not a forward.
+    /// Suppression is erased when the source destination joins the widening closure.
     @Fact
-    func NullForgivenForward_DoesNotPromoteStoredSlot() {
+    func NullForgivenForward_PromotesTheStoredSlotWithoutThrowing() {
         let printed = TranslateEnabled(("Holder.cs", `
 namespace Demo
 {
@@ -181,53 +181,458 @@ namespace Demo
     }
 }`))
         Assert.Contains("node Node?", printed[0])
-        Assert.DoesNotContain("Stored Node?", printed[0].Replace("  ", " "))
-    }
-
-    /// Row 7: a virtual member does not own a signature its overrides share.
-    @Fact
-    func VirtualMethodParameter_IsNotPromoted() {
-        let printed = TranslateEnabled(
-            "the virtual parameter keeps its non-null signature, so the hand-authored `Depth(null!)` stays `Depth(nil)`, which is GS0154 since #4316 (widening across a virtual hierarchy is #5524)",
-            ("Walker.cs", `
-namespace Demo
-{
-    public class Node { }
-    public class Walker
-    {
-        public virtual int Depth(Node parent) => parent.GetHashCode();
-        public int Run() => Depth(null!);
-    }
-}`)
-        )
-        Assert.DoesNotContain("parent Node?", printed[0])
-    }
-
-    /// Row 9: a virtual property is not repainted by forwarding either. Issue #5574: the parameter
-    /// that stores into it is pinned non-null too, so no `node!!` throws on the null C# stores.
-    @Fact
-    func PromotedParameter_StoredIntoVirtualProperty_DoesNotPromoteProperty() {
-        let printed = TranslateEnabled(
-            "the virtual property pins `node` non-null (#5574), so the hand-authored `Holder(null!)` stays `Holder(nil)`, which is GS0154 since #4316",
-            ("Holder.cs", `
-namespace Demo
-{
-    public class Node { }
-    public class Holder
-    {
-        public Holder(Node node) { Stored = node; }
-        public virtual Node Stored { get; }
-        public static Holder Make() => new Holder(null!);
-    }
-}`)
-        )
-        Assert.DoesNotContain("node Node?", printed[0])
+        Assert.Contains("Stored Node?", printed[0].Replace("  ", " "))
         Assert.DoesNotContain("node!!", printed[0])
-        Assert.DoesNotContain("Stored Node?", printed[0].Replace("  ", " "))
     }
 
-    /// Row 10: `nameof(node)` is an invocation SYNTAX with a parameter-named
-    /// argument but binds to no call; the Oahu migration crashed on it.
+    /// #5524: source overrides and forwarding storage share one decision.
+    @Fact
+    func VirtualHierarchy_WidensTogetherAndPreservesRuntimeBehavior() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Node { }
+public class Base {
+    public Node Stored = new Node();
+    public virtual bool Accept(Node parent) { Stored = parent; return ReferenceEquals(parent, null); }
+}
+public class Derived : Base {
+    public override bool Accept(Node child) { return ReferenceEquals(child, null); }
+}
+public static class Demo {
+    public static string Run() {
+        var b = new Base();
+        Base d = new Derived();
+        return b.Accept(null!) + "|" + ReferenceEquals(b.Stored, null) + "|" + d.Accept(null!);
+    }
+}
+`, strictIl: true, expectedOutput: "True|True|True")
+        Assert.Contains("parent Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("child Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("Stored Node?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NullAssignedToOverrideParameter_WidensTheHierarchy() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Base { public virtual bool Accept(string parent) => true; }
+public class Derived : Base {
+    public override bool Accept(string child) { child = null!; return child == null; }
+}
+public static class Demo {
+    public static string Run() { Base value = new Derived(); return value.Accept("hello").ToString(); }
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("parent string?", printed, StringComparison.Ordinal)
+        Assert.Contains("child string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NullableBaseInput_PropagatesNullToItsOverride() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Base { public virtual bool Accept(string? parent) => ReferenceEquals(parent, null); }
+public class Derived : Base { public override bool Accept(string child) => ReferenceEquals(child, null); }
+public static class Demo {
+    public static string Run() { Base value = new Derived(); return value.Accept(null!).ToString(); }
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("parent string?", printed, StringComparison.Ordinal)
+        Assert.Contains("child string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NullableBaseInput_ForwardedNullWidensItsOverride() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Base { public virtual bool Accept(string? parent) => ReferenceEquals(parent, null); }
+public class Derived : Base { public override bool Accept(string child) => ReferenceEquals(child, null); }
+public static class Demo {
+    static bool Forward(Base b, string value) => b.Accept(value);
+    public static string Run() => Forward(new Derived(), null!).ToString();
+}
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("value string?", printed, StringComparison.Ordinal)
+        Assert.Contains("parent string?", printed, StringComparison.Ordinal)
+        Assert.Contains("child string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ParamsElementAndArrayReferenceHierarchy_ArePinnedTogether() {
+        let compilation = Compile("Positions", NullableContextOptions.Enable, nil, ("Positions.cs", `
+public class Base { public virtual int Count(params string[] values) => values.Length; }
+public class Derived : Base { public override int Count(string[] values) => values.Length; }
+public static class Demo { public static int Run() { Base b = new Derived(); return b.Count("a", null!); } }
+`))
+        let parent = compilation.GetTypeByMetadataName("Base")!!
+            .GetMembers("Count")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        let child = compilation.GetTypeByMetadataName("Derived")!!
+            .GetMembers("Count")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        Assert.True(parent.IsParams, "parent must be params")
+        Assert.True(
+            ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(compilation, parent, nil),
+            "parent must be pinned"
+        )
+        Assert.True(
+            ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(compilation, child, nil),
+            "child must be pinned"
+        )
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+public class Base { public virtual int Count(params string[] values) => values.Length; }
+public class Derived : Base { public override int Count(string[] values) => values.Length; }
+public static class Demo {
+    public static string Run() { Base b = new Derived(); return b.Count("a", null!).ToString(); }
+}
+`, strictIl: true, expectedOutput: "2")
+        Assert.DoesNotContain("values ...string?", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("values []string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PinnedParamsHierarchy_DeferredReceiverKeepsTypedDefaultInline() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Base { public virtual int Count(params string[] values) => values.Length; }
+public class Derived : Base { public override int Count(string[] values) => values.Length; }
+public static class Demo {
+    private static int calls;
+    private static string Mark() { calls++; return "x"; }
+    public static string Run() {
+        Base? b = new Derived();
+        var count = b!.Count(Mark(), null!);
+        return count.ToString() + "|" + calls;
+    }
+}
+`, strictIl: true, expectedOutput: "2|1")
+    }
+
+    @Fact
+    func NullableParamsArray_DoesNotBypassUnsafeElementReads() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using Library;
+public class Base {
+    public virtual string Accept(params string[]? data) => Api.Sink(data![0]);
+}
+public class Derived : Base {
+    public override string Accept(params string[]? data) => Api.Sink(data![0]);
+}
+public static class Demo {
+    public static string Run() {
+        Base first = new Base(), second = new Derived();
+        return first.Accept(null!, "x") + "|" + second.Accept(null!, "x");
+    }
+}
+`, `
+#nullable enable
+namespace Library;
+public static class Api { public static string Sink(string value) => value == null ? "null" : value; }
+`, strictIl: true, expectedOutput: "null|null")
+        Assert.DoesNotContain("data ...string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func InterfaceHierarchy_WidensBothImplementations() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Node { }
+public interface IWalker { string Walk(Node contract); }
+public class First : IWalker { public string Walk(Node first) => ReferenceEquals(first, null) ? "A" : "a"; }
+public class Second : IWalker { public string Walk(Node second) => ReferenceEquals(second, null) ? "B" : "b"; }
+public static class Demo {
+    public static string Run() { IWalker a = new First(), b = new Second(); return a.Walk(null!) + b.Walk(null!); }
+}
+`, strictIl: true, expectedOutput: "AB")
+        Assert.Contains("contract Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("first Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("second Node?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func IndexerInputHierarchy_WidensWithoutChangingItsOutput() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface ITable { bool this[string contract] { get; } }
+public class First : ITable { public bool this[string first] => ReferenceEquals(first, null); }
+public class Second : ITable { public bool this[string second] => ReferenceEquals(second, null); }
+public static class Demo {
+    public static string Run() { ITable a = new First(), b = new Second(); return a[null!] + "|" + b[null!]; }
+}
+`, strictIl: true, expectedOutput: "True|True")
+        Assert.Contains("contract string?", printed, StringComparison.Ordinal)
+        Assert.Contains("first string?", printed, StringComparison.Ordinal)
+        Assert.Contains("second string?", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("bool?", printed, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("Accept(null!)")
+    @InlineData("((Base)this).Accept(null!)")
+    func ImportedBase_PinsTheWholeHierarchy(call string) {
+        let external = Compile("External", NullableContextOptions.Enable, nil, ("Base.cs", `
+public class Base { public virtual bool Accept(string value) => true; }
+`))
+        let image = System.IO.MemoryStream()
+        Assert.True(external.Emit(image).Success)
+        image.Position = 0
+        let source = `
+public class Derived : Base {
+    public override bool Accept(string item) => item == null;
+    public bool Run() => /*CALL*/;
+}
+`.Replace("/*CALL*/", call)
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Derived.cs", source)
+        )
+        let tree = consumer.SyntaxTrees.Single()
+        let method = consumer.GetTypeByMetadataName("Derived")!!.GetMembers("Accept").OfType[IMethodSymbol]().Single()
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, method.Parameters[0], nil))
+        let context = TranslationContext(
+            consumer,
+            consumer.GetSemanticModel(tree),
+            tree.FilePath,
+            []CSharpCompilation{consumer}
+        )
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, consumer.GetSemanticModel(tree)),
+                context
+            )
+        )
+        Assert.Contains("item string", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("item string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CrossProjectMetadataReference_PinsTheImportedBase() {
+        let library = Compile("Library", NullableContextOptions.Enable, nil, ("Base.cs", `
+public class Base { public virtual bool Accept(string parent) => true; }
+`))
+        let image = System.IO.MemoryStream()
+        Assert.True(library.Emit(image).Success)
+        image.Position = 0
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Derived.cs", `
+public class Derived : Base {
+    public override bool Accept(string child) => true;
+    public bool Run() => Accept(null!);
+}
+`)
+        )
+        let siblings = []CSharpCompilation{library, consumer}
+        let baseParameter = library.GetTypeByMetadataName("Base")!!
+            .GetMembers("Accept")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        let childParameter = consumer.GetTypeByMetadataName("Derived")!!
+            .GetMembers("Accept")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
+    }
+
+    @Fact
+    func ImportedNameofProperty_DoesNotPinSourceHierarchy() {
+        let library = Compile("Library", NullableContextOptions.Enable, nil, ("Store.cs", `
+public interface IStore { string Value { get; set; } }
+public class Store : IStore {
+    public string Value { get; set; } = "initial";
+    public void Clear() { Value = null!; }
+}`))
+        let image = System.IO.MemoryStream()
+        Assert.True(library.Emit(image).Success)
+        image.Position = 0
+        let consumer = Compile(
+            "Consumer",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Consumer.cs", `
+public class Consumer { public string Name => nameof(IStore.Value); }
+`)
+        )
+        let siblings = []CSharpCompilation{library, consumer}
+        let property = library.GetTypeByMetadataName("IStore")!!.GetMembers("Value").OfType[IPropertySymbol]().Single()
+        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, property, siblings))
+    }
+
+    @Fact
+    func UnsafeOverrideRead_PinsTheWholeHierarchy() {
+        let printed = TranslateEnabled("the unsafe override keeps the null argument pinned", ("Hierarchy.cs", `
+public class Node { }
+public class Base { public virtual bool Accept(Node first) => first == null; }
+public class Derived : Base {
+    public override bool Accept(Node second) { bool Local(Node p) => true; return Local(second); }
+    public bool Run() => Accept(null!);
+}
+`))
+        Assert.DoesNotContain("first Node?", printed[0], StringComparison.Ordinal)
+        Assert.DoesNotContain("second Node?", printed[0], StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PropertyHierarchy_WidensAcrossInterfaceAndOverride() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IStore { string Value { get; set; } }
+public class Store : IStore { public virtual string Value { get; set; } = "initial"; }
+public class Derived : Store { public override string Value { get; set; } = "initial"; }
+public static class Demo {
+    static void Set(IStore store, string value) { store.Value = value; }
+    public static string Run() {
+        IStore store = new Derived();
+        Set(store, null!);
+        return store.Value == null ? "null" : "wrong";
+    }
+}
+`, strictIl: true, expectedOutput: "null")
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
+        Assert.Contains("value string?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func DirectNullPropertyWrite_WidensTheHierarchy() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IStore { string Value { get; set; } }
+public class Store : IStore { public virtual string Value { get; set; } = "initial"; }
+public class Derived : Store { public override string Value { get; set; } = "initial"; }
+public static class Demo {
+    public static string Run() { IStore store = new Derived(); store.Value = null!; return store.Value == null ? "null" : "wrong"; }
+}
+`, strictIl: true, expectedOutput: "null")
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
+    }
+
+    @Fact
+    func NullWrittenToField_WidensForwardingPropertyHierarchy() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IStore { string Value { get; } }
+public class Store : IStore {
+    public string Field = "initial";
+    public virtual string Value => Field;
+}
+public class Derived : Store { public override string Value => Field; }
+public static class Demo {
+    public static string Run() {
+        var store = new Derived();
+        store.Field = null!;
+        return store.Value == null ? "null" : "wrong";
+    }
+}
+`, strictIl: true, expectedOutput: "null")
+        Assert.Contains("Field string?", printed, StringComparison.Ordinal)
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
+    }
+
+    @Fact
+    func NullableInterfaceProperty_PropagatesNullToImplementations() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IStore { string? Value { get; set; } }
+public class Store : IStore { public virtual string Value { get; set; } = "initial"; }
+public class Derived : Store { public override string Value { get; set; } = "initial"; }
+public static class Demo {
+    public static string Run() { IStore store = new Derived(); store.Value = null!; return store.Value == null ? "null" : "wrong"; }
+}
+`, strictIl: true, expectedOutput: "null")
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
+    }
+
+    @Fact
+    func NullableInterfaceProperty_ForwardedNullWidensImplementations() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IStore { string? Value { get; set; } }
+public class Store : IStore { public virtual string Value { get; set; } = "initial"; }
+public class Derived : Store { public override string Value { get; set; } = "initial"; }
+public static class Demo {
+    static void Set(IStore store, string value) { store.Value = value; }
+    public static string Run() {
+        IStore store = new Derived();
+        Set(store, null!);
+        return store.Value == null ? "null" : "wrong";
+    }
+}
+`, strictIl: true, expectedOutput: "null")
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
+        Assert.Contains("value string?", printed, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("\"initial\"")
+    @InlineData("null")
+    @InlineData("null!")
+    func ImportedBaseProperty_PinsTheWholeHierarchy(initializer string) {
+        let external = Compile("PropertyExternal", NullableContextOptions.Enable, nil, ("Base.cs", `
+public class Base { public virtual string Value { get; set; } = "initial"; }
+`))
+        let image = System.IO.MemoryStream()
+        Assert.True(external.Emit(image).Success)
+        image.Position = 0
+        let source = `
+public class Derived : Base {
+    public override string Value { get; set; } = /*INITIALIZER*/;
+    public void Set() { Value = null!; }
+}
+`.Replace("/*INITIALIZER*/", initializer)
+        let consumer = Compile(
+            "PropertyConsumer",
+            NullableContextOptions.Enable,
+            MetadataReference.CreateFromStream(image),
+            ("Derived.cs", source)
+        )
+        let tree = consumer.SyntaxTrees.Single()
+        let context = TranslationContext(consumer, consumer.GetSemanticModel(tree), tree.FilePath)
+        let printed = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(tree.FilePath, tree, consumer.GetSemanticModel(tree)),
+                context
+            )
+        )
+        Assert.Contains("Value string", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Value string?", printed, StringComparison.Ordinal)
+    }
+
     @Fact
     func NameofOfParameter_BesideNullArgument_DoesNotCrash() {
         let printed = TranslateEnabled(("Holder.cs", `
@@ -398,10 +803,8 @@ namespace Demo
 
     /// Row 17: the positional parameter and its synthesized property are one declaration.
     @Fact
-    func PositionalRecordParameter_WhoseInterfacePropertyIsFixed_IsNotPromoted() {
-        let printed = TranslateEnabled(
-            "Round-trip only: the interface fixes the property, so the null argument stays an explicit error (#5524).",
-            ("Key.cs", `
+    func PositionalRecordParameterAndInterfaceProperty_WidenTogether() {
+        let printed = TranslateEnabled(("Key.cs", `
 namespace Demo
 {
     public interface IKey { string Value { get; } }
@@ -410,9 +813,8 @@ namespace Demo
     {
         public static Key Empty() => new Key(null!);
     }
-}`)
-        )
-        Assert.DoesNotContain("Value string?", printed[0])
+}`))
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(printed[0], "Value string\\?").Count)
     }
 
     /// Row 18: `Box<string>(string)` is a constructed view of a bare `T` parameter.
@@ -917,7 +1319,7 @@ namespace Demo
 
     /// Row 37.
     @Fact
-    func AssemblyKeyedIntermediate_ResolvesToLinkedSourceAtEveryStep() {
+    func PrebuiltReference_DoesNotForwardThroughLinkedSource() {
         let state = `
 namespace Demo
 {
@@ -951,7 +1353,7 @@ namespace Demo
             )
         )
         Assert.DoesNotContain("Stored!!", printed)
-        Assert.Contains("func Read() Node?", printed)
+        Assert.Contains("func Read() Node -> State.Stored", printed)
     }
 
     /// Row 38.
@@ -995,13 +1397,12 @@ namespace Demo
         Assert.DoesNotContain("e.Item!!", printed[0])
     }
 
-    /// Row 41: a local deconstructed from a positional member that a call passes `null`. Since #5574
-    /// a deconstruction is a read of the positional property that keeps it non-null (G# infers the
-    /// locals from it and asserts their later reads), so the member stays `Node` and nothing asserts.
+    /// Row 41: a deconstructed local follows the nullable positional property; its later dereference
+    /// retains the C# null failure.
     @Fact
     func DeconstructedLocalOfPromotedPositionalMember_IsAssertedOnDereference() {
         let printed = TranslateEnabled(
-            "the deconstruction pins `Item` non-null (#5574), so the hand-authored `Entry(null!, 0)` stays `Entry(nil, 0)`, which is GS0154 since #4316",
+            "the positional declaration and source consumer widen together; only dereferences assert",
             ("Entry.cs", `
 namespace Demo
 {
@@ -1033,8 +1434,10 @@ namespace Demo
     }
 }`)
         )
-        Assert.DoesNotContain("Item Node?", printed[0])
-        Assert.DoesNotContain("Take(item!!)", printed[0])
+        Assert.Contains("Item Node?", printed[0])
+        Assert.Contains("Take(item)", printed[0])
+        Assert.Contains("Take(node Node?)", printed[0])
+        Assert.Contains("node!!.GetHashCode()", printed[0])
     }
 
     /// Issue #4316 (SpillSequenceSpiller.cs:1087): an unreachable `return null;`
@@ -1175,10 +1578,9 @@ namespace Demo
         Assert.Contains("Cannot convert type 'nil' to 'BoundSpillSequenceExpression'.", ex.Message)
     }
 
-    /// Row 40. Issue #5574: `p` forwards into a parameter that its interface property fixes, so `p`
-    /// is pinned non-null and the call is not bridged with a `p!!` that would throw.
+    /// Row 40. A record parameter and its interface property share the cross-project decision.
     @Fact
-    func EmittedReferencePositionalRecordWithFixedProperty_IsNotTreatedAsWidened() {
+    func EmittedReferencePositionalRecord_WidensWithItsInterface() {
         let library = Compile("Library", NullableContextOptions.Enable, nil, ("Key.cs", `
 namespace Demo
 {
@@ -1216,7 +1618,21 @@ namespace Demo
             )
         )
         Assert.DoesNotContain("p!!", printed)
-        Assert.DoesNotContain("p string?", printed)
+        Assert.Contains("p string?", printed)
+        let libraryTree = library.SyntaxTrees.Single()
+        let libraryContext = TranslationContext(
+            library,
+            library.GetSemanticModel(libraryTree),
+            libraryTree.FilePath,
+            []CSharpCompilation{library, consumer}
+        )
+        let libraryPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(libraryTree.FilePath, libraryTree, library.GetSemanticModel(libraryTree)),
+                libraryContext
+            )
+        )
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(libraryPrinted, "Value string\\?").Count)
     }
 
     /// Row 8: the null argument lives in another project of the run.

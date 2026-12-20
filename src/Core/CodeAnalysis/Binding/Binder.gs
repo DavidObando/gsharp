@@ -7200,6 +7200,8 @@ partial class Binder {
                 case enumSym is EnumSymbol: enumSym.Definition ?? enumSym
                 default: symbolCandidate
             }
+        } else if candidate is MemberInfo memberCandidate {
+            memberCandidate
         } else {
             return
         }
@@ -7398,20 +7400,44 @@ partial class Binder {
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
         info = nil
-        let cache = binderCtx.Services.AttributeUseSiteCache
-        if cache.TryGetValue((target, kind), out info) {
-            return info != nil
+        if target is MemberInfo member {
+            let cache = binderCtx.Services.AttributeUseSiteCache
+            if cache.TryGetValue((member, kind), out info) {
+                return info != nil
+            }
+            let found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+            if !found {
+                info = nil
+            }
+            cache[(member, kind)] = info
+            return found
         }
-        let found = switch target {
-            case symbol is Symbol: KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
-            case member is MemberInfo: KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
-            default: false
+        if target is Symbol symbol {
+            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
         }
-        if !found {
-            info = nil
+        return false
+    }
+
+    private func HasUseSiteAttribute(member MemberInfo) bool {
+        let options = binderCtx.Services.AttributeUseSiteOptions
+        let key = (member, options.EnableTrimAnalyzer, options.EnableAotAnalyzer, options.EnableSingleFileAnalyzer)
+        let cache = binderCtx.Services.AttributeUseSitePresenceCache
+        if cache.TryGetValue(key, out var present) {
+            return present
         }
-        cache[(target, kind)] = info
-        return found
+        var cacheable bool
+        present = KnownAttributes.HasUseSiteAttribute(
+            member,
+            options.EnableTrimAnalyzer,
+            options.EnableAotAnalyzer,
+            options.EnableSingleFileAnalyzer,
+            binderCtx.Services.AttributeUseSiteModuleCache,
+            out cacheable
+        )
+        if present || cacheable {
+            cache[key] = present
+        }
+        return present || !cacheable
     }
 
     private func CallerHasUseSiteAttribute(kind UseSiteAttributeKind, diagnosticId string?) bool {
@@ -7480,6 +7506,19 @@ partial class Binder {
     }
 
     private func QueueUseSite(location TextLocation, target object, displayName string) {
+        let pendingTarget = switch target {
+            case imported is ImportedFunctionSymbol: imported.Method
+            case imported is ImportedConstructorSymbol: imported.Constructor
+            case imported is ImportedClassSymbol: imported.ClassType
+            case imported is ImportedTypeSymbol: imported.Type
+            case field is FieldSymbol when field.ImportedMember is {} member: member
+            case property is PropertySymbol when property.ImportedMember is {} member: member
+            case function is FunctionSymbol when function.ImportedMember is {} member: member
+            default: target
+        }
+        if pendingTarget is MemberInfo member && !HasUseSiteAttribute(member) {
+            return
+        }
         let captured = if useSitePremises is {} capturedPremises && capturedPremises.TryGetValue(
             (location, target),
             out var premise
@@ -7491,7 +7530,7 @@ partial class Binder {
 
         let selection = PendingUseSite(
             location,
-            target,
+            pendingTarget,
             displayName,
             function,
             binderCtx.CurrentContainingType,
@@ -7513,23 +7552,6 @@ partial class Binder {
         let previousOwner = binderCtx.CurrentContainingType
         try {
             for pending in pendingUseSites {
-                let options = binderCtx.Services.AttributeUseSiteOptions
-                if !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Obsolete, out _) &&
-                    !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Experimental, out _) &&
-                    (
-                    !options.EnableTrimAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
-                ) &&
-                    (
-                    !options.EnableAotAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresDynamicCode, out _)
-                ) &&
-                    (
-                    !options.EnableSingleFileAnalyzer ||
-                        !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
-                ) {
-                    continue
-                }
                 function = pending.Context
                 binderCtx.CurrentContainingType = pending.Owner
                 var functionSpan = int32.MaxValue
@@ -9524,6 +9546,48 @@ partial class Binder {
                             sliceDiags(diagStart),
                             getSynthCount() > synthStart,
                             property: prop
+                        )
+                    }
+                }
+            }
+            for ifaceSym in globalScope.Interfaces {
+                for ev in ifaceSym.Events {
+                    if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
+                        BindInterfaceAccessorBody(
+                            parentScope,
+                            ev.AddMethodSymbol!!,
+                            ev.AddBodySyntax!!,
+                            functionBodies,
+                            diagnostics,
+                            requireAllPathsReturn: false
+                        )
+                        deltaRecorder?.RecordMember(
+                            ev.AddMethodSymbol!!,
+                            MemberBindKind.InterfaceEventAdd,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            ev: ev
+                        )
+                    }
+                    if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
+                        BindInterfaceAccessorBody(
+                            parentScope,
+                            ev.RemoveMethodSymbol!!,
+                            ev.RemoveBodySyntax!!,
+                            functionBodies,
+                            diagnostics,
+                            requireAllPathsReturn: false
+                        )
+                        deltaRecorder?.RecordMember(
+                            ev.RemoveMethodSymbol!!,
+                            MemberBindKind.InterfaceEventRemove,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            ev: ev
                         )
                     }
                 }

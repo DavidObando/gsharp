@@ -215,6 +215,106 @@ public static class Demo
         Assert.DoesNotContain("param!!", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func NullableCallReceiver_ArgumentEffectsPrecedeTheNullFailure() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Node { public void Touch(int value) { Demo.Trace += "t"; } public void TouchAll(params int[] values) { } public bool Test(int value) { return true; } }
+public static class Demo {
+    public static string Trace = "";
+    static Node? Missing() { Trace += "r"; return null; }
+    static int Mark() { Trace += "a"; return 1; }
+    static int Replace(ref Node? node) { Trace += "b"; node = new Node(); return 2; }
+    static int Fail() { Trace += "c"; throw new InvalidOperationException(); }
+    public static void Simple(Node? node) { node.Touch(1); }
+    public static string Run() {
+        try { Missing().Touch(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        Node? node = null;
+        try { node.Touch(Replace(ref node)); } catch (NullReferenceException) { Trace += "!"; }
+        node = null;
+        try { node!.Touch(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { node.Touch(Fail()); } catch (InvalidOperationException) { Trace += "?"; }
+        try { node.TouchAll(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { ((node!)).Touch(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        Action<int>? callback = null;
+        try { callback(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        try { callback.Invoke(Mark()); } catch (NullReferenceException) { Trace += "!"; }
+        bool gate = false;
+        if (gate && node.Test(Mark())) Trace += "t";
+        return Trace;
+    }
+}
+`, strictIl: true, expectedOutput: "ra!b!a!c?a!a!a!a!")
+        Assert.DoesNotContain("Missing()!!.Touch(Mark())", printed, StringComparison.Ordinal)
+        Assert.Contains("node!!.Touch(1)", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ConditionalAccess_DeferredReceiverStaysInsideItsGuard() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public class Child { public void Touch(int value) { } }
+public class Holder { public Child? Child; }
+public static class Demo {
+    private static string trace = "";
+    private static int Mark() { trace += "M"; return 1; }
+    public static string Run() {
+        Holder? holder = null;
+        holder?.Child!.Touch(Mark());
+        holder = new Holder();
+        try { holder?.Child!.Touch(Mark()); } catch (NullReferenceException) { trace += "N"; }
+        holder.Child = new Child();
+        holder?.Child!.Touch(Mark());
+        return trace;
+    }
+}
+`, strictIl: true, expectedOutput: "MNM")
+    }
+
+    @Fact
+    func NullableReceiver_ExpressionTreeAndEffectfulArgumentRemainRepresentable() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using System.Linq.Expressions;
+public sealed class Holder { public void Use(Expression<Func<int, int>> selector, int value) { } }
+public static class Demo {
+    private static string log = "";
+    private static int Mark() { log += "m"; return 1; }
+    public static string Run() {
+        Holder? holder = null;
+        try { holder!.Use(x => x + 1, Mark()); } catch (NullReferenceException) { log += "!"; }
+        return log;
+    }
+}
+`, strictIl: true, expectedOutput: "m!")
+        Assert.Contains(".Use((x int32) -> x + 1", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func NullableDelegateMember_ArgumentEffectsPrecedeTheNullFailure() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public class Holder { public Action<int>? Callback; }
+public static class Demo {
+    static string trace = "";
+    static int Mark() { trace += "m"; return 1; }
+    public static string Run() {
+        var holder = new Holder();
+        try { holder.Callback(Mark()); } catch (NullReferenceException) { trace += "!"; }
+        try { holder.Callback.Invoke(Mark()); } catch (NullReferenceException) { trace += "!"; }
+        return trace;
+    }
+}
+`, strictIl: true, expectedOutput: "m!m!")
+        Assert.DoesNotContain("let __spill", printed, StringComparison.Ordinal)
+    }
+
     @Theory
     @InlineData("key == null", "if (!Wrap(ref key)) return \"\";", "Nullable`1", true)
     @InlineData("key == null", "if (Look(in key).Length == 0) return \"\";", "Int32", true)
