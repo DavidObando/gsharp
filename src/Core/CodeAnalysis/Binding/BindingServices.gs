@@ -93,6 +93,8 @@ internal class BindingServices {
     /// workers share the instance of the coordinator.
     var RecordedBodyDiagnostics ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?
 
+    internal var RecordedInterceptionUseSites ConcurrentDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]]?
+
     /// Gets or sets per-member failed-call records collected while binding bodies when
     /// `RecordMemberGroups` is enabled, so fork body reuse replays only reused bodies' failed calls (#6269).
     var RecordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?

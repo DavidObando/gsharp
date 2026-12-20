@@ -162,7 +162,10 @@ internal class InvocationProjection : BoundTreeWalker {
                     if handler != nil {
                         if !handler.Attributes.IsDefaultOrEmpty || handler.Parameters.Any(
                             (parameter ParameterSymbol) -> !parameter.Attributes.IsDefaultOrEmpty ||
-                                parameter.HasExplicitDefaultValue
+                                parameter.HasExplicitDefaultValue ||
+                                parameter.IsScoped ||
+                                parameter.IsVariadic ||
+                                parameter.RefKind == RefKind.RefReadOnly
                         ) {
                             supported = false
                             break
@@ -171,13 +174,37 @@ internal class InvocationProjection : BoundTreeWalker {
                             supported = false
                             break
                         }
+                        let target = argument.Type.StripReferenceNullability(deep: false) as DelegateTypeSymbol
+                        if target != nil && target.Parameters.Any(
+                            (parameter ParameterSymbol) -> parameter.IsScoped ||
+                                parameter.IsVariadic ||
+                                parameter.RefKind == RefKind.RefReadOnly ||
+                                !IsIdentifier(parameter.Name)
+                        ) {
+                            supported = false
+                            break
+                        }
+                        var lambdaParameters = string.Join(
+                            ", ",
+                            handler.Parameters.Select((parameter ParameterSymbol) -> EscapeIdentifier(parameter.Name))
+                        )
+                        if handler.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None) {
+                            // Explicitly typed lambda parameters must match the delegate being cast to,
+                            // not a possibly variant delegate from which the handler was converted.
+                            if target == nil {
+                                supported = false
+                                break
+                            }
+                            lambdaParameters = GsStubRenderer(speller).RenderParameters(
+                                target.Parameters,
+                                includeDefaults: false,
+                                escapeIdentifiers: true
+                            )
+                        }
                         arguments.Add(
-                            "(global::System.Delegate)(" + speller.Spell(argument.Type) + ")((" + string.Join(
-                                ", ",
-                                handler.Parameters.Select(
-                                    (parameter ParameterSymbol) -> EscapeIdentifier(parameter.Name)
-                                )
-                            ) +
+                            "(global::System.Delegate)(" + speller.Spell(argument.Type) +
+                                ")((" +
+                                lambdaParameters +
                                 ") => throw null!)"
                         )
                         continue

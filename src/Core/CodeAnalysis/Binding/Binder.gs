@@ -7110,6 +7110,8 @@ partial class Binder {
     ) { }
 
     private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
+    private let interceptionUseSites List[InterceptionUseSite] = List[InterceptionUseSite]()
+    private let interceptionUseSiteKeys HashSet[string] = HashSet[string](StringComparer.Ordinal)
     private let attributeApplications List[(Attribute BoundAttribute, Context FunctionSymbol?, Owner TypeSymbol?)] =
     List[(BoundAttribute, FunctionSymbol?, TypeSymbol?)]()
     private let expressionUseSites Dictionary[SyntaxNode, (Sites ImmutableArray[PendingUseSite], Order int32)] =
@@ -7519,11 +7521,18 @@ partial class Binder {
         try {
             for pending in pendingUseSites {
                 let options = binderCtx.Services.AttributeUseSiteOptions
-                requiresUseSiteTarget = if pending.Call is {} call &&
-                    (options.EnableTrimAnalyzer || options.EnableAotAnalyzer || options.EnableSingleFileAnalyzer) {
-                    InvocationInterceptorLowerer.SelectedTarget(call, binderCtx.Services.AttributeUseSiteInterceptors)
-                } else {
-                    nil
+                requiresUseSiteTarget = nil
+                if pending.Call is {} call && InvocationInterception.Key(call.Syntax) is {} key {
+                    let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
+                    let target = if !interceptors.IsDefaultOrEmpty {
+                        InvocationInterceptorLowerer.SelectedTarget(call, interceptors)
+                    } else {
+                        default(FunctionSymbol?)
+                    }
+                    if interceptionUseSiteKeys.Add(key) {
+                        interceptionUseSites.Add(InterceptionUseSite(key, target))
+                    }
+                    requiresUseSiteTarget = target
                 }
                 let requiresTarget = requiresUseSiteTarget ?? pending.Target
                 if !TryGetUseSiteAttribute(pending.Target, UseSiteAttributeKind.Obsolete, out _) &&
@@ -9252,8 +9261,6 @@ partial class Binder {
                 bodyOptions
             }
             CompilationMeasurements.Count("bodies.full-program-passes")
-            // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
-            // check of the diagnostic-delta gate.
             let recordedBodyDiagnostics = ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
@@ -10317,6 +10324,7 @@ partial class Binder {
             ){
                 OrderedFunctions = orderedFunctions,
                 BodyDiagnostics = recordedBodyDiagnostics,
+                InterceptionUseSites = RetainInterceptionUseSites(parentScope, immutableFunctions),
                 BodyFailedCalls = recordedBodyFailedCalls,
                 RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
                 BodyPassAnonymousTypeCache = bodyPassAnonCache,
@@ -10429,6 +10437,22 @@ partial class Binder {
             return contexts
         }
 
+        private func RetainInterceptionUseSites(
+            bodyScope BoundScope,
+            functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement]
+        ) IReadOnlyDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]]? {
+            let recorded = bodyScope.GetBindingServices().RecordedInterceptionUseSites
+            if recorded == nil {
+                return nil
+            }
+            for entry in recorded {
+                if !functions.ContainsKey(entry.Key) || entry.Value.IsDefaultOrEmpty {
+                    recorded.TryRemove(entry.Key, out _)
+                }
+            }
+            return recorded
+        }
+
         // The scope chain of a body pass over [`globalScope`](paramref): the declarations, the
         // synthesis registries that the declaration pass started, and the body-binding options. A
         // speculative pass (ADR-0227 D4, issue #6128) gets copies of every registry, so it cannot
@@ -10484,6 +10508,17 @@ partial class Binder {
             if !globalScope.HasNativeProtocols {
                 parentScope.GetBindingServices().BodyBindingOptions = bodyOptions
             }
+            // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
+            // check of the diagnostic-delta gate.
+            let recordedInterceptionSites = ConcurrentDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]](
+                ReferenceEqualityComparer.Instance
+            )
+            if bodyOptions.BaseProgram?.InterceptionUseSites is {} previousSites {
+                for entry in previousSites {
+                    recordedInterceptionSites[entry.Key] = entry.Value
+                }
+            }
+            parentScope.GetBindingServices().RecordedInterceptionUseSites = recordedInterceptionSites
             // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
             // check of the diagnostic-delta gate.
             parentScope.GetBindingServices().RecordedBodyDiagnostics = recordedBodyDiagnostics
@@ -10825,6 +10860,9 @@ partial class Binder {
                     VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
                 }
                 binder.FlushPendingUseSites()
+                if parentScope.GetBindingServices().RecordedInterceptionUseSites is {} recordedSites {
+                    recordedSites[member] = binder.interceptionUseSites.ToImmutableArray()
+                }
                 let lowered = if owner == nil {
                     Lowerer.Lower(body, binder.$scope.References)
                 } else {

@@ -854,7 +854,11 @@ class GsStubRenderer {
         }
     }
 
-    internal func RenderParameters(parameters ImmutableArray[ParameterSymbol], includeDefaults bool = true) string {
+    internal func RenderParameters(
+        parameters ImmutableArray[ParameterSymbol],
+        includeDefaults bool = true,
+        escapeIdentifiers bool = false
+    ) string {
         if parameters.IsDefaultOrEmpty {
             return string.Empty
         }
@@ -882,7 +886,13 @@ class GsStubRenderer {
             } else {
                 builder.Append(speller.Spell(parameter.Type)).Append(' ')
             }
-            builder.Append(parameter.Name)
+            builder.Append(
+                if escapeIdentifiers {
+                    EscapeCSharpIdentifier(parameter.Name)
+                } else {
+                    parameter.Name
+                }
+            )
             if includeDefaults &&
                 parameter.HasExplicitDefaultValue &&
                 parameter.RefKind == RefKind.None &&

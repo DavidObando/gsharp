@@ -1,5 +1,6 @@
 package GSharp.Core.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
@@ -38,3 +39,6 @@ internal shared class InvocationInterception {
         return "gsharp-v1:$identity:${call.Identifier.Span.Start.ToString(CultureInfo.InvariantCulture)}"
     }
 }
+
+/// The bound call-site key and the interceptor selected for its use-site diagnostics.
+internal data struct InterceptionUseSite(Key string, Target FunctionSymbol?) { }

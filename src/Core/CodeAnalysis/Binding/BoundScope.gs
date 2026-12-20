@@ -105,11 +105,13 @@ partial class BoundScope {
         bindingServices = BindingServices(){
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
             AttributeUseSiteOptions = GetBindingServices().AttributeUseSiteOptions,
+            AttributeUseSiteInterceptors = GetBindingServices().AttributeUseSiteInterceptors,
             AttributeUseSiteContexts = GetBindingServices().AttributeUseSiteContexts,
             AttributeUseSiteAssemblyAttributes = GetBindingServices().AttributeUseSiteAssemblyAttributes,
             AttributeUseSiteModuleAttributes = GetBindingServices().AttributeUseSiteModuleAttributes,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors,
             RecordedBodyDiagnostics = GetBindingServices().RecordedBodyDiagnostics,
+            RecordedInterceptionUseSites = GetBindingServices().RecordedInterceptionUseSites,
             SpeculativeBodies = GetBindingServices().SpeculativeBodies,
             CallEffectQueryRecorder = GetBindingServices().CallEffectQueryRecorder
         }

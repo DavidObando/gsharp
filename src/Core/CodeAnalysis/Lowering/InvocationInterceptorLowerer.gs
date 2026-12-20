@@ -183,6 +183,23 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         )
             .ToImmutableArray()
 
+        internal func TargetKeys(functions IEnumerable[FunctionSymbol]) HashSet[string] {
+            let keys = HashSet[string](StringComparer.Ordinal)
+            for function in CandidateFunctions(functions) {
+                for attribute in function.Attributes {
+                    let args = attribute.PositionalArguments
+                    if IsInterceptorAttribute(attribute) &&
+                        args.Length == 2 &&
+                        args[0].Value is int32 version &&
+                        version == 1 &&
+                        args[1].Value is string key {
+                        keys.Add(key)
+                    }
+                }
+            }
+            return keys
+        }
+
         internal func SelectedTarget(
             call BoundCallOperationExpression,
             functions IEnumerable[FunctionSymbol]

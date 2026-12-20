@@ -26,7 +26,8 @@ Methods with conditional nullability or other code-analysis flow-contract attrib
 It reports GS0650 for duplicate, stale, unsupported, or incompatible mappings.
 The host reports GS9210 when it cannot map an intercepted projected location.
 The current implementation supports only the call and signature shapes that it validates; it does not claim general C# interceptor compatibility.
-It omits delegate witnesses for method groups, open types, unrecoverable handlers, or handlers with parameter attributes or defaults, or variant delegate aliases, rather than projecting a different handler contract.
+It omits delegate witnesses for method groups, open types, unrecoverable handlers, or handlers with parameter attributes, defaults, scoped or variadic parameters, or unsupported by-reference signatures.
+Supported by-reference witnesses use the target delegate's parameter types and modifiers; ordinary variant delegate conversions preserve their declared target type.
 It also omits pointer witnesses and types that cannot be safely spelled or parsed in the projected C#.
 The original call remains unchanged in those cases. Calls in field, static, and base-constructor initializers are not projected or intercepted.
 
@@ -34,6 +35,7 @@ The original call remains unchanged in those cases. Calls in field, static, and 
 
 Invocation-driven generators can observe supported calls and replace them at execution.
 Editing a source file invalidates its mapped locations and requires generator execution again.
+Incremental binding records call-site dependencies on interceptor targets and rebinds callers when mappings or targets change.
 The mapping order is deterministic for the same source inputs.
 ASP.NET request-delegate generator output still requires [#6623](https://github.com/DavidObando/gsharp/issues/6623) and [#6624](https://github.com/DavidObando/gsharp/issues/6624).
 NativeAOT acceptance remains open in [#6605](https://github.com/DavidObando/gsharp/issues/6605).

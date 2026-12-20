@@ -391,6 +391,293 @@ class InterceptsLocationAttribute : Attribute {
         }
     }
 
+    @Theory
+    @InlineData("ref")
+    @InlineData("out")
+    @InlineData("in")
+    func ProjectedDelegateArgument_PreservesParameterModifiers(modifier string) {
+        let source = "package App\nimport System\nimport GSharp.GeneratorHost.Tests\n" +
+            "delegate Handler(" +
+            modifier +
+            " value int32);\n" +
+            "func Run() {\n    let handler Handler = (" +
+            modifier +
+            " value int32) -> { " +
+            (
+            if modifier == "out" {
+                "value = 1"
+            } else {
+                "let _ = value"
+            }
+        ) +
+            " }\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.Contains("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(projection))
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+            .AddReferences(MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location))
+        Assert.DoesNotContain(
+            roslyn.GetDiagnostics(),
+            (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+        )
+    }
+
+    @Theory
+    @InlineData("xs ...int32", "xs.Length", "int32")
+    @InlineData("scoped ref value int32", "{ value = 1 }", "")
+    func ProjectedDelegateArgument_OmitsUnsupportedParameterContracts(parameters string, body string, result string) {
+        let source = "package App\nimport System\nimport GSharp.GeneratorHost.Tests\n" +
+            "delegate Handler(" +
+            parameters +
+            ") " +
+            result +
+            ";\n" +
+            "func Run() {\n    let handler Handler = (" +
+            parameters +
+            ") -> " +
+            body +
+            "\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))){
+            IsLibrary = true
+        }
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(),
+            (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+        )
+        let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+        Assert.DoesNotContain("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("edit")
+    @InlineData("add")
+    @InlineData("remove")
+    @InlineData("retarget")
+    @InlineData("duplicate")
+    @InlineData("signature")
+    func IncrementalInterceptorEdit_RefreshesCallerDiagnostics(kind string) {
+        let source = `package App
+shared class Origin { public func Original(value int32) int32 -> value }
+func First() int32 -> Origin.Original(1)
+func Second() int32 -> Origin.Original(2)`
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let calls = caller.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]().ToArray()
+        let first = InvocationInterception.Key(calls[0])!!
+        let second = InvocationInterception.Key(calls[1])!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let location = (key string) -> "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n"
+        let risk = "@System.Diagnostics.CodeAnalysis.RequiresDynamicCode(\"aot\")\n"
+        let beforeAttributes = switch kind {
+            case "edit": location(first)
+            case "add": risk
+            case "remove", "duplicate", "signature": location(first) + risk
+            default: location(second) + risk
+        }
+        let afterAttributes = switch kind {
+            case "edit": location(first) + risk
+            case "add": location(first) + risk
+            case "remove": risk
+            default: location(first) + risk
+        }
+        let wrap = (attributes string) -> "package Generated\nshared class Interceptor {\n" +
+            attributes +
+            "public func Replace(value int32) int32 -> value\n}"
+        let before = GsSyntaxTree.Parse(SourceText.From(wrap(beforeAttributes), "Interceptor.gs"))
+        var afterSource = wrap(afterAttributes)
+        if kind == "duplicate" {
+            afterSource = afterSource.Replace(
+                "\n}",
+                "\n" + location(first) + "public func Other(value int32) int32 -> value\n}"
+            )
+        } else if kind == "signature" {
+            afterSource = afterSource.Replace("value int32) int32 -> value", "value string) int32 -> 0")
+        }
+        let after = GsSyntaxTree.Parse(SourceText.From(afterSource, "Interceptor.gs"))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let original = GsCompilation(references, caller, declaration, before){
+            IsLibrary = true,
+            EnableAotAnalyzer = true,
+            SeverityOptions = GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions().WithTreatWarningsAsErrors(true)
+        }
+        let beforeDiagnostics = original
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+            .ToArray()
+        Assert.Equal(
+            if kind == "remove" || kind == "retarget" || kind == "duplicate" || kind == "signature" {
+                1
+            } else {
+                0
+            },
+            beforeDiagnostics.Length
+        )
+        using let fork = original.Fork(before, after)
+        let actual = fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050").ToArray()
+        Assert.Equal(
+            GSharp.Core.CodeAnalysis.Compilation.IncrementalReuseKind.MemberLevelReuse,
+            fork.IncrementalReuse!!.Kind
+        )
+        Assert.True(fork.IncrementalReuse!!.DependentBodyCount > 0)
+        using let fresh = GsCompilation(references, caller, declaration, after){
+            IsLibrary = true,
+            EnableAotAnalyzer = true,
+            SeverityOptions = GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions().WithTreatWarningsAsErrors(true)
+        }
+        let expected = fresh
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+            .ToArray()
+        Assert.Equal(
+            if kind == "remove" || kind == "duplicate" || kind == "signature" {
+                0
+            } else {
+                1
+            },
+            expected.Length
+        )
+        Assert.Equal(
+            expected.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start),
+            actual.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start)
+        )
+        Assert.All(actual, (d GSharp.Core.CodeAnalysis.Diagnostic) -> Assert.True(d.IsError))
+        if kind == "add" {
+            let removed = GsSyntaxTree.Parse(SourceText.From(wrap(risk), "Interceptor.gs"))
+            using let secondFork = fork.Fork(after, removed)
+            Assert.DoesNotContain(
+                secondFork.GetDiagnostics(),
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050"
+            )
+        }
+    }
+
+    @Fact
+    func IncrementalInterceptorEdit_RebindsDeclarationInitializers() {
+        let source = `package App
+shared class Origin { public func Original(value int32) int32 -> value }
+var result = Origin.Original(1)`
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = caller.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]().Single()
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let risk = "@System.Diagnostics.CodeAnalysis.RequiresDynamicCode(\"aot\")\n"
+        let location = "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n"
+        let wrap = (attributes string) -> "package Generated\nshared class Interceptor {\n" +
+            attributes +
+            "public func Replace(value int32) int32 -> value\n}"
+        let before = GsSyntaxTree.Parse(SourceText.From(wrap(risk), "Interceptor.gs"))
+        let after = GsSyntaxTree.Parse(SourceText.From(wrap(location + risk), "Interceptor.gs"))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let original = GsCompilation(references, caller, declaration, before){
+            IsLibrary = true,
+            EnableAotAnalyzer = true
+        }
+        Assert.DoesNotContain(original.GetDiagnostics(), (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+        using let fork = original.Fork(before, after)
+        using let fresh = GsCompilation(references, caller, declaration, after){
+            IsLibrary = true,
+            EnableAotAnalyzer = true
+        }
+        let expected = Assert.Single(
+            fresh.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+        )
+        let actual = Assert.Single(
+            fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+        )
+        Assert.Equal(expected.Location.Span.Start, actual.Location.Span.Start)
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func IncrementalCallerFileEdit_RefreshesLocationIdentity(targetNewFile bool) {
+        let source = `package App
+shared class Origin { public func Original(value int32) int32 -> value }
+func First() int32 -> Origin.Original(1)
+func Other() int32 -> 0`
+        let before = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let after = GsSyntaxTree.Parse(SourceText.From(source.Replace("-> 0", "-> 1"), "Input.gs"))
+        let targetTree = if targetNewFile {
+            after
+        } else {
+            before
+        }
+        let call = targetTree.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]().Single()
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let interceptor = GsSyntaxTree.Parse(
+            SourceText.From(
+                "package Generated\nshared class Interceptor {\n" +
+                    "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
+                    key +
+                    "\")\n" +
+                    "@System.Diagnostics.CodeAnalysis.RequiresDynamicCode(\"aot\")\n" +
+                    "public func Replace(value int32) int32 -> value\n}",
+                "Interceptor.gs"
+            )
+        )
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let original = GsCompilation(references, before, declaration, interceptor){
+            IsLibrary = true,
+            EnableAotAnalyzer = true
+        }
+        let originalDiagnostics = original
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+            .ToArray()
+        Assert.Equal(
+            if targetNewFile {
+                0
+            } else {
+                1
+            },
+            originalDiagnostics.Length
+        )
+        using let fork = original.Fork(before, after)
+        let actual = fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050").ToArray()
+        using let fresh = GsCompilation(references, after, declaration, interceptor){
+            IsLibrary = true,
+            EnableAotAnalyzer = true
+        }
+        let expected = fresh
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050")
+            .ToArray()
+        Assert.Equal(
+            if targetNewFile {
+                1
+            } else {
+                0
+            },
+            expected.Length
+        )
+        Assert.Equal(
+            expected.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start),
+            actual.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start)
+        )
+    }
+
     @Fact
     func ProjectedDelegateArgument_ResolvesTheBoundOverload() {
         let source = `package App
@@ -446,8 +733,14 @@ func Run() {
         )
         let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
         Assert.Contains("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+        let roslyn = CSharpCompilation
+            .Create("Projection")
+            .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(projection))
+            .AddReferences(CSharpProjectLoader.RuntimeReferences())
+            .AddReferences(MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location))
         Assert.DoesNotContain(
-            CSharpSyntaxTree.ParseText(projection).GetDiagnostics(),
+            roslyn.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
         )
     }
