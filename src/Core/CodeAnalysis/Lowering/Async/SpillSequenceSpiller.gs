@@ -3760,7 +3760,7 @@ shared class SpillSequenceSpiller {
                     structLiteral,
                     structLiteral.CopySource,
                     func (source BoundExpression) BoundExpression {
-                        return BoundStructLiteralExpression(
+                        return structLiteral.Rebuild(
                             nil,
                             structLiteral.StructType,
                             structLiteral.Initializers,
@@ -3798,7 +3798,7 @@ shared class SpillSequenceSpiller {
                         BoundVariableDeclaration(
                             nil,
                             receiver,
-                            BoundStructLiteralExpression(
+                            structLiteral.Rebuild(
                                 nil,
                                 structLiteral.StructType,
                                 structLiteral
@@ -3881,7 +3881,7 @@ shared class SpillSequenceSpiller {
                 let original = structLiteral.Initializers[i]
                 initializers.Add(original with{Value = spilledValues[i]})
             }
-            let value = BoundStructLiteralExpression(
+            let value = structLiteral.Rebuild(
                 nil,
                 structLiteral.StructType,
                 initializers.ToImmutable(),
