@@ -5090,18 +5090,22 @@ internal shared class ObliviousNullabilityAnalyzer {
     // least key of its alias class (its assembly key, the linked-source path key,
     // and the source declaration an emitted-reference key resolves to).
     private func CanonicalNullArgumentKey(key string, run NullArgumentRun) string {
-        if key.StartsWith("element:", StringComparison.Ordinal) {
-            let canonical = "element:" + CanonicalNullArgumentKey(key.Substring(8), run)
-            run.Canonical[key] = canonical
-            return canonical
+        var baseKey = key
+        let originalKey = baseKey
+        var prefix = ""
+        while baseKey.StartsWith("element:", StringComparison.Ordinal) {
+            prefix += "element:"
+            baseKey = baseKey.Substring(8)
         }
-        if run.Canonical.TryGetValue(key, out var known) {
-            return known
+        if run.Canonical.TryGetValue(baseKey, out var known) {
+            let result = prefix + known
+            run.Canonical[originalKey] = result
+            return result
         }
         let members = List[string]()
         let seen = HashSet[string](StringComparer.Ordinal)
         let pending = Stack[string]()
-        pending.Push(key)
+        pending.Push(baseKey)
         while pending.Count != 0 {
             let current = pending.Pop()
             if !seen.Add(current) {
@@ -5133,7 +5137,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         for member in members {
             run.Canonical[member] = canonical
         }
-        return canonical
+        let result = prefix + canonical
+        run.Canonical[originalKey] = result
+        return result
     }
 
     // Issue #5574: the widened declarations of a run, as a greatest fixed point.
@@ -5352,7 +5358,13 @@ internal shared class ObliviousNullabilityAnalyzer {
         let Visit = func (owner Compilation, nodes sequence[SyntaxNode], names HashSet[string], indexers bool) {
             var model SemanticModel? = nil
             for node in nodes {
-                if readsPositional && (node is SingleVariableDesignationSyntax || node is IdentifierNameSyntax) {
+                if readsPositional &&
+                    (
+                    node is SingleVariableDesignationSyntax ||
+                        node is IdentifierNameSyntax ||
+                        node is MemberAccessExpressionSyntax ||
+                        node is ElementAccessExpressionSyntax
+                ) {
                     model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, node.SyntaxTree)
                     CollectNullArgumentDeconstructedReads(node, model, run, candidates, reads)
                 }
@@ -5423,15 +5435,25 @@ internal shared class ObliviousNullabilityAnalyzer {
         } else {
             model.GetDeclaredSymbol(target)
         }
-        if source == nil || NullArgumentKeys(source) is not{Count: > 0} keys || destination is not ILocalSymbol local {
+        if source == nil || NullArgumentKeys(source) is not{Count: > 0} keys {
             return
         }
         let candidate = CanonicalNullArgumentKey(keys[0], run)
         if !candidates.Contains(candidate) {
             return
         }
-        if target is IdentifierNameSyntax {
-            AddNullArgumentRead(reads, candidate, ClassifyNullArgumentSlot(local, model, run))
+        let conversion = DeconstructedElementConversionOperator(target, model)
+        if conversion != nil || target is ExpressionSyntax || destination is not ILocalSymbol {
+            let classified = ClassifyNullArgumentSlot(
+                conversion?.Parameters.FirstOrDefault() ?? destination,
+                model,
+                run
+            )
+            RecordNullArgumentRead(reads, candidate, classified, run)
+            return
+        }
+        if destination is not ILocalSymbol local {
+            return
         }
         let enclosing = target.Ancestors().FirstOrDefault(
             (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
@@ -5450,16 +5472,66 @@ internal shared class ObliviousNullabilityAnalyzer {
             if name == target {
                 continue
             }
-            let classified = ClassifyNullArgumentRead(name, model, run)
-            AddNullArgumentRead(reads, candidate, classified)
-            if !classified.Safe && classified.Slot is {} slot && run.Slots.ContainsKey(slot) {
-                if !run.Forwarding.TryGetValue(candidate, out var targets) {
-                    targets = HashSet[string](StringComparer.Ordinal)
-                    run.Forwarding[candidate] = targets
-                }
-                targets.Add(slot)
+            if DeconstructedElementDeclaration(name, model, compilations) != nil {
+                continue
+            }
+            RecordNullArgumentRead(reads, candidate, ClassifyNullArgumentRead(name, model, run), run)
+        }
+    }
+
+    private func RecordNullArgumentRead(
+        reads Dictionary[string, List[(Safe bool, Slot string?)]],
+        candidate string,
+        classified(Safe bool, Slot string?),
+        run NullArgumentRun
+    ) {
+        AddNullArgumentRead(reads, candidate, classified)
+        if !classified.Safe && classified.Slot is {} slot && run.Slots.ContainsKey(slot) {
+            if !run.Forwarding.TryGetValue(candidate, out var targets) {
+                targets = HashSet[string](StringComparer.Ordinal)
+                run.Forwarding[candidate] = targets
+            }
+            targets.Add(slot)
+        }
+    }
+
+    private func OuterNullArgumentValue(expression ExpressionSyntax, unwrapSuppressions bool = true) ExpressionSyntax {
+        var value = expression
+        while true {
+            if value.Parent is ParenthesizedExpressionSyntax parenthesized {
+                value = parenthesized
+            } else if unwrapSuppressions &&
+                value.Parent is PostfixUnaryExpressionSyntax suppression &&
+                suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression) {
+                value = suppression
+            } else {
+                return value
             }
         }
+    }
+
+    private func ClassifyNullArgumentCollectionSlot(slot ISymbol?, model SemanticModel, run NullArgumentRun)(
+        Safe bool,
+        Slot string?
+    ) {
+        let original = NullArgumentCollectionElementDeclaration(slot)
+        let element = NullArgumentCollectionElementType(original)
+        if element == nil || NullabilityImportAdapter.IsDeclaredNullable(element) {
+            return (true, default(string?))
+        }
+        if original is IParameterSymbol{IsParams: true} parameter &&
+            IsNullArgumentCandidate(parameter) &&
+            IsEmittedByRun(parameter, run.Members) &&
+            NullArgumentKeys(parameter) is {Count: > 0} paramsKeys {
+            return (false, RegisterNullArgumentSlot(parameter, paramsKeys[0], run))
+        }
+        if original != nil &&
+            IsNullArgumentCollectionElementCandidate(original) &&
+            IsEmittedByRun(original, run.Members) &&
+            NullArgumentCollectionElementKeys(original) is {Count: > 0} keys {
+            return (false, RegisterNullArgumentElementSlot(original, keys[0], run))
+        }
+        return (false, default(string?))
     }
 
     private func CollectNullArgumentRead(
@@ -5487,17 +5559,49 @@ internal shared class ObliviousNullabilityAnalyzer {
                     collectionCall.Expression == collectionValue {
                     collectionValue = collectionCall
                 }
+                collectionValue = OuterNullArgumentValue(collectionValue)
                 if collectionValue.Parent is ElementAccessExpressionSyntax element &&
                     element.Expression == collectionValue {
-                    let classified = ClassifyNullArgumentRead(element, model, run)
-                    AddNullArgumentRead(reads, elementCandidate, classified)
-                    if !classified.Safe && classified.Slot is {} slot && run.Slots.ContainsKey(slot) {
-                        if !run.Forwarding.TryGetValue(elementCandidate, out var targets) {
-                            targets = HashSet[string](StringComparer.Ordinal)
-                            run.Forwarding[elementCandidate] = targets
-                        }
-                        targets.Add(slot)
-                    }
+                    RecordNullArgumentRead(reads, elementCandidate, ClassifyNullArgumentRead(element, model, run), run)
+                } else if collectionValue.Parent is ArgumentSyntax argument && model.GetOperation(
+                    argument
+                ) is IArgumentOperation passed {
+                    RecordNullArgumentRead(
+                        reads,
+                        elementCandidate,
+                        ClassifyNullArgumentCollectionSlot(passed.Parameter, model, run),
+                        run
+                    )
+                } else if collectionValue.Parent is ReturnStatementSyntax returned &&
+                    ReturnOwner(returned) is {} owner {
+                    RecordNullArgumentRead(
+                        reads,
+                        elementCandidate,
+                        ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run),
+                        run
+                    )
+                } else if collectionValue.Parent is ArrowExpressionClauseSyntax arrow && arrow.Parent is {} owner {
+                    RecordNullArgumentRead(
+                        reads,
+                        elementCandidate,
+                        ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run),
+                        run
+                    )
+                } else if collectionValue.Parent is EqualsValueClauseSyntax equals && equals.Parent is {} owner {
+                    RecordNullArgumentRead(
+                        reads,
+                        elementCandidate,
+                        ClassifyNullArgumentCollectionSlot(model.GetDeclaredSymbol(owner), model, run),
+                        run
+                    )
+                } else if collectionValue.Parent is AssignmentExpressionSyntax assignment &&
+                    assignment.Right == collectionValue {
+                    RecordNullArgumentRead(
+                        reads,
+                        elementCandidate,
+                        ClassifyNullArgumentCollectionSlot(model.GetSymbolInfo(assignment.Left).Symbol, model, run),
+                        run
+                    )
                 }
             }
         }
@@ -5520,6 +5624,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return
             }
             expression = invocation
+        }
+        if DeconstructedElementDeclaration(
+            expression,
+            model,
+            run.Members.Select((graph NullArgumentGraph) -> cast[CSharpCompilation](graph.Owner)).ToArray()
+        ) != nil {
+            return
         }
         let collectionCreation = expression
             .Ancestors()
@@ -5729,6 +5840,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         var current SyntaxNode = target
         var climbing = true
         while climbing {
+            if current is ExpressionSyntax expression {
+                current = OuterNullArgumentValue(expression)
+            }
             switch current.Parent {
                 case nested is ParenthesizedVariableDesignationSyntax when current is VariableDesignationSyntax variable {
                     indexes.Insert(0, nested.Variables.IndexOf(variable))
@@ -5933,7 +6047,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         run NullArgumentRun,
         localSafety Dictionary[ISymbol, bool]? = nil
     )(Safe bool, Slot string?) {
-        var value SyntaxNode = expression
+        var value SyntaxNode = OuterNullArgumentValue(expression)
         let unsafe = (false, default(string?))
         // A read that a null test guards never sees the null, in C# or in G#.
         if IsNullGuardDominatedRead(expression, model) {
@@ -5948,8 +6062,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 conversionOperator.Parameters.Length > 0 {
                 return ClassifyNullArgumentSlot(conversionOperator.Parameters[0], model, run, localSafety)
             }
-            if value.Parent is ParenthesizedExpressionSyntax parenthesized {
-                value = parenthesized
+            if value is ExpressionSyntax wrapped && OuterNullArgumentValue(wrapped) is {} outer && outer != value {
+                value = outer
                 continue
             }
             if value.Parent is SwitchExpressionArmSyntax arm &&
@@ -6872,15 +6986,16 @@ internal shared class ObliviousNullabilityAnalyzer {
         return switch original {
             case local is ILocalSymbol: local.DeclaringSyntaxReferences.Length != 0
             case parameter is IParameterSymbol: parameter.RefKind == RefKind.None &&
-                parameter.ContainingSymbol is IMethodSymbol{
-                IsVirtual: false,
-                IsAbstract: false,
-                MethodKind: MethodKind.Constructor or MethodKind.Ordinary
-            } owner &&
+                parameter.ContainingSymbol is IMethodSymbol owner &&
+                !owner.IsVirtual &&
+                !owner.IsAbstract &&
+                (owner.MethodKind == MethodKind.Constructor || owner.MethodKind == MethodKind.Ordinary) &&
                 !IsSignatureFixedByAnotherDeclaration(parameter) &&
                 (
                 PositionalProperty(parameter, owner) is not{} positional ||
-                    IsNullArgumentCollectionElementCandidate(positional)
+                    !positional.IsVirtual &&
+                    !positional.IsAbstract &&
+                    !IsSignatureFixedByAnotherDeclaration(positional)
             )
             case method is IMethodSymbol: method.MethodKind == MethodKind.Ordinary &&
                 !method.IsAsync &&
@@ -6953,7 +7068,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         creation BaseObjectCreationExpressionSyntax,
         model SemanticModel
     ) ISymbol? {
-        if creation.Parent is EqualsValueClauseSyntax equals {
+        let value = OuterNullArgumentValue(creation)
+        if value.Parent is EqualsValueClauseSyntax equals {
             if equals.Parent is VariableDeclaratorSyntax variable {
                 return model.GetDeclaredSymbol(variable)
             }
@@ -6961,13 +7077,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return model.GetDeclaredSymbol(property)
             }
         }
-        if creation.Parent is ReturnStatementSyntax returned && ReturnOwner(returned) is {} owner {
+        if value.Parent is ReturnStatementSyntax returned && ReturnOwner(returned) is {} owner {
             return model.GetDeclaredSymbol(owner)
         }
-        if creation.Parent is ArrowExpressionClauseSyntax arrow && arrow.Parent is {} owner {
+        if value.Parent is ArrowExpressionClauseSyntax arrow && arrow.Parent is {} owner {
             return model.GetDeclaredSymbol(owner)
         }
-        if creation.Parent is AssignmentExpressionSyntax assignment && assignment.Right == creation {
+        if value.Parent is AssignmentExpressionSyntax assignment && assignment.Right == value {
             return model.GetSymbolInfo(assignment.Left).Symbol
         }
         return nil
@@ -7271,6 +7387,18 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return false
             }
         }
+    }
+
+    /// A literal or concrete reference default is authored nil, not a checked dereference.
+    func IsAuthoredNullValue(model SemanticModel, expression ExpressionSyntax) bool {
+        let value = Unwrap(expression, unwrapSuppressions: true)
+        if value.IsKind(SyntaxKind.NullLiteralExpression) {
+            return true
+        }
+        let type = TranslationContext.GetRawCSharpExpressionType(model, value, RawRoslynTypeReason.PrePassAnalysis)
+        return (value is DefaultExpressionSyntax || value.IsKind(SyntaxKind.DefaultLiteralExpression)) &&
+            type?.IsReferenceType == true &&
+            type is not ITypeParameterSymbol
     }
 
     // The semantic half of `ArgumentWritesNull`: `default(int)` boxed into an

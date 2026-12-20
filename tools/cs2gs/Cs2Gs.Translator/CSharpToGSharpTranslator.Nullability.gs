@@ -3727,10 +3727,10 @@ partial class CSharpToGSharpTranslator {
                     (reference SyntaxReference) -> this.context.Compilation.ContainsSyntaxTree(reference.SyntaxTree)
                 )
             )
-            // Issue #5508: a member another project of THIS run emits, seen here
-            // through that project's reference assembly, carries the widening the
-            // producer decided from the same run-wide evidence.
-            if !targetDeclaredInThisCompilation && ObliviousNullabilityAnalyzer.IsNullArgumentTarget(
+            // Issue #5508: every declaration this run emits carries the shared
+            // widening decision, including same-project stores and reads through
+            // another project's emitted reference.
+            if ObliviousNullabilityAnalyzer.IsNullArgumentTarget(
                 this.context.Compilation,
                 targetSymbol,
                 this.context.RepositoryCompilations ?? this.context.SiblingCompilations

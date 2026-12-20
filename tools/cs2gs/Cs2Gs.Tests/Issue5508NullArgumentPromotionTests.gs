@@ -166,9 +166,9 @@ namespace Demo
         Assert.DoesNotContain("Parent Frame?", printed[0])
     }
 
-    /// Row 6: `parent!` is the author's assertion, not a forward.
+    /// Suppression is erased when the source destination joins the widening closure.
     @Fact
-    func NullForgivenForward_DoesNotPromoteStoredSlot() {
+    func NullForgivenForward_PromotesTheStoredSlotWithoutThrowing() {
         let printed = TranslateEnabled(("Holder.cs", `
 namespace Demo
 {
@@ -181,7 +181,8 @@ namespace Demo
     }
 }`))
         Assert.Contains("node Node?", printed[0])
-        Assert.DoesNotContain("Stored Node?", printed[0].Replace("  ", " "))
+        Assert.Contains("Stored Node?", printed[0].Replace("  ", " "))
+        Assert.DoesNotContain("node!!", printed[0])
     }
 
     /// Row 7: a virtual member does not own a signature its overrides share.

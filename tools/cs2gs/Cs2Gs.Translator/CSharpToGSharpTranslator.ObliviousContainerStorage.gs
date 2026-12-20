@@ -995,11 +995,7 @@ partial class CSharpToGSharpTranslator {
                     paramsParameter,
                     this.context.RepositoryCompilations ?? this.context.SiblingCompilations
                 ) ||
-                    ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
-                    this.context.Compilation,
-                    sink,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-                )
+                    this.ObliviousContainerPositions(sink)?.Contains("0") == true
             ) {
                 positions.Add("0")
             }
@@ -6079,6 +6075,7 @@ partial class CSharpToGSharpTranslator {
                     (Creation AnonymousObjectCreationExpressionSyntax, Properties[]IPropertySymbol, Model SemanticModel)
                 ]
             ](System.StringComparer.Ordinal)
+            let widenedDeclarations = HashSet[ISymbol](SymbolEqualityComparer.Default)
             for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
                 let tree = root.SyntaxTree
                 let model = this.context.GetOwnedSemanticModel(tree, cast[CSharpCompilation](compilation))
@@ -6093,10 +6090,7 @@ partial class CSharpToGSharpTranslator {
                             declaration,
                             this.context.RepositoryCompilations ?? this.context.SiblingCompilations
                         ) {
-                            let seeded = ObliviousPositionSet()
-                            seeded.Nullable.Add("0")
-                            let key = SignatureKey(flow, UnreducedDefinition(declaration), compilation) ?? declaration
-                            AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                            widenedDeclarations.Add(declaration)
                         }
                     }
                     if node is ExpressionSyntax exprNode &&
@@ -6431,6 +6425,15 @@ partial class CSharpToGSharpTranslator {
             // pre-seeded with nullable element position "0".
             let covariantExemptArrays = HashSet[ISymbol](SymbolEqualityComparer.Default)
             flow.FrozenContainers = this.ComputeFrozenContainers(flow, edges, compilation, covariantExemptArrays)
+            for declaration in widenedDeclarations {
+                let key = SignatureKey(flow, UnreducedDefinition(declaration), compilation) ?? declaration
+                if !IsFrozenContainerPosition(flow.FrozenContainers, declaration, "0") &&
+                    !IsFrozenContainerPosition(flow.FrozenContainers, key, "0") {
+                    let seeded = ObliviousPositionSet()
+                    seeded.Nullable.Add("0")
+                    AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                }
+            }
             for group in anonymousGroups.Values {
                 let propertyCount = group[0].Properties.Length
                 let mergedByItem = List[IReadOnlyList[GTypeReference]](group.Count)

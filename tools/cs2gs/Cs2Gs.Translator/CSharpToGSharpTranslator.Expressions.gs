@@ -27557,12 +27557,14 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpLocalType(widenedLocal, RawRoslynTypeReason.SyntaxDispatch),
                     widenedLocal
                 )
-                case field is IFieldSymbol when NullabilityImportAdapter.IsDeclaredNullable(
-                    TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch)
-                ): (TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch), field)
-                case property is IPropertySymbol when NullabilityImportAdapter.IsDeclaredNullable(
-                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch)
-                ): (TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch), property)
+                case field is IFieldSymbol: (
+                    TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.SyntaxDispatch),
+                    field
+                )
+                case property is IPropertySymbol: (
+                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.SyntaxDispatch),
+                    property
+                )
                 default: this.FindContextualValueTarget(value)
             }
         }

@@ -481,6 +481,142 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
+    @Fact
+    func PositionalCollectionContract_DoesNotReenterItsConstructorParameter() {
+        let compilation = CompileFiles("App", nil, ("Record.cs", `
+using System.Collections.Generic;
+public record Entry(List<string> Items);
+public static class Use {
+    static int Count(string value) => value == null ? 0 : 1;
+    public static int Run() => new Entry(new List<string> { "x" }).Items.Count + Count(null!);
+}`))
+        let printed = TranslateFile(compilation, "Record.cs", []CSharpCompilation{compilation})
+        Assert.Contains("Items List[string]", printed)
+        Assert.Equal("1", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func SuppressedSourceStore_WidensWithoutAddingARuntimeCheck() {
+        let compilation = CompileFiles("App", nil, ("Holder.cs", `
+public class Node { }
+public class Holder {
+    public Holder(Node value) { Stored = value!; }
+    public Node Stored { get; }
+}
+public static class Use {
+    public static string Run() => new Holder(default(Node)!).Stored == null ? "nil" : "value";
+}`))
+        let printed = TranslateFile(compilation, "Holder.cs", []CSharpCompilation{compilation})
+        Assert.Contains("Stored Node?", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("nil", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func ImportedFixedCollectionConsumer_KeepsSourceElementsAndConstructionPinned() {
+        let library = CompileFiles("Library", nil, ("Library.cs", `
+using System.Collections.Generic;
+public class Node { }
+public static class Sink {
+    public static string Take(List<Node> items) => items[0] == null ? "nil" : "value";
+}`))
+        let image = MemoryStream()
+        Assert.True(library.Emit(image).Success)
+        image.Position = 0
+        let app = CompileFiles("App", MetadataReference.CreateFromStream(image), ("Use.cs", `
+using System.Collections.Generic;
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    public static string Run() => Sink.Take(Create(default(Node)!));
+}`))
+        let printed = TranslateFile(app, "Use.cs", []CSharpCompilation{app})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal(
+            "nil",
+            CompileAndRun(
+                []string{TranslateFile(library, "Library.cs", []CSharpCompilation{library}), printed},
+                "Use.Run()"
+            ).Trim()
+        )
+    }
+
+    @Theory
+    @InlineData("field", true)
+    @InlineData("property", true)
+    @InlineData("virtual-property", false)
+    @InlineData("parameter", true)
+    @InlineData("indexer", false)
+    @InlineData("virtual-parameter", false)
+    func DeconstructionDestinations_JoinOrPinTheSharedClosure(kind string, widened bool) {
+        let holder = switch kind {
+            case "field": "public class Holder { public Node Value; }"
+            case "property": "public class Holder { public Node Value { get; set; } }"
+            case "virtual-property": "public class Holder { public virtual Node Value { get; set; } }"
+            case "indexer": "public class Holder { public Node Value; public virtual Node this[int index] { get => Value; set => Value = value; } }"
+            default: ""
+        }
+        let store = if kind is "parameter" or "virtual-parameter" {
+            "public class Store { public " +
+                (
+                if kind == "virtual-parameter" {
+                    "virtual "
+                } else {
+                    ""
+                }
+            ) +
+                "string Take(Node value) { int id; (value, id) = new Entry(default(Node)!, 0); return value == null ? \"nil\" : \"value\"; } }"
+        } else {
+            "public class Store { public string Take(Node ignored) { var holder = new Holder(); int id; (" +
+                (
+                if kind == "indexer" {
+                    "holder[0]"
+                } else {
+                    "holder.Value"
+                }
+            ) +
+                ", id) = new Entry(default(Node)!, 0); return holder.Value == null ? \"nil\" : \"value\"; } }"
+        }
+        let compilation = CompileFiles(
+            "App",
+            nil,
+            (
+                "Destinations.cs",
+                "public class Node {} public record Entry(Node Item, int Id); " +
+                    holder +
+                    store +
+                    "public static class Use { public static string Run() => new Store().Take(new Node()); }"
+            )
+        )
+        let printed = TranslateFile(compilation, "Destinations.cs", []CSharpCompilation{compilation})
+        Assert.Equal(widened, printed.Contains("Item Node?", StringComparison.Ordinal))
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("nil", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func WrappedCollectionElementReadIntoAFixedConsumer_KeepsTheClosurePinned(suppressed bool) {
+        let call = if suppressed {
+            "(Create(default(Node)!)!)"
+        } else {
+            "((Create(default(Node)!)))"
+        }
+        let compilation = CompileFiles("App", nil, ("Elements.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node item) => "taken"; }
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    public static string Run() => new Sink().Take(` + call + `[0]);
+}`))
+        let printed = TranslateFile(compilation, "Elements.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("[0]!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)
