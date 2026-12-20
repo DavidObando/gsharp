@@ -392,6 +392,210 @@ class InterceptsLocationAttribute : Attribute {
     }
 
     @Theory
+    @InlineData("global", false)
+    @InlineData("global", true)
+    @InlineData("condition", false)
+    @InlineData("condition", true)
+    @InlineData("static", false)
+    @InlineData("static", true)
+    @InlineData("instance", false)
+    @InlineData("instance", true)
+    @InlineData("captured", false)
+    @InlineData("captured", true)
+    @InlineData("loop", false)
+    @InlineData("loop", true)
+    func InterceptedCall_InvalidatesReachableNarrowing(kind string, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = switch kind {
+            case "global": `package App
+var text string? = nil
+func Run() int32 {
+    text = "ok"
+    let n = System.Math.Abs(-1)
+    return text.Length + n
+}
+func Main() { let _ = Run() }`
+            case "condition": `package App
+var text string? = nil
+func Run() bool {
+    text = "ok"
+    return System.Math.Abs(-1) > 0 && text.Length > 0
+}
+func Main() { let _ = Run() }`
+            case "static": `package App
+shared class State { public var Text string? = "ok" }
+func Run(ref text string?) int32 {
+    if text == nil { return 0 }
+    let n = System.Math.Abs(-1)
+    return text.Length + n
+}
+func Use() int32 -> Run(ref State.Text)`
+            case "loop": `package App
+shared class State { public var Text string? = "ok" }
+shared class Calls { public func Touch(value int32) int32 -> value }
+func Run(ref text string?) int32 {
+    if text == nil { return 0 }
+    var result int32 = 0
+    for var i = 0; i < 2; i++ {
+        let n = text.Length
+        result = result + n
+        let ignored = Calls.Touch(-1)
+    }
+    return result
+}
+func Use() int32 -> Run(ref State.Text)`
+            case "captured": `package App
+import System
+shared class State { public var Callback Action? = nil }
+func Run() int32 {
+    var text string? = "ok"
+    State.Callback = func() { text = nil }
+    if text == nil { return 0 }
+    let n = Math.Abs(-1)
+    return text.Length + n
+}`
+            default: `package App
+class Box { public var Item string? = nil }
+shared class State { public var Box Box = Box{} }
+func Run(ref text string?) int32 {
+    if text == nil { return 0 }
+    let n = System.Math.Abs(-1)
+    return text.Length + n
+}
+func Use() int32 -> Run(ref State.Box.Item)`
+        }
+        let assignment = switch kind {
+            case "global", "condition": "text = nil"
+            case "static", "loop": "State.Text = nil"
+            case "captured": "if State.Callback is {} callback { callback() }"
+            default: "State.Box.Item = nil"
+        }
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = caller
+            .Root
+            .DescendantNodesAndSelf()
+            .OfType[GsCallExpressionSyntax]()
+            .First(
+            (node GsCallExpressionSyntax) -> node
+                .Identifier
+                .ValueText == (
+                if kind == "loop" {
+                    "Touch"
+                } else {
+                    "Abs"
+                }
+            )
+        )
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let prefix = "package App\nshared class Interceptor {\n"
+        let method = "public func Replace(value int32) int32 { " + assignment + "\n return value }\n}"
+        let before = GsSyntaxTree.Parse(SourceText.From(prefix + method, "Interceptor.gs"))
+        let interceptor = GsSyntaxTree.Parse(
+            SourceText.From(
+                prefix + "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" + key + "\")\n" + method,
+                "Interceptor.gs"
+            )
+        )
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let original = GsCompilation(references, caller, declaration, before){
+            IsLibrary = kind != "global" && kind != "condition"
+        }
+        using let originalImage = MemoryStream()
+        let originalResult = original.Emit(originalImage)
+        if kind == "captured" {
+            Assert.Contains(originalResult.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+        } else {
+            Assert.True(originalResult.Success, kind + ": " + string.Join("\n", originalResult.Diagnostics))
+            VerifyIl(originalImage.ToArray())
+        }
+        using let changed = GsCompilation(references, caller, declaration, interceptor){
+            IsLibrary = kind != "global" && kind != "condition"
+        }
+        using let image = MemoryStream()
+        let result = changed.Emit(image)
+        Assert.False(result.Success, kind + ": " + string.Join("\n", result.Diagnostics))
+        let expected = result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158").ToArray()
+        Assert.Single(expected)
+        Assert.Single(result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError))
+        Assert.Equal(0, image.Length)
+        using let fork = original.Fork(before, interceptor)
+        let actual = fork.GetDiagnostics().Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158").ToArray()
+        Assert.Equal(
+            expected.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start),
+            actual.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Location.Span.Start)
+        )
+        using let removed = fork.Fork(interceptor, before)
+        let removedErrors = removed
+            .GetDiagnostics()
+            .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158")
+            .ToArray()
+        Assert.Equal(
+            if kind == "captured" {
+                1
+            } else {
+                0
+            },
+            removedErrors.Length
+        )
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func InterceptedCall_PreservesUnreachableLocalNarrowing(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = `package App
+shared class State { public var Text string? = nil }
+func Run(value string?) int32 {
+    var local = value
+    if local == nil { return 0 }
+    let n = System.Math.Abs(-1)
+    return local.Length + n
+}`
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = caller
+            .Root
+            .DescendantNodesAndSelf()
+            .OfType[GsCallExpressionSyntax]()
+            .First((node GsCallExpressionSyntax) -> node.Identifier.ValueText == "Abs")
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let interceptor = GsSyntaxTree.Parse(
+            SourceText.From(
+                "package App\nshared class Interceptor {\n" +
+                    "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
+                    key +
+                    "\")\n" +
+                    "public func Replace(value int32) int32 { State.Text = nil\n return value }\n}",
+                "Interceptor.gs"
+            )
+        )
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let compilation = GsCompilation(references, caller, declaration, interceptor){IsLibrary = true}
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+        VerifyIl(image.ToArray())
+    }
+
+    @Theory
     @InlineData(false, false)
     @InlineData(false, true)
     @InlineData(true, false)

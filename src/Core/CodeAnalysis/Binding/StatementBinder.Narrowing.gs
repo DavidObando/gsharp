@@ -448,7 +448,7 @@ internal partial class StatementBinder {
         (first VariableSymbol, second VariableSymbol) -> MayShareStorage(first, second),
         (variable VariableSymbol) -> NamesClosureAssignedStorage(variable),
         knownStatements,
-        (call BoundExpression, rootType TypeSymbol) -> CallEffectsMayOverwriteRoot(call, rootType),
+        (call BoundExpression, root VariableSymbol?) -> CallMayWrite(call, root),
         binderCtx.References
     )
 
@@ -5892,7 +5892,7 @@ internal partial class StatementBinder {
         private let mayShareStorage((VariableSymbol, VariableSymbol) -> bool)?
         private let isClosureAssigned((VariableSymbol) -> bool)?
         private let knownStatements Dictionary[BoundStatement, StatementEffects]?
-        private let callEffectsMayOverwriteRoot((BoundExpression, TypeSymbol) -> bool)?
+        private let callMayWrite((BoundExpression, VariableSymbol?) -> bool)?
         private let references ReferenceResolver?
         private let callExpressions List[BoundExpression] = List[BoundExpression]()
         private var hasAliasSensitiveOperations bool
@@ -5923,13 +5923,13 @@ internal partial class StatementBinder {
             mayShareStorage((VariableSymbol, VariableSymbol) -> bool)? = nil,
             isClosureAssigned((VariableSymbol) -> bool)? = nil,
             knownStatements Dictionary[BoundStatement, StatementEffects]? = nil,
-            callEffectsMayOverwriteRoot((BoundExpression, TypeSymbol) -> bool)? = nil,
+            callMayWrite((BoundExpression, VariableSymbol?) -> bool)? = nil,
             references ReferenceResolver? = nil
         ) {
             this.knownStatements = knownStatements
             this.mayShareStorage = mayShareStorage
             this.isClosureAssigned = isClosureAssigned
-            this.callEffectsMayOverwriteRoot = callEffectsMayOverwriteRoot
+            this.callMayWrite = callMayWrite
             this.references = references
             Roots = HashSet[VariableSymbol]()
             WritableReferenceRoots = HashSet[VariableSymbol]()
@@ -6354,7 +6354,7 @@ internal partial class StatementBinder {
                     }
                 }
             }
-            if callExpressions.Count > 0 && callEffectsMayOverwriteRoot != nil {
+            if callExpressions.Count > 0 && callMayWrite != nil {
                 let root = StatementBinder.EffectiveMemberRoot(path)
                 if root == nil {
                     return true
@@ -6368,11 +6368,8 @@ internal partial class StatementBinder {
                 let chain = StatementBinder.AliasChain(root)
                 let targetRoot = chain[chain.Count - 1]
                 for call in callExpressions {
-                    if callEffectsMayOverwriteRoot!!(call, root.Type) ||
-                        (
-                        !object.ReferenceEquals(targetRoot, root) &&
-                            callEffectsMayOverwriteRoot!!(call, targetRoot.Type)
-                    ) {
+                    if callMayWrite!!(call, root) ||
+                        (!object.ReferenceEquals(targetRoot, root) && callMayWrite!!(call, targetRoot)) {
                         return true
                     }
                 }
@@ -7757,7 +7754,10 @@ internal partial class StatementBinder {
                     runsEscapedClosureHere = true
                 }
             }
-            if node is BoundCallOperationExpression{CalledFunction: FunctionSymbol function} {
+            if node is BoundCallOperationExpression call && callMayWrite != nil && callMayWrite(call, nil) {
+                MarkMayMutateGlobalRoots(writesReferenceStorage: false, invalidateCallableAliases: false)
+                runsEscapedClosureHere = true
+            } else if node is BoundCallOperationExpression{CalledFunction: FunctionSymbol function} {
                 // ADR-0208 R12 (#5292, #5663, #5665, amendment A3): a plain function call does not write by-reference storage.
                 // A property accessor, an indexer accessor, or a conversion operator can write the storage.
                 MarkMayMutateGlobalRoots(
