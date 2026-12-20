@@ -697,7 +697,7 @@ stderr:
             for reference in references {
                 args.Add("/r:" + reference)
             }
-            for reference in BclReferences.Value {
+            for reference in HostRuntime.SystemAssemblies() {
                 args.Add("/r:" + reference)
             }
             args.Add(sourcePath)
@@ -891,28 +891,5 @@ stderr:
                 Array.Empty[string]()
         )
             .Where(File.Exists).Select((path string) -> MetadataReference.CreateFromFile(path))
-
-        private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
-                let runtimeDirectory string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                if string.IsNullOrEmpty(runtimeDirectory) || !Directory.Exists(runtimeDirectory) {
-                    return Array.Empty[string]()
-                }
-                return Directory
-                    .EnumerateFiles(runtimeDirectory, "*.dll", SearchOption.TopDirectoryOnly)
-                    .Where(
-                    (path string) -> {
-                        let name = Path.GetFileName(path)
-                        return name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                            name,
-                            "mscorlib.dll",
-                            StringComparison.OrdinalIgnoreCase
-                        ) ||
-                            string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase)
-                    }
-                )
-                    .ToArray()
-            }
-        )
     }
 }

@@ -24,7 +24,6 @@ import MetadataReference = Microsoft.CodeAnalysis.MetadataReference
 import OutputKind = Microsoft.CodeAnalysis.OutputKind
 import GSharp.Core.CodeAnalysis
 import Microsoft.CodeAnalysis
-import System.Runtime.InteropServices
 
 /// Issue #4044: a nil tuple element stays open during generic inference.
 open class Issue4044NilTupleInferenceTests {
@@ -252,10 +251,7 @@ func Run() {
             mode NullabilityMode?,
             additionalReferences ...string
         ) ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic] {
-            let runtimeDirectory = RuntimeEnvironment.GetRuntimeDirectory()
-            let references = ReferenceResolver.WithReferences(
-                Directory.GetFiles(runtimeDirectory, "*.dll").Concat(additionalReferences)
-            )
+            let references = ReferenceResolver.WithReferences(HostRuntime.Assemblies().Concat(additionalReferences))
             let compilation = GSharp
                 .Core
                 .CodeAnalysis

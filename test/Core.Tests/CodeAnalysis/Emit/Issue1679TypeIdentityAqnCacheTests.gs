@@ -5,13 +5,11 @@
 package GSharp.Core.Tests.CodeAnalysis.Emit
 
 import GSharp.Core.CodeAnalysis.Emit
+import GSharp.Tests
 import System
 import System.Collections.Generic
-import System.IO
-import System.Linq
 import System.Reflection
 import System.Runtime.CompilerServices
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #1679: (cref:TypeIdentityComparer) used to rebuild each
@@ -84,7 +82,7 @@ open class Issue1679TypeIdentityAqnCacheTests {
         // instances, to make sure memoizing the key per-Type-instance still
         // lets structurally-identical (but reference-distinct) generic
         // instantiations compare equal.
-        let coreAssemblies = Directory.GetFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll").ToList()
+        let coreAssemblies = HostRuntime.Assemblies()
         using let ctxA = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         using let ctxB = MetadataLoadContext(PathAssemblyResolver(coreAssemblies))
         let listOfObjectA = ctxA.CoreAssembly!!.GetType("System.Collections.Generic.List`1")!!.MakeGenericType(

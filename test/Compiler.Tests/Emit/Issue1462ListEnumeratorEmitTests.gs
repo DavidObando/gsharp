@@ -6,12 +6,12 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
 import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #1462 — a `for x in someList` over a concrete `List[T]` whose
@@ -178,7 +178,7 @@ func Main() {
                 // harness does). This is what surfaces the issue #1462 defect; a
                 // `/targetframework`-only compile resolves against the compiler's
                 // own runtime and verifies clean even on `main`.
-                let frameworkReferences = FrameworkReferencePaths()
+                let frameworkReferences = HostRuntime.Assemblies()
                 let args = List[string]{"/out:" + dllPath, "/target:exe", "/targetframework:net10.0"}
                 args.AddRange(frameworkReferences.Select((r string) -> ("/reference:" + r)))
                 args.Add(srcPath)
@@ -235,17 +235,6 @@ stderr:
                     Directory.Delete(tempDir, recursive: true)
                 } catch { }
             }
-        }
-
-        private func FrameworkReferencePaths() IReadOnlyList[string] {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            if string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir) {
-                return Array.Empty[string]()
-            }
-            return Directory
-                .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-                .OrderBy((p string) -> p, StringComparer.Ordinal)
-                .ToList()
         }
     }
 }

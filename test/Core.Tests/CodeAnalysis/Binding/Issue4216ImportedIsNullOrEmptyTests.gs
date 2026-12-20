@@ -16,6 +16,7 @@ import ReferenceResolver = GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver
 import SourceText = GSharp.Core.CodeAnalysis.Text.SourceText
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Tests
 import System.Collections.Generic
 
 /// Issue #4216: the `IsNullOrEmpty` compatibility rule must behave the
@@ -151,11 +152,7 @@ func Count(values IEnumerable[int32]?) int32 {
     }
 
     private func CompileGSharp(source string, library string)[]string {
-        let runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-        let references = Directory
-            .EnumerateFiles(runtime, "*.dll", SearchOption.TopDirectoryOnly)
-            .Append(library)
-            .ToArray()
+        let references = HostRuntime.Assemblies().Append(library).ToArray()
         using let resolver = ReferenceResolver.WithReferences(references)
         resolver.CurrentAssemblyName = ConsumerAssemblyName
         let compilation = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(source))){

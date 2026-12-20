@@ -10,13 +10,13 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
-import System.Runtime.InteropServices
 import Xunit
 
 class Issue2614ImportedInheritedInstanceMethodTests {
@@ -114,13 +114,7 @@ func Probe(queue ConcurrentQueue[string]) {
 
     shared {
         private func BindWithFrameworkReferences(source string) ImmutableArray[Diagnostic] {
-            using let references = ReferenceResolver.WithReferences(
-                Directory.EnumerateFiles(
-                    RuntimeEnvironment.GetRuntimeDirectory(),
-                    "*.dll",
-                    SearchOption.TopDirectoryOnly
-                )
-            )
+            using let references = ReferenceResolver.WithReferences(HostRuntime.Assemblies())
             let compilation = Compilation(references, SyntaxTree.Parse(SourceText.From(source)))
             return compilation
                 .SyntaxTrees

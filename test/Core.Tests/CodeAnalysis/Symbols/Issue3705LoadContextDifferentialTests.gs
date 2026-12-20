@@ -6,12 +6,12 @@ package GSharp.Core.Tests.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import System
 import System.Collections
 import System.Collections.Generic
 import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import System.Text
 import Xunit
 
@@ -253,10 +253,8 @@ open class Issue3705LoadContextDifferentialTests {
         /// real `/reference:` compile — the same construction
         /// `Issue2348NotNullWhenMetadataLoadContextTests` relies on.
         /// @returns A MetadataLoadContext-backed resolver.
-        private func CreateMetadataLoadContextResolver() ReferenceResolver {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let refPaths = Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-            return ReferenceResolver.WithReferences(refPaths)
-        }
+        private func CreateMetadataLoadContextResolver() ReferenceResolver -> ReferenceResolver.WithReferences(
+            HostRuntime.Assemblies()
+        )
     }
 }

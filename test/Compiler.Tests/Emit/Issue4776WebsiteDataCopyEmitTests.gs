@@ -40,7 +40,7 @@ public static class Driver
         Console.WriteLine(origin == new Point(0, 0));
     }
 }`
-            let references = Directory.GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+            let references = HostRuntime.Assemblies()
             let tree = CSharpSyntaxTree.ParseText(nativeSource, path: "NativeWebsiteData.cs", encoding: Encoding.UTF8)
             let compilation = CSharpCompilation.Create(
                 "NativeWebsiteData",
