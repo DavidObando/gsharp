@@ -5,6 +5,7 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -206,8 +207,7 @@ Console.WriteLine(Box[Base].Accept[Derived](Derived()))`
             let appLog = Compile(tempDir, "App.gs", Source, appPath, "/target:exe")
             Assert.True(File.Exists(appPath), (`the fixture must compile. Log:
 ` + "$appLog"))
-            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let resolver = PathAssemblyResolver(Directory.GetFiles(runtimeDir, "*.dll").Concat([]string{appPath}))
+            let resolver = PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{appPath}))
             using let mlc = MetadataLoadContext(resolver, "System.Private.CoreLib")
             let asm = mlc.LoadFromAssemblyPath(appPath)
             let pair = asm.GetType("P.Pair`2") ?? throw InvalidOperationException("P.Pair`2 not found")

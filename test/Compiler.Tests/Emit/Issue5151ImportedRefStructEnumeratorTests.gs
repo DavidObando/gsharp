@@ -80,7 +80,7 @@ func Sum(v Fld[object, (X int32, Y int32)]) int32 {
                     "/nowarn:GS9100",
                     "/r:" + libPath
                 }
-                for bcl in BclReferences.Value {
+                for bcl in HostRuntime.SystemAssemblies() {
                     args.Add("/r:" + bcl)
                 }
                 args.Add(srcPath)
@@ -201,28 +201,5 @@ func Sum(v Fld[object, (X int32, Y int32)]) int32 {
             il.Emit(OpCodes.Ldloc_0)
             il.Emit(OpCodes.Ret)
         }
-
-        private let BclReferences Lazy[IReadOnlyList[string]] = Lazy[IReadOnlyList[string]](
-            func () IReadOnlyList[string] {
-                let runtimeDir string? = Path.GetDirectoryName(typeof(object).Assembly.Location)
-                if string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir) {
-                    return Array.Empty[string]()
-                }
-                return Directory
-                    .EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-                    .Where(
-                    (p string) -> {
-                        let name = Path.GetFileName(p)
-                        return name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                            name,
-                            "mscorlib.dll",
-                            StringComparison.OrdinalIgnoreCase
-                        ) ||
-                            string.Equals(name, "netstandard.dll", StringComparison.OrdinalIgnoreCase)
-                    }
-                )
-                    .ToList()
-            }
-        )
     }
 }

@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests.Emit
 import GSharp.Compiler.Tests
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
 import GscProgram = GSharp.Compiler.Program
 import Microsoft.CodeAnalysis
 import Microsoft.CodeAnalysis.CSharp
@@ -47,8 +48,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
         let isNetStandard = targetFramework == "netstandard2.0"
         let tempDir = Directory.CreateTempSubdirectory("gs_issue4988_").FullName
         try {
-            var coreDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location) ??
-                throw InvalidOperationException("the host runtime has a directory")
+            var coreReferences IEnumerable[string] = HostRuntime.Assemblies()
             let references = List[string]()
             if isNetStandard {
                 let netstandard = FindNetStandardReference() ??
@@ -56,8 +56,9 @@ open class Issue4988SignatureNullabilityMatrixTests {
                     "could not locate a netstandard.dll reference assembly; this test must not be skipped silently."
                 )
                 references.Add(netstandard)
-                coreDirectory = Path.GetDirectoryName(netstandard) ??
+                let netstandardDirectory = Path.GetDirectoryName(netstandard) ??
                     throw InvalidOperationException("a reference assembly has a directory")
+                coreReferences = Directory.GetFiles(netstandardDirectory, "*.dll")
             }
             let producerPath = CompileGSharp(
                 tempDir,
@@ -67,13 +68,8 @@ open class Issue4988SignatureNullabilityMatrixTests {
                 verify: !isNetStandard
             )
             let twinPath = CompileCSharp(tempDir, BuildCSharpTwin(true))
-            using let producerContext = LoadContext(producerPath, coreDirectory, isNetStandard)
-            using let twinContext = LoadContext(
-                twinPath,
-                Path.GetDirectoryName(typeof(object).Assembly.Location) ??
-                    throw InvalidOperationException("the host runtime has a directory"),
-                false
-            )
+            using let producerContext = LoadContext(producerPath, coreReferences, isNetStandard)
+            using let twinContext = LoadContext(twinPath, HostRuntime.Assemblies(), false)
             let producer = producerContext.LoadFromAssemblyPath(producerPath)
             let twin = twinContext.LoadFromAssemblyPath(twinPath)
             let failures = List[string]()
@@ -210,11 +206,8 @@ open class Issue4988SignatureNullabilityMatrixTests {
             Assert.DoesNotContain("GS0536", valid.Output, StringComparison.Ordinal)
             {
                 let consumerOut = Path.Combine(tempDir, "Consumer.dll")
-                let coreDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
                 using let mlc = MetadataLoadContext(
-                    PathAssemblyResolver(
-                        Directory.GetFiles(coreDir, "*.dll").Concat([]string{libraryPath, consumerOut})
-                    ),
+                    PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{libraryPath, consumerOut})),
                     "System.Private.CoreLib"
                 )
                 let _ = mlc.LoadFromAssemblyPath(libraryPath)
@@ -677,12 +670,8 @@ open class Issue4988SignatureNullabilityMatrixTests {
                 }
             )
             Assert.True(closureExit == 0, "closure order consumer must compile:\n" + closureOut)
-            let coreDir = Path.GetDirectoryName(typeof(object).Assembly.Location) ??
-                throw InvalidOperationException("host runtime directory")
             using let closureCtx = MetadataLoadContext(
-                PathAssemblyResolver(
-                    Directory.GetFiles(coreDir, "*.dll").Concat([]string{libraryPath, closureDllPath})
-                ),
+                PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{libraryPath, closureDllPath})),
                 "System.Private.CoreLib"
             )
             let closureAssembly = closureCtx.LoadFromAssemblyPath(closureDllPath)
@@ -751,9 +740,7 @@ open class Issue4988SignatureNullabilityMatrixTests {
             closureBytes[needleOffset + 6] = uint8(120)
             File.WriteAllBytes(corruptedDllPath, closureBytes)
             using let corruptedCtx = MetadataLoadContext(
-                PathAssemblyResolver(
-                    Directory.GetFiles(coreDir, "*.dll").Concat([]string{libraryPath, corruptedDllPath})
-                ),
+                PathAssemblyResolver(HostRuntime.Assemblies().Concat([]string{libraryPath, corruptedDllPath})),
                 "System.Private.CoreLib"
             )
             let corruptedAssembly = corruptedCtx.LoadFromAssemblyPath(corruptedDllPath)
@@ -1737,10 +1724,12 @@ open class Issue4988SignatureNullabilityMatrixTests {
             return outPath
         }
 
-        private func LoadContext(assemblyPath string, coreDirectory string, isNetStandard bool) MetadataLoadContext {
-            let resolver = PathAssemblyResolver(
-                Directory.GetFiles(coreDirectory, "*.dll").Concat([]string{assemblyPath})
-            )
+        private func LoadContext(
+            assemblyPath string,
+            coreReferences IEnumerable[string],
+            isNetStandard bool
+        ) MetadataLoadContext {
+            let resolver = PathAssemblyResolver(coreReferences.Concat([]string{assemblyPath}))
             return MetadataLoadContext(
                 resolver,
                 if isNetStandard {

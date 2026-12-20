@@ -9,11 +9,10 @@ import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System.Collections.Generic
 import System.Collections.Immutable
-import System.IO
 import System.Linq
-import System.Runtime.InteropServices
 import Xunit
 
 /// Issue #2348: an imported CLR method's `[NotNullWhen]`/`[MaybeNullWhen]`
@@ -275,9 +274,7 @@ if tryFetch(asin) {
         /// ordinary real reflection. Bind-time diagnostics are exactly what these
         /// regression tests need to observe.
         private func EvaluateBindOnlyWithMlc(source string) ImmutableArray[Diagnostic] {
-            let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
-            let refPaths = Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly)
-            let references = ReferenceResolver.WithReferences(refPaths)
+            let references = ReferenceResolver.WithReferences(HostRuntime.Assemblies())
             let syntaxTree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, syntaxTree)
             let parseDiagnostics = compilation.SyntaxTrees.SelectMany(

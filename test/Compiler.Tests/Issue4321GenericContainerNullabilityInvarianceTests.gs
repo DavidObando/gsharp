@@ -1,5 +1,6 @@
 package GSharp.Compiler.Tests
 
+import GSharp.Tests
 import System
 import System.IO
 import System.Linq
@@ -21,7 +22,7 @@ open class Issue4321GenericContainerNullabilityInvarianceTests {
         expectedSnippet string
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
         let source = BuildSource(body)
         let (code, output) = fixture.TryCompile(
@@ -50,7 +51,7 @@ open class Issue4321GenericContainerNullabilityInvarianceTests {
     @Fact
     func SoundVariancePlatformWideningAndControls_CompileVerifyAndExecute() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
         const source = `import System
 import System.Collections.Generic
@@ -119,7 +120,7 @@ func Main() {
     @Fact
     func AsyncDelegateAndEvent_ReifyNullableTaskReturn_VerifyAndExecute() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
         const source = `import System
 import System.Threading.Tasks
@@ -205,7 +206,7 @@ func Main() {
     @Fact
     func SwitchTupleNameMerge_DropsCrossPositionDuplicateNames() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
         const validSource = `import System
 func Pick(k int32) {
@@ -256,7 +257,7 @@ Pick(2)
     )
     func UnsupportedTupleToImportedValueTupleShortcuts_AreRejected(name string, decl string, expectedSnippet string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
         let source = "import System\nimport Contract4321\n" + decl + "\n"
         let (code, output) = fixture.TryCompile(
@@ -274,7 +275,7 @@ Pick(2)
     @Fact
     func ValidCheckedCastsAsAndMatchingTupleControls_CompileVerifyAndRun() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
         let source = `import System
 import System.Collections.Generic
@@ -421,7 +422,7 @@ func Main() {
     @Fact
     func NestedInnerNullabilityMismatch_FormatsDistinctTypesInDiagnostic() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let contract = fixture.CompileCSharp(ContractSource, "Contract4321")
         const source = `import System.Collections.Generic
 import Contract4321
@@ -477,7 +478,7 @@ func Probe() {
         expectedSnippet string
     ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let source = `import System
 import System.Collections.Generic
 
@@ -519,7 +520,7 @@ class MutableConsumer[T] : IComparer[T] {
     @Fact
     func ClosedGenericHierarchyNullableProjectionAndMixedVarianceInference_CompileVerifyAndRejectInvalid() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const inferenceContract = `#nullable enable
 using System;
 using System.Collections;
@@ -655,7 +656,7 @@ func Main() {
     @Fact
     func UserImplicitOperatorToNullableContainer_SatisfiesImportedParameter_CompileVerifyAndRejectWithout() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const sinkContract = `#nullable enable
 using System.Collections.Generic;
 
@@ -752,7 +753,7 @@ func Main() {
     @Fact
     func NonContainerUserImplicitOperatorResult_EnforcesImportedParameterInnerNullability_CompileVerifyRunAndReject() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let baseRefArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
 
         const oplibSource = `package oplib
@@ -1000,7 +1001,7 @@ func Check(io ImportedOther) int32 -> Sink.Take(io) + TakeLocal(io)`, []string{
     @Fact
     func ImportedOperatorContracts_EnforceGenericNotNullIfNotNull_AllowNullInput_AndParamsExpansionFallback() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let baseRefArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
 
         const contractSource = `#nullable enable
@@ -1344,7 +1345,7 @@ func Check(x int32?) SrcIntTarget -> x`, "(11,38,11,39): error GS0155:"),
     @Fact
     func ConstrainedOpenCall_AppliesWaivingSourceOperator_CompileVerifyAndRejectWithout() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const sinkContract = `#nullable enable
 using System.Collections.Generic;
 
@@ -1441,7 +1442,7 @@ func Main() {
     @Fact
     func DeepAndGrowingFiniteMetadataHierarchies_ProjectCompletely_CompileVerifyAndRejectInvalid() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let contractSource = StringBuilder(
             "#nullable enable\nusing System.Collections.Generic;\nnamespace Deep4321\n{\n"
         )
@@ -1511,7 +1512,7 @@ import Deep4321
     @Fact
     func NullableDerivedAndAnnotatedBaseBounds_FixNullableBaseInBothOrders_CompileVerifyAndRejectInvalid() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const mergeContract = `#nullable enable
 using System.Collections.Generic;
 
@@ -1632,7 +1633,7 @@ func Pick[T](a T, b T) T -> b
     @Fact
     func SymbolicAndOpenGenericHierarchyNullableProjection_CompileVerifyAndRejectInvalid() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const contractSource = `#nullable enable
 using System.Collections;
 using System.Collections.Generic;
@@ -1732,7 +1733,7 @@ func Main() {
     @Fact
     func AnnotatedValueTupleWithNonTupleTRest_RejectsInvalidLayoutAndPreservesValidEightPlusTuples() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         const contractSource = `#nullable enable
 using System;
 
@@ -1816,7 +1817,7 @@ func Main() {
     @Fact
     func DeepCovariantSourceInterfaceBeyondDepth128_CompilesVerifiesAndRejectsInvalidNarrowing() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let runtimeReferences = RuntimeReferences()
+        let runtimeReferences = HostRuntime.Assemblies()
         let refArgs = runtimeReferences.Select((path string) -> "/r:" + path).ToArray()
         let Wrap = func (inner string, depth int32) string {
             let sb = StringBuilder()
@@ -1949,11 +1950,6 @@ namespace Contract4321
         public static (string, T) ObPair<T>(T value) => (null, value);
     }
 }`
-
-        private func RuntimeReferences()[]string -> Directory
-            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
-            .OrderBy((path string) -> path, StringComparer.Ordinal)
-            .ToArray()
 
         private func BuildSource(body string) string -> `import System
 import System.Collections.Generic

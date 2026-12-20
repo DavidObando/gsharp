@@ -53,6 +53,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\RepositoryRootMarker.gs" Link="RepositoryRootMarker.cs" />
+    <Compile Include="..\Shared\HostRuntime.gs" Link="HostRuntime.cs" />
   </ItemGroup>
 
 </Project>
