@@ -11,9 +11,10 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Globalization
 import System.Linq
+import System.Reflection
 import System.Text
 
-/// Projects static calls independently of executable bodies. See ADR-0235.
+/// Projects static calls independently of executable bodies. See ADR-0237.
 internal class InvocationProjection : BoundTreeWalker {
     private let calls List[BoundImportedCallExpression] = List[BoundImportedCallExpression]()
 
@@ -79,6 +80,57 @@ internal class InvocationProjection : BoundTreeWalker {
             name
         }
 
+        private func IsWitnessTypeAccessible(type TypeSymbol) bool -> IsWitnessTypeAccessibleCore(
+            type,
+            HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        )
+
+        private func IsWitnessTypeAccessibleCore(type TypeSymbol, seen HashSet[TypeSymbol]) bool {
+            let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type) ?? type
+            if !seen.Add(bare) {
+                return true
+            }
+            if bare is NullableTypeSymbol nullable {
+                return IsWitnessTypeAccessibleCore(nullable.UnderlyingType, seen)
+            }
+            let accessibility = switch bare {
+                case source is StructSymbol when ImportedSymbolQueries.IsSourceAggregate(source): source.Accessibility
+                case source is InterfaceSymbol when ImportedSymbolQueries.IsSourceAggregate(
+                    source
+                ): source.Accessibility
+                case source is EnumSymbol when ImportedSymbolQueries.IsSourceAggregate(source): source.Accessibility
+                case source is DelegateTypeSymbol: source.Accessibility
+                default: Accessibility.Public
+            }
+            if accessibility != Accessibility.Public && accessibility != Accessibility.Internal {
+                return false
+            }
+            let metadata = switch bare {
+                case definition is MetadataTypeSymbol: definition
+                case constructed is ConstructedMetadataTypeSymbol: constructed.Definition
+                default: default(MetadataTypeSymbol?)
+            }
+            if metadata != nil {
+                for var current MetadataTypeSymbol? = metadata; current != nil; current = current?.EnclosingType {
+                    let visibility = current.Attributes & TypeAttributes.VisibilityMask
+                    if visibility != TypeAttributes.Public && visibility != TypeAttributes.NestedPublic {
+                        return false
+                    }
+                }
+            } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(bare, out var clr) && !clr.IsVisible {
+                return false
+            }
+            if bare.ContainingType is {} containing && !IsWitnessTypeAccessibleCore(containing, seen) {
+                return false
+            }
+            for element in bare.GetElementPositions() {
+                if !IsWitnessTypeAccessibleCore(element, seen) {
+                    return false
+                }
+            }
+            return true
+        }
+
         func Append(compilation Compilation, stub string) string {
             let walker = InvocationProjection()
             for pair in BoundProgramOrder.Functions(compilation.BoundProgram) {
@@ -125,6 +177,8 @@ internal class InvocationProjection : BoundTreeWalker {
                 let declaringType = method.DeclaringType
                 if declaringType is not{} ownerType ||
                     !method.IsStatic ||
+                    !method.IsPublic ||
+                    !ownerType.IsVisible ||
                     method.IsGenericMethod ||
                     ownerType.IsGenericType ||
                     ownerType.ContainsGenericParameters ||
@@ -144,12 +198,17 @@ internal class InvocationProjection : BoundTreeWalker {
                         MetadataTypeSymbolQueries.GetFullNameOrName(conversion.Type) == "System.Delegate" {
                         argument = conversion.Expression
                     }
-                    if TypeSymbol.ContainsTypeParameter(argument.Type) {
+                    if TypeSymbol.ContainsTypeParameter(argument.Type) || !IsWitnessTypeAccessible(argument.Type) {
                         supported = false
                         break
                     }
                     let name = "arg" + i.ToString(CultureInfo.InvariantCulture)
-                    let parameterType = speller.Spell(ClrNullability.GetParameterTypeSymbol(method.GetParameters()[i]))
+                    let parameterSymbol = ClrNullability.GetParameterTypeSymbol(method.GetParameters()[i])
+                    if !IsWitnessTypeAccessible(parameterSymbol) {
+                        supported = false
+                        break
+                    }
+                    let parameterType = speller.Spell(parameterSymbol)
                     let handler = if method.GetParameters()[i].ParameterType.FullName == "System.Delegate" {
                         walker.HandlerFunction(argument)
                     } else {
@@ -175,11 +234,15 @@ internal class InvocationProjection : BoundTreeWalker {
                             break
                         }
                         let target = argument.Type.StripReferenceNullability(deep: false) as DelegateTypeSymbol
-                        if target != nil && target.Parameters.Any(
-                            (parameter ParameterSymbol) -> parameter.IsScoped ||
-                                parameter.IsVariadic ||
-                                parameter.RefKind == RefKind.RefReadOnly ||
-                                !IsIdentifier(parameter.Name)
+                        if target != nil &&
+                            (
+                            !IsWitnessTypeAccessible(target.ReturnType) || target.Parameters.Any(
+                                (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
+                                    parameter.IsScoped ||
+                                    parameter.IsVariadic ||
+                                    parameter.RefKind == RefKind.RefReadOnly ||
+                                    !IsIdentifier(parameter.Name)
+                            )
                         ) {
                             supported = false
                             break
@@ -191,14 +254,15 @@ internal class InvocationProjection : BoundTreeWalker {
                         if handler.Parameters.Any((parameter ParameterSymbol) -> parameter.RefKind != RefKind.None) {
                             // Explicitly typed lambda parameters must match the delegate being cast to,
                             // not a possibly variant delegate from which the handler was converted.
-                            if target == nil {
+                            if target == nil || target.Parameters.Length != handler.Parameters.Length {
                                 supported = false
                                 break
                             }
                             lambdaParameters = GsStubRenderer(speller).RenderParameters(
                                 target.Parameters,
                                 includeDefaults: false,
-                                escapeIdentifiers: true
+                                escapeIdentifiers: true,
+                                parameterNames: handler.Parameters
                             )
                         }
                         arguments.Add(

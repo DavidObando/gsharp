@@ -7110,8 +7110,8 @@ partial class Binder {
     ) { }
 
     private let pendingUseSites List[PendingUseSite] = List[PendingUseSite]()
-    private let interceptionUseSites List[InterceptionUseSite] = List[InterceptionUseSite]()
-    private let interceptionUseSiteKeys HashSet[string] = HashSet[string](StringComparer.Ordinal)
+    private var interceptionUseSites List[InterceptionUseSite]?
+    private var interceptionUseSiteKeys HashSet[string]?
     private let attributeApplications List[(Attribute BoundAttribute, Context FunctionSymbol?, Owner TypeSymbol?)] =
     List[(BoundAttribute, FunctionSymbol?, TypeSymbol?)]()
     private let expressionUseSites Dictionary[SyntaxNode, (Sites ImmutableArray[PendingUseSite], Order int32)] =
@@ -7527,15 +7527,17 @@ partial class Binder {
             for pending in pendingUseSites {
                 let options = binderCtx.Services.AttributeUseSiteOptions
                 requiresUseSiteTarget = nil
-                if pending.Call is {} call && InvocationInterception.Key(call.Syntax) is {} key {
-                    let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
-                    let target = if !interceptors.IsDefaultOrEmpty {
-                        InvocationInterceptorLowerer.SelectedTarget(call, interceptors)
-                    } else {
-                        default(FunctionSymbol?)
-                    }
-                    if interceptionUseSiteKeys.Add(key) {
-                        interceptionUseSites.Add(InterceptionUseSite(key, target))
+                let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
+                if !interceptors.IsDefaultOrEmpty && pending.Call is {} call && InvocationInterception.Key(
+                    call.Syntax
+                ) is {} key {
+                    let target = InvocationInterceptorLowerer.SelectedTarget(call, interceptors)
+                    let keys = interceptionUseSiteKeys ?? HashSet[string](StringComparer.Ordinal)
+                    interceptionUseSiteKeys = keys
+                    if keys.Add(key) {
+                        let sites = interceptionUseSites ?? List[InterceptionUseSite]()
+                        interceptionUseSites = sites
+                        sites.Add(InterceptionUseSite(key, target))
                     }
                     requiresUseSiteTarget = target
                 }
@@ -7662,7 +7664,11 @@ partial class Binder {
     private func RecordResolvedExpression(syntax SyntaxNode, expression BoundExpression) {
         let location = UseLocation(syntax)
         let previousCall = recordingUseSiteCall
-        recordingUseSiteCall = expression as BoundCallOperationExpression
+        var selected = expression
+        while selected is BoundConversionExpression conversion {
+            selected = conversion.Expression
+        }
+        recordingUseSiteCall = selected as BoundCallOperationExpression
         try {
             expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
         } finally {
@@ -10515,12 +10521,15 @@ partial class Binder {
             }
             // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
             // check of the diagnostic-delta gate.
-            let recordedInterceptionSites = ConcurrentDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]](
-                ReferenceEqualityComparer.Instance
-            )
-            if bodyOptions.BaseProgram?.InterceptionUseSites is {} previousSites {
-                for entry in previousSites {
-                    recordedInterceptionSites[entry.Key] = entry.Value
+            var recordedInterceptionSites ConcurrentDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]]?
+            if !parentScope.GetBindingServices().AttributeUseSiteInterceptors.IsDefaultOrEmpty {
+                recordedInterceptionSites = ConcurrentDictionary[FunctionSymbol, ImmutableArray[InterceptionUseSite]](
+                    ReferenceEqualityComparer.Instance
+                )
+                if bodyOptions.BaseProgram?.InterceptionUseSites is {} previousSites {
+                    for entry in previousSites {
+                        recordedInterceptionSites[entry.Key] = entry.Value
+                    }
                 }
             }
             parentScope.GetBindingServices().RecordedInterceptionUseSites = recordedInterceptionSites
@@ -10866,7 +10875,11 @@ partial class Binder {
                 }
                 binder.FlushPendingUseSites()
                 if parentScope.GetBindingServices().RecordedInterceptionUseSites is {} recordedSites {
-                    recordedSites[member] = binder.interceptionUseSites.ToImmutableArray()
+                    if binder.interceptionUseSites is {} sites {
+                        recordedSites[member] = sites.ToImmutableArray()
+                    } else {
+                        recordedSites.TryRemove(member, out _)
+                    }
                 }
                 let lowered = if owner == nil {
                     Lowerer.Lower(body, binder.$scope.References)

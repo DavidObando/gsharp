@@ -1087,22 +1087,25 @@ internal shared class IncrementalForkPlanner {
         }
         let changedInterceptorKeys = InvocationInterceptorLowerer.TargetKeys(editedInterceptorFunctions)
         if changedInterceptorKeys.Count > 0 {
-            let sites = baseCompilation.PublishedBoundProgram?.InterceptionUseSites
-            if sites == nil {
+            let baseProgram = baseCompilation.PublishedBoundProgram
+            if baseProgram == nil {
                 return Miss(
                     IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
                     "Interceptor use-site dependencies are unavailable.",
                     treePairs.Count
                 )
             }
+            let sites = baseProgram.InterceptionUseSites
             let coveredKeys = HashSet[string](StringComparer.Ordinal)
-            for entry in sites {
-                for site in entry.Value {
-                    if changedInterceptorKeys.Contains(site.Key) ||
-                        (site.Target != nil && removedFunctionSymbols.Contains(site.Target)) {
-                        coveredKeys.Add(site.Key)
-                        if !removedFunctionSymbols.Contains(entry.Key) {
-                            dirtyMembersBuilder.Add(entry.Key)
+            if sites != nil {
+                for entry in sites {
+                    for site in entry.Value {
+                        if changedInterceptorKeys.Contains(site.Key) ||
+                            (site.Target != nil && removedFunctionSymbols.Contains(site.Target)) {
+                            coveredKeys.Add(site.Key)
+                            if !removedFunctionSymbols.Contains(entry.Key) {
+                                dirtyMembersBuilder.Add(entry.Key)
+                            }
                         }
                     }
                 }
@@ -1113,6 +1116,25 @@ internal shared class IncrementalForkPlanner {
                 for call in tree.Root.DescendantNodesAndSelf().OfType[CallExpressionSyntax]() {
                     if InvocationInterception.Key(call) is {} key && changedInterceptorKeys.Contains(key) &&
                         !coveredKeys.Contains(key) {
+                        if sites == nil {
+                            for entry in baseProgram.Functions {
+                                let declaration = entry.Key.Declaration
+                                if declaration?.Body is {} body && object.ReferenceEquals(
+                                    declaration.SyntaxTree,
+                                    tree
+                                ) &&
+                                    body.Span.Start <= call.Span.Start &&
+                                    body.Span.End >= call.Span.End {
+                                    coveredKeys.Add(key)
+                                    if !removedFunctionSymbols.Contains(entry.Key) {
+                                        dirtyMembersBuilder.Add(entry.Key)
+                                    }
+                                }
+                            }
+                            if coveredKeys.Contains(key) {
+                                continue
+                            }
+                        }
                         return Miss(
                             IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
                             "An interceptor targets a call outside recorded member bodies.",

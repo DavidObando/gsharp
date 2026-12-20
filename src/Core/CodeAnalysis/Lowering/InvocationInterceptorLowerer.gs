@@ -175,12 +175,12 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
 
         internal func CandidateFunctions(functions IEnumerable[FunctionSymbol]) ImmutableArray[FunctionSymbol] ->
         functions
-            .Distinct()
             .Where(
             (function FunctionSymbol) -> !function.Attributes.IsDefaultOrEmpty && function.Attributes.Any(
                 IsInterceptorAttribute
             )
         )
+            .Distinct()
             .ToImmutableArray()
 
         internal func TargetKeys(functions IEnumerable[FunctionSymbol]) HashSet[string] {

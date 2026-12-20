@@ -392,6 +392,77 @@ class InterceptsLocationAttribute : Attribute {
     }
 
     @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
+    func ConvertedCall_UsesInterceptorForRequiresDiagnostics(riskyTarget bool, handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let risk = "@System.Diagnostics.CodeAnalysis.RequiresDynamicCode(\"aot\")\n"
+        let source = "package App\nshared class Origin {\n" +
+            (
+            if riskyTarget {
+                ""
+            } else {
+                risk
+            }
+        ) +
+            "public func Original() int32 -> 1\n}\nfunc Run(flag bool) int64 { return if flag { Origin.Original() } else { 0 } }"
+        let user = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let key = InvocationInterception.Key(
+            Assert.Single(user.Root.DescendantNodesAndSelf().OfType[GsCallExpressionSyntax]())
+        )!!
+        let declaration = `package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`
+        let interceptor = "package Generated\nshared class Interceptor {\n" +
+            "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
+            key +
+            "\")\n" +
+            (
+            if riskyTarget {
+                risk
+            } else {
+                ""
+            }
+        ) +
+            "public func Replace() int32 -> 2\n}"
+        using let compilation = GsCompilation(
+            []GsSyntaxTree{
+                user,
+                GsSyntaxTree.Parse(SourceText.From(declaration, "Attribute.gs")),
+                GsSyntaxTree.Parse(SourceText.From(interceptor, "Interceptor.gs"))
+            }
+        ){
+            IsLibrary = true,
+            EnableAotAnalyzer = true,
+            SeverityOptions = GSharp.Core.CodeAnalysis.DiagnosticSeverityOptions().WithTreatWarningsAsErrors(true)
+        }
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        let warnings = result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "IL3050").ToArray()
+        if riskyTarget {
+            Assert.False(result.Success)
+            Assert.Single(warnings)
+            Assert.True(warnings[0].IsError)
+            Assert.All(
+                result.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError),
+                (d GSharp.Core.CodeAnalysis.Diagnostic) -> Assert.Equal("IL3050", d.Id)
+            )
+        } else {
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics))
+            Assert.Empty(warnings)
+            VerifyIl(image.ToArray())
+        }
+    }
+
+    @Theory
     @InlineData("ref")
     @InlineData("out")
     @InlineData("in")
@@ -399,15 +470,15 @@ class InterceptsLocationAttribute : Attribute {
         let source = "package App\nimport System\nimport GSharp.GeneratorHost.Tests\n" +
             "delegate Handler(" +
             modifier +
-            " value int32);\n" +
+            " slot int32);\n" +
             "func Run() {\n    let handler Handler = (" +
             modifier +
-            " value int32) -> { " +
+            " id int32) -> { " +
             (
             if modifier == "out" {
-                "value = 1"
+                "id = 1"
             } else {
-                "let _ = value"
+                "let _ = id"
             }
         ) +
             " }\n    InvocationOverloads.Route(cast[Delegate](handler))\n}"
@@ -423,6 +494,7 @@ class InterceptsLocationAttribute : Attribute {
         )
         let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
         Assert.Contains("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+        Assert.Contains(modifier + " int id", projection, StringComparison.Ordinal)
         let roslyn = CSharpCompilation
             .Create("Projection")
             .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
@@ -906,6 +978,75 @@ func Run() {
             GsToCSharpProjection.ProjectToCSharp(plainCompilation),
             StringComparison.Ordinal
         )
+    }
+
+    @Theory
+    @InlineData(false, false)
+    @InlineData(false, true)
+    @InlineData(true, false)
+    @InlineData(true, true)
+    func Projection_OmitsInaccessibleNestedDelegateArguments(handles bool, privateContainer bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = `package App
+import System
+import GSharp.GeneratorHost.Tests
+class Container {
+    private class Payload { }
+    func Run() {
+        let handler Func[Payload] = () -> Payload()
+        InvocationOverloads.Route(cast[Delegate](handler))
+    }
+}`
+        using let references = ReferenceResolver.WithReferences(
+            []string{typeof(string).Assembly.Location, typeof(InvocationOverloads).Assembly.Location}
+        )
+        for accessible in[]bool{false, true} {
+            let nested = if privateContainer {
+                source
+                    .Replace("private class Payload { }", "private class Hidden { public class Payload { } }")
+                    .Replace("Func[Payload]", "Func[Hidden.Payload]")
+                    .Replace("-> Payload()", "-> Hidden.Payload()")
+            } else {
+                source
+            }
+            let input = if accessible {
+                nested.Replace("private class Payload", "public class Payload").Replace(
+                    "private class Hidden",
+                    "public class Hidden"
+                )
+            } else {
+                nested
+            }
+            using let compilation = GsCompilation(references, GsSyntaxTree.Parse(SourceText.From(input, "Input.gs"))){
+                IsLibrary = true
+            }
+            Assert.DoesNotContain(
+                compilation.GetDiagnostics(),
+                (diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.IsError
+            )
+            let projection = GsToCSharpProjection.ProjectToCSharp(compilation)
+            if accessible {
+                Assert.Contains("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+            } else {
+                Assert.DoesNotContain("InvocationOverloads.Route", projection, StringComparison.Ordinal)
+            }
+            let roslyn = CSharpCompilation
+                .Create("Projection")
+                .WithOptions(CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(projection))
+                .AddReferences(CSharpProjectLoader.RuntimeReferences())
+                .AddReferences(MetadataReference.CreateFromFile(typeof(InvocationOverloads).Assembly.Location))
+            Assert.DoesNotContain(
+                roslyn.GetDiagnostics(),
+                (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
+            )
+        }
     }
 
     @Fact
