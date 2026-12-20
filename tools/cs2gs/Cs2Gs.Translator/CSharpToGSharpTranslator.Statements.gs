@@ -9080,6 +9080,24 @@ partial class CSharpToGSharpTranslator {
                 assignment.Right,
                 RawRoslynTypeReason.SyntaxDispatch
             )
+            if assignment.IsKind(SyntaxKind.AddAssignmentExpression) &&
+                leftType?.SpecialType == SpecialType.System_String {
+                if IsNullOrSuppressedNull(assignment.Right) {
+                    return LiteralExpression.String("")
+                }
+                if this
+                    .context
+                    .SemanticModel
+                    .GetConversion(assignment.Right) is {IsUserDefined: true, MethodSymbol: {} conversion} {
+                    let convertedType = this.MapDelegateLikeReturnType(
+                        conversion,
+                        isAsync: false,
+                        assignment.Right.GetLocation()
+                    )
+                    return ConversionExpression(convertedType, rhs, isCheckedReferenceCast: true)
+                }
+                return this.CoerceConcatOperand(assignment.Right, rhs)
+            }
             if TryGetNumericKind(leftType, out var leftUnderlying) &&
                 TryGetNumericKind(rightType, out var rightUnderlying) &&
                 leftUnderlying != rightUnderlying {

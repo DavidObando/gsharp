@@ -484,17 +484,60 @@ public class Consumer { public string Name => nameof(IStore.Value); }
     }
 
     @Fact
-    func UnsafeOverrideRead_PinsTheWholeHierarchy() {
-        let printed = TranslateEnabled("the unsafe override keeps the null argument pinned", ("Hierarchy.cs", `
+    func LocalFunctionForwarding_WidensTheWholeHierarchy() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
 public class Node { }
 public class Base { public virtual bool Accept(Node first) => first == null; }
 public class Derived : Base {
     public override bool Accept(Node second) { bool Local(Node p) => true; return Local(second); }
     public bool Run() => Accept(null!);
 }
+public static class Demo { public static string Run() => new Derived().Run().ToString(); }
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("first Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("second Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("p Node?", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func LocalFunctionForwarding_ToImportedNonNullSink_PinsHierarchy() {
+        let printed = TranslateEnabled("imported contract pins the hierarchy", ("Hierarchy.cs", `
+#nullable enable
+using System;
+public class Base { public virtual bool Accept(string first) => true; }
+public class Derived : Base {
+    public override bool Accept(string second) {
+        bool Local(string p) => new Uri(p).IsAbsoluteUri;
+        return Local(second);
+    }
+    public bool Run() => Accept(null!);
+}
 `))
-        Assert.DoesNotContain("first Node?", printed[0], StringComparison.Ordinal)
-        Assert.DoesNotContain("second Node?", printed[0], StringComparison.Ordinal)
+        Assert.DoesNotContain("first string?", printed[0], StringComparison.Ordinal)
+        Assert.DoesNotContain("second string?", printed[0], StringComparison.Ordinal)
+        Assert.DoesNotContain("p string?", printed[0], StringComparison.Ordinal)
+    }
+
+    @Fact
+    func LocalStorageForwarding_WidensTheWholeClosure() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Node { }
+public class Base { public virtual bool Accept(Node first) => first == null; }
+public class Derived : Base {
+    public override bool Accept(Node second) {
+        Node copy = second;
+        bool Local(Node p) => p == null;
+        return Local(copy);
+    }
+    public bool Run() => Accept(null!);
+}
+public static class Demo { public static string Run() => new Derived().Run().ToString(); }
+`, strictIl: true, expectedOutput: "True")
+        Assert.Contains("first Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("second Node?", printed, StringComparison.Ordinal)
+        Assert.Contains("p Node?", printed, StringComparison.Ordinal)
     }
 
     @Fact
@@ -1173,6 +1216,45 @@ namespace Demo
             )
         }
         Assert.Contains("Forward(p Node?)", printed[0])
+        Assert.Equal(printed[0], printed[1])
+    }
+
+    @Fact
+    func LinkedLocalFunction_UnsafeSinkInSiblingPinsBothProjects() {
+        let source = `
+public static class Forwarder {
+    public static bool Forward(string input) {
+        bool Local(string value) => Sinks.Check(value);
+        return Local(input);
+    }
+}`
+        let a = Compile("A", NullableContextOptions.Enable, nil, ("Forward.cs", source), ("SinkA.cs", `
+public static class Sinks { public static bool Check(string value) => true; }
+`))
+        let b = Compile("B", NullableContextOptions.Enable, nil, ("Forward.cs", source), ("SinkB.cs", `
+public static class Sinks { public static bool Check(string value) => new System.Uri(value).IsAbsoluteUri; }
+`))
+        let c = Compile("C", NullableContextOptions.Enable, nil, ("Call.cs", `
+public static class Caller { public static bool Run() => Forwarder.Forward(null!); }
+`), ("Forward.cs", source), ("SinkC.cs", `
+public static class Sinks { public static bool Check(string value) => true; }
+`))
+        let siblings = []CSharpCompilation{a, b, c}
+        let printed = List[string]()
+        for compilation in[]CSharpCompilation{a, b} {
+            let tree = compilation.SyntaxTrees.First((t SyntaxTree) -> t.FilePath == "Forward.cs")
+            let context = TranslationContext(compilation, compilation.GetSemanticModel(tree), tree.FilePath, siblings)
+            printed.Add(
+                GSharpPrinter.Print(
+                    CSharpToGSharpTranslator().TranslateDocument(
+                        LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)),
+                        context
+                    )
+                )
+            )
+        }
+        Assert.DoesNotContain("input string?", printed[0], StringComparison.Ordinal)
+        Assert.DoesNotContain("value string?", printed[0], StringComparison.Ordinal)
         Assert.Equal(printed[0], printed[1])
     }
 

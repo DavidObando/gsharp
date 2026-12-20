@@ -18,6 +18,70 @@ import Xunit
 /// types are rewritten to explicit `ToString()` calls.
 open class StringConcatenationTranslationTests {
     @Fact
+    func CompoundStringAssignment_PreservesConversionsAndEvaluation() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+public static class Demo {
+    static int Count;
+    static int Next() { Count++; return 7; }
+    public static string Run() {
+        string trace = "";
+        trace += Next();
+        trace += null;
+        object? missing = null;
+        trace += missing;
+        int? none = null;
+        int? some = 8;
+        trace += none;
+        trace += some;
+        return trace + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "78:1")
+        Assert.Contains("Next().ToString()", printed, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func CompoundStringAssignment_UsesSelectedImplicitConversion() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public static implicit operator string(Value? value) => value == null ? "nil" : "converted";
+    public override string ToString() => "wrong";
+}
+public static class Demo {
+    public static string Run() {
+        string result = "";
+        result += new Value();
+        Value? missing = null;
+        result += missing;
+        return result;
+    }
+}
+`, strictIl: true, expectedOutput: "convertednil")
+    }
+
+    @Fact
+    func CompoundStringAssignment_NullableLeftAndSideEffectsMatchCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public override string ToString() { Demo.Text = "changed"; return "rhs"; }
+}
+public static class Demo {
+    public static string? Text;
+    public static string Run() {
+        Text = null;
+        Text += 7;
+        Text += new Value();
+        return Text;
+    }
+}
+`, strictIl: true, expectedOutput: "7rhs")
+    }
+
+    @Fact
     func UserObjectConcatenatedWithString_GetsToStringCall() {
         let printed = TranslateUnit(`
 namespace Demo

@@ -23,6 +23,79 @@ import Xunit
 /// null-checked keeps its non-nullable type.
 open class Issue1535ExtensionReceiverNullableTranslationTests {
     @Fact
+    func InExtensionReceiver_WithNestedNullableArgument_RunsLikeCSharp() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static int Touch(this in Row<string> row) => 7; }
+public static class Demo {
+    public static string Run() {
+        Row<string?> row = default;
+        return (row.Touch() + Extensions.Touch(in row)).ToString();
+    }
+}
+`, strictIl: true, expectedOutput: "14")
+    }
+
+    @Fact
+    func InExtensionReceiver_PreservesAliasAndTemporaryEvaluation() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+public struct Row<T> { public T Value; }
+public static class Extensions {
+    public static string Observe(this in Row<string> row, int unused) => row.Value;
+}
+public static class Demo {
+    public static Row<string?> Storage;
+    static int Count;
+    static int Change() { Storage.Value = "after"; Count++; return 0; }
+    static Row<string?> Make() { Count++; return new Row<string?> { Value = "temporary" }; }
+    public static string Run() {
+        Storage.Value = "before";
+        var first = Storage.Observe(Change());
+        var second = Make().Observe(Change());
+        return first + ":" + second + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "after:temporary:3")
+    }
+
+    @Fact
+    func InExtensionVoidCall_WithTemporaryReceiverRunsOnce() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static void Touch(this in Row<string> row) { Demo.Count++; } }
+public static class Demo {
+    public static int Count;
+    static Row<string?> Make() { Count++; return default; }
+    public static string Run() { Make().Touch(); return Count.ToString(); }
+}
+`, strictIl: true, expectedOutput: "2")
+    }
+
+    @Fact
+    func ConditionalInExtensionReceiver_PreservesNestedNullability() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static int Touch(this in Row<string> row, int unused) => 7; }
+public static class Demo {
+    static int Count;
+    static int Next() { Count++; return 0; }
+    public static string Run() {
+        Row<string?>? row = default(Row<string?>);
+        int first = row?.Touch(Next()) ?? -1;
+        row = null;
+        int second = row?.Touch(Next()) ?? -1;
+        return first + ":" + second + ":" + Count;
+    }
+}
+`, strictIl: true, expectedOutput: "7:-1:1")
+    }
+
+    @Fact
     func NullComparedObjectReceiver_RendersNullableReceiver() {
         let printed = TranslateUnit(`
 namespace Demo

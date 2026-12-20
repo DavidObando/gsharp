@@ -6576,7 +6576,15 @@ internal shared class ObliviousNullabilityAnalyzer {
             return (false, default(string?))
         }
         if slot is ILocalSymbol local {
-            return (IsSafeExplicitlyNullableReferenceLocal(local, model, run, localSafety), default(string?))
+            if IsExplicitlyNullableReferenceLocal(local) {
+                return (IsSafeExplicitlyNullableReferenceLocal(local, model, run, localSafety), default(string?))
+            }
+            if !MentionsTypeParameter(SymbolValueType(local)) &&
+                IsNullArgumentCandidate(local) &&
+                NullArgumentKeys(local) is {Count: > 0} keys {
+                return (false, RegisterNullArgumentSlot(local, keys[0], run))
+            }
+            return (false, default(string?))
         }
         // A slot whose declaration is typed by a type parameter (`this T x`,
         // `T? x`, `List<T> xs`) is bound to the inferred argument, which the
@@ -6777,12 +6785,40 @@ internal shared class ObliviousNullabilityAnalyzer {
     // `compilation`. A parameter id is `P:` and its owner's id (a method or an
     // indexer) and `#` and its ordinal.
     private func DeclarationOfNullArgumentId(id string, compilation Compilation) ISymbol? {
+        if id.StartsWith("L:", StringComparison.Ordinal) {
+            let separator = id.LastIndexOf(':')
+            if separator <= 2 || !int32.TryParse(id.Substring(separator + 1), out var start) {
+                return default(ISymbol?)
+            }
+            let path = id.Substring(2, separator - 2)
+            let trees = compilation.SyntaxTrees.Where((tree SyntaxTree) -> tree.FilePath == path).ToList()
+            if trees.Count != 1 {
+                return default(ISymbol?)
+            }
+            let root = trees[0].GetRoot()
+            if start < 0 || start >= root.FullSpan.End {
+                return default(ISymbol?)
+            }
+            let declaration = root
+                .FindToken(start)
+                .Parent
+                ?.AncestorsAndSelf()
+                .FirstOrDefault(
+                (node SyntaxNode) -> node.SpanStart == start &&
+                    (node is LocalFunctionStatementSyntax || node is VariableDeclaratorSyntax)
+            )
+            return if declaration == nil {
+                default(ISymbol?)
+            } else {
+                compilation.GetSemanticModel(trees[0]).GetDeclaredSymbol(declaration)
+            }
+        }
         if !(id.Length > 4 && id.StartsWith("P:", StringComparison.Ordinal) && id[3] == ':') {
             return DocumentationCommentId.GetFirstSymbolForDeclarationId(id, compilation)
         }
         let separator = id.LastIndexOf('#')
         let ordinal = int32.Parse(id.Substring(separator + 1), CultureInfo.InvariantCulture)
-        let parameters ImmutableArray[IParameterSymbol] = switch DocumentationCommentId.GetFirstSymbolForDeclarationId(
+        let parameters ImmutableArray[IParameterSymbol] = switch DeclarationOfNullArgumentId(
             id.Substring(2, separator - 2),
             compilation
         ) {
@@ -6916,6 +6952,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         case property is IPropertySymbol: PositionalParameter(property.OriginalDefinition) ??
             property.OriginalDefinition
         case field is IFieldSymbol: field.OriginalDefinition
+        case local is ILocalSymbol: local.OriginalDefinition
         default: default(ISymbol?)
     }
 
@@ -6954,6 +6991,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if parameter.ContainingSymbol is IMethodSymbol{
                     MethodKind: MethodKind.Constructor or
                         MethodKind.Ordinary or
+                        MethodKind.LocalFunction or
                         MethodKind.ExplicitInterfaceImplementation
                 } method {
                     // A positional record parameter shares its output property contract.
@@ -6963,6 +7001,17 @@ internal shared class ObliviousNullabilityAnalyzer {
                     return true
                 }
                 return parameter.ContainingSymbol is IPropertySymbol{IsIndexer: true}
+            }
+            case local is ILocalSymbol {
+                return local.RefKind == RefKind.None &&
+                    local
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() is VariableDeclaratorSyntax{Parent: VariableDeclarationSyntax declaration} &&
+                    !declaration.Type.IsVar &&
+                    IsRepaintableReference(
+                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+                )
             }
             case method is IMethodSymbol {
                 return method.MethodKind == MethodKind.Ordinary &&
@@ -7101,7 +7150,19 @@ internal shared class ObliviousNullabilityAnalyzer {
         } else {
             symbol
         }
-        let ownerId string? = owner?.OriginalDefinition.GetDocumentationCommentId()
+        // Local declarations have no metadata ID. Their linked path and source position identify them.
+        var ownerId string? = owner?.OriginalDefinition.GetDocumentationCommentId()
+        if ownerId == nil &&
+            owner != nil &&
+            (owner is IMethodSymbol{MethodKind: MethodKind.LocalFunction} || owner is ILocalSymbol) &&
+            owner.DeclaringSyntaxReferences.FirstOrDefault() is {} reference && !string.IsNullOrEmpty(
+            reference.SyntaxTree.FilePath
+        ) {
+            ownerId = "L:" +
+                reference.SyntaxTree.FilePath +
+                ":" +
+                reference.Span.Start.ToString(CultureInfo.InvariantCulture)
+        }
         if ownerId == nil {
             return default(string?)
         }
