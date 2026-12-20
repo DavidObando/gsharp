@@ -508,6 +508,28 @@ public static class Demo {
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
     }
 
+    @Fact
+    func NullableInterfaceProperty_ForwardedNullWidensImplementations() {
+        let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+#nullable disable warnings
+using System;
+public interface IStore { string? Value { get; set; } }
+public class Store : IStore { public virtual string Value { get; set; } = "initial"; }
+public class Derived : Store { public override string Value { get; set; } = "initial"; }
+public static class Demo {
+    static void Set(IStore store, string value) { store.Value = value; }
+    public static string Run() {
+        IStore store = new Derived();
+        Set(store, null!);
+        return store.Value == null ? "null" : "wrong";
+    }
+}
+`, strictIl: true, expectedOutput: "null")
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(printed, "Value string\\?").Count)
+        Assert.Contains("value string?", printed, StringComparison.Ordinal)
+    }
+
     @Theory
     @InlineData("\"initial\"")
     @InlineData("null")

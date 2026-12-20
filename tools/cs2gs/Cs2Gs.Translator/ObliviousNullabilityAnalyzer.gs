@@ -7320,6 +7320,21 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     private func IsNullableHierarchyInput(original ISymbol) bool {
+        if original is IPropertySymbol property &&
+            !property.ReturnsByRef &&
+            !property.ReturnsByRefReadonly &&
+            TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.PrePassAnalysis) is {} type &&
+            type.IsReferenceType &&
+            NullabilityImportAdapter.IsDeclaredNullable(type) &&
+            (
+            property.IsVirtual ||
+                property.IsOverride ||
+                property.IsAbstract ||
+                property.ContainingType.TypeKind == TypeKind.Interface ||
+                property.ContainingType.AllInterfaces.Length != 0
+        ) {
+            return true
+        }
         return original is IParameterSymbol slot &&
             slot.RefKind == RefKind.None &&
             !slot.IsParams &&
