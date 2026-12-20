@@ -121,6 +121,7 @@ Two historical numbering collisions (`0218` and `0220`) are retained to preserve
 | [0206](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0206-explicit-snapshot-and-selected-location-receivers.md) | Withdrawn | Explicit snapshot and selected-location receiver modes | Historical design exploring explicit capability-slot receiver modes; withdrawn without implementation. |
 | [0214](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0214-imported-inline-field-initializers.md) | Accepted | Constructor-owned data struct construction | Routes cross-assembly data-struct construction and inline field initialization through constructor-owned initialization contracts. |
 | [0218](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0218-data-class-primary-collection-shape.md) | Accepted | Data-class primary collection declaration shape | Extends the cross-assembly declaration-shape metadata payload to cover a data class's own primary storage. *(Shares number `0218` with ADR-0218 release publish jobs.)* |
+| [0235](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0235-rewrite-safe-imported-type-markers.md) | Accepted | Rewrite-safe imported type markers | Identifies imported type semantics and primary storage by metadata name so assembly rewriting can renumber rows without changing their meaning. |
 
 ## Generics and functions
 
