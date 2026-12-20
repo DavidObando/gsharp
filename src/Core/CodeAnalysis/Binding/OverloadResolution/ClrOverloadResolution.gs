@@ -48,7 +48,8 @@ internal shared class ClrOverloadResolution {
         StructuralProjection,
         DelegateRefKindMismatch,
         ContainerNullabilityMismatch,
-        UserDefinedConversionNullabilityMismatch
+        UserDefinedConversionNullabilityMismatch,
+        SymbolicConversionMismatch
     }
 
     /// Outcome of an overload-resolution attempt.
@@ -1030,6 +1031,20 @@ internal shared class ClrOverloadResolution {
                 applicable.AddRange(containerMatched)
             }
         }
+        if HasCandidateWithoutSymbolicConversionMismatch(applicable) {
+            let matched = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ](applicable.Count)
+            for candidate in applicable {
+                if !HasSymbolicConversionMismatch(candidate.Conversions) {
+                    matched.Add(candidate)
+                }
+            }
+            if matched.Count > 0 && matched.Count < applicable.Count {
+                applicable.Clear()
+                applicable.AddRange(matched)
+            }
+        }
         if applicable.Count == 1 {
             let only = applicable[0]
             return Result[T].Single(only.Method, BuildMappingArray(only.Mapping, argumentNames), only.IsExpanded)
@@ -1043,6 +1058,28 @@ internal shared class ClrOverloadResolution {
             recoverTypeArgSymbols,
             symbolicArgTypes
         )
+    }
+
+    private func HasSymbolicConversionMismatch(conversions[]ImplicitConversionKind) bool {
+        for conversion in conversions {
+            if conversion == ImplicitConversionKind.SymbolicConversionMismatch {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func HasCandidateWithoutSymbolicConversionMismatch[T MethodBase](
+        candidates List[
+            (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+        ]
+    ) bool {
+        for candidate in candidates {
+            if !HasSymbolicConversionMismatch(candidate.Conversions) {
+                return true
+            }
+        }
+        return false
     }
 
     private func HasDelegateRefKindMismatch(conversions[]ImplicitConversionKind) bool {
@@ -7349,6 +7386,13 @@ internal shared class ClrOverloadResolution {
                 }
             }
         }
+        if !hasNamed {
+            for var i = argTypes.Count; i < paramsIndex; i++ {
+                if !IsOptionalParameter(parameters[i]) {
+                    return
+                }
+            }
+        }
         let conversions = [argTypes.Count]ImplicitConversionKind
         let paramTypes = [argTypes.Count]Type
         for var i = 0; i < argTypes.Count; i++ {
@@ -7928,7 +7972,9 @@ internal shared class ClrOverloadResolution {
                     IgnoredTrailingParameterCount(method),
                     argumentCount,
                     rankSymbolicParameterType,
-                    rankRecoverTypeArgSymbols
+                    rankRecoverTypeArgSymbols,
+                    argTypes,
+                    symbolicArgTypes
                 )
                 argumentTargetCache.Add(key, targets)
             }
@@ -7987,10 +8033,7 @@ internal shared class ClrOverloadResolution {
             for candidate in pool {
                 var dominated = false
                 for other in pool {
-                    if candidate.IsExpanded == other.IsExpanded || object.ReferenceEquals(
-                        candidate.Method,
-                        other.Method
-                    ) ||
+                    if object.ReferenceEquals(candidate.Method, other.Method) ||
                         !HaveIdenticalSymbolicTargets(
                         ArgumentTargets(
                             candidate.Method,
@@ -8058,6 +8101,48 @@ internal shared class ClrOverloadResolution {
                             .ToImmutableArray()
                     )
                 }
+            }
+        }
+        // For equally converted expanded forms, prefer the declaration with
+        // more parameters when neither candidate omitted a fixed parameter.
+        if pool.Count > 1 {
+            let preferred = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ]()
+            for candidate in pool {
+                var dominated = false
+                for other in pool {
+                    if !candidate.IsExpanded || !other.IsExpanded || object.ReferenceEquals(
+                        candidate.Method,
+                        other.Method
+                    ) ||
+                        !HaveIdenticalSymbolicTargets(
+                        ArgumentTargets(candidate.Method, candidate.Mapping, true, candidate.ParamTypes.Length),
+                        ArgumentTargets(other.Method, other.Mapping, true, other.ParamTypes.Length)
+                    ) {
+                        continue
+                    }
+                    let candidateCount = candidate
+                        .Method
+                        .GetParameters()
+                        .Length - IgnoredTrailingParameterCount(candidate.Method)
+                    let otherCount = other.Method.GetParameters().Length - IgnoredTrailingParameterCount(other.Method)
+                    if CountOmittedFixedParameters(candidateCount, candidate.Mapping, argTypes.Count) == 0 &&
+                        CountOmittedFixedParameters(otherCount, other.Mapping, argTypes.Count) == 0 &&
+                        otherCount > candidateCount {
+                        dominated = true
+                        break
+                    }
+                }
+                if !dominated {
+                    preferred.Add(candidate)
+                }
+            }
+            if preferred.Count > 0 && preferred.Count < pool.Count {
+                pool = preferred
+            }
+            if pool.Count == 1 {
+                return Result[T].Single(pool[0].Method, BuildMappingArray(pool[0].Mapping, argumentNames), true)
             }
         }
         // Phase 2a — issue #327: prefer the candidate that does not rely on
@@ -8442,6 +8527,24 @@ internal shared class ClrOverloadResolution {
         )
     }
 
+    private func CountOmittedFixedParameters(parameterCount int32, mapping[]?int32, argumentCount int32) int32 {
+        let fixedCount = Math.Max(0, parameterCount - 1)
+        let used = [fixedCount]bool
+        for var i = 0; i < argumentCount; i++ {
+            let slot = mapping?[i] ?? i
+            if slot < fixedCount {
+                used[slot] = true
+            }
+        }
+        var omitted = 0
+        for value in used {
+            if !value {
+                omitted++
+            }
+        }
+        return omitted
+    }
+
     private func BuildArgumentSymbolicTargets(
         method MethodBase,
         mapping[]?int32,
@@ -8449,10 +8552,13 @@ internal shared class ClrOverloadResolution {
         ignored int32,
         argumentCount int32,
         symbolicParameterType((MethodBase, int32, bool) -> TypeSymbol)?,
-        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?
+        recoverTypeArgSymbols((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?,
+        argTypes IReadOnlyList[Type?],
+        symbolicArgTypes IReadOnlyList[TypeSymbol]?
     ) ImmutableArray[TypeSymbol] {
         let result = ImmutableArray.CreateBuilder[TypeSymbol](argumentCount)
-        let paramsIndex = method.GetParameters().Length - ignored - 1
+        let parameters = method.GetParameters()
+        let paramsIndex = parameters.Length - ignored - 1
         var expandedElement TypeSymbol? = nil
         for var i = 0; i < argumentCount; i++ {
             let slot = if isExpanded {
@@ -8466,9 +8572,21 @@ internal shared class ClrOverloadResolution {
                 )
                 result.Add(expandedElement)
             } else {
-                result.Add(
-                    GetExpandedCarrierSymbol(method, slot, symbolicParameterType, recoverTypeArgSymbols, isExpanded)
+                let target = GetExpandedCarrierSymbol(
+                    method,
+                    slot,
+                    symbolicParameterType,
+                    recoverTypeArgSymbols,
+                    isExpanded
                 )
+                let explicitByRef = argTypes[i]?.IsByRef == true ||
+                    (symbolicArgTypes != nil && i < symbolicArgTypes.Count && symbolicArgTypes[i] is ByRefTypeSymbol)
+                if !explicitByRef && RefCapabilities.GetParameterRefKind(parameters[slot]) == RefKind.In &&
+                    target is ByRefTypeSymbol byRef {
+                    result.Add(byRef.PointeeType)
+                } else {
+                    result.Add(target)
+                }
             }
         }
         return result.MoveToImmutable()
@@ -9137,7 +9255,9 @@ internal shared class ClrOverloadResolution {
             ka == ImplicitConversionKind.ContainerNullabilityMismatch ||
             kb == ImplicitConversionKind.ContainerNullabilityMismatch ||
             ka == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch ||
-            kb == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch {
+            kb == ImplicitConversionKind.UserDefinedConversionNullabilityMismatch ||
+            ka == ImplicitConversionKind.SymbolicConversionMismatch ||
+            kb == ImplicitConversionKind.SymbolicConversionMismatch {
             return (int32(ka)).CompareTo(int32(kb))
         }
         // Issue #377 sub-item 4: when one candidate offers a Tier-4

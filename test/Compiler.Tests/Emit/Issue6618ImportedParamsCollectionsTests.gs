@@ -369,6 +369,34 @@ Console.WriteLine(target.AddRange(items).Length)
     }
 
     @Fact
+    func ExpandedFormsRespectRequiredArgumentsAndBetterMemberRules() {
+        // Roslyn C# 13 picks object, fixed-array, and in respectively.
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.RequiredFixed(1))
+Console.WriteLine(Contracts.RequiredOptional(1))
+Console.WriteLine(Contracts.FixedExpanded(1, 2))
+Console.WriteLine(Contracts.NonGenericExpanded(1, 2))
+Console.WriteLine(Contracts.InOrExpanded(1))
+Console.WriteLine(Contracts.SymbolicOrObject[First](Second()))
+class First { }
+class Second { }
+`, "object\noptional\nfixed-array\nnon-generic\nin\nobject\n")
+    }
+
+    @Fact
+    func ExpandedFormsRejectOmittedRequiredFixedArguments() {
+        using let fixture = Fixture()
+        for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
+            using let metadata = MetadataModel.Override(mode)
+            let (exit, _) = fixture.Compile(`import Probe
+func f() int32 -> Contracts.RequiredSpan()
+`, library: true)
+            Assert.NotEqual(0, exit)
+        }
+    }
+
+    @Fact
     func NormalFormBreaksOnlyEqualConversionTies() {
         // Roslyn C# 13 prefers the non-generic overload first, then normal form.
         AssertRuntime(`import System
@@ -944,6 +972,18 @@ namespace Probe {
  public class NullableBase { public int Value; public NullableBase(params List<string?> xs) { Value = xs.Count; } }
  public class Base { public int Value; public Base(params List<int> xs) { Value = xs.Count == 0 ? 0 : xs[0] + xs[1]; } }
  public static class Contracts {
+  public static string RequiredFixed(object x) => "object";
+  public static string RequiredFixed(int x, int y, params int[] tail) => "wrong";
+  public static string RequiredOptional(int x, int y = 0, params int[] tail) => "optional";
+  public static int RequiredSpan(int x, params ReadOnlySpan<int> tail) => x;
+  public static string FixedExpanded(int first, params int[] tail) => "fixed-array";
+  public static string FixedExpanded(params ReadOnlySpan<int> tail) => "span";
+  public static string NonGenericExpanded<T>(T first, params T[] tail) => "generic-fixed";
+  public static string NonGenericExpanded(params int[] tail) => "non-generic";
+  public static string InOrExpanded(in int value) => "in";
+  public static string InOrExpanded(params ReadOnlySpan<int> tail) => "span";
+  public static string SymbolicOrObject<T>(params T[] tail) => "wrong";
+  public static string SymbolicOrObject<T>(object value) => "object";
   public static string ObjectOrArray(object x) => "object";
   public static string ObjectOrArray(params int[] xs) => "array";
   public static string ObjectOrSpan(object x) => "object";

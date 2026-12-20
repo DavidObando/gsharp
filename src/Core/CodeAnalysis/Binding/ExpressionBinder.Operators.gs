@@ -5186,7 +5186,7 @@ internal partial class ExpressionBinder {
                             false
                     ) &&
                         !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceType, nativeTarget) {
-                        return ClrOverloadResolution.ImplicitConversionKind.None
+                        return ClrOverloadResolution.ImplicitConversionKind.SymbolicConversionMismatch
                     }
                     if Conversion.RequiresSymbolicTypeArgumentIdentity(sourceType) &&
                         (
