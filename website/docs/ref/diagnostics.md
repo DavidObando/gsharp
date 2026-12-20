@@ -2443,6 +2443,7 @@ above retain their longer explanations and examples.
 | GS0647 | Error | An imported type, base class, interface, constraint, or member signature depends on a type defined in an assembly that is not referenced by the compilation (C# spells the same rule CS0012). | Add a reference (`/r:`, `<Reference>`, or `<PackageReference>`) to the assembly named in the diagnostic. |
 | GS0649 | Error | `@StructLayout` specifies an invalid `Pack` or `Size` value. | Use a pack of 0, 1, 2, 4, 8, 16, 32, 64, or 128 and a non-negative size. |
 | GS0651 | Error | An imported object's required field or property was not assigned in its initializer, and the selected constructor does not have `SetsRequiredMembersAttribute`. | Assign the named member in the initializer or select a constructor marked `SetsRequiredMembers`. |
+| GS0699 | Error | An interface event has an unsupported accessor list or explicit interface qualifier. | Remove the explicit interface qualifier; declare both `add` and `remove` with bodies, or omit the accessor list. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
 | GS0501 | Error | Imported metadata exposes multiple public parameterless members with the same name, so reflection lookup is ambiguous.  | |

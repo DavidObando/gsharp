@@ -776,6 +776,17 @@ internal partial class DeclarationBinder {
                     continue
                 }
                 handlerType = MemberLookup.CanonicalizeWellKnownEventHandler(handlerType)
+                let addAccessor = eventSyntax.Accessors.FirstOrDefault((a EventAccessorSyntax) -> a.IsAdd)
+                let removeAccessor = eventSyntax.Accessors.FirstOrDefault((a EventAccessorSyntax) -> a.IsRemove)
+                let hasBody = eventSyntax.OpenBraceToken != nil
+                if eventSyntax.HasExplicitInterfaceClause ||
+                    (
+                    hasBody &&
+                        (eventSyntax.Accessors.Length != 2 || addAccessor?.Body == nil || removeAccessor?.Body == nil)
+                ) {
+                    Diagnostics.ReportInvalidInterfaceEventAccessors(eventSyntax.Identifier.Location, eventName)
+                    continue
+                }
                 let eventSymbol = EventSymbol(
                     eventName,
                     handlerType,
@@ -785,13 +796,8 @@ internal partial class DeclarationBinder {
                     isOverride: false,
                     declaration: eventSyntax
                 )
-                // ADR-0149: an abstract interface event still needs its own
-                // add/remove FunctionSymbol slots — mirroring the getter/
-                // setter symbols created for interface properties immediately
-                // above — so PlanInterfaceMethods has something to register a
-                // MethodDef row against, giving EmitExplicitInterfaceEventMethodImpls
-                // a token to target. Interface events do not yet support a
-                // default (bodied) accessor, so both are always abstract.
+                eventSymbol.AddBodySyntax = addAccessor?.Body
+                eventSymbol.RemoveBodySyntax = removeAccessor?.Body
                 let addMethodSymbol = FunctionSymbol(
                     "add_$eventName",
                     ImmutableArray.Create(ParameterSymbol("value", handlerType)),
@@ -802,7 +808,7 @@ internal partial class DeclarationBinder {
                     receiverType: interfaceSymbol
                 ){
                     IsSpecialName = true,
-                    IsAbstract = true,
+                    IsAbstract = !hasBody,
                     IsUnsafe = binderCtx.InUnsafeContext,
                     CallerMemberName = eventName
                 }
@@ -816,7 +822,7 @@ internal partial class DeclarationBinder {
                     receiverType: interfaceSymbol
                 ){
                     IsSpecialName = true,
-                    IsAbstract = true,
+                    IsAbstract = !hasBody,
                     IsUnsafe = binderCtx.InUnsafeContext,
                     CallerMemberName = eventName
                 }

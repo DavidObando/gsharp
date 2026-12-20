@@ -9528,6 +9528,48 @@ partial class Binder {
                     }
                 }
             }
+            for ifaceSym in globalScope.Interfaces {
+                for ev in ifaceSym.Events {
+                    if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
+                        BindInterfaceAccessorBody(
+                            parentScope,
+                            ev.AddMethodSymbol!!,
+                            ev.AddBodySyntax!!,
+                            functionBodies,
+                            diagnostics,
+                            requireAllPathsReturn: false
+                        )
+                        deltaRecorder?.RecordMember(
+                            ev.AddMethodSymbol!!,
+                            MemberBindKind.InterfaceEventAdd,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            ev: ev
+                        )
+                    }
+                    if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
+                        BindInterfaceAccessorBody(
+                            parentScope,
+                            ev.RemoveMethodSymbol!!,
+                            ev.RemoveBodySyntax!!,
+                            functionBodies,
+                            diagnostics,
+                            requireAllPathsReturn: false
+                        )
+                        deltaRecorder?.RecordMember(
+                            ev.RemoveMethodSymbol!!,
+                            MemberBindKind.InterfaceEventRemove,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            ev: ev
+                        )
+                    }
+                }
+            }
             // ADR-0090 / issue #756: bind bodies on private interface helper
             // methods (both instance and static). Private helpers are required
             // to carry a body (GS0335 fires when the body is omitted), so a
