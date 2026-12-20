@@ -7400,53 +7400,44 @@ partial class Binder {
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
         info = nil
-        let cache = binderCtx.Services.AttributeUseSiteCache
-        if cache.TryGetValue((target, kind), out info) {
-            return info != nil
+        if target is MemberInfo member {
+            let cache = binderCtx.Services.AttributeUseSiteCache
+            if cache.TryGetValue((member, kind), out info) {
+                return info != nil
+            }
+            let found = KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
+            if !found {
+                info = nil
+            }
+            cache[(member, kind)] = info
+            return found
         }
-        let found = switch target {
-            case symbol is Symbol: KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
-            case member is MemberInfo: KnownAttributes.TryGetUseSiteAttribute(member, kind, out info)
-            default: false
+        if target is Symbol symbol {
+            return KnownAttributes.TryGetUseSiteAttribute(symbol, kind, out info)
         }
-        if !found {
-            info = nil
-        }
-        cache[(target, kind)] = info
-        return found
+        return false
     }
 
-    private func HasUseSiteAttribute(target object) bool {
+    private func HasUseSiteAttribute(member MemberInfo) bool {
         let options = binderCtx.Services.AttributeUseSiteOptions
-        if target is MemberInfo member {
-            let key = (member, options.EnableTrimAnalyzer, options.EnableAotAnalyzer, options.EnableSingleFileAnalyzer)
-            let cache = binderCtx.Services.AttributeUseSitePresenceCache
-            if cache.TryGetValue(key, out var present) {
-                return present
-            }
-            present = KnownAttributes.HasUseSiteAttribute(
-                member,
-                options.EnableTrimAnalyzer,
-                options.EnableAotAnalyzer,
-                options.EnableSingleFileAnalyzer,
-                binderCtx.Services.AttributeUseSiteModuleCache
-            )
-            cache[key] = present
+        let key = (member, options.EnableTrimAnalyzer, options.EnableAotAnalyzer, options.EnableSingleFileAnalyzer)
+        let cache = binderCtx.Services.AttributeUseSitePresenceCache
+        if cache.TryGetValue(key, out var present) {
             return present
         }
-        return TryGetUseSiteAttribute(target, UseSiteAttributeKind.Obsolete, out _) ||
-            TryGetUseSiteAttribute(target, UseSiteAttributeKind.Experimental, out _) ||
-            (
-            options.EnableTrimAnalyzer &&
-                TryGetUseSiteAttribute(target, UseSiteAttributeKind.RequiresUnreferencedCode, out _)
-        ) ||
-            (
-            options.EnableAotAnalyzer && TryGetUseSiteAttribute(target, UseSiteAttributeKind.RequiresDynamicCode, out _)
-        ) ||
-            (
-            options.EnableSingleFileAnalyzer &&
-                TryGetUseSiteAttribute(target, UseSiteAttributeKind.RequiresAssemblyFiles, out _)
+        var cacheable bool
+        present = KnownAttributes.HasUseSiteAttribute(
+            member,
+            options.EnableTrimAnalyzer,
+            options.EnableAotAnalyzer,
+            options.EnableSingleFileAnalyzer,
+            binderCtx.Services.AttributeUseSiteModuleCache,
+            out cacheable
         )
+        if present || cacheable {
+            cache[key] = present
+        }
+        return present || !cacheable
     }
 
     private func CallerHasUseSiteAttribute(kind UseSiteAttributeKind, diagnosticId string?) bool {
@@ -7525,7 +7516,7 @@ partial class Binder {
             case function is FunctionSymbol when function.ImportedMember is {} member: member
             default: target
         }
-        if !HasUseSiteAttribute(pendingTarget) {
+        if pendingTarget is MemberInfo member && !HasUseSiteAttribute(member) {
             return
         }
         let captured = if useSitePremises is {} capturedPremises && capturedPremises.TryGetValue(

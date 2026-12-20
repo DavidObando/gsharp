@@ -263,36 +263,69 @@ internal shared class KnownAttributes {
         }
     }
 
-    /// Checks the recognized use-site attributes on a CLR member in one metadata read.
+    /// Checks recognized use-site attributes on a CLR member and reports whether the result is complete.
     func HasUseSiteAttribute(
         member MemberInfo,
         enableTrimAnalyzer bool,
         enableAotAnalyzer bool,
         enableSingleFileAnalyzer bool,
-        moduleCache Dictionary[Module, UseSiteAttributeInfo?]
+        moduleCache Dictionary[Module, UseSiteAttributeInfo?],
+        out cacheable bool
     ) bool {
+        cacheable = false
         var attributes IList[CustomAttributeData]
+        var memberReadSucceeded = true
         try {
             attributes = member.GetCustomAttributesData()
         } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
-            return false
+            attributes = Array.Empty[CustomAttributeData]()
+            memberReadSucceeded = false
         }
-        if HasUseSiteAttribute(attributes, enableTrimAnalyzer, enableAotAnalyzer, enableSingleFileAnalyzer) {
+        let memberFound = HasUseSiteAttribute(
+            attributes,
+            enableTrimAnalyzer,
+            enableAotAnalyzer,
+            enableSingleFileAnalyzer,
+            out var memberScanSucceeded
+        )
+        if memberFound {
+            cacheable = true
             return true
         }
+        let memberComplete = memberReadSucceeded && memberScanSucceeded
         try {
             let module = member.Module
             if moduleCache.TryGetValue(module, out var experimental) {
+                cacheable = memberComplete
                 return experimental != nil
             }
-            let found = TryReadClrUseSiteAttribute(
+            let assemblyFound = TryReadClrUseSiteAttribute(
                 module.Assembly.GetCustomAttributesData,
                 UseSiteAttributeKind.Experimental,
-                out var info
-            ) ||
-                TryReadClrUseSiteAttribute(module.GetCustomAttributesData, UseSiteAttributeKind.Experimental, out info)
-            moduleCache[module] = info
-            return found
+                out var assemblyInfo,
+                out var assemblyReadSucceeded
+            )
+            if assemblyFound {
+                moduleCache[module] = assemblyInfo
+                cacheable = true
+                return true
+            }
+            let moduleFound = TryReadClrUseSiteAttribute(
+                module.GetCustomAttributesData,
+                UseSiteAttributeKind.Experimental,
+                out var moduleInfo,
+                out var moduleReadSucceeded
+            )
+            if moduleFound {
+                moduleCache[module] = moduleInfo
+                cacheable = true
+                return true
+            }
+            if memberComplete && assemblyReadSucceeded && moduleReadSucceeded {
+                moduleCache[module] = nil
+                cacheable = true
+            }
+            return false
         } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
             return false
         }
@@ -302,8 +335,10 @@ internal shared class KnownAttributes {
         attributes IList[CustomAttributeData],
         enableTrimAnalyzer bool,
         enableAotAnalyzer bool,
-        enableSingleFileAnalyzer bool
+        enableSingleFileAnalyzer bool,
+        out complete bool
     ) bool {
+        complete = true
         for attribute in attributes {
             try {
                 let name = attribute.AttributeType.FullName
@@ -315,7 +350,7 @@ internal shared class KnownAttributes {
                     return true
                 }
             } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
-                continue
+                complete = false
             }
         }
         return false
@@ -519,11 +554,23 @@ internal shared class KnownAttributes {
         kind UseSiteAttributeKind,
         @NotNullWhen(true) out info UseSiteAttributeInfo?
     ) bool {
+        var complete bool
+        return TryReadClrUseSiteAttribute(readAttributes, kind, out info, out complete)
+    }
+
+    private func TryReadClrUseSiteAttribute(
+        readAttributes Func[IList[CustomAttributeData]],
+        kind UseSiteAttributeKind,
+        @NotNullWhen(true) out info UseSiteAttributeInfo?,
+        out complete bool
+    ) bool {
         info = nil
+        complete = true
         var attributes IList[CustomAttributeData]
         try {
             attributes = readAttributes()
         } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
+            complete = false
             return false
         }
         for attribute in attributes {
@@ -560,8 +607,7 @@ internal shared class KnownAttributes {
                 info = UseSiteAttributeInfo(id, message, url, isError)
                 return true
             } catch (ex Exception) when IsUnavailableAttributeMetadata(ex) {
-                // An unavailable attribute type does not hide the remaining attributes.
-
+                complete = false
             }
         }
         return false

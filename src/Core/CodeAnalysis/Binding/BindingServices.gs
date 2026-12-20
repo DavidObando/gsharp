@@ -83,9 +83,9 @@ internal class BindingServices {
     internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
     internal let AttributeUseSiteCache Dictionary[
-        (Target object, Kind UseSiteAttributeKind),
+        (Target MemberInfo, Kind UseSiteAttributeKind),
         UseSiteAttributeInfo?
-    ] = Dictionary[(Target object, Kind UseSiteAttributeKind), UseSiteAttributeInfo?]()
+    ] = Dictionary[(MemberInfo, UseSiteAttributeKind), UseSiteAttributeInfo?]()
     internal let AttributeUseSitePresenceCache Dictionary[
         (Member MemberInfo, EnableTrim bool, EnableAot bool, EnableSingleFile bool),
         bool
