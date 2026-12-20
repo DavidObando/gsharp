@@ -804,9 +804,9 @@ internal shared class DiagnosticPayloads {
             }
             let parameter = parameters[i]
             if parameter.ParameterType.IsByRef {
-                if parameter.IsOut {
+                if RefCapabilities.GetParameterRefKind(parameter) == RefKind.Out {
                     builder.Append("out ")
-                } else if parameter.IsIn {
+                } else if RefCapabilities.GetParameterRefKind(parameter) == RefKind.In {
                     builder.Append("in ")
                 } else {
                     builder.Append("ref ")

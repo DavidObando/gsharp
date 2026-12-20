@@ -957,19 +957,8 @@ internal shared class MethodInfoHelpers {
         parameter MetadataParameter
     ) RefKind -> ExtractMetadataParameterRefKind(parameter, parameter.Type)
 
-    private func ExtractMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind {
-        let stripped = MetadataModifiers.Strip(parameterType)
-        if stripped is not ByRefTypeSymbol {
-            return RefKind.None
-        }
-        if parameter.IsOut {
-            return RefKind.Out
-        }
-        if parameter.IsIn || HasRequiredInModifier(parameterType) {
-            return RefKind.In
-        }
-        return RefKind.Ref
-    }
+    private func ExtractMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind ->
+    DeclarationBinderHandleQueries.GetMetadataParameterRefKind(parameter, parameterType)
 
     private func ExtractMetadataReturnRefKind(returnType TypeSymbol) RefKind {
         let stripped = MetadataModifiers.Strip(returnType)

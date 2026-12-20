@@ -1099,19 +1099,8 @@ internal shared class ExternalClrOverrideResolver {
         for var i = 0; i < clrParameters.Length; i++ {
             let clrParameter = clrParameters[i]
             var clrType = ClrNullability.GetSignatureType(clrParameter)
-            var clrRefKind = RefKind.None
+            let clrRefKind = RefCapabilities.GetParameterRefKind(clrParameter)
             if clrType.IsByRef {
-                clrRefKind = if clrParameter.IsOut {
-                    RefKind.Out
-                } else {
-                    (
-                        if clrParameter.IsIn {
-                            RefKind.In
-                        } else {
-                            RefKind.Ref
-                        }
-                    )
-                }
                 clrType = clrType.GetElementType()!!
             }
             if clrRefKind != parameters[i].RefKind ||

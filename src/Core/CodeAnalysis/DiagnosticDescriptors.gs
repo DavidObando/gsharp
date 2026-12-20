@@ -24,6 +24,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "A @ComImport class cannot declare an instance constructor or require instance field initialization."
     )
+    internal let ComImportManagedMember DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0654",
+        DiagnosticSeverity.Error,
+        "A @ComImport class member must be abstract or external."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,

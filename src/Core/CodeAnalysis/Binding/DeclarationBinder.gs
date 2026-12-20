@@ -95,6 +95,9 @@ internal partial class DeclarationBinder {
         )
     ]()
 
+    private let reportedComImportInitialization HashSet[StructSymbol] = HashSet[StructSymbol](
+        ReferenceEqualityComparer.Instance
+    )
     private let pendingFieldInitializerStructs List[StructSymbol] = List[StructSymbol]()
 
     private let pendingInstanceFieldInitializerMap Dictionary[FieldSymbol, () -> void] = Dictionary[

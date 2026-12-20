@@ -386,16 +386,7 @@ class InterpolatedStringHandlerInfo {
             }
             // Issue #377 sub-item 1: capture the parameter's RefKind so the call
             // binder/lowerer can feed the constructed handler local by-ref.
-            var handlerRefKind = RefKind.None
-            if paramType.IsByRef {
-                if parameter.IsOut {
-                    handlerRefKind = RefKind.Out
-                } else if parameter.IsIn {
-                    handlerRefKind = RefKind.In
-                } else {
-                    handlerRefKind = RefKind.Ref
-                }
-            }
+            let handlerRefKind = RefCapabilities.GetParameterRefKind(parameter)
             return InterpolatedStringHandlerInfo(
                 peeled,
                 ReadHandlerType(parameter, peeled),

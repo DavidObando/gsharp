@@ -705,9 +705,15 @@ internal shared class PInvokeBinder {
     }
 
     internal func ValidateParameterDirection(parameter ParameterSymbol, diagnostics DiagnosticBag) {
+        let directionFlags = KnownAttributes.GetPseudoAttributeFlags(
+            parameter.Attributes,
+            AttributeTargetKind.Param,
+            PseudoAttributeMetadataKind.Parameter
+        )
         let conflict = if parameter.RefKind == RefKind.Out {
             int32(ParameterAttributes.In)
-        } else if parameter.RefKind == RefKind.In {
+        } else if parameter.RefKind == RefKind.In ||
+            (parameter.RefKind == RefKind.Ref && (directionFlags & int32(ParameterAttributes.In)) == 0) {
             int32(ParameterAttributes.Out)
         } else {
             0
@@ -726,8 +732,10 @@ internal shared class PInvokeBinder {
                     attribute.Syntax.Location,
                     if parameter.RefKind == RefKind.Out {
                         "out"
-                    } else {
+                    } else if parameter.RefKind == RefKind.In {
                         "in"
+                    } else {
+                        "ref without @In"
                     },
                     if parameter.RefKind == RefKind.Out {
                         "In"

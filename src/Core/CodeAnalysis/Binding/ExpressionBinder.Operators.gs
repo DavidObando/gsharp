@@ -4994,16 +4994,17 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                     }
                     let inElementType = clrParameterType.GetElementType()
-                    let isInUnionTarget = parameter.IsIn && inElementType != nil && UnionTypeMetadata.IsUnionType(
+                    let isInUnionTarget = RefCapabilities.GetParameterRefKind(parameter) == RefKind.In &&
+                        inElementType != nil &&
+                        UnionTypeMetadata.IsUnionType(
                         NullableLifting.GetValueTypeNullableUnderlyingClr(inElementType) ?? inElementType
                     )
-                    let isInBranchyArgument = parameter.IsIn &&
-                        !parameter.IsOut &&
+                    let isInBranchyArgument = RefCapabilities.GetParameterRefKind(parameter) == RefKind.In &&
                         (
                         IsDeferredBranchyArgumentPlaceholder(boundArguments[argIndex], out _) ||
                             TryGetUnifiedBranchySyntax(boundArguments[argIndex], out _)
                     )
-                    if !parameter.IsIn ||
+                    if RefCapabilities.GetParameterRefKind(parameter) != RefKind.In ||
                         (
                         !isInUnionTarget && !isInBranchyArgument && !ClrNullability.ContainsFunctionPointer(
                             clrParameterType

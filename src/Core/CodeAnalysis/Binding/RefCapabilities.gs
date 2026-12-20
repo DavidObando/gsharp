@@ -1655,22 +1655,24 @@ internal shared class RefCapabilities {
     /// Returns the by-reference kind encoded by an imported parameter.
     /// @param parameter The imported parameter.
     /// @returns The corresponding G# ref kind.
-    internal func GetParameterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-        RefKind.None
-    } else {
-        (
-            if parameter.IsOut && !parameter.IsIn {
-                RefKind.Out
-            } else {
-                (
-                    if IsInParameter(parameter) && !parameter.IsOut {
-                        RefKind.In
-                    } else {
-                        RefKind.Ref
-                    }
-                )
-            }
-        )
+    internal func GetParameterRefKind(parameter ParameterInfo) RefKind {
+        if !parameter.ParameterType.IsByRef {
+            return RefKind.None
+        }
+        return ClassifyParameterRefKind(true, parameter.IsIn, parameter.IsOut, HasReadOnlyParameterMarker(parameter))
+    }
+
+    internal func ClassifyParameterRefKind(isByRef bool, isIn bool, isOut bool, isReadOnly bool) RefKind {
+        if !isByRef {
+            return RefKind.None
+        }
+        if isReadOnly {
+            return RefKind.In
+        }
+        if isOut && !isIn {
+            return RefKind.Out
+        }
+        return RefKind.Ref
     }
 
     internal func GetFunctionPointerParameterRefKind(parameter ParameterInfo) RefKind {
@@ -2289,13 +2291,21 @@ internal shared class RefCapabilities {
         (attribute CustomAttributeData) -> KnownAttributes.IsUnscopedRef(attribute.AttributeType)
     ) == true
 
-    private func IsInParameter(parameter ParameterInfo) bool {
+    private func HasReadOnlyParameterMarker(parameter ParameterInfo) bool {
+        let hasAttribute = SafeGetCustomAttributesData(parameter).Any(
+            (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+        )
+        if hasAttribute {
+            return true
+        }
         try {
-            return parameter.IsIn || parameter.GetRequiredCustomModifiers().Any(
-                (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute"
+            return parameter.GetRequiredCustomModifiers().Any(
+                (modifier Type) -> modifier.FullName == "System.Runtime.InteropServices.InAttribute" ||
+                    modifier.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
             )
         } catch {
-            return parameter.IsIn
+            return false
         }
     }
 }

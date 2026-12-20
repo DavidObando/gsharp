@@ -1894,19 +1894,18 @@ internal shared class DeclarationBinderHandleQueries {
     // -------------------------------------------------------------------------
 
     /// Computes the G# (cref:RefKind) of a handle-backed (cref:MetadataParameter).
-    internal func GetMetadataParameterRefKind(parameter MetadataParameter) RefKind {
-        let stripped = MetadataModifiers.Strip(parameter.Type)
-        if stripped is not ByRefTypeSymbol {
-            return RefKind.None
-        }
-        if parameter.IsOut && !parameter.IsIn {
-            return RefKind.Out
-        }
-        if (parameter.IsIn || HasRequiredModifier(parameter.Type, InAttributeFullName)) && !parameter.IsOut {
-            return RefKind.In
-        }
-        return RefKind.Ref
-    }
+    internal func GetMetadataParameterRefKind(parameter MetadataParameter) RefKind ->
+    GetMetadataParameterRefKind(parameter, parameter.Type)
+
+    internal func GetMetadataParameterRefKind(parameter MetadataParameter, parameterType TypeSymbol) RefKind ->
+    RefCapabilities.ClassifyParameterRefKind(
+        MetadataModifiers.Strip(parameterType) is ByRefTypeSymbol,
+        parameter.IsIn,
+        parameter.IsOut,
+        parameter.HasReadOnlyAttribute ||
+            HasRequiredModifier(parameterType, InAttributeFullName) ||
+            HasRequiredModifier(parameterType, "System.Runtime.CompilerServices.IsReadOnlyAttribute")
+    )
 
     /// Computes the return (cref:RefKind) of a handle-backed (cref:MetadataMethodSymbol).
     internal func GetMetadataMethodReturnRefKind(method MetadataMethodSymbol, returnType TypeSymbol) RefKind {

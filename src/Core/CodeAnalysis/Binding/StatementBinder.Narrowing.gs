@@ -11955,7 +11955,7 @@ internal partial class StatementBinder {
                     candidateParameters.Length == identifiers.Count +
                     receiverOffset
                 for var i = receiverOffset; parametersMatch && i < candidateParameters.Length; i++ {
-                    parametersMatch &= candidateParameters[i].IsOut && candidateParameters[i].ParameterType.IsByRef
+                    parametersMatch &= RefCapabilities.GetParameterRefKind(candidateParameters[i]) == RefKind.Out
                 }
                 if parametersMatch {
                     candidates.Add(candidate)

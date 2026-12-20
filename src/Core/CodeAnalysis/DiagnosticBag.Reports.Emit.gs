@@ -459,6 +459,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     internal func ReportComImportInstanceInitialization(location TextLocation) ->
     Report(location, DiagnosticDescriptors.ComImportInstanceInitialization)
 
+    internal func ReportComImportManagedMember(location TextLocation) ->
+    Report(location, DiagnosticDescriptors.ComImportManagedMember)
+
     internal func ReportConflictingParameterDirection(location TextLocation, direction string, attribute string) ->
     Report(location, DiagnosticDescriptors.ConflictingParameterDirection, direction, attribute)
 

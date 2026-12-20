@@ -14225,23 +14225,9 @@ partial class Binder {
             .GetRequiredCustomModifiers()
             .Any((modifier Type) -> modifier.FullName == "System.Runtime.CompilerServices.IsExternalInit")
 
-        private func GetAdapterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-            RefKind.None
-        } else {
-            (
-                if parameter.IsOut && !parameter.IsIn {
-                    RefKind.Out
-                } else {
-                    (
-                        if parameter.IsIn && !parameter.IsOut {
-                            RefKind.In
-                        } else {
-                            RefKind.Ref
-                        }
-                    )
-                }
-            )
-        }
+        private func GetAdapterRefKind(parameter ParameterInfo) RefKind -> RefCapabilities.GetParameterRefKind(
+            parameter
+        )
 
         private func FormatAdapterSlot(
             slot FunctionSymbol

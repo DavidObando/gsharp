@@ -5392,8 +5392,7 @@ internal shared class ClrOverloadResolution {
             object.ReferenceEquals(source, DeferredBranchyArgumentType)
     ) &&
         target.IsByRef &&
-        parameter.IsIn &&
-        !parameter.IsOut {
+        RefCapabilities.GetParameterRefKind(parameter) == RefKind.In {
         ImplicitConversionKind.Identity
     } else {
         ClassifyImplicit(target, source, supplementaryInterfaceCheck)

@@ -4,6 +4,7 @@
 
 package GSharp.Compiler.Tests
 
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Tests
 import System
 import System.Collections.Generic
@@ -309,6 +310,7 @@ public interface IConstants { [NonSerialized, SpecialName] public const int Valu
     @Theory
     @InlineData("@In out value int32", "value = 0", "(2,17,2,20): error GS0652")
     @InlineData("@Out in value int32", "", "(2,17,2,21): error GS0652")
+    @InlineData("@Out ref value int32", "", "(2,17,2,21): error GS0652")
     func ConflictingDirection_IsRejected(parameter string, body string, diagnostic string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System.Runtime.InteropServices\npublic func Bad(" + parameter + ") void { " + body + " }"
@@ -346,6 +348,196 @@ var n int32 = 0
 Api.Fill(out n)
 Console.WriteLine(Api.Read(in n))`, "consumer6599", true, "/r:" + producer)
         Assert.Equal("42" + Environment.NewLine, fixture.Run(consumer))
+    }
+
+    @Fact
+    func RefDirections_RoundTripAndRejectReadonlyStorage() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.Compile(`package RefDirections6599
+import System.Runtime.InteropServices
+public class Api {
+    shared {
+        public func Plain(ref value int32) void { value = value + 1 }
+        public func Read(in value int32) int32 -> value
+        public func Write(out value int32) void { value = 5 }
+        public func Input(@In ref value int32) void { value = value + 2 }
+        public func Both(@In @Out ref value int32) void { value = value + 3 }
+        public func Generic[T](@In ref value T) void { }
+    }
+}`, "RefDirections6599", false)
+        let api = EmittedFixture.Load(producer).GetType("RefDirections6599.Api", throwOnError: true)!!
+        Assert.Equal(RefKind.Ref, RefCapabilities.GetParameterRefKind(api.GetMethod("Plain")!!.GetParameters()[0]))
+        Assert.Equal(RefKind.In, RefCapabilities.GetParameterRefKind(api.GetMethod("Read")!!.GetParameters()[0]))
+        Assert.Equal(RefKind.Out, RefCapabilities.GetParameterRefKind(api.GetMethod("Write")!!.GetParameters()[0]))
+        Assert.Equal(RefKind.Ref, RefCapabilities.GetParameterRefKind(api.GetMethod("Input")!!.GetParameters()[0]))
+        Assert.Equal(RefKind.Ref, RefCapabilities.GetParameterRefKind(api.GetMethod("Both")!!.GetParameters()[0]))
+        let generic = api.GetMethod("Generic")!!.MakeGenericMethod(typeof(int32))
+        Assert.Equal(RefKind.Ref, RefCapabilities.GetParameterRefKind(generic.GetParameters()[0]))
+        let roslynPath = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+namespace RefDirectionsCs6599 {
+    public class Api {
+        public static void Plain(ref int value) { }
+        public static int Read(in int value) => value;
+        public static void Write(out int value) { value = 5; }
+        public static void Input([In] ref int value) { }
+        public static void Both([In, Out] ref int value) { }
+    }
+}`, "refdirectionscs6599")
+        let roslyn = EmittedFixture.Load(roslynPath).GetType("RefDirectionsCs6599.Api", throwOnError: true)!!
+        for name in[]string{"Plain", "Read", "Write", "Input", "Both"} {
+            let gsParam = api.GetMethod(name)!!.GetParameters()[0]
+            let csParam = roslyn.GetMethod(name)!!.GetParameters()[0]
+            Assert.Equal(csParam.Attributes, gsParam.Attributes)
+            Assert.Equal(RefCapabilities.GetParameterRefKind(csParam), RefCapabilities.GetParameterRefKind(gsParam))
+        }
+        let consumer = fixture.Compile(`import System
+import RefDirections6599
+var value int32 = 0
+Api.Write(out value)
+Api.Plain(ref value)
+Api.Input(ref value)
+Api.Both(ref value)
+Api.Generic[int32](ref value)
+Console.WriteLine(Api.Read(in value))`, "refconsumer6599", true, "/r:" + producer)
+        Assert.Equal("11" + Environment.NewLine, fixture.Run(consumer))
+        for call in[]string{"Api.Input(in value)", "Api.Input(value)", "Api.Both(in value)"} {
+            let (code, output) = fixture.TryCompile(
+                "import RefDirections6599\nfunc Bad(in value int32) { " + call + " }",
+                "readonlyconsumer6599",
+                false,
+                "/r:" + producer
+            )
+            Assert.NotEqual(0, code)
+            Assert.Contains("error GS", output)
+            Assert.False(File.Exists(Path.Combine(fixture.Directory, "readonlyconsumer6599.dll")))
+        }
+    }
+
+    @Fact
+    func InOutRef_IsNotAnOutDeconstructionSlot() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+namespace DeconstructDirections6599 {
+    public class Bad {
+        public void Deconstruct([In, Out] ref int left, out int right) { left++; right = 2; }
+    }
+    public class Good {
+        public void Deconstruct(out int left, out int right) { left = 1; right = 2; }
+    }
+}`, "DeconstructDirections6599")
+        let good = fixture.Compile(`import System
+import DeconstructDirections6599
+let (a, b) = Good()
+Console.WriteLine(a + b)`, "deconstructgood6599", true, "/r:" + producer)
+        Assert.Equal("3" + Environment.NewLine, fixture.Run(good))
+        let (code, output) = fixture.TryCompile(`import DeconstructDirections6599
+let (a, b) = Bad()`, "deconstructbad6599", true, "/r:" + producer)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS", output)
+    }
+
+    @Theory
+    @InlineData("public func M() void { }")
+    @InlineData("public prop P int32 { get { return 1 } }")
+    @InlineData("public prop P int32 { get; set; }")
+    @InlineData("public event E System.EventHandler?")
+    @InlineData("shared { public func M() void { } }")
+    @InlineData("shared { @LibraryImport(\"native\") public func M() void; }")
+    func ComImportManagedMember_IsRejected(member string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
+            "public class Imported { " +
+            member +
+            " }"
+        let (code, output) = fixture.TryCompile(source, "commember6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0654", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "commember6599.dll")))
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ComImportPartialClass_RejectsManagedMembers(attributeOnFirst bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let attributes = "@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\") "
+        let first = if attributeOnFirst {
+            attributes
+        } else {
+            ""
+        }
+        let second = if attributeOnFirst {
+            ""
+        } else {
+            attributes
+        }
+        let source = "import System.Runtime.InteropServices\n" +
+            first +
+            "public partial class Imported { }\n" +
+            second +
+            "public partial class Imported { public func M() void { } }"
+        let (code, output) = fixture.TryCompile(source, "compartial6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0654", output)
+    }
+
+    @Fact
+    func ComImportAbstractAndExternMembers_AreAllowed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let path = fixture.Compile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public abstract class Imported {
+    public open func M() void;
+    public abstract prop P int32 { get; set; }
+    public open prop Q int32 { get; }
+    shared { @DllImport("native") public func F() void; }
+}`, "comabstract6599", false)
+        using let pe = PEReader(File.OpenRead(path))
+        let md = pe.GetMetadataReader()
+        let methods = md.MethodDefinitions.Select(md.GetMethodDefinition).ToArray()
+        for name in[]string{"M", "get_P", "set_P", "get_Q"} {
+            let method = methods.Single((m MethodDefinition) -> md.GetString(m.Name) == name)
+            Assert.True((method.Attributes & MethodAttributes.Abstract) != 0)
+            Assert.Equal(0, method.RelativeVirtualAddress)
+        }
+        let external = methods.Single((m MethodDefinition) -> md.GetString(m.Name) == "F")
+        Assert.True((external.Attributes & MethodAttributes.PinvokeImpl) != 0)
+    }
+
+    @Theory
+    @InlineData("struct Inner { var Number int32 }")
+    @InlineData("struct Inner { var Number int32 }\nstruct Outer { var Value Inner }")
+    func ComImportPlainStructField_DoesNotRequireInitialization(declaration string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let fieldType = if declaration.Contains("Outer") {
+            "Outer"
+        } else {
+            "Inner"
+        }
+        let source = "import System.Runtime.InteropServices\n" +
+            declaration +
+            "\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
+            "public class Imported { var Value " +
+            fieldType +
+            " }"
+        fixture.Compile(source, "complainstruct6599", false)
+    }
+
+    @Theory
+    @InlineData("var Value []int32", "")
+    @InlineData("var Value Outer", "struct Outer { var Nested Inner }\nstruct Inner { var Items []int32 }")
+    @InlineData("var Value Outer", "struct Inner { var Items []int32 }\nstruct Outer { var Nested Inner }")
+    func ComImportNestedStructWithMagicField_RequiresInitialization(field string, declarations string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
+            "public class Imported { " +
+            field +
+            " }\n" +
+            declarations
+        let (code, output) = fixture.TryCompile(source, "commagicstruct6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("error GS0653", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "commagicstruct6599.dll")))
     }
 
     @Fact

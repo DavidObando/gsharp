@@ -6653,9 +6653,7 @@ internal partial class ExpressionBinder {
                 ) {
                     candidateTarget = NullabilityImportRule.ApplyAllowNullInput(candidateTarget)
                 }
-                if parameters[paramIndex].ParameterType.IsByRef &&
-                    parameters[paramIndex].IsIn &&
-                    !parameters[paramIndex].IsOut &&
+                if RefCapabilities.GetParameterRefKind(parameters[paramIndex]) == RefKind.In &&
                     candidateTarget is ByRefTypeSymbol byRefCandidateTarget {
                     candidateTarget = byRefCandidateTarget.PointeeType
                 }

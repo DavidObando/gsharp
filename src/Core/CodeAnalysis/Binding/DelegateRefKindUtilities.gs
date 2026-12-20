@@ -518,21 +518,5 @@ internal shared class DelegateRefKindUtilities {
         }
     }
 
-    private func GetParameterRefKind(parameter ParameterInfo) RefKind -> if !parameter.ParameterType.IsByRef {
-        RefKind.None
-    } else {
-        (
-            if parameter.IsOut {
-                RefKind.Out
-            } else {
-                (
-                    if parameter.IsIn {
-                        RefKind.In
-                    } else {
-                        RefKind.Ref
-                    }
-                )
-            }
-        )
-    }
+    private func GetParameterRefKind(parameter ParameterInfo) RefKind -> RefCapabilities.GetParameterRefKind(parameter)
 }

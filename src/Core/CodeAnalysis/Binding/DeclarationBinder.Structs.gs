@@ -753,6 +753,13 @@ internal partial class DeclarationBinder {
             StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
         }
         BindStructSharedBlock(syntax, $package, structSymbol, fieldBinding, memberBinding)
+        if IsComImportClass(structSymbol) {
+            for method in structSymbol.StaticMethods {
+                if method.PInvokeMetadata is {IsLibraryImport: true} && method.Declaration is {} declaration {
+                    Diagnostics.ReportComImportManagedMember(declaration.Identifier.Location)
+                }
+            }
+        }
         for property in structSymbol.StaticProperties {
             StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
         }
@@ -1314,6 +1321,53 @@ internal partial class DeclarationBinder {
         )
     }
 
+    private func IsComImportClass(symbol StructSymbol) bool -> symbol.IsClass &&
+        (
+        TypeAttributes(
+            KnownAttributes.GetPseudoAttributeFlags(
+                symbol.Attributes,
+                AttributeTargetKind.Type,
+                PseudoAttributeMetadataKind.Type
+            )
+        ) & TypeAttributes.Import
+    ) != 0
+
+    private func ValidateComImportMembers(syntax StructDeclarationSyntax) {
+        for method in $scope.ConditionalCompilation.Filter(syntax.Methods) {
+            if method.Body != nil {
+                Diagnostics.ReportComImportManagedMember(method.Identifier.Location)
+            }
+        }
+        for property in $scope.ConditionalCompilation.Filter(syntax.Properties) {
+            if property.AbstractModifier == nil &&
+                !(
+                property.OpenModifier != nil &&
+                    property.OverrideModifier == nil &&
+                    property.Accessors.Length == 1 &&
+                    property.Accessors[0].IsGetter &&
+                    property.Accessors[0].Body == nil
+            ) {
+                Diagnostics.ReportComImportManagedMember(property.Identifier.Location)
+            }
+        }
+        for eventSyntax in $scope.ConditionalCompilation.Filter(syntax.Events) {
+            Diagnostics.ReportComImportManagedMember(eventSyntax.Identifier.Location)
+        }
+        if syntax.SharedBlock is {} sharedBlock {
+            for method in $scope.ConditionalCompilation.Filter(sharedBlock.Methods) {
+                if method.Body != nil {
+                    Diagnostics.ReportComImportManagedMember(method.Identifier.Location)
+                }
+            }
+            for property in $scope.ConditionalCompilation.Filter(sharedBlock.Properties) {
+                Diagnostics.ReportComImportManagedMember(property.Identifier.Location)
+            }
+            for eventSyntax in $scope.ConditionalCompilation.Filter(sharedBlock.Events) {
+                Diagnostics.ReportComImportManagedMember(eventSyntax.Identifier.Location)
+            }
+        }
+    }
+
     private func BindStructBaseAndInterfaces(
         syntax StructDeclarationSyntax,
         structSymbol StructSymbol,
@@ -1345,24 +1399,15 @@ internal partial class DeclarationBinder {
                 }
             )
         )
-        if syntax.IsClass &&
-            (
-            TypeAttributes(
-                KnownAttributes.GetPseudoAttributeFlags(
-                    structSymbol.Attributes,
-                    AttributeTargetKind.Type,
-                    PseudoAttributeMetadataKind.Type
-                )
-            ) & TypeAttributes.Import
-        ) != 0 &&
-            (
-            syntax.HasPrimaryConstructor ||
+        if IsComImportClass(structSymbol) {
+            if syntax.HasPrimaryConstructor ||
                 syntax.IsData ||
                 $scope.ConditionalCompilation.Filter(syntax.Constructors).Any() ||
-                fieldBinding.PendingInstanceInitializers.Count > 0 ||
-                fieldBinding.PendingZeroValueInstanceFields.Count > 0
-        ) {
-            Diagnostics.ReportComImportInstanceInitialization(syntax.Identifier.Location)
+                fieldBinding.PendingInstanceInitializers.Count > 0 {
+                reportedComImportInitialization.Add(structSymbol)
+                Diagnostics.ReportComImportInstanceInitialization(syntax.Identifier.Location)
+            }
+            ValidateComImportMembers(syntax)
         }
         // ADR-0093 / issue #759: parse `@StructLayout(LayoutKind.…)` on
         // the type and `@FieldOffset(N)` on each field; write the resolved
@@ -4895,6 +4940,12 @@ internal partial class DeclarationBinder {
         EnsurePendingZeroValueInitializersBound()
         for symbol in pendingFieldInitializerStructs {
             EnsureStructFieldInitializerBound(symbol, field: nil)
+            if IsComImportClass(symbol) &&
+                symbol.InstanceFieldInitializers.Count > 0 &&
+                symbol.Declaration is {} declaration &&
+                reportedComImportInitialization.Add(symbol) {
+                Diagnostics.ReportComImportInstanceInitialization(declaration.Identifier.Location)
+            }
         }
         pendingFieldInitializerStructs.Clear()
         pendingZeroValueInstanceFieldMap.Clear()

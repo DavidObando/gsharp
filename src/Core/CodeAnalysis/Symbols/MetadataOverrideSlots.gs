@@ -3220,19 +3220,8 @@ internal shared class MetadataOverrideSlots {
         return builder.MoveToImmutable()
     }
 
-    private func ExtractParameterRefKind(set ReferenceImageSet, parameter MetadataParameter) RefKind {
-        let stripped = MetadataModifiers.Strip(parameter.Type)
-        if stripped is not ByRefTypeSymbol {
-            return RefKind.None
-        }
-        if parameter.IsOut {
-            return RefKind.Out
-        }
-        if parameter.IsIn || HasInModifier(set, parameter.Type) {
-            return RefKind.In
-        }
-        return RefKind.Ref
-    }
+    private func ExtractParameterRefKind(set ReferenceImageSet, parameter MetadataParameter) RefKind ->
+    DeclarationBinderHandleQueries.GetMetadataParameterRefKind(parameter)
 
     private func ExtractReturnRefKind(set ReferenceImageSet, returnType TypeSymbol) RefKind {
         let stripped = MetadataModifiers.Strip(returnType)

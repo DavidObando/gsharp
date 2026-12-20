@@ -625,16 +625,10 @@ shared class BaseCallForwarderRewriter {
                 if parameterType is ByRefTypeSymbol byRef {
                     parameterType = byRef.PointeeType
                     if refKind == RefKind.None {
-                        refKind = if clrParameter?.IsOut == true {
-                            RefKind.Out
+                        refKind = if clrParameter != nil {
+                            RefCapabilities.GetParameterRefKind(clrParameter)
                         } else {
-                            (
-                                if clrParameter?.IsIn == true {
-                                    RefKind.In
-                                } else {
-                                    RefKind.Ref
-                                }
-                            )
+                            RefKind.Ref
                         }
                     }
                 }

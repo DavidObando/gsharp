@@ -3072,11 +3072,11 @@ internal partial class StatementBinder {
             }
             let paramInfo = methodParameters[i]
             if kind == ArgumentReadOnlyReference {
-                if !paramInfo.IsIn {
+                if RefCapabilities.GetParameterRefKind(paramInfo) != RefKind.In {
                     return false
                 }
             } else if kind == ArgumentByReference || kind == ArgumentInlineDeclaration {
-                if !paramInfo.ParameterType.IsByRef || paramInfo.IsIn {
+                if !paramInfo.ParameterType.IsByRef || RefCapabilities.GetParameterRefKind(paramInfo) == RefKind.In {
                     return false
                 }
                 if callSyntax != nil && i < callSyntax.Arguments.Count {
@@ -3091,7 +3091,7 @@ internal partial class StatementBinder {
                         }
                     }
                 }
-            } else if paramInfo.ParameterType.IsByRef && !paramInfo.IsIn {
+            } else if paramInfo.ParameterType.IsByRef && RefCapabilities.GetParameterRefKind(paramInfo) != RefKind.In {
                 return false
             }
             let paramType = ResolveClrParameterType(symbolic, method, i, paramInfo, symbolicMethodTypeArgs)
@@ -3138,7 +3138,7 @@ internal partial class StatementBinder {
         } else {
             type
         }
-        return if parameter.ParameterType.IsByRef && !parameter.IsIn {
+        return if parameter.ParameterType.IsByRef && RefCapabilities.GetParameterRefKind(parameter) != RefKind.In {
             ByRefTypeSymbol.Get(pointee)
         } else {
             pointee
@@ -3620,7 +3620,9 @@ internal partial class StatementBinder {
             }
             // A `ref` or `out` parameter is by reference; an `in` parameter takes a value.
             types.Add(
-                if parameters[index].ParameterType.IsByRef && !parameters[index].IsIn {
+                if parameters[index].ParameterType.IsByRef && RefCapabilities.GetParameterRefKind(
+                    parameters[index]
+                ) != RefKind.In {
                     ByRefTypeSymbol.Get(pointee)
                 } else {
                     pointee
