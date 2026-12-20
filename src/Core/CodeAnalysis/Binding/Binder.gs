@@ -13000,7 +13000,10 @@ partial class Binder {
                 return false
             }
             for var i = 0; i < left.Parameters.Length; i++ {
-                if left.Parameters[i].RefKind != right.Parameters[i].RefKind ||
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    left.Parameters[i].RefKind,
+                    right.Parameters[i].RefKind
+                ) ||
                     !AdapterTypesMatch(left.Parameters[i].Type, right.Parameters[i].Type) {
                     return false
                 }

@@ -4062,7 +4062,7 @@ internal partial class ExpressionBinder {
                 matchedAny = true
                 if agreedTargets.TryGetValue(idx, out var existing) {
                     var same = existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length &&
-                        existing.RefKinds.SequenceEqual(candRefKinds)
+                        RefCapabilities.DeclarationSlotRefKindsCompatible(existing.RefKinds, candRefKinds)
                     if same {
                         for var pi = 0; pi < existing.FnType.ParameterTypes.Length; pi++ {
                             if !DeclarationBinder.TypeSignaturesEquivalent(

@@ -3505,7 +3505,7 @@ internal class ConversionClassifier {
             if hasHiddenContext {
                 candidateRefKinds = candidateRefKinds.RemoveAt(candidateRefKinds.Length - 1)
             }
-            if !candidateRefKinds.SequenceEqual(targetParameterRefKinds) {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(candidateRefKinds, targetParameterRefKinds) {
                 continue
             }
             var parameterTypesMatch = true
@@ -4122,7 +4122,10 @@ internal class ConversionClassifier {
                 }
                 var paramsMatch = true
                 for var i = 0; i < targetParameterTypes.Length; i++ {
-                    if candidate.Parameters[i + parameterOffset].RefKind != targetParameterRefKinds[i] ||
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                        candidate.Parameters[i + parameterOffset].RefKind,
+                        targetParameterRefKinds[i]
+                    ) ||
                         !TryCanonicalizeMethodGroupType(
                         candidateParameterTypes[i],
                         targetParameterTypes[i],
@@ -8674,7 +8677,7 @@ internal class ConversionClassifier {
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(bareTarget, out targetFn)
             }
             for var i = 0; i < sourceRefKinds.Length; i++ {
-                if sourceRefKinds[i] != targetRefKinds[i] {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(sourceRefKinds[i], targetRefKinds[i]) {
                     return true
                 }
                 if targetRefKinds[i] != RefKind.None &&

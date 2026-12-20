@@ -971,7 +971,10 @@ internal partial class DeclarationBinder {
                 }
                 if refKindMismatch != nil {
                     for var i = 0; i < iprop.Parameters.Length; i++ {
-                        if iprop.Parameters[i].RefKind != refKindMismatch.Parameters[i].RefKind {
+                        if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                            iprop.Parameters[i].RefKind,
+                            refKindMismatch.Parameters[i].RefKind
+                        ) {
                             Diagnostics.ReportOverrideRefKindMismatch(
                                 syntax.Identifier.Location,
                                 iprop.Name,
@@ -5297,7 +5300,10 @@ internal partial class DeclarationBinder {
                             parameterTypesMatch = false
                             break
                         }
-                        if interfaceProperty.Parameters[i].RefKind != candidate.Parameters[i].RefKind {
+                        if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                            interfaceProperty.Parameters[i].RefKind,
+                            candidate.Parameters[i].RefKind
+                        ) {
                             parameterRefKindsMatch = false
                         }
                     }
@@ -5479,7 +5485,10 @@ internal partial class DeclarationBinder {
                 if !ConformanceSignaturesEquivalent(iface.Parameters[i].Type, impl.Parameters[i].Type, typeParamMap) {
                     return false
                 }
-                if iface.Parameters[i].RefKind != impl.Parameters[i].RefKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    iface.Parameters[i].RefKind,
+                    impl.Parameters[i].RefKind
+                ) {
                     return false
                 }
             }
@@ -6352,7 +6361,10 @@ internal partial class DeclarationBinder {
                             candidate.Parameters[i].Type,
                             typeParameterMap
                         ) ||
-                            interfaceProperty.Parameters[i].RefKind != candidate.Parameters[i].RefKind {
+                            !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                            interfaceProperty.Parameters[i].RefKind,
+                            candidate.Parameters[i].RefKind
+                        ) {
                             parametersMatch = false
                             break
                         }

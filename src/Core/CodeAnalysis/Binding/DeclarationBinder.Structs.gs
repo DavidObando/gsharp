@@ -2670,7 +2670,10 @@ internal partial class DeclarationBinder {
                         } else if isIndexer &&
                             !HaveSameIndexerSignature(baseProp.Parameters, indexerParameters, baseTypeSubst) {
                             for var i = 0; i < indexerParameters.Length; i++ {
-                                if baseProp.Parameters[i].RefKind != indexerParameters[i].RefKind {
+                                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                                    baseProp.Parameters[i].RefKind,
+                                    indexerParameters[i].RefKind
+                                ) {
                                     Diagnostics.ReportOverrideRefKindMismatch(
                                         propSyntax.Identifier.Location,
                                         propName,

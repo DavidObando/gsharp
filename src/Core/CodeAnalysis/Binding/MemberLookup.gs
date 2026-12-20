@@ -270,7 +270,11 @@ internal class MemberLookup {
             var isApplicable = !hasRequiredOmitted
             if indexArg.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
-                if explicitRefKind != RefKind.None && explicitRefKind != parameterRefKind {
+                if explicitRefKind != RefKind.None && !RefCapabilities.IsCompatibleArgumentRefKind(
+                    parameterRefKind,
+                    explicitRefKind
+                ) &&
+                    !(explicitRefKind == RefKind.Ref && RefCapabilities.IsReadOnlyParameterKind(parameterRefKind)) {
                     isApplicable = false
                 }
             }

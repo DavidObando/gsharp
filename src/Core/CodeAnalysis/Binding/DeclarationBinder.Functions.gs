@@ -2536,7 +2536,7 @@ internal partial class DeclarationBinder {
                 // ADR-0060 §9: two functions that differ only in a parameter's ref-kind
                 // are *different signatures*. Required for CLR-faithful override / interface-
                 // implementation matching.
-                if baseParams[i].RefKind != derivedParams[i].RefKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(baseParams[i].RefKind, derivedParams[i].RefKind) {
                     return false
                 }
             }
@@ -2678,7 +2678,7 @@ internal partial class DeclarationBinder {
                 }
             }
             for var i = 0; i < derivedParams.Length; i++ {
-                if baseParams[i].RefKind != derivedParams[i].RefKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(baseParams[i].RefKind, derivedParams[i].RefKind) {
                     return i
                 }
             }
@@ -3203,7 +3203,7 @@ internal partial class DeclarationBinder {
                 return false
             }
             for var i = 0; i < left.Length; i++ {
-                if left[i].RefKind != right[i].RefKind ||
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(left[i].RefKind, right[i].RefKind) ||
                     !ConformanceSignaturesEquivalent(left[i].Type, right[i].Type, substitution) {
                     return false
                 }

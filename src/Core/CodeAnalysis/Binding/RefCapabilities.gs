@@ -1695,6 +1695,21 @@ internal shared class RefCapabilities {
     internal func DeclarationSlotRefKindsCompatible(left RefKind, right RefKind) bool -> left == right ||
         (IsReadOnlyParameterKind(left) && IsReadOnlyParameterKind(right))
 
+    internal func DeclarationSlotRefKindsCompatible(left ImmutableArray[RefKind], right ImmutableArray[RefKind]) bool {
+        if left.IsDefault || right.IsDefault {
+            return left.IsDefault && right.IsDefault
+        }
+        if left.Length != right.Length {
+            return false
+        }
+        for var i = 0; i < left.Length; i++ {
+            if !DeclarationSlotRefKindsCompatible(left[i], right[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
     internal func IsCompatibleArgumentRefKind(parameter RefKind, argument RefKind) bool -> parameter == argument ||
         (parameter == RefKind.RefReadOnly && argument is RefKind.In or RefKind.Ref)
 

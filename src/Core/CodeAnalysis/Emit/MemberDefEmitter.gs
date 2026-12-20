@@ -2328,7 +2328,10 @@ internal class MemberDefEmitter {
                 return false
             }
             for var i = 0; i < property.Parameters.Length; i++ {
-                if interfaceProperty.Parameters[i].RefKind != property.Parameters[i].RefKind ||
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    interfaceProperty.Parameters[i].RefKind,
+                    property.Parameters[i].RefKind
+                ) ||
                     !DeclarationBinder.ConformanceSignaturesEquivalent(
                     interfaceProperty.Parameters[i].Type,
                     property.Parameters[i].Type,

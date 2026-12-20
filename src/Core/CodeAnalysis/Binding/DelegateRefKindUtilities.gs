@@ -162,7 +162,7 @@ internal shared class DelegateRefKindUtilities {
             for var i = 0; i < arity; i++ {
                 let refKind = firstMatching.Function.Parameters[firstOffset + i].RefKind
                 let litParam = lit.Function.Parameters[litOffset + i]
-                if litParam.RefKind != refKind {
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(litParam.RefKind, refKind) {
                     allCompatible = false
                     break
                 }

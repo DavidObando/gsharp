@@ -1533,7 +1533,12 @@ internal partial class OverloadResolver {
                 inferReturnTypeFromBody = candInferReturn
             } else if inferReturnTypeFromBody != candInferReturn ||
                 (!object.ReferenceEquals(target, normalizedFn) && !target.Equals(normalizedFn)) ||
-                (validateRecoveryUnresolvedTypeParameters && !targetParameterRefKinds.SequenceEqual(candRefKinds)) {
+                (
+                validateRecoveryUnresolvedTypeParameters && !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    targetParameterRefKinds,
+                    candRefKinds
+                )
+            ) {
                 disagreed = true
                 break
             }

@@ -1128,6 +1128,9 @@ internal class FunctionEmitter {
                 sequenceNumber++,
                 paramAttrs
             )
+            if p.RefKind == RefKind.In {
+                this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(paramHandle)
+            }
             paramHandles.Add((p, paramHandle))
             parameterRows.Add(paramHandle)
         }
@@ -1304,6 +1307,9 @@ internal class FunctionEmitter {
                 outerSeq++,
                 outerParamAttrs
             )
+            if p.RefKind == RefKind.In {
+                this.outer.customAttrEncoder.EmitIsReadOnlyAttributeOnParameter(paramHandle)
+            }
             outerParamHandles.Add((p, paramHandle))
             outerParameterRows.Add(paramHandle)
         }

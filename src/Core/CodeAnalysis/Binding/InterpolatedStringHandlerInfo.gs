@@ -847,7 +847,7 @@ class InterpolatedStringHandlerInfo {
                     )
                     if parameterRefKind != RefKind.None &&
                         forwardedRefKinds[i] != RefKind.None &&
-                        parameterRefKind != forwardedRefKinds[i] {
+                        !RefCapabilities.IsCompatibleArgumentRefKind(parameterRefKind, forwardedRefKinds[i]) {
                         ok = false
                         break
                     }

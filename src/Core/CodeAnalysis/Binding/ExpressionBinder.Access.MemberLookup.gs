@@ -3414,7 +3414,11 @@ internal partial class ExpressionBinder {
             return false
         }
         for var i = 0; i < candidate.Parameters.Length; i++ {
-            if candidate.Parameters[i].RefKind != selected.Parameters[i].RefKind || !object.Equals(
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                candidate.Parameters[i].RefKind,
+                selected.Parameters[i].RefKind
+            ) ||
+                !object.Equals(
                 SubstituteIndexerType(candidate.Parameters[i].Type, substitution),
                 selected.Parameters[i].Type
             ) {
@@ -7982,7 +7986,10 @@ internal partial class ExpressionBinder {
             return false
         }
         for var i = 0; i < clrParams.Length; i++ {
-            if userProp.Parameters[i].RefKind != RefCapabilities.GetParameterRefKind(clrParams[i]) {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                userProp.Parameters[i].RefKind,
+                RefCapabilities.GetParameterRefKind(clrParams[i])
+            ) {
                 return false
             }
             let userParamType = SubstituteIndexerType(userProp.Parameters[i].Type, userSub)
@@ -13798,7 +13805,9 @@ internal partial class ExpressionBinder {
                 .Parameters
                 .Zip(declared.Parameters)
                 .All(
-                (pair(First ParameterSymbol, Second ParameterSymbol)) -> pair.First.RefKind == pair.Second.RefKind &&
+                (
+                    pair(First ParameterSymbol, Second ParameterSymbol)
+                ) -> RefCapabilities.DeclarationSlotRefKindsCompatible(pair.First.RefKind, pair.Second.RefKind) &&
                     object.Equals(
                     pair.First.Type,
                     declaredOwner?.SubstituteMemberType(pair.Second.Type) ?? pair.Second.Type
@@ -14493,7 +14502,11 @@ internal partial class ExpressionBinder {
                 return false
             }
             for var i = 0; i < candidate.Parameters.Length; i++ {
-                if candidate.Parameters[i].RefKind != selected.Parameters[i].RefKind || !object.Equals(
+                if !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    candidate.Parameters[i].RefKind,
+                    selected.Parameters[i].RefKind
+                ) ||
+                    !object.Equals(
                     StructSymbol.SubstituteTypeParameters(candidate.Parameters[i].Type, typeParameterMap),
                     selected.Parameters[i].Type
                 ) {

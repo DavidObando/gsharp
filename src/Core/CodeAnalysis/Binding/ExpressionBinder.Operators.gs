@@ -5974,7 +5974,10 @@ internal partial class ExpressionBinder {
                     return nil
                 }
                 let targetRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(targetInvoke)
-                if sourceRefKinds.Length == targetRefKinds.Length && !sourceRefKinds.SequenceEqual(targetRefKinds) {
+                if sourceRefKinds.Length == targetRefKinds.Length && !RefCapabilities.DeclarationSlotRefKindsCompatible(
+                    sourceRefKinds,
+                    targetRefKinds
+                ) {
                     return ClrOverloadResolution.ImplicitConversionKind.DelegateRefKindMismatch
                 }
                 return nil

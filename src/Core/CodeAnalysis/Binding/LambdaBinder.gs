@@ -1302,7 +1302,7 @@ internal class LambdaBinder {
             }
             // Ref-kind disagreement (e.g. `ref` against a by-value delegate slot) is not
             // a type conversion error; skip so we never report a misleading GS0155/GS0156.
-            if boundParam.RefKind != targetRefKind {
+            if !RefCapabilities.DeclarationSlotRefKindsCompatible(boundParam.RefKind, targetRefKind) {
                 continue
             }
             if targetFunctionType.ParameterTypes[i] is not TypeSymbol targetParameterType ||

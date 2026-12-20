@@ -520,6 +520,93 @@ Console.WriteLine(api.Read(value))`, "virtualreadonlyconsumer6599", true, "/r:" 
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func ReadonlyDelegateAcceptsInMethodGroups(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`namespace Delegates6599 {
+    public delegate int Reader(ref readonly int value);
+    public delegate int Writer(ref int value);
+    public static class Api {
+        public static int Invoke(Reader reader, int value) => reader(in value);
+        public static int Imported(in int value) => value + 1;
+        public static int Readonly(ref readonly int value) => value + 4;
+        public static int Writable(ref int value) => value;
+    }
+}`, "Delegates6599")
+        let output = fixture.Compile(`import System
+import Delegates6599
+public delegate InReader(in value int32) int32;
+func Read(in value int32) int32 -> value + 2
+func Read(value string) int32 -> 0
+let native Reader = Read
+let imported Reader = Api.Imported
+let lambda Reader = func(in value int32) int32 { return value + 3 }
+let reverse InReader = Api.Readonly
+var value = 40
+Console.WriteLine(Api.Invoke(native, 40))
+Console.WriteLine(Api.Invoke(imported, 40))
+Console.WriteLine(Api.Invoke(lambda, 40))
+Console.WriteLine(Api.Invoke(Read, 40))
+Console.WriteLine(reverse(in value))`, "delegateconsumer6599", true, "/r:" + producer)
+        Assert.Equal("42\n41\n43\n42\n44\n", fixture.Run(output))
+        for source in[]string{`func Write(ref value int32) int32 -> value
+let reader Reader = Write`, `func Read(in value int32) int32 -> value
+let writer Writer = Read`, `let reader Reader = Api.Writable`} {
+            let (code, diagnostics) = fixture.TryCompile(
+                "import Delegates6599\n" + source,
+                "baddelegate6599",
+                true,
+                "/r:" + producer
+            )
+            Assert.NotEqual(0, code)
+            Assert.True(diagnostics.Contains("error GS0155") || diagnostics.Contains("error GS0218"), diagnostics)
+        }
+    }
+
+    @Theory
+    @InlineData("Dll", MetadataModelMode.Mlc)
+    @InlineData("Lib", MetadataModelMode.Mlc)
+    @InlineData("Dll", MetadataModelMode.Handles)
+    @InlineData("Lib", MetadataModelMode.Handles)
+    func ImportedNativeInParametersRemainReadonly(name string, mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.Compile(`package NativeReadonly6599
+import System.Runtime.InteropServices
+public class Api {
+    shared {
+        @DllImport("native") public func Dll(in value int32) void;
+        @LibraryImport("native") public func Lib(in value int32) void;
+    }
+}`, "NativeReadonly6599", false)
+        let api = EmittedFixture.Load(producer).GetType("NativeReadonly6599.Api", throwOnError: true)!!
+        using let resolver = ReferenceResolver.WithReferences([]string{producer})
+        let parameter = api.GetMethod(name)!!.GetParameters()[0]
+        Assert.Equal(RefKind.In, RefCapabilities.GetParameterRefKind(parameter))
+        Assert.Contains(
+            parameter.GetCustomAttributesData(),
+            (a CustomAttributeData) ->
+            a.AttributeType.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+        )
+        if mode == MetadataModelMode.Handles {
+            Assert.True(resolver.TryResolveTypeSymbol("NativeReadonly6599.Api", out var symbol))
+            let type = Assert.IsType[MetadataTypeSymbol](symbol)
+            let handleParameter = type.GetMethods(name).Single().Signature.Parameters[0]
+            Assert.Equal(RefKind.In, DeclarationBinderHandleQueries.GetMetadataParameterRefKind(handleParameter))
+        }
+        let (code, diagnostics) = fixture.TryCompile(`import NativeReadonly6599
+func Call(in value int32) {
+    Api.Dll(in value)
+    Api.Lib(in value)
+    Api.Dll(value)
+    Api.Lib(value)
+}`, "nativeconsumer6599", false, "/r:" + producer)
+        Assert.True(code == 0, diagnostics)
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func ReadonlySlotImplementedByIn_EmitsMatchingSignature(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -567,12 +654,17 @@ import IndexSlots6599
 public interface ISource { prop this[in i int32] int32 { get; } }
 public class Inherited : Base, ISource { }
 public class Implementer : I { public prop this[in i int32] int32 { get -> i + 5 } }
+func Generic[T I](v T, in index int32) int32 -> v[in index]
 let a ISource = Inherited()
 let b I = Implementer()
+let direct = Base()
 var value = 40
 Console.WriteLine(a[in value])
-Console.WriteLine(b[in value])`, "indexslotsconsumer6599", true, "/r:" + producer)
-        Assert.Equal("44\n45\n", fixture.Run(output))
+Console.WriteLine(b[in value])
+Console.WriteLine(direct[in value])
+Console.WriteLine(direct[ref value])
+Console.WriteLine(Generic(Implementer(), in value))`, "indexslotsconsumer6599", true, "/r:" + producer)
+        Assert.Equal("44\n45\n44\n44\n45\n", fixture.Run(output))
     }
 
     @Theory

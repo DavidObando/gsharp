@@ -408,7 +408,7 @@ internal partial class OverloadResolver {
                         RefKind.None
                     }
                     let paramRefKind = RefCapabilities.GetParameterRefKind(param)
-                    if paramRefKind != expectedRefKind {
+                    if !RefCapabilities.DeclarationSlotRefKindsCompatible(paramRefKind, expectedRefKind) {
                         matches = false
                         break
                     }

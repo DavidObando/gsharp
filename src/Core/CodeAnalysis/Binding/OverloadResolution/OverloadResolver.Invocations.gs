@@ -329,9 +329,8 @@ internal partial class OverloadResolver {
                 (argument is BoundAddressOfExpression or BoundConditionalAddressExpression) {
                 argumentKind = parameterKind
             }
-            if argumentKind != parameterKind &&
-                !(parameterKind == RefKind.In && argumentKind == RefKind.None) &&
-                !(parameterKind == RefKind.RefReadOnly && argumentKind is RefKind.None or RefKind.In or RefKind.Ref) {
+            if !RefCapabilities.IsCompatibleArgumentRefKind(parameterKind, argumentKind) &&
+                !(argumentKind == RefKind.None && RefCapabilities.IsReadOnlyParameterKind(parameterKind)) {
                 Diagnostics.ReportRefKindMismatch(
                     argumentLocation,
                     i + 1,

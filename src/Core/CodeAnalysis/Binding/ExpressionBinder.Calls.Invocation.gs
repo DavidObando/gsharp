@@ -2269,7 +2269,9 @@ internal partial class ExpressionBinder {
         for kv in a {
             if !b.TryGetValue(kv.Key, out var other) ||
                 kv.Value.FunctionType.ParameterTypes.Length != other.FunctionType.ParameterTypes.Length ||
-                (compareRefKinds && !kv.Value.RefKinds.SequenceEqual(other.RefKinds)) {
+                (
+                compareRefKinds && !RefCapabilities.DeclarationSlotRefKindsCompatible(kv.Value.RefKinds, other.RefKinds)
+            ) {
                 return false
             }
             for var i = 0; i < kv.Value.FunctionType.ParameterTypes.Length; i++ {
