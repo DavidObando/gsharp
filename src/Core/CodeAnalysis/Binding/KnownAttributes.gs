@@ -114,6 +114,10 @@ internal class PseudoAttributeInfo {
 }
 
 internal shared class KnownAttributes {
+    // ECMA-335 FieldAttributes.NotSerialized and TypeAttributes.Serializable flag values.
+    private const NotSerializedFlag = 0x0080
+    private const SerializableFlag = 0x2000
+
     private let PseudoAttributeMap ImmutableArray[PseudoAttributeInfo] = ImmutableArray.Create(
         PseudoAttributeInfo(typeof(DllImportAttribute), ImmutableHashSet.Create(AttributeTargetKind.Method)),
         PseudoAttributeInfo(typeof(LibraryImportAttribute), ImmutableHashSet.Create(AttributeTargetKind.Method)),
@@ -127,12 +131,12 @@ internal shared class KnownAttributes {
         PseudoAttributeInfo(
             typeof(NonSerializedAttribute),
             ImmutableHashSet.Create(AttributeTargetKind.Field),
-            fieldFlags: int32(FieldAttributes.NotSerialized)
+            fieldFlags: NotSerializedFlag
         ),
         PseudoAttributeInfo(
             typeof(SerializableAttribute),
             ImmutableHashSet.Create(AttributeTargetKind.Type),
-            typeFlags: int32(TypeAttributes.Serializable)
+            typeFlags: SerializableFlag
         ),
         PseudoAttributeInfo(
             typeof(ComImportAttribute),

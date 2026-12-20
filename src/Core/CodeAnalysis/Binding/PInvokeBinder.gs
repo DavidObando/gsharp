@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Reflection
 import System.Runtime.InteropServices
 
 /// Helpers for validating and extracting P/Invoke metadata from a function
@@ -701,6 +702,41 @@ internal shared class PInvokeBinder {
             }
         }
         return nil
+    }
+
+    internal func ValidateParameterDirection(parameter ParameterSymbol, diagnostics DiagnosticBag) {
+        let conflict = if parameter.RefKind == RefKind.Out {
+            int32(ParameterAttributes.In)
+        } else if parameter.RefKind == RefKind.In {
+            int32(ParameterAttributes.Out)
+        } else {
+            0
+        }
+        if conflict == 0 {
+            return
+        }
+        for attribute in parameter.Attributes {
+            let flags = KnownAttributes.GetPseudoAttributeFlags(
+                ImmutableArray.Create(attribute),
+                AttributeTargetKind.Param,
+                PseudoAttributeMetadataKind.Parameter
+            )
+            if (flags & conflict) != 0 {
+                diagnostics.ReportConflictingParameterDirection(
+                    attribute.Syntax.Location,
+                    if parameter.RefKind == RefKind.Out {
+                        "out"
+                    } else {
+                        "in"
+                    },
+                    if parameter.RefKind == RefKind.Out {
+                        "In"
+                    } else {
+                        "Out"
+                    }
+                )
+            }
+        }
     }
 
     internal func BindParameterMarshalAs(parameter ParameterSymbol, diagnostics DiagnosticBag) {

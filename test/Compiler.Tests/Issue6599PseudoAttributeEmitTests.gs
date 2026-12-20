@@ -215,6 +215,161 @@ namespace PseudoFlags {
         AssertParameterFlags(csInvoke.GetParameters()[0], gsMetadata, gsInvoke.GetParameters()[0])
     }
 
+    @Fact
+    func ComImportClassConstructor_MatchesRoslyn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let gs = fixture.Compile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public class ImportedClass { }`, "comclass6599", false)
+        let cs = fixture.CompileCSharp(`using System.Runtime.InteropServices;
+[ComImport, Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")]
+public class ImportedClass { }`, "comclass6599cs")
+        using let gsPe = PEReader(File.OpenRead(gs))
+        using let csPe = PEReader(File.OpenRead(cs))
+        let gsMd = gsPe.GetMetadataReader()
+        let csMd = csPe.GetMetadataReader()
+        let gsType = gsMd
+            .TypeDefinitions
+            .Select(gsMd.GetTypeDefinition)
+            .Single((t TypeDefinition) -> gsMd.GetString(t.Name) == "ImportedClass")
+        let csType = csMd
+            .TypeDefinitions
+            .Select(csMd.GetTypeDefinition)
+            .Single((t TypeDefinition) -> csMd.GetString(t.Name) == "ImportedClass")
+        let gsCtor = gsType
+            .GetMethods()
+            .Select(gsMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> gsMd.GetString(m.Name) == ".ctor")
+        let csCtor = csType
+            .GetMethods()
+            .Select(csMd.GetMethodDefinition)
+            .Single((m MethodDefinition) -> csMd.GetString(m.Name) == ".ctor")
+        Assert.Equal(csCtor.ImplAttributes, gsCtor.ImplAttributes)
+        Assert.Equal(csCtor.Attributes, gsCtor.Attributes)
+        Assert.Equal(0, gsCtor.RelativeVirtualAddress)
+    }
+
+    @Theory
+    @InlineData("class")
+    @InlineData("interface")
+    func ComImportWithoutGuid_IsRejected(kind string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\n@ComImport\npublic " + kind + " Missing { }"
+        let (code, output) = fixture.TryCompile(source, "missingguid6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(2,1,2,11): error GS0651", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "missingguid6599.dll")))
+    }
+
+    @Theory
+    @InlineData("public class ComField { var value int32 = 3 }", "(3,14,3,22): error GS0653")
+    @InlineData("public class ComCtor { init() { } }", "(3,14,3,21): error GS0653")
+    @InlineData("public class ComPrimary(value int32) { }", "(3,14,3,24): error GS0653")
+    func ComImportInstanceInitialization_IsRejected(declaration string, diagnostic string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
+            declaration
+        let (code, output) = fixture.TryCompile(source, "cominitializer6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains(diagnostic, output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "cominitializer6599.dll")))
+    }
+
+    @Fact
+    func InterfaceConstant_FlagsMatchRoslyn() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let gs = fixture.Compile(`import System
+import System.Runtime.CompilerServices
+public interface IConstants {
+    shared {
+        @NonSerialized @SpecialName
+        public const Value int32 = 7
+    }
+}`, "interfaceconst6599", false)
+        let cs = fixture.CompileCSharp(`using System;
+using System.Runtime.CompilerServices;
+public interface IConstants { [NonSerialized, SpecialName] public const int Value = 7; }`, "interfaceconst6599cs")
+        using let gsPe = PEReader(File.OpenRead(gs))
+        using let csPe = PEReader(File.OpenRead(cs))
+        let gsMd = gsPe.GetMetadataReader()
+        let csMd = csPe.GetMetadataReader()
+        let gsField = gsMd
+            .FieldDefinitions
+            .Select(gsMd.GetFieldDefinition)
+            .Single((f FieldDefinition) -> gsMd.GetString(f.Name) == "Value")
+        let csField = csMd
+            .FieldDefinitions
+            .Select(csMd.GetFieldDefinition)
+            .Single((f FieldDefinition) -> csMd.GetString(f.Name) == "Value")
+        let mask = FieldAttributes.NotSerialized | FieldAttributes.SpecialName
+        Assert.Equal(csField.Attributes & mask, gsField.Attributes & mask)
+        Assert.Empty(gsField.GetCustomAttributes())
+    }
+
+    @Theory
+    @InlineData("@In out value int32", "value = 0", "(2,17,2,20): error GS0652")
+    @InlineData("@Out in value int32", "", "(2,17,2,21): error GS0652")
+    func ConflictingDirection_IsRejected(parameter string, body string, diagnostic string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\npublic func Bad(" + parameter + ") void { " + body + " }"
+        let (code, output) = fixture.TryCompile(source, "direction6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains(diagnostic, output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "direction6599.dll")))
+    }
+
+    @Fact
+    func CompatibleDirections_RoundTripThroughImportedMetadata() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (badCode, badOutput) = fixture.TryCompile(`import System.Runtime.InteropServices
+public func Bad(@In out value int32) void { value = 0 }`, "badproducer6599", false)
+        Assert.NotEqual(0, badCode)
+        Assert.Contains("GS0652", badOutput)
+        let producer = fixture.Compile(`package Direction6599
+import System.Runtime.InteropServices
+public class Api {
+    shared {
+        public func Fill(@Out out value int32) void { value = 42 }
+        public func Read(@In in value int32) int32 -> value
+    }
+}`, "Direction6599", false)
+        let api = EmittedFixture.Load(producer).GetType("Direction6599.Api", throwOnError: true)!!
+        let fill = api.GetMethod("Fill")!!.GetParameters()[0]
+        let read = api.GetMethod("Read")!!.GetParameters()[0]
+        Assert.True(fill.IsOut)
+        Assert.False(fill.IsIn)
+        Assert.True(read.IsIn)
+        Assert.False(read.IsOut)
+        let consumer = fixture.Compile(`import System
+import Direction6599
+var n int32 = 0
+Api.Fill(out n)
+Console.WriteLine(Api.Read(in n))`, "consumer6599", true, "/r:" + producer)
+        Assert.Equal("42" + Environment.NewLine, fixture.Run(consumer))
+    }
+
+    @Fact
+    func LibraryImport_OutArray_ReachesHiddenParameter() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let path = fixture.Compile(`import System.Runtime.InteropServices
+@LibraryImport("native", EntryPoint: "test")
+public func Test(@Out @MarshalAs(UnmanagedType.LPArray, SizeParamIndex: 1) values []bool, count int32) void;`, "libimport6599", false)
+        using let pe = PEReader(File.OpenRead(path))
+        let md = pe.GetMetadataReader()
+        let inner = md
+            .MethodDefinitions
+            .Select(md.GetMethodDefinition)
+            .Single((m MethodDefinition) -> md.GetString(m.Name).Contains("PInvoke"))
+        let parameter = inner
+            .GetParameters()
+            .Select(md.GetParameter)
+            .Single((p Parameter) -> md.GetString(p.Name) == "values")
+        Assert.True((parameter.Attributes & ParameterAttributes.Out) != 0)
+        Assert.True((parameter.Attributes & ParameterAttributes.HasFieldMarshal) != 0)
+        Assert.False(parameter.GetMarshallingDescriptor().IsNil)
+        Assert.Equal(0x2a, int32(md.GetBlobBytes(parameter.GetMarshallingDescriptor())[0]))
+    }
+
     private func AssertParameterFlags(expected ParameterInfo, actualMetadata MetadataReader, actual ParameterInfo) {
         let flags = ParameterAttributes.In | ParameterAttributes.Out | ParameterAttributes.Optional
         Assert.Equal(expected.Attributes & flags, actual.Attributes & flags)

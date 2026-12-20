@@ -1224,6 +1224,7 @@ internal partial class DeclarationBinder {
         )
         if !paramAttrs.IsDefaultOrEmpty {
             parameterSymbol.SetAttributes(paramAttrs)
+            PInvokeBinder.ValidateParameterDirection(parameterSymbol, Diagnostics)
             PInvokeBinder.BindParameterMarshalAs(parameterSymbol, Diagnostics)
             ValidateUnscopedRefParameter(parameterSymbol)
         }

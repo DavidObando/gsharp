@@ -9,6 +9,21 @@ internal shared class DiagnosticDescriptors {
     internal const NonVoidFallthroughGuardMessage string = "Compiler-generated guard reached: non-void function fell through without returning a value."
     internal const ObsoleteUseDetailMessageFormat string = ": '{0}'"
     internal const EntryPointNameCaseHintMessageFormat string = " Did you mean 'Main'? Entry-point names are case-sensitive, so '{0}' is not an entry point."
+    internal let ComImportRequiresGuid DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0651",
+        DiagnosticSeverity.Error,
+        "A @ComImport type must also have a @Guid attribute."
+    )
+    internal let ConflictingParameterDirection DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0652",
+        DiagnosticSeverity.Error,
+        "Parameter direction '{0}' conflicts with @{1}."
+    )
+    internal let ComImportInstanceInitialization DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0653",
+        DiagnosticSeverity.Error,
+        "A @ComImport class cannot declare an instance constructor or require instance field initialization."
+    )
     internal let StructLayoutInvalidNamedArgument DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0649",
         DiagnosticSeverity.Error,

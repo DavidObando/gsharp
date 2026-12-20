@@ -453,6 +453,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         parameterName
     )
 
+    internal func ReportComImportRequiresGuid(location TextLocation) ->
+    Report(location, DiagnosticDescriptors.ComImportRequiresGuid)
+
+    internal func ReportComImportInstanceInitialization(location TextLocation) ->
+    Report(location, DiagnosticDescriptors.ComImportInstanceInitialization)
+
+    internal func ReportConflictingParameterDirection(location TextLocation, direction string, attribute string) ->
+    Report(location, DiagnosticDescriptors.ConflictingParameterDirection, direction, attribute)
+
     /// Reports GS0209 when an attribute is applied to a declaration whose CLR
     /// target is excluded by the attribute's `[AttributeUsage(ValidOn)]`.
     /// @param location The annotation name location.

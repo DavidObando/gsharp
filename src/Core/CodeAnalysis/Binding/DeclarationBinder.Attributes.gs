@@ -10,6 +10,7 @@ import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
+import System.Runtime.InteropServices
 import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -677,7 +678,32 @@ internal partial class DeclarationBinder {
                 bindingScope.SetCurrentReferencingSyntaxTree(previousTree)
             }
         }
-        return builder.ToImmutable()
+        let result = builder.ToImmutable()
+        if defaultTarget == AttributeTargetKind.Type &&
+            (defaultSystemTarget == AttributeTargets.Class || defaultSystemTarget == AttributeTargets.Interface) {
+            var comImport BoundAttribute? = nil
+            var hasGuid = false
+            for attribute in result {
+                if attribute.Target != AttributeTargetKind.Type {
+                    continue
+                }
+                if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                    attribute.AttributeType,
+                    typeof(ComImportAttribute)
+                ) {
+                    comImport = attribute
+                } else if DeclarationBinderHandleQueries.MatchesKnownAttributeType(
+                    attribute.AttributeType,
+                    typeof(GuidAttribute)
+                ) {
+                    hasGuid = true
+                }
+            }
+            if comImport != nil && !hasGuid {
+                Diagnostics.ReportComImportRequiresGuid(comImport.Syntax.Location)
+            }
+        }
+        return result
     }
 
     private func BindAttribute(

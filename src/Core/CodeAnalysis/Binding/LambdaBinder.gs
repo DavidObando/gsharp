@@ -3452,6 +3452,7 @@ internal class LambdaBinder {
         let attributes = bindParameterAttributes(syntax)
         if !attributes.IsDefaultOrEmpty {
             parameter.SetAttributes(attributes)
+            PInvokeBinder.ValidateParameterDirection(parameter, Diagnostics)
             PInvokeBinder.BindParameterMarshalAs(parameter, Diagnostics)
             let annotation BoundAttribute? = attributes.FirstOrDefault(KnownAttributes.IsUnscopedRef)
             if annotation == nil {

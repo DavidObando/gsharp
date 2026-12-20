@@ -1345,6 +1345,25 @@ internal partial class DeclarationBinder {
                 }
             )
         )
+        if syntax.IsClass &&
+            (
+            TypeAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    structSymbol.Attributes,
+                    AttributeTargetKind.Type,
+                    PseudoAttributeMetadataKind.Type
+                )
+            ) & TypeAttributes.Import
+        ) != 0 &&
+            (
+            syntax.HasPrimaryConstructor ||
+                syntax.IsData ||
+                $scope.ConditionalCompilation.Filter(syntax.Constructors).Any() ||
+                fieldBinding.PendingInstanceInitializers.Count > 0 ||
+                fieldBinding.PendingZeroValueInstanceFields.Count > 0
+        ) {
+            Diagnostics.ReportComImportInstanceInitialization(syntax.Identifier.Location)
+        }
         // ADR-0093 / issue #759: parse `@StructLayout(LayoutKind.…)` on
         // the type and `@FieldOffset(N)` on each field; write the resolved
         // values onto the struct/field symbols so the emitter can pick

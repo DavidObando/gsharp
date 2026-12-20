@@ -1109,6 +1109,13 @@ internal class TypeDefEmitter {
                 if (constField.OriginalDefinition ?? constField).MarshalAsMetadata != nil {
                     attrs |= FieldAttributes.HasFieldMarshal
                 }
+                attrs |= FieldAttributes(
+                    KnownAttributes.GetPseudoAttributeFlags(
+                        constField.Attributes,
+                        AttributeTargetKind.Field,
+                        PseudoAttributeMetadataKind.Field
+                    )
+                )
                 let fieldHandle = this
                     .emitCtx
                     .Metadata
@@ -1689,9 +1696,18 @@ internal class TypeDefEmitter {
     /// @param classSym The class whose default constructor is being emitted.
     /// @returns The emitted constructor's MethodDef handle.
     func EmitClassDefaultConstructor(classSym StructSymbol) MethodDefinitionHandle {
-        let baseCtorToken = this.GetBaseCtorToken(classSym)
+        let isComImport = (
+            TypeAttributes(
+                KnownAttributes.GetPseudoAttributeFlags(
+                    classSym.Attributes,
+                    AttributeTargetKind.Type,
+                    PseudoAttributeMetadataKind.Type
+                )
+            ) & TypeAttributes.Import
+        ) != 0
         var bodyOffset = -1
-        if !this.emitCtx.MetadataOnly {
+        if !isComImport && !this.emitCtx.MetadataOnly {
+            let baseCtorToken = this.GetBaseCtorToken(classSym)
             // Issue #640: when the class declares instance field initializers,
             // delegate to the body-emitter callback so expressions are evaluated
             // and stored into fields after the base ctor call.
@@ -1741,7 +1757,11 @@ internal class TypeDefEmitter {
             .Metadata
             .AddMethodDefinition(
             attributes: visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            implAttributes: if isComImport {
+                MethodImplAttributes.Runtime | MethodImplAttributes.Managed | MethodImplAttributes.InternalCall
+            } else {
+                MethodImplAttributes.IL | MethodImplAttributes.Managed
+            },
             name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
             signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
             bodyOffset: bodyOffset,

@@ -987,6 +987,7 @@ internal partial class DeclarationBinder {
             return
         }
         parameterSymbol.SetAttributes(paramAttrs)
+        PInvokeBinder.ValidateParameterDirection(parameterSymbol, Diagnostics)
         PInvokeBinder.BindParameterMarshalAs(parameterSymbol, Diagnostics)
         ValidateUnscopedRefParameter(parameterSymbol)
         // Issue #180 / ADR-0040: validate @EnumeratorCancellation.

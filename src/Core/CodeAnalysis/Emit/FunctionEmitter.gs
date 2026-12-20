@@ -1392,17 +1392,10 @@ internal class FunctionEmitter {
         }
         var innerSeq = 1
         for p in function.Parameters {
-            let innerParamAttrs = if p.MarshalAsMetadata == nil {
-                ParameterAttributes.None
-            } else {
-                ParameterAttributes.HasFieldMarshal
-            }
-            let innerParamHandle = this
-                .emitCtx
-                .Metadata
-                .AddParameter(
-                attributes: innerParamAttrs,
-                name: this.emitCtx.Metadata.GetOrAddString(p.Name ?? string.Empty),
+            let innerParamHandle = ParameterMetadataEmitter.AddMarshalledParameter(
+                this.emitCtx,
+                this.memberRefs.GetTypeReference,
+                p,
                 sequenceNumber: innerSeq++
             )
             if p.MarshalAsMetadata != nil {
