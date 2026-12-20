@@ -935,6 +935,38 @@ func Consume(o Old) {
     }
 
     @Fact
+    func Obsolete_SourceBaseTypeAndLaterUseStillReportAfterAttributeBinding() {
+        let source = `@Obsolete("old", true)
+open class Legacy {
+}
+
+class Derived : Legacy {
+}
+
+func Consume(value Legacy) {
+}`
+        let globalScope = BindSource(source)
+        let legacy = globalScope.Structs.Single((s StructSymbol) -> s.Name == "Legacy")
+        Assert.Single(legacy.Attributes)
+        let diagnostics = GetBinderDiagnostics(globalScope)
+            .Where((d Diagnostic) -> d.Id == "GS0204")
+            .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+            .ToList()
+        Assert.True(
+            diagnostics.Count == 2,
+            "Expected two GS0204 diagnostics; got: " + string.Join(
+                "; ",
+                GetBinderDiagnostics(globalScope).Select(
+                    (d Diagnostic) -> "${d.Id} at ${d.Location.Span.Start}: ${d.Message}"
+                )
+            )
+        )
+        Assert.All(diagnostics, (d Diagnostic) -> Assert.Equal(DiagnosticSeverity.Error, d.Severity))
+        Assert.Equal(source.IndexOf("Legacy", source.IndexOf("class Derived")), diagnostics[0].Location.Span.Start)
+        Assert.Equal(source.IndexOf("Legacy", source.IndexOf("func Consume")), diagnostics[1].Location.Span.Start)
+    }
+
+    @Fact
     func Obsolete_Warning_Is_Reported_At_Interface_Type_Reference() {
         // #175: extend GS0204 to interface type references.
         let source = `@Obsolete

@@ -98,9 +98,15 @@ internal class BindingServices {
     internal var AttributeUseSiteAssemblyAttributes ImmutableArray[BoundAttribute]
     internal var AttributeUseSiteModuleAttributes ImmutableArray[BoundAttribute]
     internal let AttributeUseSiteCache Dictionary[
-        (Target object, Kind UseSiteAttributeKind),
+        (Target MemberInfo, Kind UseSiteAttributeKind),
         UseSiteAttributeInfo?
-    ] = Dictionary[(Target object, Kind UseSiteAttributeKind), UseSiteAttributeInfo?]()
+    ] = Dictionary[(MemberInfo, UseSiteAttributeKind), UseSiteAttributeInfo?]()
+    internal let AttributeUseSitePresenceCache Dictionary[
+        (Member MemberInfo, EnableTrim bool, EnableAot bool, EnableSingleFile bool),
+        bool
+    ] = Dictionary[(MemberInfo, bool, bool, bool), bool]()
+    internal let AttributeUseSiteModuleCache Dictionary[Module, UseSiteAttributeInfo?] =
+    Dictionary[Module, UseSiteAttributeInfo?]()
 
     /// Gets or sets the per-member body diagnostics of this pass, keyed by the member, for the
     /// body-local check of the diagnostic-delta gate (ADR-0227 D4, issue #6128). Independent-body

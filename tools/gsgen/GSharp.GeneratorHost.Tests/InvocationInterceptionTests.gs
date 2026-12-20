@@ -297,6 +297,8 @@ class InterceptsLocationAttribute : Attribute {
     @InlineData("absent", false)
     @InlineData("unsafe", false)
     @InlineData("target-risky", false)
+    @InlineData("target-risky-clean-imported", false)
+    @InlineData("target-risky-clean-imported", true)
     @InlineData("both-risky", false)
     func RequiresDiagnostics_FollowTheEffectiveTarget(kind string, handles bool) {
         using let mode = MetadataModel.Override(
@@ -315,13 +317,15 @@ class InterceptsLocationAttribute : Attribute {
         } else {
             attributes
         }
-        let targetAttributes = if kind == "target-risky" || kind == "both-risky" {
+        let targetAttributes = if kind.StartsWith("target-risky", StringComparison.Ordinal) || kind == "both-risky" {
             attributes
         } else {
             ""
         }
         let imported = kind.EndsWith("-imported", StringComparison.Ordinal)
-        let source = if imported {
+        let source = if kind == "target-risky-clean-imported" {
+            "package App\nfunc Run() int32 -> System.Math.Abs(2)"
+        } else if imported {
             "package App\nimport GSharp.GeneratorHost.Tests\nfunc Run() int32 -> InvocationOverloads.Risky(2)"
         } else {
             "package App\nshared class Origin {\n" +
