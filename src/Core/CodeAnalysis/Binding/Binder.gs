@@ -7686,16 +7686,22 @@ partial class Binder {
 
     private func RecordResolvedExpression(syntax SyntaxNode, expression BoundExpression) {
         let location = UseLocation(syntax)
-        let previousCall = recordingUseSiteCall
-        var selected = expression
-        while selected is BoundConversionExpression conversion {
-            selected = conversion.Expression
-        }
-        recordingUseSiteCall = selected as BoundCallOperationExpression
-        try {
+        let services = binderCtx.Services
+        // Before discovery completes, retain selections for interceptors declared later.
+        if services.InterceptorsInitialized && services.AttributeUseSiteInterceptors.IsDefaultOrEmpty {
             expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
-        } finally {
-            recordingUseSiteCall = previousCall
+        } else {
+            let previousCall = recordingUseSiteCall
+            var selected = expression
+            while selected is BoundConversionExpression conversion {
+                selected = conversion.Expression
+            }
+            recordingUseSiteCall = selected as BoundCallOperationExpression
+            try {
+                expression.RecordSelectedUseSites(binderCtx.UseSiteSelections(location))
+            } finally {
+                recordingUseSiteCall = previousCall
+            }
         }
         if expression.StaticQualifierType is {} qualifier && expression.StaticQualifierSyntax is {} qualifierSyntax {
             RecordUseSiteSelection(qualifierSyntax.Location, qualifier, nil)

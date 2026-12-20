@@ -5782,7 +5782,8 @@ internal partial class StatementBinder {
     // A nil root asks whether the bound call itself must be treated as opaque source code.
     private func CallMayWrite(callNode BoundExpression, root VariableSymbol?) bool {
         let services = binderCtx.Services
-        if callNode is BoundCallOperationExpression call &&
+        if services.InterceptorLocationKeys != nil &&
+            callNode is BoundCallOperationExpression call &&
             CallMayWrite(InvocationInterception.CallSyntax(call.Syntax)) &&
             InvocationInterceptorLowerer.SelectedTarget(call, services.AttributeUseSiteInterceptors) != nil {
             return true

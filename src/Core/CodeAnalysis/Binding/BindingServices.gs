@@ -80,6 +80,7 @@ internal class BindingServices {
     internal var AttributeUseSiteOptions BodyBindingOptions
     internal var AttributeUseSiteInterceptors ImmutableArray[FunctionSymbol] = ImmutableArray[FunctionSymbol].Empty
     internal var InterceptorLocationKeys HashSet[string]?
+    internal var InterceptorsInitialized bool
 
     internal func SetInterceptors(candidates ImmutableArray[FunctionSymbol]) {
         AttributeUseSiteInterceptors = candidates
@@ -88,6 +89,7 @@ internal class BindingServices {
         } else {
             InvocationInterceptorLowerer.TargetKeys(candidates)
         }
+        InterceptorsInitialized = true
     }
 
     internal func MightIntercept(syntax SyntaxNode?) bool -> InterceptorLocationKeys is {} keys &&
