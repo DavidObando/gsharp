@@ -304,6 +304,24 @@ public static class Demo {
     }
 
     @Fact
+    func PinnedParamsHierarchy_DeferredReceiverKeepsTypedDefaultInline() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Base { public virtual int Count(params string[] values) => values.Length; }
+public class Derived : Base { public override int Count(string[] values) => values.Length; }
+public static class Demo {
+    private static int calls;
+    private static string Mark() { calls++; return "x"; }
+    public static string Run() {
+        Base? b = new Derived();
+        var count = b!.Count(Mark(), null!);
+        return count.ToString() + "|" + calls;
+    }
+}
+`, strictIl: true, expectedOutput: "2|1")
+    }
+
+    @Fact
     func NullableParamsArray_DoesNotBypassUnsafeElementReads() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable

@@ -2218,6 +2218,29 @@ partial class CSharpToGSharpTranslator {
             return parameterType
         }
 
+        private func EffectiveByRefOperandType(
+            expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            convertedTemporary bool = false
+        ) GTypeReference? {
+            if convertedTemporary {
+                return this.effectiveTypes.GetConvertedType(expression).EmittedGSharpType
+            }
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+            ) {
+                return this.EffectiveByRefOperandType(suppression.Operand)
+            }
+            if unwrapped is ElementAccessExpressionSyntax element &&
+                this.context.SemanticModel.GetOperation(element) is IArrayElementReferenceOperation {
+                return (this.EffectiveByRefOperandType(element.Expression) as ArrayTypeReference)?.ElementType
+            }
+            return this
+                .effectiveTypes
+                .GetDeclarationType(this.context.GetSymbolInfo(unwrapped).Symbol)
+                .EmittedGSharpType
+        }
+
         private func CanSuppressByRefWarning(argument ArgumentSyntax) bool {
             let enclosingNode = argument.Ancestors().FirstOrDefault(
                 (node Microsoft.CodeAnalysis.SyntaxNode) ->
@@ -2247,6 +2270,10 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     continue
                 }
+                if other.Parent?.Parent is ElementAccessExpressionSyntax indexed &&
+                    this.context.SemanticModel.GetOperation(indexed) is IArrayElementReferenceOperation {
+                    continue
+                }
                 let parameter = this.GetArgumentParameter(other)
                 if other.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
                     parameter != nil &&
@@ -2254,17 +2281,12 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 let otherExpression = Unparenthesize(other.Expression)
-                let otherSymbol = this.context.GetSymbolInfo(otherExpression).Symbol
                 let implicitInTemporary = other.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) &&
                     (parameter?.RefKind == RefKind.In || parameter?.RefKind == RefKind.RefReadOnlyParameter) &&
                     !this.IsReadOnlyAddressableStorageOperation(
                     (this.context.SemanticModel.GetOperation(other) as IArgumentOperation)?.Value
                 )
-                let storage = if implicitInTemporary {
-                    this.effectiveTypes.GetConvertedType(otherExpression).EmittedGSharpType
-                } else {
-                    this.effectiveTypes.GetDeclarationType(otherSymbol).EmittedGSharpType
-                }
+                let storage = this.EffectiveByRefOperandType(otherExpression, implicitInTemporary)
                 let target = this.effectiveTypes.GetDeclarationType(parameter).EmittedGSharpType
                 if storage != nil && target != nil && EffectiveType.GTypeReferenceEquals(storage, target) {
                     continue
@@ -2289,14 +2311,7 @@ partial class CSharpToGSharpTranslator {
                         extension.Parameters[0].RefKind == RefKind.RefReadOnlyParameter
                 ) &&
                     !this.IsReadOnlyAddressableStorageOperation(this.context.SemanticModel.GetOperation(receiver))
-                let storage = if readonlyTemporary {
-                    this.effectiveTypes.GetConvertedType(receiver).EmittedGSharpType
-                } else {
-                    this
-                        .effectiveTypes
-                        .GetDeclarationType(this.context.GetSymbolInfo(receiver).Symbol)
-                        .EmittedGSharpType
-                }
+                let storage = this.EffectiveByRefOperandType(receiver, readonlyTemporary)
                 let target = this.effectiveTypes.GetDeclarationType(extension.Parameters[0]).EmittedGSharpType
                 if storage == nil || target == nil || !EffectiveType.GTypeReferenceEquals(storage, target) {
                     this.context.ReportUnsupported(
@@ -13541,7 +13556,11 @@ partial class CSharpToGSharpTranslator {
                                     () -> this.TranslateArgumentValue(elemArgSyntax)
                                 )!!
                                 if elemOp.ConstantValue.HasValue &&
-                                    (translatedElem is LiteralExpression || translatedElem is TypeExpression) {
+                                    (
+                                    translatedElem is LiteralExpression ||
+                                        translatedElem is TypeExpression ||
+                                        translatedElem is DefaultValueExpression
+                                ) {
                                     continue
                                 }
                                 var elemTempType GTypeReference? = nil

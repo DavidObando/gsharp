@@ -265,6 +265,63 @@ public class Runner {
     }
 
     @Fact
+    func ArrayIndexOperand_DoesNotBlockSuppression() {
+        let printed = Translate(`
+#nullable enable
+public class Runner {
+    private string? key;
+    private int[] numbers = new int[] { 1 };
+    private static void Use(ref string key, int value) { }
+    public void Go() { Use(ref key!, numbers[0]); }
+}`)
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        AssertCompilesWithoutGS0612(printed)
+    }
+
+    @Theory
+    @InlineData("string", true)
+    @InlineData("string?", false)
+    func ArrayElementAlias_PreservesStorageNullability(element string, suppress bool) {
+        let source = `
+#nullable enable
+public struct Row<T> { }
+public static class Extensions { public static int Touch(this ref Row<string> row) => 0; }
+public class Runner {
+    private string? key;
+    private ELEMENT[] values = new ELEMENT[1];
+    private Row<ELEMENT>[] rows = new Row<ELEMENT>[1];
+    private static void Use(ref string key, ref string value) { }
+    private static void Use(ref string key, int value) { }
+    public void Go() {
+        if (values[0] != null) Use(ref key!, ref values[0]);
+        Use(ref key!, rows[0].Touch());
+    }
+}`.Replace("ELEMENT", element)
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Equal(
+            if suppress {
+                2
+            } else {
+                0
+            },
+            CountOccurrences(printed, "@SuppressDiagnostic(\"GS0612\")")
+        )
+        if suppress {
+            AssertCompilesWithoutGS0612(printed)
+            Assert.DoesNotContain(
+                context.Diagnostics,
+                (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true
+            )
+        } else {
+            Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        }
+    }
+
+    @Fact
     func ImplicitInTemporary_DoesNotBlockSuppression() {
         let source = `
 #nullable enable

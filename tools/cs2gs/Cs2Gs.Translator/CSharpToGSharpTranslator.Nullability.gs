@@ -2720,6 +2720,14 @@ partial class CSharpToGSharpTranslator {
             if ObliviousNullabilityAnalyzer.HasNullDataRowArgument(symbol) {
                 return true
             }
+            // Nullable generic-interface substitutions do not widen a fixed imported contract.
+            if ObliviousNullabilityAnalyzer.IsImplementedInterfacePromotedMemberOrParameter(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                return true
+            }
             if symbol is IParameterSymbol or
                 IPropertySymbol &&
                 ObliviousNullabilityAnalyzer.IsNullArgumentHierarchyPinned(
@@ -2738,13 +2746,6 @@ partial class CSharpToGSharpTranslator {
             if ObliviousNullabilityAnalyzer.IsNullArgumentTarget(
                 this.context.Compilation,
                 NormalizePositionalRecordProperty(symbol),
-                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            ) {
-                return true
-            }
-            if ObliviousNullabilityAnalyzer.IsImplementedInterfacePromotedMemberOrParameter(
-                this.context.Compilation,
-                symbol,
                 this.context.RepositoryCompilations ?? this.context.SiblingCompilations
             ) {
                 return true
