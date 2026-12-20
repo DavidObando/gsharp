@@ -10263,7 +10263,23 @@ partial class CSharpToGSharpTranslator {
         private func TranslateThrowOperand(operand ExpressionSyntax) GExpression? {
             // The CLR throws NullReferenceException when the throw operand is null.
             if IsNullOrSuppressedNull(operand) {
-                return InvocationExpression(TypeExpression(NamedTypeReference("System.NullReferenceException")))
+                let exceptionType = this
+                    .context
+                    .Compilation
+                    .GetSpecialType(SpecialType.System_Object)
+                    .ContainingAssembly
+                    ?.GetTypeByMetadataName("System.NullReferenceException")
+                if exceptionType != nil && this.typeMapper.GetOrCreateImportedTypeAlias(
+                    exceptionType,
+                    this.context,
+                    operand.GetLocation()
+                ) is {} alias {
+                    return InvocationExpression(TypeExpression(NamedTypeReference(alias)))
+                }
+                this.context.ReportUnsupported(
+                    operand,
+                    "cannot resolve System.NullReferenceException for a null throw."
+                )
             }
             return this.TranslateExpression(operand)
         }

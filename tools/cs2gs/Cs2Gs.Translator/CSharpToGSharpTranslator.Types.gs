@@ -21,7 +21,7 @@ import System.Linq
 
 partial class CSharpToGSharpTranslator {
     private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
-        private func TranslateLambda(
+        private func TranslateLambdaWithDelegateType(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol? = nil
         ) GExpression {
@@ -46,15 +46,15 @@ partial class CSharpToGSharpTranslator {
                     }
                     return ConversionExpression(
                         target,
-                        this.TranslateLambdaBody(lambda, effectiveInvoke),
+                        this.TranslateLambda(lambda, effectiveInvoke),
                         isCheckedReferenceCast: true
                     )
                 }
             }
-            return this.TranslateLambdaBody(lambda, exactTargetInvoke)
+            return this.TranslateLambda(lambda, exactTargetInvoke)
         }
 
-        private func TranslateLambdaBody(
+        private func TranslateLambda(
             lambda AnonymousFunctionExpressionSyntax,
             exactTargetInvoke IMethodSymbol?
         ) GExpression {

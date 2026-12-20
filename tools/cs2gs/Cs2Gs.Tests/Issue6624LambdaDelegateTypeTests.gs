@@ -29,6 +29,23 @@ public static class Host {
 }`, "42|ready", (printed string) -> { }, actualCli: true)
     }
 
+    @Fact
+    func NullThrow_WithShadowingParameters_ThrowsNullReferenceException() {
+        Issue5609AuthorSuppressionTests.AssertRuns(`
+#nullable enable
+namespace Demo {
+public static class Probe {
+    public static void Run(int System, int SystemNullReferenceException) { throw null!; }
+}
+}`, `
+public static class Host {
+    public static void Main() {
+        try { Demo.Probe.Run(0, 0); }
+        catch (System.NullReferenceException) { System.Console.Write("caught"); }
+    }
+}`, "caught", (printed string) -> { }, actualCli: true)
+    }
+
     @Theory
     @InlineData("throw null;", "null")
     @InlineData("throw (null!);", "null!")
