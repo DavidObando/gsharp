@@ -863,11 +863,28 @@ partial class CSharpToGSharpTranslator {
         /// @param symbol The declared storage.
         /// @returns The declaration type to emit.
         private func PromoteObliviousContainerStorage(type GTypeReference?, symbol ISymbol?) GTypeReference? {
-            let positions = this.ObliviousContainerPositions(symbol)
-            if type == nil || positions == nil {
+            if type is not{} mapped || symbol is not{} declaration {
                 return type
             }
-            var promoted = PromoteNestedPositions(type, StorageType(symbol!!.OriginalDefinition), positions, "")
+            let declared = StorageType(declaration.OriginalDefinition)
+            var promoted GTypeReference = mapped
+            if ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                this.context.Compilation,
+                symbol,
+                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            ) {
+                promoted = PromoteNestedPositions(
+                    promoted,
+                    declared,
+                    HashSet[string](System.StringComparer.Ordinal){"0"},
+                    ""
+                )!!
+            }
+            let positions = this.ObliviousContainerPositions(symbol)
+            if positions == nil {
+                return promoted
+            }
+            promoted = PromoteNestedPositions(promoted, declared, positions, "")!!
             if promoted is ArrayTypeReference arrayType &&
                 !arrayType.ElementType.IsNullable &&
                 this.IsWidenedArrayElementStorage(symbol) {
@@ -875,7 +892,7 @@ partial class CSharpToGSharpTranslator {
                     IsNullable = arrayType.IsNullable
                 }
             }
-            return if positions.Contains("") && !promoted!!.IsNullable {
+            return if positions.Contains("") && !promoted.IsNullable {
                 MakeNullable(promoted)
             } else {
                 promoted
@@ -978,7 +995,26 @@ partial class CSharpToGSharpTranslator {
             ) != nil {
                 return type
             }
-            let positions = this.EffectiveCreationPositions(creation, createdType).Nullable
+            let positions = HashSet[string](
+                this.EffectiveCreationPositions(creation, createdType).Nullable,
+                System.StringComparer.Ordinal
+            )
+            if this.ResolveValueSink(creation) is {} sink &&
+                (
+                sink is IParameterSymbol{IsParams: true} paramsParameter &&
+                    ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
+                    this.context.Compilation,
+                    paramsParameter,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                ) ||
+                    ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                    this.context.Compilation,
+                    sink,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                )
+            ) {
+                positions.Add("0")
+            }
             return if positions.Count == 0 {
                 type
             } else {

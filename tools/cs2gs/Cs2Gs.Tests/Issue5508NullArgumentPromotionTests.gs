@@ -995,9 +995,8 @@ namespace Demo
         Assert.DoesNotContain("e.Item!!", printed[0])
     }
 
-    /// Row 41: a local deconstructed from a positional member that a call passes `null`. Since #5574
-    /// a deconstruction is a read of the positional property that keeps it non-null (G# infers the
-    /// locals from it and asserts their later reads), so the member stays `Node` and nothing asserts.
+    /// Row 41: a deconstructed local follows the nullable positional property; its later dereference
+    /// retains the C# null failure.
     @Fact
     func DeconstructedLocalOfPromotedPositionalMember_IsAssertedOnDereference() {
         let printed = TranslateEnabled(
@@ -1033,8 +1032,8 @@ namespace Demo
     }
 }`)
         )
-        Assert.DoesNotContain("Item Node?", printed[0])
-        Assert.DoesNotContain("Take(item!!)", printed[0])
+        Assert.Contains("Item Node?", printed[0])
+        Assert.Contains("Take(item!!)", printed[0])
     }
 
     /// Issue #4316 (SpillSequenceSpiller.cs:1087): an unreachable `return null;`

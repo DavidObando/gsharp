@@ -1883,7 +1883,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         symbol ISymbol?,
         siblingCompilations IReadOnlyList[CSharpCompilation]?
     ) bool -> !(symbol is IParameterSymbol{IsParams: true}) &&
-        IsNullArgumentTargetCore(compilation, symbol, siblingCompilations)
+        IsNullArgumentTargetCore(compilation, symbol, siblingCompilations, false)
 
     /// Whether this run widens a params element, never the collection instance.
     /// @param compilation The compilation being translated.
@@ -1895,24 +1895,46 @@ internal shared class ObliviousNullabilityAnalyzer {
         parameter IParameterSymbol?,
         siblingCompilations IReadOnlyList[CSharpCompilation]?
     ) bool -> parameter?.IsParams == true &&
-        IsNullArgumentTargetCore(compilation, parameter, siblingCompilations)
+        IsNullArgumentTargetCore(compilation, parameter, siblingCompilations, false)
+
+    /// Whether a translated-source collection declaration widens its element type.
+    func IsNullArgumentCollectionElementTarget(
+        compilation CSharpCompilation?,
+        symbol ISymbol?,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?
+    ) bool -> IsNullArgumentTargetCore(compilation, symbol, siblingCompilations, true)
 
     private func IsNullArgumentTargetCore(
         compilation CSharpCompilation?,
         symbol ISymbol?,
-        siblingCompilations IReadOnlyList[CSharpCompilation]?
+        siblingCompilations IReadOnlyList[CSharpCompilation]?,
+        collectionElement bool
     ) bool {
         // Only a declaration this migration emits can be repainted. The seed
         // side needs no such test: a sibling project that binds the callee
         // through its emitted reference assembly still records the call.
-        let original ISymbol? = OriginalNullArgumentDeclaration(symbol)
+        let original ISymbol? = if collectionElement {
+            NullArgumentCollectionElementDeclaration(symbol)
+        } else {
+            OriginalNullArgumentDeclaration(symbol)
+        }
         if compilation == nil ||
             original == nil ||
-            !IsNullArgumentCandidate(original) ||
+            !(
+            if collectionElement {
+                IsNullArgumentCollectionElementCandidate(original)
+            } else {
+                IsNullArgumentCandidate(original)
+            }
+        ) ||
             !IsDeclaredInThisRun(compilation, original, siblingCompilations) {
             return false
         }
-        let keys = NullArgumentKeys(original)
+        let keys = if collectionElement {
+            NullArgumentCollectionElementKeys(original)
+        } else {
+            NullArgumentKeys(original)
+        }
         if keys.Count == 0 {
             return false
         }
@@ -1934,7 +1956,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // Some compilation has a null argument, so the forwarding edges can
         // matter. They are built once per compilation and only now.
         for graph in graphs {
-            EnsureNullArgumentForwarding(graph)
+            EnsureNullArgumentForwarding(graph, graphs)
         }
         let run = NullArgumentRunFor(graphs)
         return run.Widened.Contains(CanonicalNullArgumentKey(keys[0], run))
@@ -5068,6 +5090,11 @@ internal shared class ObliviousNullabilityAnalyzer {
     // least key of its alias class (its assembly key, the linked-source path key,
     // and the source declaration an emitted-reference key resolves to).
     private func CanonicalNullArgumentKey(key string, run NullArgumentRun) string {
+        if key.StartsWith("element:", StringComparison.Ordinal) {
+            let canonical = "element:" + CanonicalNullArgumentKey(key.Substring(8), run)
+            run.Canonical[key] = canonical
+            return canonical
+        }
         if run.Canonical.TryGetValue(key, out var known) {
             return known
         }
@@ -5250,10 +5277,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         let scopes = HashSet[SyntaxNode]()
         let scopeList = List[SyntaxNode]()
         var readsIndexers = false
-        // Issue #5574: whether a candidate is a positional record parameter,
-        // which a synthesized `Deconstruct` reads.
-        var readsPositional = false
         for candidate in candidates {
+            if candidate.StartsWith("element:", StringComparison.Ordinal) {
+                // Nullable element reads assert only when a consumer requires non-null.
+                reads[candidate] = List[(Safe bool, Slot string?)]()
+                continue
+            }
             if !declarations.TryGetValue(candidate, out var symbols) {
                 continue
             }
@@ -5280,7 +5309,6 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if parameter.ContainingSymbol is IMethodSymbol method && PositionalProperty(parameter, method) != nil {
                     memberNames.Add(parameter.Name)
-                    readsPositional = true
                 }
                 // A partial method's calls bind its defining part; the implementing
                 // part, which can name the parameter differently, has the body.
@@ -5318,26 +5346,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         let Visit = func (owner Compilation, nodes sequence[SyntaxNode], names HashSet[string], indexers bool) {
             var model SemanticModel? = nil
             for node in nodes {
-                if readsPositional && DeconstructingMethods(node, owner, ref model) is {Count: > 0} methods {
-                    for method in methods {
-                        if SynthesizedDeconstructRecord(method, run) is {} record {
-                            // The deconstructed locals are G#-inferred from the widened
-                            // properties and asserted at their later reads (#5508).
-                            // Each positional parameter is matched by its canonical
-                            // key, so every linked or emitted alias of the record
-                            // reads the same declaration.
-                            for positional in record.GetMembers().OfType[IPropertySymbol]() {
-                                if PositionalParameter(positional) is {} parameter &&
-                                    NullArgumentKeys(parameter) is {Count: > 0} keys &&
-                                    CanonicalNullArgumentKey(keys[0], run) is {} key &&
-                                    candidates.Contains(key) {
-                                    AddNullArgumentRead(reads, key, (false, default(string?)))
-                                }
-                            }
-                        }
-                    }
-                    continue
-                }
                 if indexers && node is ElementAccessExpressionSyntax element {
                     model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, element.SyntaxTree)
                     CollectNullArgumentRead(element, model, run, candidates, reads)
@@ -5374,7 +5382,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     Visit(graph.Owner, linked.DescendantNodes(), parameterNames, false)
                 }
             }
-            if memberNames.Count != 0 || readsIndexers || readsPositional {
+            if memberNames.Count != 0 || readsIndexers {
                 for root in TranslationContext.GetEffectiveSyntaxRoots(graph.Owner) {
                     Visit(
                         graph.Owner,
@@ -5420,6 +5428,25 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return
             }
             expression = invocation
+        }
+        let collectionCreation = expression
+            .Ancestors()
+            .OfType[BaseObjectCreationExpressionSyntax]()
+            .FirstOrDefault(
+            (creation BaseObjectCreationExpressionSyntax) ->
+            creation.Initializer is {} initializer && initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
+                initializer.Expressions.Any((element ExpressionSyntax) -> Unwrap(element) == Unwrap(expression))
+        )
+        if collectionCreation != nil &&
+            NullArgumentCollectionStorageTarget(collectionCreation, model) is {} collectionTarget &&
+            IsNullArgumentCollectionElementCandidate(collectionTarget) &&
+            NullArgumentCollectionElementKeys(collectionTarget) is {Count: > 0} elementKeys {
+            AddNullArgumentRead(
+                reads,
+                candidate,
+                (false, RegisterNullArgumentElementSlot(collectionTarget, elementKeys[0], run))
+            )
+            return
         }
         // A `nameof` reads no value, and a plain store into the declaration is a write.
         if IsInsideNameof(expression) ||
@@ -5477,11 +5504,25 @@ internal shared class ObliviousNullabilityAnalyzer {
                 continue
             }
             let value = ArgumentValueExpression(argument.Value)
-            let source = if value != nil {
-                model.GetSymbolInfo(Unwrap(value)).Symbol as IParameterSymbol
+            let sourceSymbol = if value != nil {
+                NullArgumentCollectionElementDeclaration(
+                    model.GetSymbolInfo(Unwrap(value, unwrapSuppressions: true)).Symbol
+                )
             } else {
                 nil
             }
+            if sourceSymbol != nil &&
+                IsNullArgumentCollectionElementCandidate(sourceSymbol) &&
+                IsEmittedByRun(sourceSymbol, run.Members) &&
+                NullArgumentCollectionElementKeys(sourceSymbol) is {Count: > 0} elementKeys {
+                AddNullArgumentRead(
+                    reads,
+                    key,
+                    (false, RegisterNullArgumentElementSlot(sourceSymbol, elementKeys[0], run))
+                )
+                continue
+            }
+            let source = sourceSymbol as IParameterSymbol
             if source != nil &&
                 SameParamsElement(source, parameter) &&
                 IsNullArgumentCandidate(source.OriginalDefinition) &&
@@ -5526,49 +5567,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             current = conversion.Operand
         }
         return current?.Syntax as ExpressionSyntax
-    }
-
-    // Issue #5574: every `Deconstruct` a deconstruction or positional pattern
-    // `node` calls, nested deconstructions included; empty for any other node.
-    private func DeconstructingMethods(node SyntaxNode, owner Compilation, ref model SemanticModel?) List[
-        IMethodSymbol
-    ] {
-        let methods = List[IMethodSymbol]()
-        let isDeconstruction = node is AssignmentExpressionSyntax{
-            Left: TupleExpressionSyntax or DeclarationExpressionSyntax
-        } ||
-            node is ForEachVariableStatementSyntax ||
-            node is RecursivePatternSyntax{PositionalPatternClause: {}}
-        if !isDeconstruction {
-            return methods
-        }
-        let current = model ?? TranslationContext.GetEffectiveSemanticModel(owner, node.SyntaxTree)
-        model = current
-        switch node {
-            case assignment is AssignmentExpressionSyntax {
-                AddDeconstructingMethods(current.GetDeconstructionInfo(assignment), methods)
-            }
-            case loop is ForEachVariableStatementSyntax {
-                AddDeconstructingMethods(current.GetDeconstructionInfo(loop), methods)
-            }
-            case pattern is RecursivePatternSyntax {
-                // A nested positional pattern is a node of its own.
-                let deconstruct = (current.GetOperation(pattern) as IRecursivePatternOperation)?.DeconstructSymbol
-                if deconstruct is IMethodSymbol deconstructMethod {
-                    methods.Add(deconstructMethod)
-                }
-            }
-        }
-        return methods
-    }
-
-    private func AddDeconstructingMethods(info DeconstructionInfo, methods List[IMethodSymbol]) {
-        if info.Method is {} method {
-            methods.Add(method)
-        }
-        for nested in info.Nested {
-            AddDeconstructingMethods(nested, methods)
-        }
     }
 
     /// Issue #5508/#5561: the declaration whose value a deconstruction target receives.
@@ -6376,6 +6374,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         return canonical
     }
 
+    private func RegisterNullArgumentElementSlot(slot ISymbol, key string, run NullArgumentRun) string {
+        let canonical = CanonicalNullArgumentKey(key, run)
+        run.Slots.TryAdd(canonical, OriginalNullArgumentDeclaration(slot) ?? slot)
+        return canonical
+    }
+
     private func IsSafeExplicitlyNullableReferenceLocal(
         local ILocalSymbol,
         model SemanticModel,
@@ -6763,6 +6767,97 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
     }
 
+    private func IsNullArgumentCollectionElementCandidate(symbol ISymbol?) bool {
+        let original = NullArgumentCollectionElementDeclaration(symbol)
+        if original == nil ||
+            original is IParameterSymbol{IsParams: true} ||
+            !IsRepaintableReference(NullArgumentCollectionElementType(original)) {
+            return false
+        }
+        return if original is ILocalSymbol {
+            original.DeclaringSyntaxReferences.Length != 0
+        } else {
+            IsNullArgumentCandidate(original)
+        }
+    }
+
+    private func NullArgumentCollectionElementDeclaration(symbol ISymbol?) ISymbol? -> if symbol is ILocalSymbol local {
+        local.OriginalDefinition
+    } else {
+        OriginalNullArgumentDeclaration(symbol)
+    }
+
+    private func NullArgumentCollectionElementType(symbol ISymbol?) ITypeSymbol? {
+        let type = switch symbol {
+            case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
+                parameter,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case method is IMethodSymbol: TranslationContext.GetRawCSharpReturnType(
+                method,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case property is IPropertySymbol: TranslationContext.GetRawCSharpPropertyType(
+                property,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case field is IFieldSymbol: TranslationContext.GetRawCSharpFieldType(
+                field,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            case local is ILocalSymbol: TranslationContext.GetRawCSharpLocalType(
+                local,
+                RawRoslynTypeReason.PrePassAnalysis
+            )
+            default: default(ITypeSymbol?)
+        }
+        return if type is INamedTypeSymbol named &&
+            named.TypeArguments.Length == 1 &&
+            named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
+            named.Name is "List" or
+            "IEnumerable" or
+            "ICollection" or
+            "IList" or
+            "IReadOnlyList" or
+            "IReadOnlyCollection" {
+            named.TypeArguments[0]
+        } else {
+            default(ITypeSymbol?)
+        }
+    }
+
+    private func NullArgumentCollectionElementKeys(symbol ISymbol?) List[string] {
+        let keys = List[string]()
+        for key in NullArgumentKeys(symbol) {
+            keys.Add("element:" + key)
+        }
+        return keys
+    }
+
+    private func NullArgumentCollectionStorageTarget(
+        creation BaseObjectCreationExpressionSyntax,
+        model SemanticModel
+    ) ISymbol? {
+        if creation.Parent is EqualsValueClauseSyntax equals {
+            if equals.Parent is VariableDeclaratorSyntax variable {
+                return model.GetDeclaredSymbol(variable)
+            }
+            if equals.Parent is PropertyDeclarationSyntax property {
+                return model.GetDeclaredSymbol(property)
+            }
+        }
+        if creation.Parent is ReturnStatementSyntax returned && ReturnOwner(returned) is {} owner {
+            return model.GetDeclaredSymbol(owner)
+        }
+        if creation.Parent is ArrowExpressionClauseSyntax arrow && arrow.Parent is {} owner {
+            return model.GetDeclaredSymbol(owner)
+        }
+        if creation.Parent is AssignmentExpressionSyntax assignment && assignment.Right == creation {
+            return model.GetSymbolInfo(assignment.Left).Symbol
+        }
+        return nil
+    }
+
     // Issue #5574: a declaration of a runtime assembly that the G# SDK places on
     // every compilation's references (`Gsharp.Runtime.Values`,
     // `Gsharp.Runtime.Channels`, `Gsharp.Extensions`). A G# consumer can bind to
@@ -6866,6 +6961,14 @@ internal shared class ObliviousNullabilityAnalyzer {
     // The assembly-independent part of a key: a parameter is its method's
     // documentation id plus its ordinal, a method's RETURN the method id alone.
     private func NullArgumentId(symbol ISymbol?) string? {
+        if symbol is ILocalSymbol local {
+            let syntax = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+            return if syntax != nil {
+                "L:" + syntax.SpanStart.ToString(CultureInfo.InvariantCulture) + ":" + local.Name
+            } else {
+                default(string?)
+            }
+        }
         let owner ISymbol? = if symbol is IParameterSymbol{ContainingSymbol: {} container} {
             container
         } else {
@@ -7109,6 +7212,20 @@ internal shared class ObliviousNullabilityAnalyzer {
             let tree = root.SyntaxTree
             let model = TranslationContext.GetEffectiveSemanticModel(compilation, tree)
             for node in TranslationContext.GetEffectiveNodes(root, compilation) {
+                if node is BaseObjectCreationExpressionSyntax creation &&
+                    creation.Initializer is {} initializer &&
+                    initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
+                    NullArgumentCollectionStorageTarget(creation, model) is {} collectionTarget &&
+                    IsNullArgumentCollectionElementCandidate(collectionTarget) {
+                    for element in initializer.Expressions {
+                        if ArgumentWritesNullValue(model, element) {
+                            for key in NullArgumentCollectionElementKeys(collectionTarget) {
+                                seeds.Add(key)
+                                symbols[key] = collectionTarget
+                            }
+                        }
+                    }
+                }
                 let list = CallArgumentList(node)
                 if list == nil || !list.Arguments.Any(
                     (a ArgumentSyntax) -> a.RefKindKeyword.IsKind(SyntaxKind.None) && ArgumentWritesNull(a.Expression)
@@ -7151,12 +7268,102 @@ internal shared class ObliviousNullabilityAnalyzer {
     // when some compilation of the run has a seed. An edge `target <- source`
     // records that `source`, a PARAMETER, hands its value on unchanged to
     // `target` (a parameter, field or property).
-    private func EnsureNullArgumentForwarding(graph NullArgumentGraph) {
+    private func EnsureNullArgumentForwarding(graph NullArgumentGraph, graphs List[NullArgumentGraph]) {
         if graph.ForwardingBuilt {
             return
         }
         let owner = graph.Owner
         graph.ForwardingBuilt = true
+        let AddElementEdge = func (target ISymbol?, source ISymbol?) {
+            if NullArgumentCollectionElementDeclaration(target) is {} targetOriginal &&
+                OriginalNullArgumentDeclaration(source) is {} sourceOriginal &&
+                IsNullArgumentCollectionElementCandidate(targetOriginal) &&
+                IsNullArgumentCandidate(sourceOriginal) {
+                let sourceKeys = NullArgumentKeys(sourceOriginal)
+                for sourceKey in sourceKeys {
+                    graph.Symbols[sourceKey] = sourceOriginal
+                }
+                for targetKey in NullArgumentCollectionElementKeys(targetOriginal) {
+                    graph.Symbols[targetKey] = targetOriginal
+                    if !graph.Incoming.TryGetValue(targetKey, out var sources) {
+                        sources = List[string]()
+                        graph.Incoming[targetKey] = sources
+                    }
+                    for sourceKey in sourceKeys {
+                        if !sources.Contains(sourceKey) {
+                            sources.Add(sourceKey)
+                        }
+                    }
+                }
+            }
+        }
+        let AddCollectionElementEdge = func (target ISymbol?, source ISymbol?) {
+            if NullArgumentCollectionElementDeclaration(target) is {} targetOriginal &&
+                NullArgumentCollectionElementDeclaration(source) is {} sourceOriginal &&
+                IsNullArgumentCollectionElementCandidate(targetOriginal) &&
+                IsNullArgumentCollectionElementCandidate(sourceOriginal) &&
+                IsEmittedByRun(targetOriginal, graphs) &&
+                IsEmittedByRun(sourceOriginal, graphs) {
+                let sourceKeys = NullArgumentCollectionElementKeys(sourceOriginal)
+                for sourceKey in sourceKeys {
+                    graph.Symbols[sourceKey] = sourceOriginal
+                }
+                for targetKey in NullArgumentCollectionElementKeys(targetOriginal) {
+                    graph.Symbols[targetKey] = targetOriginal
+                    if !graph.Incoming.TryGetValue(targetKey, out var sources) {
+                        sources = List[string]()
+                        graph.Incoming[targetKey] = sources
+                    }
+                    for sourceKey in sourceKeys {
+                        if !sources.Contains(sourceKey) {
+                            sources.Add(sourceKey)
+                        }
+                        if !graph.Incoming.TryGetValue(sourceKey, out var reverseSources) {
+                            reverseSources = List[string]()
+                            graph.Incoming[sourceKey] = reverseSources
+                        }
+                        for targetKey in NullArgumentCollectionElementKeys(targetOriginal) {
+                            if !reverseSources.Contains(targetKey) {
+                                reverseSources.Add(targetKey)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let AddParamsElementEdge = func (target ISymbol?, source ISymbol?) {
+            if OriginalNullArgumentDeclaration(target) is IParameterSymbol{IsParams: true} targetOriginal &&
+                NullArgumentCollectionElementDeclaration(source) is {} sourceOriginal &&
+                IsNullArgumentCandidate(targetOriginal) &&
+                IsNullArgumentCollectionElementCandidate(sourceOriginal) &&
+                IsEmittedByRun(sourceOriginal, graphs) {
+                let sourceKeys = NullArgumentCollectionElementKeys(sourceOriginal)
+                for sourceKey in sourceKeys {
+                    graph.Symbols[sourceKey] = sourceOriginal
+                }
+                for targetKey in NullArgumentKeys(targetOriginal) {
+                    graph.Symbols[targetKey] = targetOriginal
+                    if !graph.Incoming.TryGetValue(targetKey, out var sources) {
+                        sources = List[string]()
+                        graph.Incoming[targetKey] = sources
+                    }
+                    for sourceKey in sourceKeys {
+                        if !sources.Contains(sourceKey) {
+                            sources.Add(sourceKey)
+                        }
+                        if !graph.Incoming.TryGetValue(sourceKey, out var reverseSources) {
+                            reverseSources = List[string]()
+                            graph.Incoming[sourceKey] = reverseSources
+                        }
+                        for reverseTarget in NullArgumentKeys(targetOriginal) {
+                            if !reverseSources.Contains(reverseTarget) {
+                                reverseSources.Add(reverseTarget)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let AddEdge = func (target ISymbol?, source ISymbol?, paramsElement bool) {
             let targetOriginal = OriginalNullArgumentDeclaration(target)
             let sourceOriginal = OriginalNullArgumentDeclaration(source)
@@ -7193,20 +7400,35 @@ internal shared class ObliviousNullabilityAnalyzer {
             let tree = root.SyntaxTree
             let model = TranslationContext.GetEffectiveSemanticModel(owner, tree)
             for node in TranslationContext.GetEffectiveNodes(root, owner) {
+                if node is BaseObjectCreationExpressionSyntax creation &&
+                    creation.Initializer is {} initializer &&
+                    initializer.IsKind(SyntaxKind.CollectionInitializerExpression) &&
+                    NullArgumentCollectionStorageTarget(creation, model) is {} collectionTarget {
+                    for element in initializer.Expressions {
+                        AddElementEdge(
+                            collectionTarget,
+                            model.GetSymbolInfo(Unwrap(element, unwrapSuppressions: true)).Symbol
+                        )
+                    }
+                }
                 if node is AssignmentExpressionSyntax assignment && assignment.IsKind(
                     SyntaxKind.SimpleAssignmentExpression
                 ) &&
                     IsForwardedValueShape(assignment.Right) {
                     let target ISymbol? = model.GetSymbolInfo(assignment.Left).Symbol
                     if target is IFieldSymbol or IPropertySymbol {
-                        AddEdge(target, model.GetSymbolInfo(Unwrap(assignment.Right)).Symbol, false)
+                        let source = model.GetSymbolInfo(Unwrap(assignment.Right)).Symbol
+                        AddEdge(target, source, false)
+                        AddCollectionElementEdge(target, source)
                     }
                 } else if (node is ReturnStatementSyntax{Expression: {} returned} && IsForwardedValueShape(returned)) {
                     // `return p;` / `return stored;` / `return Other(..);` hands a
                     // value on as the member's result: the result must be as
                     // nullable as what it returns.
                     if ReturnOwner(node) is {} declaration && model.GetDeclaredSymbol(declaration) is {} member {
-                        AddEdge(member, model.GetSymbolInfo(Unwrap(returned)).Symbol, false)
+                        let source = model.GetSymbolInfo(Unwrap(returned)).Symbol
+                        AddEdge(member, source, false)
+                        AddCollectionElementEdge(member, source)
                     }
                 } else if (node is ArrowExpressionClauseSyntax arrow && IsForwardedValueShape(arrow.Expression)) {
                     if arrow.Parent is {} arrowOwner &&
@@ -7217,7 +7439,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                             arrowOwner is AccessorDeclarationSyntax
                     ) &&
                         model.GetDeclaredSymbol(arrowOwner) is {} member {
-                        AddEdge(member, model.GetSymbolInfo(Unwrap(arrow.Expression)).Symbol, false)
+                        let source = model.GetSymbolInfo(Unwrap(arrow.Expression)).Symbol
+                        AddEdge(member, source, false)
+                        AddCollectionElementEdge(member, source)
                     }
                 } else if CallArgumentList(node) is {} list && list.Arguments.Any(
                     (a ArgumentSyntax) -> a.RefKindKeyword.IsKind(SyntaxKind.None) &&
@@ -7246,6 +7470,20 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 // `p.Ignore()` on a reduced extension has no argument to inspect:
                 // the receiver is the unreduced method's `this` parameter.
+                if CallArgumentList(node) != nil {
+                    for argument in CallArgumentOperations(node, model) {
+                        if argument.ArgumentKind == ArgumentKind.Explicit &&
+                            argument.Parameter is {} parameter &&
+                            argument.Value?.Syntax is ExpressionSyntax value {
+                            let source = model.GetSymbolInfo(Unwrap(value, unwrapSuppressions: true)).Symbol
+                            if parameter is IParameterSymbol{IsParams: true} {
+                                AddParamsElementEdge(parameter, source)
+                            } else {
+                                AddCollectionElementEdge(parameter, source)
+                            }
+                        }
+                    }
+                }
                 if node is InvocationExpressionSyntax{
                     Expression: MemberAccessExpressionSyntax{Expression: {} receiver}
                 } invocation &&

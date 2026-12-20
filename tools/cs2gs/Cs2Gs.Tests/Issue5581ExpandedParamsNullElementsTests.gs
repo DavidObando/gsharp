@@ -367,6 +367,125 @@ public class Bag<T> : List<string> { }
             })
     }
 
+    @Fact
+    func NormalFormCollectionElement_NullFlowWidensTheSourceDeclaration() {
+        WithTranslation(`
+#nullable enable
+using System.Collections.Generic;
+public static class P {
+    static List<string> Create(string value) => new List<string> { value };
+    static int Count(params List<string> items) => items.Count;
+    static int Forward(string value) => Count(Create(value));
+    public static void Main() => System.Console.Write(Forward(null!));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "Create(value string?) List[string?]",
+                    printed
+                )
+                Assert.Contains(
+                    "Count(items ...List[string?])",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
+    func NormalFormCollectionIdentity_WidensTheTranslatedCollectionWithoutCopying() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string> Pick(List<string> items) => items;
+    static int Count(params List<string> items) => items.Count;
+    static int Forward(string value) => Count(value);
+    public static void Main() {
+        var items = new List<string> { "x" };
+        System.Console.Write(Count(Pick(items)) + " " + Forward(null!) + " " +
+            Object.ReferenceEquals(items, Pick(items)));
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "Pick(items List[string?]) List[string?]",
+                    printed
+                )
+                Assert.Contains(
+                    "Count(items ...List[string?])",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "Pick(List[string]",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1 1 True"
+                )
+            }, "1 1 True")
+    }
+
+    @Fact
+    func PositionalRecordNullArgument_PreservesEqualityAndDeconstructionRuntime() {
+        WithTranslation(`
+#nullable enable
+public sealed class Node { public int Read() => 1; }
+public record Entry(Node Item, int Id);
+public static class P {
+    static Entry Create() => new Entry(null!, 0);
+    public static void Main() {
+        var entry = Create();
+        var (item, id) = entry;
+        System.Console.Write(entry.Equals(new Entry(null!, 0)) + "|" +
+            (item == null ? "nil" : "node") + "|" + id + "|");
+        try { _ = item.Read(); System.Console.Write("ok"); }
+        catch (System.NullReferenceException) { System.Console.Write("nre"); }
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "True|nil|0|nre"
+                )
+                Assert.Contains(
+                    "Entry(Item Node?",
+                    printed
+                )
+                Assert.Contains(
+                    "Entry(nil, 0)",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "Item!!",
+                    printed
+                )
+            }, "True|nil|0|nre")
+    }
+
     shared {
         internal func WithTranslation(
             source string,
