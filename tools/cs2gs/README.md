@@ -57,11 +57,16 @@ references, including positional constructor parameters and their generated
 properties, and collection elements (`List<T>` → `List<T?>`). Collection-element
 ownership is independent of whether the collection reference is nullable.
 
-The shared closure widens only when every read has a compatible consumer.
+A single `CanWiden` decision requires complete source-scope discovery and a
+compatible consumer for every read. Scalar and element keys use the same full
+run traversal and parameter/contract aliases, including setter `value` reads.
 Imported or fixed contracts, and unclassified reads such as enumeration,
 patterns and opaque captures, pin the connected declarations. This may leave an
 explicit null argument as a compile error; adding a throwing G# `!!` is not a
-substitute for C# null pass-through. Deconstruction uses the same closure.
+substitute for C# null pass-through. Deconstructed collection elements pin until
+their consumers are classified, and initializer conversions must satisfy the
+conversion operator's input contract. Authored expression-tree suppressions
+retain the emitted-member rule rather than the injected-bridge exemption.
 
 ## Build
 

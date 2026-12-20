@@ -635,8 +635,14 @@ partial class CSharpToGSharpTranslator {
                     }
                     let suppressed GExpression? = this.TranslateExpression(suppressNullable.Operand)
                     let (suppressTargetType, suppressTargetSymbol) = this.FindNullForgivingTarget(suppressNullable)
+                    // Authored expression-tree assertions must not use the injected-bridge exemption.
+                    let writtenValue = if this.IsWithinExpressionTreeLambda(suppressNullable) {
+                        default(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?)
+                    } else {
+                        suppressNullable
+                    }
                     return if this.GSharpExpressionIsStaticallyNonNull(suppressNullable.Operand, suppressed) ||
-                        this.NullForgivingTargetAcceptsNil(suppressTargetType, suppressTargetSymbol, suppressNullable) {
+                        this.NullForgivingTargetAcceptsNil(suppressTargetType, suppressTargetSymbol, writtenValue) {
                         suppressed
                     } else {
                         this.ReportForgivenStoreBridge(

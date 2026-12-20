@@ -5212,11 +5212,18 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         let reads = Dictionary[string, List[(Safe bool, Slot string?)]](StringComparer.Ordinal)
+        let complete = HashSet[string](StringComparer.Ordinal)
+        let CanWiden = func (candidate string) bool {
+            return complete.Contains(candidate) && reads.TryGetValue(candidate, out var candidateReads) &&
+                candidateReads.All(
+                (read(Safe bool, Slot string?)) -> read.Safe || read.Slot != nil && widened.Contains(read.Slot)
+            )
+        }
         // Discover handoffs through the same candidate-filtered reads that decide safety.
         // Classify each declaration once, without binding unrelated call arguments.
         var pending = HashSet[string](widened, StringComparer.Ordinal)
         while pending.Count != 0 {
-            for entry in CollectNullArgumentReads(run, pending, declarations) {
+            for entry in CollectNullArgumentReads(run, pending, declarations, complete) {
                 reads[entry.Key] = entry.Value
             }
             let next = HashSet[string](StringComparer.Ordinal)
@@ -5245,9 +5252,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             changed = false
             let dropped = List[string]()
             for candidate in widened {
-                if reads.TryGetValue(candidate, out var candidateReads) && candidateReads.Any(
-                    (read(Safe bool, Slot string?)) -> !read.Safe && (read.Slot == nil || !widened.Contains(read.Slot))
-                ) {
+                if !CanWiden(candidate) {
                     dropped.Add(candidate)
                 }
             }
@@ -5266,162 +5271,113 @@ internal shared class ObliviousNullabilityAnalyzer {
         run.Slots.Clear()
     }
 
-    // Issue #5574: every read, in every compilation of the run, of the
-    // declarations in `candidates`, classified by `ClassifyNullArgumentRead`.
-    // A parameter is read only in its own member, so only that member is
-    // walked; a field, property or method (and a positional record parameter,
-    // through its property) can be read anywhere. Name filters keep the
-    // semantic model off other identifiers.
+    // Scalar and element keys share one name filter and a complete walk of every run scope.
     private func CollectNullArgumentReads(
         run NullArgumentRun,
         candidates HashSet[string],
-        declarations Dictionary[string, List[ISymbol]]
+        declarations Dictionary[string, List[ISymbol]],
+        complete HashSet[string]
     ) Dictionary[string, List[(Safe bool, Slot string?)]] {
         let reads = Dictionary[string, List[(Safe bool, Slot string?)]](StringComparer.Ordinal)
-        let memberNames = HashSet[string](StringComparer.Ordinal)
-        let parameterNames = HashSet[string](StringComparer.Ordinal)
-        let scopes = HashSet[SyntaxNode]()
-        let scopeList = List[SyntaxNode]()
+        let names = Dictionary[string, HashSet[string]](StringComparer.Ordinal)
+        let references = Dictionary[string, List[SyntaxReference]](StringComparer.Ordinal)
+        let covered = HashSet[SyntaxTree]()
         var readsIndexers = false
         var readsPositional = false
-        for candidate in candidates {
-            if candidate.StartsWith("element:", StringComparison.Ordinal) {
-                reads[candidate] = List[(Safe bool, Slot string?)]()
-                if declarations.TryGetValue(candidate, out var collections) {
-                    for collection in collections {
-                        memberNames.Add(collection.Name)
-                        if collection is IParameterSymbol parameter &&
-                            parameter.ContainingSymbol is IMethodSymbol owner &&
-                            PositionalProperty(parameter, owner) != nil {
-                            readsPositional = true
-                        }
-                    }
-                }
-                continue
+        let AddName = func (candidate string, name string) {
+            if !names.TryGetValue(name, out var keys) {
+                keys = HashSet[string](StringComparer.Ordinal)
+                names[name] = keys
             }
+            keys.Add(candidate)
+        }
+        for candidate in candidates {
+            reads[candidate] = List[(Safe bool, Slot string?)]()
+            let sourceReferences = List[SyntaxReference]()
+            references[candidate] = sourceReferences
             if !declarations.TryGetValue(candidate, out var symbols) {
                 continue
             }
             for symbol in symbols {
+                AddName(candidate, symbol.Name)
+                sourceReferences.AddRange(symbol.DeclaringSyntaxReferences)
                 if symbol is IPropertySymbol property {
-                    readsIndexers = readsIndexers || property.IsIndexer
-                    // A setter's or init accessor's `value` is the property itself.
-                    for reference in property.SetMethod?.DeclaringSyntaxReferences ??
-                        ImmutableArray[SyntaxReference].Empty {
-                        let accessor = reference.GetSyntax()
-                        parameterNames.Add("value")
-                        if scopes.Add(accessor) {
-                            scopeList.Add(accessor)
-                        }
-                    }
+                    readsIndexers |= property.IsIndexer
+                    AddName(candidate, "value")
                 }
                 if symbol is not IParameterSymbol parameter {
-                    memberNames.Add(symbol.Name)
                     continue
                 }
-                parameterNames.Add(parameter.Name)
                 if parameter.IsParams {
-                    memberNames.Add(parameter.ContainingSymbol.Name)
+                    AddName(candidate, parameter.ContainingSymbol.Name)
                 }
-                if parameter.ContainingSymbol is IMethodSymbol method && PositionalProperty(parameter, method) != nil {
-                    memberNames.Add(parameter.Name)
-                    readsPositional = true
+                if parameter.ContainingSymbol is IMethodSymbol method {
+                    readsPositional |= PositionalProperty(parameter, method) != nil
                 }
-                // A partial method's calls bind its defining part; the implementing
-                // part, which can name the parameter differently, has the body.
-                let owners = List[ISymbol]{parameter.ContainingSymbol}
-                if parameter.ContainingSymbol is IMethodSymbol partialMethod {
-                    for part in[]IMethodSymbol? {
-                        partialMethod.PartialImplementationPart,
-                        partialMethod.PartialDefinitionPart
-                    } {
-                        if part != nil && parameter.Ordinal < part.Parameters.Length {
-                            parameterNames.Add(part.Parameters[parameter.Ordinal].Name)
-                            owners.Add(part)
-                        }
+                for part in TupleContractDeclarations(nil, OwningMember(parameter.ContainingSymbol)) {
+                    let alias IParameterSymbol? = switch part {
+                        case methodPart is IMethodSymbol when parameter.Ordinal < methodPart.Parameters.Length:
+                        methodPart.Parameters[parameter.Ordinal]
+                        case propertyPart is IPropertySymbol when parameter.Ordinal < propertyPart.Parameters.Length:
+                        propertyPart.Parameters[parameter.Ordinal]
+                        default: default(IParameterSymbol?)
+                    }
+                    if alias != nil {
+                        AddName(candidate, alias.Name)
+                        sourceReferences.AddRange(alias.DeclaringSyntaxReferences)
                     }
                 }
-                for partOwner in owners {
-                    for reference in partOwner.DeclaringSyntaxReferences {
-                        let declaringOwner = run
-                            .Members
-                            .FirstOrDefault(
-                            (graph NullArgumentGraph) -> SymbolEqualityComparer.Default.Equals(
-                                graph.Owner.Assembly,
-                                partOwner.ContainingAssembly
-                            )
-                        )
-                            ?.Owner
-                        let body = TranslationContext.GetEffectiveDeclaration(reference.GetSyntax(), declaringOwner)
-                        if scopes.Add(body) {
-                            scopeList.Add(body)
-                        }
-                    }
-                }
-            }
-        }
-        let Visit = func (owner Compilation, nodes sequence[SyntaxNode], names HashSet[string], indexers bool) {
-            var model SemanticModel? = nil
-            for node in nodes {
-                if readsPositional && node is RecursivePatternSyntax{PositionalPatternClause: not nil} pattern {
-                    model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, node.SyntaxTree)
-                    CollectNullArgumentPositionalPatternReads(pattern, model, run, candidates, reads)
-                }
-                if readsPositional &&
-                    (
-                    node is SingleVariableDesignationSyntax ||
-                        node is IdentifierNameSyntax ||
-                        node is MemberAccessExpressionSyntax ||
-                        node is ElementAccessExpressionSyntax
-                ) {
-                    model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, node.SyntaxTree)
-                    CollectNullArgumentDeconstructedReads(node, model, run, candidates, reads)
-                }
-                if indexers && node is ElementAccessExpressionSyntax element {
-                    model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, element.SyntaxTree)
-                    CollectNullArgumentRead(element, model, run, candidates, reads)
-                    continue
-                }
-                // An argument label names no read; a property pattern's label reads the property.
-                if node is not SimpleNameSyntax name || !names.Contains(name.Identifier.ValueText) ||
-                    name.Parent is NameColonSyntax{Parent: not SubpatternSyntax} ||
-                    name.Parent is NameEqualsSyntax {
-                    continue
-                }
-                model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, name.SyntaxTree)
-                CollectNullArgumentRead(name, model, run, candidates, reads)
             }
         }
         for graph in run.Members {
-            for member in scopeList {
-                // A linked source file is compiled by every project that links it,
-                // each with its own tree: walk the same member in each.
-                let path = member.SyntaxTree.FilePath
-                let tree SyntaxTree? = if graph.Owner.ContainsSyntaxTree(member.SyntaxTree) {
-                    member.SyntaxTree
-                } else if string.IsNullOrEmpty(path) {
-                    default(SyntaxTree?)
-                } else {
-                    graph.Owner.SyntaxTrees.FirstOrDefault((t SyntaxTree) -> t.FilePath == path)
-                }
-                if tree != nil {
-                    let linked SyntaxNode = if object.ReferenceEquals(tree, member.SyntaxTree) {
-                        member
-                    } else {
-                        tree.GetRoot().FindNode(member.Span)
+            for root in TranslationContext.GetEffectiveSyntaxRoots(graph.Owner) {
+                covered.Add(root.SyntaxTree)
+                var model SemanticModel? = nil
+                for node in TranslationContext.GetEffectiveNodes(root, graph.Owner) {
+                    if readsPositional && node is RecursivePatternSyntax{PositionalPatternClause: not nil} pattern {
+                        model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, node.SyntaxTree)
+                        CollectNullArgumentPositionalPatternReads(pattern, model, run, candidates, reads)
                     }
-                    Visit(graph.Owner, linked.DescendantNodes(), parameterNames, false)
+                    if readsPositional &&
+                        (
+                        node is SingleVariableDesignationSyntax ||
+                            node is IdentifierNameSyntax ||
+                            node is MemberAccessExpressionSyntax ||
+                            node is ElementAccessExpressionSyntax
+                    ) {
+                        model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, node.SyntaxTree)
+                        CollectNullArgumentDeconstructedReads(node, model, run, candidates, reads)
+                    }
+                    if readsIndexers && node is ElementAccessExpressionSyntax element {
+                        model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, element.SyntaxTree)
+                        CollectNullArgumentRead(element, model, run, candidates, reads)
+                        continue
+                    }
+                    if node is not SimpleNameSyntax name || !names.TryGetValue(
+                        name.Identifier.ValueText,
+                        out var keys
+                    ) ||
+                        name.Parent is NameColonSyntax{Parent: not SubpatternSyntax} ||
+                        name.Parent is NameEqualsSyntax {
+                        continue
+                    }
+                    model = model ?? TranslationContext.GetEffectiveSemanticModel(graph.Owner, name.SyntaxTree)
+                    if model.GetSymbolInfo(name).Symbol == nil && !IsInsideNameof(name) {
+                        // Unbound/dynamic reads cannot prove which visible declaration they consume.
+                        for key in keys {
+                            AddNullArgumentRead(reads, key, (false, default(string?)))
+                        }
+                    } else {
+                        CollectNullArgumentRead(name, model, run, candidates, reads)
+                    }
                 }
             }
-            if memberNames.Count != 0 || readsIndexers || readsPositional {
-                for root in TranslationContext.GetEffectiveSyntaxRoots(graph.Owner) {
-                    Visit(
-                        graph.Owner,
-                        TranslationContext.GetEffectiveNodes(root, graph.Owner),
-                        memberNames,
-                        readsIndexers
-                    )
-                }
+        }
+        for candidate in candidates {
+            if references[candidate] is {Count: > 0} sourceReferences && sourceReferences.All(
+                (reference SyntaxReference) -> covered.Contains(reference.SyntaxTree)
+            ) {
+                complete.Add(candidate)
             }
         }
         return reads
@@ -5484,6 +5440,11 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if source == nil || NullArgumentKeys(source) is not{Count: > 0} keys {
             return
+        }
+        let elementCandidate = CanonicalNullArgumentKey("element:" + keys[0], run)
+        if candidates.Contains(elementCandidate) {
+            // Captured collection elements need their own consumer proof, not the scalar property's proof.
+            RecordNullArgumentRead(reads, elementCandidate, (false, default(string?)), run)
         }
         let candidate = CanonicalNullArgumentKey(keys[0], run)
         if !candidates.Contains(candidate) {
@@ -5721,7 +5682,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 OuterNullArgumentValue(element) == OuterNullArgumentValue(expression)
             )
         )
-        if collectionCreation != nil &&
+        if collectionCreation != nil && !model.GetConversion(expression).IsUserDefined && !model.GetConversion(
+            OuterNullArgumentValue(expression)
+        )
+            .IsUserDefined &&
             NullArgumentCollectionStorageTarget(collectionCreation, model) is {} collectionTarget &&
             IsNullArgumentCollectionElementCandidate(collectionTarget) &&
             NullArgumentCollectionElementKeys(collectionTarget) is {Count: > 0} elementKeys {

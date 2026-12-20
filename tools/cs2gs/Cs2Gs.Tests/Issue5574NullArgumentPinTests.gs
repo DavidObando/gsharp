@@ -546,6 +546,154 @@ public static class Use {
     }
 
     @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func UnboundSameNamedConsumers_PinScalarAndElementKeys(container bool) {
+        let resultType = if container {
+            "List<Node>"
+        } else {
+            "Node"
+        }
+        let returned = if container {
+            "new List<Node> { value }"
+        } else {
+            "value"
+        }
+        let typedRead = if container {
+            "_ = factory.Create(default(Node)!).Count;"
+        } else {
+            "_ = factory.Create(default(Node)!);"
+        }
+        let compilation = CompileFiles("App", nil, ("Unbound.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Factory {
+    public ` + resultType + ` Create(Node value) => ` + returned + `;
+}
+public static class Use {
+    public static void Run() {
+        var factory = new Factory();
+        ` + typedRead + `
+        dynamic unknown = factory;
+        _ = unknown.Create(default(Node)!);
+    }
+}`))
+        let create = compilation.GetTypeByMetadataName("Factory")!!
+            .GetMembers("Create")
+            .OfType[IMethodSymbol]()
+            .Single()
+        let repository = []CSharpCompilation{compilation}
+        Assert.False(
+            if container {
+                ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+            } else {
+                ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, create, repository)
+            }
+        )
+    }
+
+    @Theory
+    @InlineData("setter")
+    @InlineData("partial")
+    func ElementDiscovery_CoversSetterAndPartialParameterAliases(scenario string) {
+        let declaration = if scenario == "setter" {
+            "public class Holder { public List<Node> Items { get => new List<Node>(); set { new Sink().Take(value[0]); } } }"
+        } else {
+            "public static partial class Use { public static partial string Count(List<Node> first); public static partial string Count(List<Node> second) => new Sink().Take(second[0]); }"
+        }
+        let body = if scenario == "setter" {
+            "new Holder { Items = new List<Node> { default(Node)! } }; return \"taken\";"
+        } else {
+            "return Count(Create(default(Node)!));"
+        }
+        let compilation = CompileFiles("App", nil, ("Scopes.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+` + declaration + `
+public static partial class Use { static List<Node> Create(Node value) => new List<Node> { value }; public static string Run() { ` + body + ` } }
+`))
+        let repository = []CSharpCompilation{compilation}
+        let slot ISymbol = if scenario == "setter" {
+            compilation.GetTypeByMetadataName("Holder")!!.GetMembers("Items").Single()
+        } else {
+            compilation.GetTypeByMetadataName("Use")!!
+                .GetMembers("Count")
+                .OfType[IMethodSymbol]()
+                .Single()
+                .Parameters[0]
+        }
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, slot, repository))
+        let printed = TranslateFile(compilation, "Scopes.cs", repository)
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func DeconstructedCollectionElements_PinWithoutTheirOwnConsumerProof() {
+        let compilation = CompileFiles("App", nil, ("CollectionDeconstruction.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node value) => "taken"; }
+public record Entry(List<Node> Items, int Id);
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    static Entry Empty() => new Entry(Create(default(Node)!), 0);
+    public static string Run() {
+        var (items, id) = Empty();
+        return new Sink().Take(items[0]);
+    }
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let create = compilation.GetTypeByMetadataName("Use")!!.GetMembers("Create").OfType[IMethodSymbol]().Single()
+        Assert.False(
+            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(compilation, create, repository)
+        )
+        let printed = TranslateFile(compilation, "CollectionDeconstruction.cs", repository)
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func InitializerConversions_UseTheOperatorsInputContract(suppressed bool) {
+        let compilation = CompileFiles("App", nil, ("Conversion.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Payload {
+    public static implicit operator Node(Payload input) {
+        new Sink().Take(input);
+        return new Node();
+    }
+}
+public class Sink { public virtual string Take(Payload value) => "taken"; }
+public static class Use {
+    static List<Node> Create(Payload value) => new List<Node> { ` + (
+                    if suppressed {
+                        "((value!))"
+                    } else {
+                        "value"
+                    }
+                ) + ` };
+    public static string Run() => Create(default(Payload)!).Count.ToString();
+}`))
+        let repository = []CSharpCompilation{compilation}
+        let parameter = compilation.GetTypeByMetadataName("Use")!!
+            .GetMembers("Create")
+            .OfType[IMethodSymbol]()
+            .Single()
+            .Parameters[0]
+        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(compilation, parameter, repository))
+        let printed = TranslateFile(compilation, "Conversion.cs", repository)
+        Assert.DoesNotContain("value Payload?", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("1", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Theory
     @InlineData("lambda")
     @InlineData("linq")
     @InlineData("ref-local")
