@@ -868,18 +868,6 @@ partial class CSharpToGSharpTranslator {
             }
             let declared = StorageType(declaration.OriginalDefinition)
             var promoted GTypeReference = mapped
-            if ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
-                this.context.Compilation,
-                symbol,
-                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            ) {
-                promoted = PromoteNestedPositions(
-                    promoted,
-                    declared,
-                    HashSet[string](System.StringComparer.Ordinal){"0"},
-                    ""
-                )!!
-            }
             let positions = this.ObliviousContainerPositions(symbol)
             if positions == nil {
                 return promoted
@@ -6095,6 +6083,22 @@ partial class CSharpToGSharpTranslator {
                 let tree = root.SyntaxTree
                 let model = this.context.GetOwnedSemanticModel(tree, cast[CSharpCompilation](compilation))
                 for node in TranslationContext.GetEffectiveNodes(root, compilation) {
+                    if node is ParameterSyntax ||
+                        node is MethodDeclarationSyntax ||
+                        node is PropertyDeclarationSyntax ||
+                        node is VariableDeclaratorSyntax {
+                        let declaration = model.GetDeclaredSymbol(node)
+                        if declaration != nil && ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                            compilation as CSharpCompilation,
+                            declaration,
+                            this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                        ) {
+                            let seeded = ObliviousPositionSet()
+                            seeded.Nullable.Add("0")
+                            let key = SignatureKey(flow, UnreducedDefinition(declaration), compilation) ?? declaration
+                            AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                        }
+                    }
                     if node is ExpressionSyntax exprNode &&
                         !(exprNode is InvocationExpressionSyntax || exprNode is BaseObjectCreationExpressionSyntax) &&
                         (

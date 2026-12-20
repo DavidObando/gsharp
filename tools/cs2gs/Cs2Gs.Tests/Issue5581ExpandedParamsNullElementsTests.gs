@@ -17,6 +17,76 @@ import System.Text.RegularExpressions
 import Xunit
 
 class Issue5581ExpandedParamsNullElementsTests {
+    @Fact
+    func NullableCollectionReference_WidensOnlyItsElementAndAssertsAtDereference() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Node { public int Read() => 1; }
+public static class P {
+    static List<Node>? Create(Node value) => new List<Node> { value };
+    public static void Main() {
+        try { Console.Write(Create(null!)![0].Read()); }
+        catch (NullReferenceException) { Console.Write("nre"); }
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "nre"
+                )
+                Assert.Contains(
+                    "Create(value Node?) List[Node?]?",
+                    printed
+                )
+                Assert.Contains(
+                    "[0]!!.Read()",
+                    printed
+                )
+            }, "nre")
+    }
+
+    @Fact
+    func CollectionElementDereference_MatchesTheCSharpThrow() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Node { public int Read() => 1; }
+public static class P {
+    static List<Node> Create() => new List<Node> { null! };
+    public static void Main() {
+        try { Console.Write(Create()[0].Read()); }
+        catch (NullReferenceException) { Console.Write("nre"); }
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "nre"
+                )
+                Assert.Contains(
+                    "Create() List[Node?]",
+                    printed
+                )
+                Assert.Contains(
+                    "[0]!!.Read()",
+                    printed
+                )
+            }, "nre")
+    }
+
     @Theory
     @InlineData(false)
     @InlineData(true)

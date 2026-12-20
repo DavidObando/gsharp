@@ -1000,7 +1000,7 @@ namespace Demo
     @Fact
     func DeconstructedLocalOfPromotedPositionalMember_IsAssertedOnDereference() {
         let printed = TranslateEnabled(
-            "the deconstruction pins `Item` non-null (#5574), so the hand-authored `Entry(null!, 0)` stays `Entry(nil, 0)`, which is GS0154 since #4316",
+            "the positional declaration and source consumer widen together; only dereferences assert",
             ("Entry.cs", `
 namespace Demo
 {
@@ -1033,7 +1033,9 @@ namespace Demo
 }`)
         )
         Assert.Contains("Item Node?", printed[0])
-        Assert.Contains("Take(item!!)", printed[0])
+        Assert.Contains("Take(item)", printed[0])
+        Assert.Contains("Take(node Node?)", printed[0])
+        Assert.Contains("node!!.GetHashCode()", printed[0])
     }
 
     /// Issue #4316 (SpillSequenceSpiller.cs:1087): an unreachable `return null;`

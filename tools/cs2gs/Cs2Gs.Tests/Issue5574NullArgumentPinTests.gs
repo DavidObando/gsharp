@@ -481,6 +481,99 @@ namespace Demo
         Assert.DoesNotContain("!!", printed)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func CollectionLocalsAtTheSameOffsetInDifferentTrees_DoNotShareWidening(pathless bool) {
+        let first = `
+using System.Collections.Generic;
+public static class A {
+    public static int Count(string value) { List<string> items = new List<string> { value }; return items.Count; }
+    public static int Run() => Count(null!);
+}`
+        let second = `
+using System.Collections.Generic;
+public static class B {
+    public static int Count(string value) { List<string> items = new List<string> { value }; return items.Count; }
+    public static int Run() => Count("x");
+}`
+        let compilation = CompileFiles(
+            "App",
+            nil,
+            (
+                if pathless {
+                    ""
+                } else {
+                    "A.cs"
+                },
+                first
+            ),
+            (
+                if pathless {
+                    ""
+                } else {
+                    "B.cs"
+                },
+                second
+            )
+        )
+        let printed = compilation
+            .SyntaxTrees
+            .Select(
+            (tree SyntaxTree) -> {
+                let model = compilation.GetSemanticModel(tree)
+                return GSharpPrinter.Print(
+                    CSharpToGSharpTranslator().TranslateDocument(
+                        LoadedDocument(tree.FilePath, tree, model),
+                        TranslationContext(
+                            compilation,
+                            model,
+                            tree.FilePath,
+                            repositoryCompilations: []CSharpCompilation{compilation}
+                        )
+                    )
+                )
+            }
+        )
+            .ToArray()
+        Assert.Contains("List[string?]", printed[0])
+        Assert.DoesNotContain("List[string?]", printed[1])
+        Assert.Equal("2", CompileAndRun(printed, "A.Run() + B.Run()").Trim())
+    }
+
+    @Fact
+    func DeconstructedReadIntoASourceConsumer_WidensTheClosureWithoutThrowing() {
+        let compilation = CompileFiles("App", nil, ("Entry.cs", `
+public class Node { }
+public record Entry(Node Item, int Id);
+public static class Use {
+    static Entry Empty() => new Entry(null!, 0);
+    static string Take(Node item) => "taken";
+    public static string Run() { var (item, id) = Empty(); return Take(item) + id; }
+}`))
+        let printed = TranslateFile(compilation, "Entry.cs", []CSharpCompilation{compilation})
+        Assert.Contains("Item Node?", printed)
+        Assert.Contains("Take(item Node?)", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken0", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
+    @Fact
+    func CollectionElementReadIntoAPinnedConsumer_KeepsTheClosurePinned() {
+        let compilation = CompileFiles("App", nil, ("Elements.cs", `
+using System.Collections.Generic;
+public class Node { }
+public class Sink { public virtual string Take(Node item) => "taken"; }
+public static class Use {
+    static List<Node> Create(Node value) => new List<Node> { value };
+    public static string Run() => new Sink().Take(Create(default(Node)!)[0]);
+}`))
+        let printed = TranslateFile(compilation, "Elements.cs", []CSharpCompilation{compilation})
+        Assert.DoesNotContain("List[Node?]", printed)
+        Assert.DoesNotContain("!!", printed)
+        Assert.Equal("taken", CompileAndRun([]string{printed}, "Use.Run()").Trim())
+    }
+
     /// A positional record property is also read by the record's synthesized `Deconstruct`, whose
     /// locals G# infers from the property and asserts at their later reads. A deconstruction
     /// therefore pins the positional parameter, and the program passes the null on as C# does.

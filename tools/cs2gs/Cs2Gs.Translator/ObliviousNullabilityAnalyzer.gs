@@ -5277,10 +5277,15 @@ internal shared class ObliviousNullabilityAnalyzer {
         let scopes = HashSet[SyntaxNode]()
         let scopeList = List[SyntaxNode]()
         var readsIndexers = false
+        var readsPositional = false
         for candidate in candidates {
             if candidate.StartsWith("element:", StringComparison.Ordinal) {
-                // Nullable element reads assert only when a consumer requires non-null.
                 reads[candidate] = List[(Safe bool, Slot string?)]()
+                if declarations.TryGetValue(candidate, out var collections) {
+                    for collection in collections {
+                        memberNames.Add(collection.Name)
+                    }
+                }
                 continue
             }
             if !declarations.TryGetValue(candidate, out var symbols) {
@@ -5309,6 +5314,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if parameter.ContainingSymbol is IMethodSymbol method && PositionalProperty(parameter, method) != nil {
                     memberNames.Add(parameter.Name)
+                    readsPositional = true
                 }
                 // A partial method's calls bind its defining part; the implementing
                 // part, which can name the parameter differently, has the body.
@@ -5346,6 +5352,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         let Visit = func (owner Compilation, nodes sequence[SyntaxNode], names HashSet[string], indexers bool) {
             var model SemanticModel? = nil
             for node in nodes {
+                if readsPositional && (node is SingleVariableDesignationSyntax || node is IdentifierNameSyntax) {
+                    model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, node.SyntaxTree)
+                    CollectNullArgumentDeconstructedReads(node, model, run, candidates, reads)
+                }
                 if indexers && node is ElementAccessExpressionSyntax element {
                     model = model ?? TranslationContext.GetEffectiveSemanticModel(owner, element.SyntaxTree)
                     CollectNullArgumentRead(element, model, run, candidates, reads)
@@ -5382,7 +5392,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     Visit(graph.Owner, linked.DescendantNodes(), parameterNames, false)
                 }
             }
-            if memberNames.Count != 0 || readsIndexers {
+            if memberNames.Count != 0 || readsIndexers || readsPositional {
                 for root in TranslationContext.GetEffectiveSyntaxRoots(graph.Owner) {
                     Visit(
                         graph.Owner,
@@ -5394,6 +5404,62 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         return reads
+    }
+
+    private func CollectNullArgumentDeconstructedReads(
+        target SyntaxNode,
+        model SemanticModel,
+        run NullArgumentRun,
+        candidates HashSet[string],
+        reads Dictionary[string, List[(Safe bool, Slot string?)]]
+    ) {
+        let compilations = run
+            .Members
+            .Select((graph NullArgumentGraph) -> cast[CSharpCompilation](graph.Owner))
+            .ToArray()
+        let source = OriginalNullArgumentDeclaration(DeconstructedElementDeclaration(target, model, compilations))
+        let destination = if target is ExpressionSyntax expression {
+            model.GetSymbolInfo(expression).Symbol
+        } else {
+            model.GetDeclaredSymbol(target)
+        }
+        if source == nil || NullArgumentKeys(source) is not{Count: > 0} keys || destination is not ILocalSymbol local {
+            return
+        }
+        let candidate = CanonicalNullArgumentKey(keys[0], run)
+        if !candidates.Contains(candidate) {
+            return
+        }
+        if target is IdentifierNameSyntax {
+            AddNullArgumentRead(reads, candidate, ClassifyNullArgumentSlot(local, model, run))
+        }
+        let enclosing = target.Ancestors().FirstOrDefault(
+            (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                node is AccessorDeclarationSyntax ||
+                node is LocalFunctionStatementSyntax ||
+                node is AnonymousFunctionExpressionSyntax
+        )
+        if enclosing == nil {
+            AddNullArgumentRead(reads, candidate, (false, default(string?)))
+            return
+        }
+        for name in enclosing.DescendantNodes().OfType[IdentifierNameSyntax]() {
+            if !SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name).Symbol, local) || IsInsideNameof(name) {
+                continue
+            }
+            if name == target {
+                continue
+            }
+            let classified = ClassifyNullArgumentRead(name, model, run)
+            AddNullArgumentRead(reads, candidate, classified)
+            if !classified.Safe && classified.Slot is {} slot && run.Slots.ContainsKey(slot) {
+                if !run.Forwarding.TryGetValue(candidate, out var targets) {
+                    targets = HashSet[string](StringComparer.Ordinal)
+                    run.Forwarding[candidate] = targets
+                }
+                targets.Add(slot)
+            }
+        }
     }
 
     private func CollectNullArgumentRead(
@@ -5408,6 +5474,32 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         if read is IMethodSymbol called {
             CollectNullArgumentParamsCall(name, called, model, run, candidates, reads)
+        }
+        if NullArgumentCollectionElementDeclaration(read) is {} collection &&
+            NullArgumentCollectionElementKeys(collection) is {Count: > 0} collectionKeys {
+            let elementCandidate = CanonicalNullArgumentKey(collectionKeys[0], run)
+            if candidates.Contains(elementCandidate) {
+                var collectionValue ExpressionSyntax = name
+                if name.Parent is MemberAccessExpressionSyntax collectionAccess && collectionAccess.Name == name {
+                    collectionValue = collectionAccess
+                }
+                if collectionValue.Parent is InvocationExpressionSyntax collectionCall &&
+                    collectionCall.Expression == collectionValue {
+                    collectionValue = collectionCall
+                }
+                if collectionValue.Parent is ElementAccessExpressionSyntax element &&
+                    element.Expression == collectionValue {
+                    let classified = ClassifyNullArgumentRead(element, model, run)
+                    AddNullArgumentRead(reads, elementCandidate, classified)
+                    if !classified.Safe && classified.Slot is {} slot && run.Slots.ContainsKey(slot) {
+                        if !run.Forwarding.TryGetValue(elementCandidate, out var targets) {
+                            targets = HashSet[string](StringComparer.Ordinal)
+                            run.Forwarding[elementCandidate] = targets
+                        }
+                        targets.Add(slot)
+                    }
+                }
+            }
         }
         if OriginalNullArgumentDeclaration(read) is not{} original ||
             NullArgumentKeys(original) is not{Count: > 0} keys {
@@ -6774,10 +6866,33 @@ internal shared class ObliviousNullabilityAnalyzer {
             !IsRepaintableReference(NullArgumentCollectionElementType(original)) {
             return false
         }
-        return if original is ILocalSymbol {
-            original.DeclaringSyntaxReferences.Length != 0
-        } else {
-            IsNullArgumentCandidate(original)
+        if IsSdkRuntimeDeclaration(original) {
+            return false
+        }
+        return switch original {
+            case local is ILocalSymbol: local.DeclaringSyntaxReferences.Length != 0
+            case parameter is IParameterSymbol: parameter.RefKind == RefKind.None &&
+                parameter.ContainingSymbol is IMethodSymbol{
+                IsVirtual: false,
+                IsAbstract: false,
+                MethodKind: MethodKind.Constructor or MethodKind.Ordinary
+            } owner &&
+                !IsSignatureFixedByAnotherDeclaration(parameter) &&
+                (
+                PositionalProperty(parameter, owner) is not{} positional ||
+                    IsNullArgumentCollectionElementCandidate(positional)
+            )
+            case method is IMethodSymbol: method.MethodKind == MethodKind.Ordinary &&
+                !method.IsAsync &&
+                !method.IsVirtual &&
+                !method.IsAbstract &&
+                !method.ReturnsByRef &&
+                !IsSignatureFixedByAnotherDeclaration(method)
+            case property is IPropertySymbol: !property.IsVirtual &&
+                !property.IsAbstract &&
+                !IsSignatureFixedByAnotherDeclaration(property)
+            case _ is IFieldSymbol: true
+            default: false
         }
     }
 
@@ -6964,7 +7079,20 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol is ILocalSymbol local {
             let syntax = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
             return if syntax != nil {
-                "L:" + syntax.SpanStart.ToString(CultureInfo.InvariantCulture) + ":" + local.Name
+                "L:" +
+                    (
+                    if !string.IsNullOrEmpty(syntax.SyntaxTree.FilePath) {
+                        syntax.SyntaxTree.FilePath
+                    } else {
+                        "tree:" + local.ContainingAssembly.Identity.GetDisplayName() + ":" + Convert.ToHexString(
+                            syntax.SyntaxTree.GetText().GetChecksum().ToArray()
+                        )
+                    }
+                ) +
+                    ":" +
+                    (local.ContainingSymbol.GetDocumentationCommentId() ?? "") +
+                    ":" +
+                    syntax.SpanStart.ToString(CultureInfo.InvariantCulture) + ":" + local.Name
             } else {
                 default(string?)
             }
