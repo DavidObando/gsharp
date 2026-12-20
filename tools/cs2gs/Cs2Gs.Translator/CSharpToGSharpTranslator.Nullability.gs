@@ -742,6 +742,12 @@ partial class CSharpToGSharpTranslator {
             var reachesConcat = true
             var node SyntaxNode? = value
             while true {
+                // A user-defined conversion anywhere on the path needs its own non-null input.
+                if reachesConcat &&
+                    node is ExpressionSyntax traversed &&
+                    this.context.SemanticModel.GetConversion(traversed).IsUserDefined {
+                    reachesConcat = false
+                }
                 if (
                     node!!.Parent is ParenthesizedExpressionSyntax or CastExpressionSyntax or CheckedExpressionSyntax
                 ) ||
@@ -800,8 +806,7 @@ partial class CSharpToGSharpTranslator {
             if reachesConcat &&
                 node is ExpressionSyntax operand &&
                 (operand.Parent is not AssignmentExpressionSyntax assignment || assignment.Right == operand) &&
-                this.IsBuiltInStringConcatenation(operand.Parent) &&
-                !this.context.SemanticModel.GetConversion(operand).IsUserDefined {
+                this.IsBuiltInStringConcatenation(operand.Parent) {
                 acceptsConcatNil = true
                 return nil
             }

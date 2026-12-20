@@ -63,6 +63,27 @@ public static class Demo {
     }
 
     @Fact
+    func SuppressedOperandBehindUserDefinedConversion_KeepsAssertion() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+public class Value {
+    public string Name = "v";
+    public static implicit operator string(Value value) => value.Name;
+}
+public static class Demo {
+    static Value? Find(bool hit) => hit ? new Value() : null;
+    public static string Run() {
+        bool flag = true;
+        string text = "x" + (flag ? Find(true)! : "");
+        text += (flag ? (Find(true)!) : "");
+        flag = false;
+        return text + ("y" + (flag ? Find(false)! : "z"));
+    }
+}
+`, strictIl: true, expectedOutput: "xvvyz")
+    }
+
+    @Fact
     func CompoundStringAssignment_UsesSelectedImplicitConversion() {
         Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 #nullable enable
