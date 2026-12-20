@@ -27,7 +27,7 @@ internal shared class DiagnosticDescriptors {
     internal let ComImportManagedMember DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0654",
         DiagnosticSeverity.Error,
-        "A @ComImport class member must be abstract or external."
+        "A @ComImport type member must be abstract or external."
     )
     internal let ComImportBaseClass DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0656",

@@ -596,6 +596,7 @@ let (a, b) = Bad()`, "deconstructbad6599", true, "/r:" + producer)
     @InlineData("deinit { }")
     @InlineData("shared { public func M() void { } }")
     @InlineData("shared { @LibraryImport(\"native\") public func M() void; }")
+    @InlineData("shared { var Value int32 = 1 }")
     func ComImportManagedMember_IsRejected(member string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System.Runtime.InteropServices\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
@@ -717,6 +718,113 @@ public abstract class Imported {
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0653", output)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "commagicstruct6599.dll")))
+    }
+
+    @Theory
+    @InlineData("func M() void { }")
+    @InlineData("prop P int32 { get { return 1 } }")
+    func ComImportInterfaceManagedMember_IsRejected(member string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let source = "import System.Runtime.InteropServices\n@ComImport @Guid(\"A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10\")\n" +
+            "public interface Imported {\n    " +
+            member +
+            "\n}"
+        let (code, output) = fixture.TryCompile(source, "cominterfacemember6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,10,4,11): error GS0654", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "cominterfacemember6599.dll")))
+    }
+
+    @Fact
+    func ComImportInterfaceEventAccessor_IsRejected() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public interface Imported {
+    event E System.EventHandler { add { } remove { } }
+}`, "comevent6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,11,4,12): error GS0654", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "comevent6599.dll")))
+    }
+
+    @Fact
+    func ComImportInterfaceStaticInitializer_IsRejected() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public interface Imported {
+    shared { var Value int32 = 1 }
+}`, "cominterfaceinit6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(3,18,3,26): error GS0654", output)
+    }
+
+    @Fact
+    func ComImportTopLevelConversion_IsRejected() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public class Imported { }
+public func operator implicit(value Imported) int32 { return 1 }`, "comconversion6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,13,4,24): error GS0654", output)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, "comconversion6599.dll")))
+    }
+
+    @Fact
+    func ComImportAttachedMethod_IsRejected() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public class Imported { }
+@ExtensionOwner(typeof(Imported))
+func (receiver Imported) M() void { }`, "comextension6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(5,26,5,27): error GS0654", output)
+    }
+
+    @Fact
+    func NestedComImportInterfaceManagedMember_IsRejected() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (code, output) = fixture.TryCompile(`import System.Runtime.InteropServices
+class Outer {
+    @ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+    interface Imported { func M() void { } }
+}`, "comnested6599", false)
+        Assert.NotEqual(0, code)
+        Assert.Contains("(4,31,4,32): error GS0654", output)
+    }
+
+    @Fact
+    func ComImportInterfaceAbstractMembers_AreAllowed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        fixture.Compile(`import System.Runtime.InteropServices
+@ComImport @Guid("A9D50311-2EAA-4C5B-BF41-3F8D8EBC4F10")
+public interface Imported { func M() void; prop P int32 { get; set; } event E System.EventHandler }`, "cominterfaceslots6599", false)
+    }
+
+    @Fact
+    func LibraryImport_OptionalString_DefaultOnlyOnWrapper() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let path = fixture.Compile(`import System.Runtime.InteropServices
+@LibraryImport("native", StringMarshalling: StringMarshalling.Utf8)
+public func Test(@In value string = "hello") void;`, "libdefault6599", false)
+        using let pe = PEReader(File.OpenRead(path))
+        let md = pe.GetMetadataReader()
+        let methods = md.MethodDefinitions.Select(md.GetMethodDefinition).ToArray()
+        let outer = methods.Single((m MethodDefinition) -> md.GetString(m.Name) == "Test")
+        let inner = methods.Single((m MethodDefinition) -> md.GetString(m.Name).Contains("PInvoke"))
+        let wrapperParam = outer.GetParameters().Select(md.GetParameter).Single((p Parameter) -> p.SequenceNumber == 1)
+        let innerParam = inner.GetParameters().Select(md.GetParameter).Single((p Parameter) -> p.SequenceNumber == 1)
+        Assert.True((wrapperParam.Attributes & ParameterAttributes.HasDefault) != 0)
+        Assert.False(wrapperParam.GetDefaultValue().IsNil)
+        let constant = md.GetConstant(wrapperParam.GetDefaultValue())
+        Assert.Equal(ConstantTypeCode.String, constant.TypeCode)
+        Assert.Equal("hello", System.Text.Encoding.Unicode.GetString(md.GetBlobBytes(constant.Value)))
+        Assert.True((innerParam.Attributes & ParameterAttributes.In) != 0)
+        Assert.True((innerParam.Attributes & ParameterAttributes.HasDefault) == 0)
+        Assert.True(innerParam.GetDefaultValue().IsNil)
     }
 
     @Fact

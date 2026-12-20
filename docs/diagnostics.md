@@ -1593,7 +1593,7 @@ ADR-0149 adds a dedicated qualifier clause for explicit interface implementation
 | GS0647 | Error | An imported type, base class, interface, constraint, or member signature depends on a type defined in an assembly that is not referenced by the compilation (C# spells the same rule CS0012). | Add a reference (`/r:`, `<Reference>`, or `<PackageReference>`) to the assembly named in the diagnostic. |
 | GS0652 | Error | A parameter has `@In` on `out`, `@Out` on `in`, or `@Out` without `@In` on `ref`. | Remove the conflicting direction annotation, or add `@In` to the `ref` parameter. |
 | GS0653 | Error | A `@ComImport` class declares an instance constructor or needs instance field initialization. | Remove the constructor or instance initializer. |
-| GS0654 | Error | A `@ComImport` class declares a managed method, accessor, or deinitializer. | Remove the managed body or use an abstract or external member. |
+| GS0654 | Error | A `@ComImport` type declares a member with a managed body. | Remove the managed body or use an abstract or external member. |
 | GS0655 | Error | A `@ComImport` class or interface lacks `@Guid`. | Add a `@Guid` annotation to the declaration. |
 | GS0656 | Error | A `@ComImport` class declares an explicit base class. | Remove the base class; interfaces may still be implemented. |
 | GS0657 | Warning | An argument to a `ref readonly` parameter is passed without an `in` or `ref` modifier. | Pass an addressable variable with `in` or `ref`, or accept the temporary. |

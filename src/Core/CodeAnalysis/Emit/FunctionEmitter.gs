@@ -1396,7 +1396,8 @@ internal class FunctionEmitter {
                 this.emitCtx,
                 this.memberRefs.GetTypeReference,
                 p,
-                sequenceNumber: innerSeq++
+                sequenceNumber: innerSeq++,
+                includeDefault: false
             )
             if p.MarshalAsMetadata != nil {
                 this

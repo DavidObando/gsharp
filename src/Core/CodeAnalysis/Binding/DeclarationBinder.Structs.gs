@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Binding
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -753,13 +754,6 @@ internal partial class DeclarationBinder {
             StructLayoutBinder.BindBackingFieldAttributes(eventSymbol.BackingField, eventSymbol.Attributes, Diagnostics)
         }
         BindStructSharedBlock(syntax, $package, structSymbol, fieldBinding, memberBinding)
-        if IsComImportClass(structSymbol) {
-            for method in structSymbol.StaticMethods {
-                if method.PInvokeMetadata is {IsLibraryImport: true} && method.Declaration is {} declaration {
-                    Diagnostics.ReportComImportManagedMember(declaration.Identifier.Location)
-                }
-            }
-        }
         for property in structSymbol.StaticProperties {
             StructLayoutBinder.BindBackingFieldAttributes(property.BackingField, property.Attributes, Diagnostics)
         }
@@ -1321,8 +1315,9 @@ internal partial class DeclarationBinder {
         )
     }
 
-    private func IsComImportClass(symbol StructSymbol) bool -> symbol.IsClass &&
-        (
+    private func IsComImportClass(symbol StructSymbol) bool -> symbol.IsClass && IsComImportType(symbol)
+
+    private func IsComImportType(symbol TypeSymbol) bool -> (
         TypeAttributes(
             KnownAttributes.GetPseudoAttributeFlags(
                 symbol.Attributes,
@@ -1332,41 +1327,114 @@ internal partial class DeclarationBinder {
         ) & TypeAttributes.Import
     ) != 0
 
-    private func ValidateComImportMembers(syntax StructDeclarationSyntax) {
-        if syntax.Deinitializer is {} deinitializer && $scope.ConditionalCompilation.IsActive(deinitializer) {
-            Diagnostics.ReportComImportManagedMember(deinitializer.DeinitKeyword.Location)
-        }
-        for method in $scope.ConditionalCompilation.Filter(syntax.Methods) {
-            if method.Body != nil {
-                Diagnostics.ReportComImportManagedMember(method.Identifier.Location)
+    private func ValidateComImportMethods(methods ImmutableArray[FunctionSymbol]) {
+        for method in methods {
+            if method.Declaration is {} syntax &&
+                (syntax.Body != nil || method.PInvokeMetadata is {IsLibraryImport: true}) {
+                Diagnostics.ReportComImportManagedMember(syntax.Identifier.Location)
             }
         }
-        for property in $scope.ConditionalCompilation.Filter(syntax.Properties) {
-            if property.AbstractModifier == nil &&
-                !(
-                property.OpenModifier != nil &&
-                    property.OverrideModifier == nil &&
-                    property.Accessors.Length == 1 &&
-                    property.Accessors[0].IsGetter &&
-                    property.Accessors[0].Body == nil
+    }
+
+    private func ValidateComImportProperties(properties ImmutableArray[PropertySymbol], isInterface bool) {
+        for property in properties {
+            if property.Declaration is {} syntax &&
+                (
+                property.GetterBodySyntax != nil ||
+                    property.SetterBodySyntax != nil ||
+                    (!isInterface && !property.IsAbstract)
             ) {
-                Diagnostics.ReportComImportManagedMember(property.Identifier.Location)
+                Diagnostics.ReportComImportManagedMember(syntax.Identifier.Location)
             }
         }
-        for eventSyntax in $scope.ConditionalCompilation.Filter(syntax.Events) {
-            Diagnostics.ReportComImportManagedMember(eventSyntax.Identifier.Location)
+    }
+
+    private func ValidateComImportClassMembers(owner StructSymbol) {
+        if !IsComImportClass(owner) || owner.Declaration is not{} syntax {
+            return
         }
-        if syntax.SharedBlock is {} sharedBlock {
-            for method in $scope.ConditionalCompilation.Filter(sharedBlock.Methods) {
-                if method.Body != nil {
-                    Diagnostics.ReportComImportManagedMember(method.Identifier.Location)
-                }
+        if syntax.HasPrimaryConstructor ||
+            owner.IsData ||
+            !owner.ExplicitConstructors.IsDefaultOrEmpty ||
+            !owner.InstanceFieldInitializers.IsEmpty {
+            Diagnostics.ReportComImportInstanceInitialization(syntax.Identifier.Location)
+        }
+        ValidateComImportMethods(owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods))
+        ValidateComImportProperties(owner.Properties.AddRange(owner.StaticProperties), false)
+        for eventSymbol in owner.Events.AddRange(owner.StaticEvents) {
+            if eventSymbol.Declaration is {} declaration {
+                Diagnostics.ReportComImportManagedMember(declaration.Identifier.Location)
             }
-            for property in $scope.ConditionalCompilation.Filter(sharedBlock.Properties) {
-                Diagnostics.ReportComImportManagedMember(property.Identifier.Location)
+        }
+        if owner.Deinitializer is {} deinitializer {
+            Diagnostics.ReportComImportManagedMember(deinitializer.Declaration.DeinitKeyword.Location)
+        }
+        if !owner.StaticFieldInitializers.IsEmpty ||
+            owner.DeclaresStaticInitializerBlock ||
+            ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(owner.ConstFields) {
+            Diagnostics.ReportComImportManagedMember(syntax.Identifier.Location)
+        }
+    }
+
+    private func ValidateComImportInterfaceMembers(owner InterfaceSymbol) {
+        if !IsComImportType(owner) {
+            return
+        }
+        ValidateComImportMethods(
+            owner
+                .Methods
+                .AddRange(owner.StaticMethods)
+                .AddRange(owner.PrivateMethods)
+                .AddRange(owner.StaticPrivateMethods)
+        )
+        ValidateComImportProperties(owner.Properties, true)
+        // Interface event bodies are not bound yet; inspect their declarations until #6679.
+        for eventSymbol in owner.Events {
+            if eventSymbol.Declaration is {} declaration && declaration.Accessors.Any(
+                (accessor EventAccessorSyntax) -> accessor.Body != nil
+            ) {
+                Diagnostics.ReportComImportManagedMember(declaration.Identifier.Location)
             }
-            for eventSyntax in $scope.ConditionalCompilation.Filter(sharedBlock.Events) {
-                Diagnostics.ReportComImportManagedMember(eventSyntax.Identifier.Location)
+        }
+        if !owner.StaticFieldInitializers.IsEmpty || ConstantFieldMetadataEmitter.ContainsRuntimeInitializedConstant(
+            owner.ConstFields
+        ) {
+            Diagnostics.ReportComImportManagedMember(owner.Declaration.Identifier.Location)
+        }
+    }
+
+    internal func ValidateComImportMembers(
+        structs ImmutableArray[StructSymbol],
+        interfaces ImmutableArray[InterfaceSymbol]
+    ) {
+        let seenStructs = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+        let seenInterfaces = HashSet[InterfaceSymbol](ReferenceEqualityComparer.Instance)
+        for owner in structs {
+            if seenStructs.Add(owner) {
+                ValidateComImportClassMembers(owner)
+            }
+        }
+        for pair in nestedStructShells.OrderBy(
+            (pair KeyValuePair[StructDeclarationSyntax, StructSymbol]) -> pair.Key.SyntaxTree.Text.FileName,
+            StringComparer.Ordinal
+        )
+            .ThenBy((pair KeyValuePair[StructDeclarationSyntax, StructSymbol]) -> pair.Key.Span.Start) {
+            if seenStructs.Add(pair.Value) {
+                ValidateComImportClassMembers(pair.Value)
+            }
+        }
+        for owner in interfaces {
+            if seenInterfaces.Add(owner) {
+                ValidateComImportInterfaceMembers(owner)
+            }
+        }
+        for pair in nestedInterfaceShells.OrderBy(
+            (pair KeyValuePair[InterfaceDeclarationSyntax, InterfaceSymbol]) -> pair.Key.SyntaxTree.Text.FileName,
+            StringComparer.Ordinal
+        )
+            .ThenBy((pair KeyValuePair[InterfaceDeclarationSyntax, InterfaceSymbol]) -> pair.Key.Span.Start) {
+            if seenInterfaces.Add(pair.Value) {
+                ValidateComImportInterfaceMembers(pair.Value)
             }
         }
     }
@@ -1406,14 +1474,6 @@ internal partial class DeclarationBinder {
             if baseClassSymbol != nil || importedBaseType != nil {
                 Diagnostics.ReportComImportBaseClass(syntax.Identifier.Location)
             }
-            if syntax.HasPrimaryConstructor ||
-                syntax.IsData ||
-                $scope.ConditionalCompilation.Filter(syntax.Constructors).Any() ||
-                fieldBinding.PendingInstanceInitializers.Count > 0 {
-                reportedComImportInitialization.Add(structSymbol)
-                Diagnostics.ReportComImportInstanceInitialization(syntax.Identifier.Location)
-            }
-            ValidateComImportMembers(syntax)
         }
         // ADR-0093 / issue #759: parse `@StructLayout(LayoutKind.…)` on
         // the type and `@FieldOffset(N)` on each field; write the resolved
@@ -4946,12 +5006,6 @@ internal partial class DeclarationBinder {
         EnsurePendingZeroValueInitializersBound()
         for symbol in pendingFieldInitializerStructs {
             EnsureStructFieldInitializerBound(symbol, field: nil)
-            if IsComImportClass(symbol) &&
-                symbol.InstanceFieldInitializers.Count > 0 &&
-                symbol.Declaration is {} declaration &&
-                reportedComImportInitialization.Add(symbol) {
-                Diagnostics.ReportComImportInstanceInitialization(declaration.Identifier.Location)
-            }
         }
         pendingFieldInitializerStructs.Clear()
         pendingZeroValueInstanceFieldMap.Clear()

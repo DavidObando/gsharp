@@ -8741,6 +8741,10 @@ partial class Binder {
             binder.declarations.ReportDeferredPartialMemberDiagnostics()
             // Layouts, backing storage, and inferred constant types are final here.
             // Validate interop once, never against a partially populated type shell.
+            binder.declarations.ValidateComImportMembers(
+                binder.$scope.GetDeclaredStructs(),
+                binder.$scope.GetDeclaredInterfaces()
+            )
             binder.declarations.ValidateInteropDeclarations(
                 binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
                 binder.$scope.GetDeclaredStructs(),

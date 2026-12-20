@@ -21,6 +21,7 @@ internal shared class ParameterMetadataEmitter {
     /// @param sequenceNumber The one-based parameter sequence number.
     /// @param attributes Additional attributes required by the caller.
     /// @param fallbackName The metadata name used when the source parameter is unnamed.
+    /// @param includeDefault Whether to emit the source default value.
     /// @returns The emitted parameter handle.
     func AddParameter(
         emitCtx EmitContext,
@@ -28,7 +29,8 @@ internal shared class ParameterMetadataEmitter {
         parameter ParameterSymbol,
         sequenceNumber int32,
         attributes ParameterAttributes = ParameterAttributes.None,
-        fallbackName string = ""
+        fallbackName string = "",
+        includeDefault bool = true
     ) ParameterHandle {
         var attributes = attributes | ParameterAttributes(
             KnownAttributes.GetPseudoAttributeFlags(
@@ -42,7 +44,7 @@ internal shared class ParameterMetadataEmitter {
         } else if parameter.RefKind == RefKind.In {
             attributes |= ParameterAttributes.In
         }
-        if parameter.HasExplicitDefaultValue {
+        if includeDefault && parameter.HasExplicitDefaultValue {
             attributes |= ParameterAttributes.Optional
             if parameter.ExplicitDefaultValue is not decimal {
                 attributes |= ParameterAttributes.HasDefault
@@ -53,7 +55,7 @@ internal shared class ParameterMetadataEmitter {
             emitCtx.Metadata.GetOrAddString(parameter.Name ?? fallbackName),
             sequenceNumber
         )
-        if parameter.HasExplicitDefaultValue {
+        if includeDefault && parameter.HasExplicitDefaultValue {
             if parameter.ExplicitDefaultValue is decimal value {
                 ConstantFieldMetadataEmitter.EmitDecimalConstantAttribute(emitCtx, getTypeReference, handle, value)
             } else {
@@ -69,14 +71,15 @@ internal shared class ParameterMetadataEmitter {
         parameter ParameterSymbol,
         sequenceNumber int32,
         attributes ParameterAttributes = ParameterAttributes.None,
-        fallbackName string = ""
+        fallbackName string = "",
+        includeDefault bool = true
     ) ParameterHandle {
         let flags = if parameter.MarshalAsMetadata != nil {
             attributes | ParameterAttributes.HasFieldMarshal
         } else {
             attributes
         }
-        return AddParameter(emitCtx, getTypeReference, parameter, sequenceNumber, flags, fallbackName)
+        return AddParameter(emitCtx, getTypeReference, parameter, sequenceNumber, flags, fallbackName, includeDefault)
     }
 
     /// Issue #4988: whether a signature needs the sequence-0 `Param` row. A
