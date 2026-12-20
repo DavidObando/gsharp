@@ -536,7 +536,20 @@ partial class CSharpToGSharpTranslator {
                     return TypeOfExpression(this.MapTypeOfOperand(typeOf.Type))
                 }
                 case explicitDefault is DefaultExpressionSyntax {
-                    return DefaultValueExpression(this.MapTypeSyntax(explicitDefault.Type))
+                    let defaultType = this.context.GetRawCSharpExpressionType(
+                        explicitDefault,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    let mappedDefault = this.MapTypeSyntax(explicitDefault.Type)
+                    // Issue #6687: a reference default that flows into widened container
+                    // storage states the storage's element contract.
+                    return DefaultValueExpression(
+                        if defaultType is INamedTypeSymbol{IsReferenceType: true, IsGenericType: true} {
+                            this.PromoteObliviousContainerCreation(mappedDefault, defaultType, explicitDefault)
+                        } else {
+                            mappedDefault
+                        }
+                    )
                 }
                 case isPattern is IsPatternExpressionSyntax {
                     return this.TranslateIsPattern(isPattern)

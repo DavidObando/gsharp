@@ -238,6 +238,176 @@ public static class P { public static void Main() { new Holder(null!); Console.W
     @InlineData(0)
     @InlineData(1)
     @InlineData(2)
+    func Issue6687_BranchedParamsHandoff_WidensTheProducer(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? xs : xs"
+            case 1: "flag switch { true => xs, _ => xs }"
+            default: "xs ?? xs"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+public static class P {
+    static int Count(params string[] values) => values.Length;
+    static int Relay(bool flag, params string[] xs) => Count(` + input + `);
+    static int Run(bool flag) => Count(null!, "x") + Relay(flag, null!, "y");
+    public static void Main() => Console.Write(Run(true) + Run(false));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "8"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "8")
+    }
+
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
+    func Issue6687_BranchedConstructionArgument_WidensTheParameter(shape int32) {
+        let input = switch shape {
+            case 0: "flag ? new List<string> { null! } : new List<string>()"
+            case 1: "flag switch { true => new List<string> { null! }, _ => new List<string>() }"
+            default: "(flag ? null : new List<string>()) ?? new List<string> { null! }"
+        }
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(List<string> values) => values.Count;
+    static int Run(bool flag) => Count(` + input + `);
+    public static void Main() => Console.Write(Run(true) + "|" + Run(false));
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "values List[string?]",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1|0"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1|0")
+    }
+
+    @Fact
+    func Issue6687_UserDefinedBranchConversion_PinsTheNullLeaf() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public sealed class Carrier {
+    public static implicit operator List<string>(Carrier? carrier) => new List<string> { "c" };
+}
+public static class P {
+    static List<string> Create(bool outer, bool inner) {
+        if (!outer && inner) return new List<string> { null! };
+        return outer ? (inner ? default(Carrier) : default(Carrier)) : new List<string>();
+    }
+    public static void Main() => Console.Write(Create(true, true).Count + "|" + Create(false, true).Count);
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+            })
+    }
+
+    @Fact
+    func Issue6687_TypedDefaultReturn_UsesTheWidenedElement() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static List<string>? Create(bool missing) {
+        if (missing) return default(List<string>);
+        return new List<string> { null! };
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("True|1"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.Contains(
+                    "List[string?]?",
+                    printed
+                )
+                Assert.DoesNotContain(
+                    "default(List[string])",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "True|1"
+                )
+            }, "True|1")
+    }
+
+    @Fact
+    func Issue6687_ArrayElementConstruction_KeepsTheArrayElementContract() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public static class P {
+    static int Count(params List<string>[] values) => values.Length;
+    static int Run() => Count(null!, new List<string>()) + Count(new List<string>?[] { new List<string> { "x" } });
+    public static void Main() => Console.Write(Run());
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                Assert.DoesNotContain(
+                    "List[string?]",
+                    printed
+                )
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "3"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "3")
+    }
+
+    @Theory
+    @InlineData(0)
+    @InlineData(1)
+    @InlineData(2)
     func BranchedContainerInputs_WidenEverySourceProducer(shape int32) {
         let input = switch shape {
             case 0: "flag ? Empty() : Empty()"

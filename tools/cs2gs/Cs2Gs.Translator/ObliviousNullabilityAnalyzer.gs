@@ -5846,26 +5846,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         run NullArgumentRun
     )(Safe bool, Slot string?) {
         let unsafe = (false, default(string?))
-        var value = expression
-        while true {
-            value = OuterNullArgumentValue(value)
-            if model.GetConversion(value).IsUserDefined {
-                return unsafe
-            }
-            if value.Parent is ConditionalExpressionSyntax conditional &&
-                (conditional.WhenTrue == value || conditional.WhenFalse == value) {
-                value = conditional
-            } else if value.Parent is SwitchExpressionArmSyntax arm &&
-                arm.Expression == value &&
-                arm.Parent is SwitchExpressionSyntax switched {
-                value = switched
-            } else if value.Parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(
-                SyntaxKind.CoalesceExpression
-            ) {
-                value = coalesce
-            } else {
-                break
-            }
+        let (value, boundary) = NullArgumentBranchRoot(expression, model)
+        if boundary {
+            return unsafe
         }
         if IsInsideNameof(value, model) {
             return (true, default(string?))
@@ -6097,17 +6080,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 AddNullArgumentRead(reads, key, (false, default(string?)))
                 continue
             }
-            for value in NullArgumentContainerBranches(argumentValue) {
-                var part SyntaxNode? = value
-                var unsafeConversion = false
-                while part != nil && part != argumentValue {
-                    if part is ExpressionSyntax expression && model.GetConversion(expression).IsUserDefined {
-                        unsafeConversion = true
-                        break
-                    }
-                    part = part.Parent
-                }
-                if unsafeConversion || part == nil {
+            for (value, boundary) in NullArgumentBranchLeaves(argumentValue, model) {
+                if boundary {
                     AddNullArgumentRead(reads, key, (false, default(string?)))
                     continue
                 }
@@ -6803,9 +6777,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         run NullArgumentRun
     )(Safe bool, Slot string?) {
-        var value = expression
-        while value.Parent is ParenthesizedExpressionSyntax parenthesized {
-            value = parenthesized
+        let (value, boundary) = NullArgumentBranchRoot(expression, model)
+        if boundary {
+            return (false, default(string?))
         }
         if value.Parent is MemberAccessExpressionSyntax access && access.Expression == value {
             let member = model.GetSymbolInfo(access).Symbol
@@ -7462,32 +7436,84 @@ internal shared class ObliviousNullabilityAnalyzer {
         return nil
     }
 
-    private func NullArgumentContainerBranches(value ExpressionSyntax) List[ExpressionSyntax] {
-        let branches = List[ExpressionSyntax]()
-        let pending = Stack[ExpressionSyntax]()
-        pending.Push(value)
+    // Issue #6687: the single branch walk of null-flow analysis. It descends through
+    // `?:` arms, switch-expression arms, `??` operands, parentheses and suppressions,
+    // and yields each leaf. `Boundary` marks a leaf whose path from the value crosses a
+    // user-defined conversion: such a leaf is never an accepted null or handoff.
+    private func NullArgumentBranchLeaves(value ExpressionSyntax, model SemanticModel) List[
+        (Leaf ExpressionSyntax, Boundary bool)
+    ] {
+        let branches = List[(Leaf ExpressionSyntax, Boundary bool)]()
+        let pending = Stack[(Value ExpressionSyntax, Boundary bool)]()
+        pending.Push((value, false))
         while pending.Count > 0 {
-            let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
+            let (next, inherited) = pending.Pop()
+            var expression = next
+            var boundary = inherited || model.GetConversion(expression).IsUserDefined
+            while Unwrap(expression, unwrapSuppressions: true) != expression {
+                expression = switch expression {
+                    case parenthesized is ParenthesizedExpressionSyntax: parenthesized.Expression
+                    default: cast[PostfixUnaryExpressionSyntax](expression).Operand
+                }
+                boundary = boundary || model.GetConversion(expression).IsUserDefined
+            }
             switch expression {
                 case conditional is ConditionalExpressionSyntax {
-                    pending.Push(conditional.WhenFalse)
-                    pending.Push(conditional.WhenTrue)
+                    pending.Push((conditional.WhenFalse, boundary))
+                    pending.Push((conditional.WhenTrue, boundary))
                 }
                 case switched is SwitchExpressionSyntax {
-                    for arm in switched.Arms {
-                        pending.Push(arm.Expression)
+                    for var i = switched.Arms.Count - 1; i >= 0; i-- {
+                        pending.Push((switched.Arms[i].Expression, boundary))
                     }
                 }
                 case coalesce is BinaryExpressionSyntax when coalesce.IsKind(SyntaxKind.CoalesceExpression) {
-                    pending.Push(coalesce.Right)
-                    pending.Push(coalesce.Left)
+                    pending.Push((coalesce.Right, boundary))
+                    pending.Push((coalesce.Left, boundary))
                 }
                 default {
-                    branches.Add(expression)
+                    branches.Add((expression, boundary))
                 }
             }
         }
         return branches
+    }
+
+    // Issue #6687: the outermost value that [`leaf`](paramref) reaches through the
+    // branches that (cref:NullArgumentBranchLeaves) walks, and whether the leaf is a
+    // conversion boundary on the way there.
+    private func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
+        Root ExpressionSyntax,
+        Boundary bool
+    ) {
+        var root = leaf
+        while true {
+            let parent = root.Parent
+            if parent is ParenthesizedExpressionSyntax parenthesized {
+                root = parenthesized
+            } else if parent is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                SyntaxKind.SuppressNullableWarningExpression
+            ) {
+                root = suppression
+            } else if parent is ConditionalExpressionSyntax conditional && conditional.Condition != root {
+                root = conditional
+            } else if parent is SwitchExpressionArmSyntax arm &&
+                arm.Expression == root &&
+                arm.Parent is SwitchExpressionSyntax switched {
+                root = switched
+            } else if parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                root = coalesce
+            } else {
+                break
+            }
+        }
+        let target = Unwrap(leaf, unwrapSuppressions: true)
+        for branch in NullArgumentBranchLeaves(root, model) {
+            if branch.Leaf == target {
+                return (root, branch.Boundary)
+            }
+        }
+        return (root, true)
     }
 
     private func NullArgumentSourceContainerValue(
@@ -7495,16 +7521,13 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         graphs List[NullArgumentGraph]
     ) bool {
-        if model.GetConversion(value).IsUserDefined {
-            return false
-        }
-        let pending = Stack[ExpressionSyntax]()
-        for branch in NullArgumentContainerBranches(value) {
+        let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
+        for branch in NullArgumentBranchLeaves(value, model) {
             pending.Push(branch)
         }
         while pending.Count > 0 {
-            let expression = Unwrap(pending.Pop(), unwrapSuppressions: true)
-            if model.GetConversion(expression).IsUserDefined {
+            let (expression, boundary) = pending.Pop()
+            if boundary {
                 return false
             }
             if ArgumentWritesNullValue(model, expression) {
@@ -7525,7 +7548,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                         )
                         if argumentType is IArrayTypeSymbol or
                             INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}, IsReferenceType: true} {
-                            for branch in NullArgumentContainerBranches(argument.Expression) {
+                            for branch in NullArgumentBranchLeaves(argument.Expression, model) {
                                 pending.Push(branch)
                             }
                         }
@@ -7577,7 +7600,10 @@ internal shared class ObliviousNullabilityAnalyzer {
         creation BaseObjectCreationExpressionSyntax,
         model SemanticModel
     ) ISymbol? {
-        let value = OuterNullArgumentValue(creation)
+        let (value, boundary) = NullArgumentBranchRoot(creation, model)
+        if boundary {
+            return nil
+        }
         if value.Parent is EqualsValueClauseSyntax equals {
             if equals.Parent is VariableDeclaratorSyntax variable {
                 return model.GetDeclaredSymbol(variable)
@@ -8301,7 +8327,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         let AddContainerAliases = func (target ISymbol?, value ExpressionSyntax, model SemanticModel) {
-            for branch in NullArgumentContainerBranches(value) {
+            for (branch, boundary) in NullArgumentBranchLeaves(value, model) {
+                if boundary {
+                    continue
+                }
                 let source = model.GetSymbolInfo(branch).Symbol
                 if target is IParameterSymbol{IsParams: true} {
                     AddParamsElementEdge(target, source)
