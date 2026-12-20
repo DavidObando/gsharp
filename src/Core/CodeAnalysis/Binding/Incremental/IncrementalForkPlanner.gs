@@ -1087,6 +1087,24 @@ internal shared class IncrementalForkPlanner {
         }
         let changedInterceptorKeys = InvocationInterceptorLowerer.TargetKeys(editedInterceptorFunctions)
         if changedInterceptorKeys.Count > 0 {
+            // Declaration initializer lambdas can depend transitively on an intercepted
+            // call without contributing their effects to the member-body snapshot.
+            for tree in baseCompilation.SyntaxTrees {
+                if tree
+                    .Root
+                    .DescendantNodesAndSelf()
+                    .Any(
+                    (node SyntaxNode) -> (node is FieldDeclarationSyntax field && field.Initializer != nil) ||
+                        (node is ConstructorDeclarationSyntax constructor && constructor.HasBaseInitializer) ||
+                        (node is StructDeclarationSyntax aggregate && aggregate.HasBaseConstructorArguments)
+                ) {
+                    return Miss(
+                        IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
+                        "Interceptor mapping changed while declaration initializers exist.",
+                        treePairs.Count
+                    )
+                }
+            }
             let baseProgram = baseCompilation.PublishedBoundProgram
             if baseProgram == nil {
                 return Miss(

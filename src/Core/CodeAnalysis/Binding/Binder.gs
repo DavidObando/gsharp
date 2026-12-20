@@ -8418,6 +8418,9 @@ partial class Binder {
             let parentScope = CreateRootScope(references, preprocessorSymbols)
             configureRoot?(parentScope)
             let binder = Binder(parentScope, function: nil)
+            if !syntaxTrees.Any((tree SyntaxTree) -> tree.Text.ToString().Contains("@", StringComparison.Ordinal)) {
+                binder.binderCtx.Services.SetInterceptors(ImmutableArray[FunctionSymbol].Empty)
+            }
             for tree in syntaxTrees {
                 binder.$scope.ConditionalCompilation.Validate(tree, binder.Diagnostics)
             }
@@ -8775,6 +8778,24 @@ partial class Binder {
                     () -> binder.declarations.BindFunctionDeclaration(function, owningPackage)
                 )
             }
+            // All callable declarations and their attributes are now bound. Discover interceptors
+            // before any deferred initializer can bind a lambda or compute call-effect summaries.
+            if !binder.binderCtx.Services.InterceptorsInitialized {
+                let interceptorContexts = CreateUseSiteContexts(
+                    binder.$scope.GetDeclaredStructs(),
+                    binder.$scope.GetDeclaredInterfaces(),
+                    binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
+                    binder.$scope.GetDeclaredDelegates(),
+                    binder.$scope.GetDeclaredEnums(),
+                    binder.$scope.GetDeclaredVariables()
+                )
+                binder
+                    .binderCtx
+                    .Services
+                    .SetInterceptors(
+                    InvocationInterceptorLowerer.CandidateFunctions(interceptorContexts.Values.OfType[FunctionSymbol]())
+                )
+            }
             // Issue #1085 / #1194: now that every type body is bound (explicit
             // constructors populated) AND every top-level function is declared,
             // bind the deferred base-constructor-initializer (`: base(...)`) and
@@ -8909,17 +8930,6 @@ partial class Binder {
                 let tlsBinder = Binder(binder.$scope, synthesizedEntryPoint)
                 tlsBinder.binderCtx.IsLibrary = isLibrary
                 let tlsServices = binder.$scope.GetBindingServices()
-                let tlsContexts = CreateUseSiteContexts(
-                    binder.$scope.GetDeclaredStructs(),
-                    binder.$scope.GetDeclaredInterfaces(),
-                    binder.$scope.GetDeclaredFunctions().AddRange(binder.$scope.GetDeclaredExtensionFunctions()),
-                    binder.$scope.GetDeclaredDelegates(),
-                    binder.$scope.GetDeclaredEnums(),
-                    binder.$scope.GetDeclaredVariables()
-                )
-                tlsServices.SetInterceptors(
-                    InvocationInterceptorLowerer.CandidateFunctions(tlsContexts.Values.OfType[FunctionSymbol]())
-                )
                 // Clear summaries warmed by BindPendingFieldInitializers so transitive callees
                 // (e.g. Wrapper -> Leaf) are traversed and recorded in TopLevelCallEffects (#6178).
                 tlsServices.ClearCallEffectSummaries()
@@ -9105,12 +9115,6 @@ partial class Binder {
                 enums,
                 variables
             )
-            binder
-                .binderCtx
-                .Services
-                .SetInterceptors(
-                InvocationInterceptorLowerer.CandidateFunctions(binder.useSiteContexts.Values.OfType[FunctionSymbol]())
-            )
             binder.FlushPendingUseSites()
             let diagnostics = binder.Diagnostics.ToImmutableArray()
             // Issue #3501 A2: synthesized ref-kind delegates (see
@@ -9136,6 +9140,8 @@ partial class Binder {
                 entryPoint,
                 statements.ToImmutable()
             )
+            result.InterceptorFunctions = binder.binderCtx.Services.AttributeUseSiteInterceptors
+            result.InterceptorLocationKeys = binder.binderCtx.Services.InterceptorLocationKeys
             result.References = references ?? binder.$scope.References
             result.ConsumerAssemblyName = binder.$scope.ConsumerAssemblyName
             result.HasExplicitConsumerAssemblyName = binder.$scope.HasExplicitConsumerAssemblyName
@@ -10594,11 +10600,18 @@ partial class Binder {
                 globalScope.Enums,
                 globalScope.Variables
             )
-            parentScope.GetBindingServices().SetInterceptors(
-                InvocationInterceptorLowerer.CandidateFunctions(
-                    parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
+            if globalScope.InterceptorFunctions.IsDefault {
+                parentScope.GetBindingServices().SetInterceptors(
+                    InvocationInterceptorLowerer.CandidateFunctions(
+                        parentScope.GetBindingServices().AttributeUseSiteContexts.Values.OfType[FunctionSymbol]()
+                    )
                 )
-            )
+            } else {
+                let services = parentScope.GetBindingServices()
+                services.AttributeUseSiteInterceptors = globalScope.InterceptorFunctions
+                services.InterceptorLocationKeys = globalScope.InterceptorLocationKeys
+                services.InterceptorsInitialized = true
+            }
             parentScope.GetBindingServices().AttributeUseSiteAssemblyAttributes = globalScope.AssemblyAttributes
             parentScope.GetBindingServices().AttributeUseSiteModuleAttributes = globalScope.ModuleAttributes
             if !globalScope.HasNativeProtocols {

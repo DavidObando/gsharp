@@ -655,6 +655,116 @@ class InterceptsLocationAttribute : Attribute { init(version int32, data string)
     @Theory
     @InlineData(false)
     @InlineData(true)
+    func FieldInitializerLambda_SeesInterceptedTransitiveEffects(handles bool) {
+        using let mode = MetadataModel.Override(
+            if handles {
+                MetadataModelMode.Handles
+            } else {
+                MetadataModelMode.Mlc
+            }
+        )
+        let source = `package App
+class Box { public var Item string? = "ok" }
+delegate Reader(ref text string?, box Box) int32;
+shared class Calls { public func Touch(box Box) int32 -> 1 }
+func Wrapper(box Box) int32 -> Calls.Touch(box)
+class Holder {
+    public var Read Reader = func(ref text string?, box Box) int32 {
+        if text == nil { return 0 }
+        Wrapper(box)
+        return text.Length
+    }
+}
+func Run(box Box) int32 -> Holder{}.Read(ref box.Item, box)`
+        let caller = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        let call = caller
+            .Root
+            .DescendantNodesAndSelf()
+            .OfType[GsCallExpressionSyntax]()
+            .Single((node GsCallExpressionSyntax) -> node.Identifier.ValueText == "Touch")
+        let key = InvocationInterception.Key(call)!!
+        let declaration = GsSyntaxTree.Parse(SourceText.From(`package System.Runtime.CompilerServices
+import System
+class InterceptsLocationAttribute : Attribute { init(version int32, data string) {} }`, "Attribute.gs"))
+        let method = "public func Replace(box Box) int32 { box.Item = nil\n return 1 }\n}"
+        let before = GsSyntaxTree.Parse(
+            SourceText.From("package App\nshared class Interceptor {\n" + method, "Interceptor.gs")
+        )
+        let after = GsSyntaxTree.Parse(
+            SourceText.From(
+                "package App\nshared class Interceptor {\n" +
+                    "@System.Runtime.CompilerServices.InterceptsLocation(1, \"" +
+                    key +
+                    "\")\n" +
+                    method,
+                "Interceptor.gs"
+            )
+        )
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let original = GsCompilation(references, caller, declaration, before){IsLibrary = true}
+        using let originalImage = MemoryStream()
+        let control = original.Emit(originalImage)
+        Assert.True(control.Success, string.Join("\n", control.Diagnostics))
+        using let changed = GsCompilation(references, caller, declaration, after){IsLibrary = true}
+        using let image = MemoryStream()
+        let result = changed.Emit(image)
+        Assert.Contains(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" && d.IsError)
+        Assert.False(result.Success, string.Join("\n", result.Diagnostics))
+        Assert.Equal(0, image.Length)
+        using let fork = original.Fork(before, after)
+        let forkDiagnostics = fork.GetDiagnostics()
+        Assert.True(
+            forkDiagnostics.Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" && d.IsError),
+            "Reuse: " +
+                fork.IncrementalReuse?.Kind.ToString() +
+                "/" +
+                fork.IncrementalReuse?.MissDetail +
+                "; diagnostics: " +
+                string.Join("\n", forkDiagnostics)
+        )
+        using let removed = changed.Fork(after, before)
+        Assert.DoesNotContain(
+            removed.GetDiagnostics(),
+            (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS0158" && d.IsError
+        )
+    }
+
+    @Theory
+    @InlineData("default")
+    @InlineData("const")
+    @InlineData("attribute")
+    func MalformedConstantPosition_DoesNotBindBodyBeforeInterceptorDiscovery(kind string) {
+        let body = `func(ref text string?, box Box) int32 {
+            if text == nil { return 0 }
+            Calls.Touch(box)
+            return text.Length
+        }`
+        let declaration = switch kind {
+            case "default": "class Holder { public func Method(read Reader = " + body + ") {} }"
+            case "const": "shared class Holder { const Value int32 = " + body + " }"
+            default: "@Marker(" + body + ") class Holder {}"
+        }
+        let source = `package App
+import System
+@Obsolete class Marked {}
+class MarkerAttribute : Attribute { init(value object) {} }
+class Box { public var Item string? = "ok" }
+delegate Reader(ref text string?, box Box) int32;
+shared class Calls { public func Touch(box Box) int32 -> 1 }
+` + declaration
+        let tree = GsSyntaxTree.Parse(SourceText.From(source, "Input.gs"))
+        using let references = ReferenceResolver.WithReferences([]string{typeof(string).Assembly.Location})
+        using let compilation = GsCompilation(references, tree){IsLibrary = true}
+        using let image = MemoryStream()
+        let result = compilation.Emit(image)
+        Assert.False(result.Success)
+        Assert.Contains(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+        Assert.DoesNotContain(result.Diagnostics, (d GSharp.Core.CodeAnalysis.Diagnostic) -> d.Id == "GS9998")
+    }
+
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
     func InterceptedCall_PreservesUnreachableLocalNarrowing(handles bool) {
         using let mode = MetadataModel.Override(
             if handles {

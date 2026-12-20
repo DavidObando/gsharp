@@ -92,8 +92,32 @@ internal class BindingServices {
         InterceptorsInitialized = true
     }
 
-    internal func MightIntercept(syntax SyntaxNode?) bool -> InterceptorLocationKeys is {} keys &&
-        InvocationInterception.Key(syntax) is {} key && keys.Contains(key)
+    // Constant-only declaration positions cannot contain a body. Do not bind one
+    // before declaration discovery, even in malformed or incomplete source.
+    internal func HasPrematureBody(syntax SyntaxNode) bool {
+        if InterceptorsInitialized {
+            return false
+        }
+        for node in syntax.DescendantNodesAndSelf() {
+            if node is FunctionLiteralExpressionSyntax ||
+                node is LambdaExpressionSyntax ||
+                node is BlockExpressionSyntax {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal func EnsureInterceptorDiscovery() {
+        if !InterceptorsInitialized {
+            throw InvalidOperationException("Interceptor discovery must precede body binding.")
+        }
+    }
+
+    internal func MightIntercept(syntax SyntaxNode?) bool {
+        EnsureInterceptorDiscovery()
+        return InterceptorLocationKeys is {} keys && InvocationInterception.Key(syntax) is {} key && keys.Contains(key)
+    }
     internal var AttributeUseSiteContexts Dictionary[SyntaxNode, Symbol] = Dictionary[SyntaxNode, Symbol](
         ReferenceEqualityComparer.Instance
     )

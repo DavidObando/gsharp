@@ -635,6 +635,10 @@ class BoundGlobalScope {
         .Read[GlobalScopeTreeIndex?](&_treeIndex) != nil &&
         _treeIndexAliases != nil
 
+    // Default denotes a fork that must rediscover interceptor symbols from its updated declarations.
+    internal var InterceptorFunctions ImmutableArray[FunctionSymbol]
+    internal var InterceptorLocationKeys HashSet[string]?
+
     internal var TopLevelCallEffects CallEffectDependencySnapshot?
 
     /// Exact syntax trees from which (cref:Statements) were bound, preserving provenance even when
