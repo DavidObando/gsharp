@@ -77,7 +77,9 @@ interface INotifyPropertyChanged {
 }
 ```
 
-No body, no accessibility modifier. The interface emits abstract `add_PropertyChanged`/`remove_PropertyChanged` methods and an `EventDefinition` row. Implementing types must declare the matching event.
+A bare event has no accessibility modifier. Its accessors are abstract, and implementing types must declare the matching event.
+
+An event can also declare both `add` and `remove` bodies. These are virtual default interface implementations; an implementing type need not supply an event. The accessors receive the handler as `value`. An incomplete accessor list, a `raise` accessor, or an explicit interface qualifier is rejected (GS0699). Static, private, and sealed interface events are not supported. See issue #6679.
 
 ### 3. Raising events
 

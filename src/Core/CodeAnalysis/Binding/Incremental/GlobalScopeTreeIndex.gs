@@ -690,7 +690,14 @@ internal sealed class GlobalScopeTreeIndex {
                 if !ifaceSym.Events.IsDefaultOrEmpty {
                     for ev in ifaceSym.Events {
                         if ev.Declaration is {} eDecl {
-                            getBucket(eDecl.SyntaxTree).AddMemberBearingInterface(ifaceSym)
+                            let bucket = getBucket(eDecl.SyntaxTree)
+                            bucket.AddMemberBearingInterface(ifaceSym)
+                            if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
+                                bucket.AddBodyFunction(ev.AddMethodSymbol!!)
+                            }
+                            if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
+                                bucket.AddBodyFunction(ev.RemoveMethodSymbol!!)
+                            }
                         }
                     }
                 }

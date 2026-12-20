@@ -29,6 +29,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         featureName string
     ) -> Report(location, DiagnosticDescriptors.UnsupportedCompilerFeatureRequired, symbolName, featureName)
 
+    internal func ReportInvalidInterfaceEventAccessors(location TextLocation, name string) -> Report(
+        location,
+        DiagnosticDescriptors.InvalidInterfaceEventAccessors,
+        name
+    )
+
     internal func ReportRequiredMemberNotInitialized(location TextLocation, memberName string, identity string) ->
     ReportWithProperties(
         location,

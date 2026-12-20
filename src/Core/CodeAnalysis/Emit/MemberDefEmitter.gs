@@ -1932,10 +1932,8 @@ internal class MemberDefEmitter {
         return emittedSetter
     }
 
-    /// ADR-0052: emits abstract add/remove accessor MethodDefs, EventDef rows, EventMap,
-    /// and MethodSemantics rows for all events declared on an interface.
-    /// @param ifaceSym The owning interface symbol whose event accessors are emitted as abstract
-    /// MethodDefs.
+    /// Emits accessor MethodDefs, EventDef rows, EventMap, and MethodSemantics rows.
+    /// @param ifaceSym The owning interface symbol.
     func EmitInterfaceEventAccessors(ifaceSym InterfaceSymbol) {
         if ifaceSym.Events.IsDefaultOrEmpty {
             return
@@ -1948,48 +1946,64 @@ internal class MemberDefEmitter {
             if !this.cache.EventAccessorHandles.TryGetValue(ev, out var accessorHandles) {
                 continue
             }
-            // Emit abstract add_X MethodDef.
-            let addSigBlob = BlobBuilder()
-            BlobEncoder(addSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-            )
-            let addAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
-            let addRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
-            let emittedAdd = this
-                .emitCtx
-                .Metadata
-                .AddMethodDefinition(
-                attributes: addAttrs,
-                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                name: this.emitCtx.Metadata.GetOrAddString("add_${ev.Name}"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(addSigBlob),
-                bodyOffset: -1,
-                parameterList: addRows.First
-            )
-            this.StampAccessor(emittedAdd, addRows, ev.AddMethodSymbol)
-            // Emit abstract remove_X MethodDef.
-            let removeSigBlob = BlobBuilder()
-            BlobEncoder(removeSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
-            )
-            let removeAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
-            let removeRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
-            let emittedRemove = this
-                .emitCtx
-                .Metadata
-                .AddMethodDefinition(
-                attributes: removeAttrs,
-                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-                name: this.emitCtx.Metadata.GetOrAddString("remove_${ev.Name}"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(removeSigBlob),
-                bodyOffset: -1,
-                parameterList: removeRows.First
-            )
-            this.StampAccessor(emittedRemove, removeRows, ev.RemoveMethodSymbol)
+            var emittedAdd MethodDefinitionHandle
+            if ev.AddMethodSymbol != nil && !ev.AddMethodSymbol!!.IsAbstract {
+                emittedAdd = this.emitFunction(
+                    ev.AddMethodSymbol!!,
+                    this.emitCtx.Program.Functions[ev.AddMethodSymbol!!],
+                    false
+                )
+            } else {
+                let addSigBlob = BlobBuilder()
+                BlobEncoder(addSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+                )
+                let addAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+                let addRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
+                emittedAdd = this
+                    .emitCtx
+                    .Metadata
+                    .AddMethodDefinition(
+                    attributes: addAttrs,
+                    implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    name: this.emitCtx.Metadata.GetOrAddString("add_${ev.Name}"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(addSigBlob),
+                    bodyOffset: -1,
+                    parameterList: addRows.First
+                )
+                this.StampAccessor(emittedAdd, addRows, ev.AddMethodSymbol)
+            }
+            var emittedRemove MethodDefinitionHandle
+            if ev.RemoveMethodSymbol != nil && !ev.RemoveMethodSymbol!!.IsAbstract {
+                emittedRemove = this.emitFunction(
+                    ev.RemoveMethodSymbol!!,
+                    this.emitCtx.Program.Functions[ev.RemoveMethodSymbol!!],
+                    false
+                )
+            } else {
+                let removeSigBlob = BlobBuilder()
+                BlobEncoder(removeSigBlob).MethodSignature(isInstanceMethod: true).Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> this.encodeTypeSymbol(ps.AddParameter().Type(), ev.Type)
+                )
+                let removeAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot | MethodAttributes.SpecialName
+                let removeRows = this.AddAccessorRows(TypeSymbol.Void, nil, this.EventAccessorParameters(ev))
+                emittedRemove = this
+                    .emitCtx
+                    .Metadata
+                    .AddMethodDefinition(
+                    attributes: removeAttrs,
+                    implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                    name: this.emitCtx.Metadata.GetOrAddString("remove_${ev.Name}"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(removeSigBlob),
+                    bodyOffset: -1,
+                    parameterList: removeRows.First
+                )
+                this.StampAccessor(emittedRemove, removeRows, ev.RemoveMethodSymbol)
+            }
             // Emit EventDef row.
             let eventTypeHandle = this.GetEventTypeHandle(ev.Type)
             let eventDef = this
