@@ -92,6 +92,65 @@ internal shared class MetadataTableDigest {
                 }
             )
         )
+        tables["Param"] = Summarise(
+            Enumerable.Range(1, md.GetTableRowCount(TableIndex.Param)).Select(
+                (row int32) -> {
+                    let p = md.GetParameter(MetadataTokens.ParameterHandle(row))
+                    return "${p.SequenceNumber}|${int32(p.Attributes)}|${md.GetString(p.Name)}"
+                }
+            )
+        )
+        let marshals = List[string]()
+        for handle in md.FieldDefinitions {
+            let descriptor = md.GetFieldDefinition(handle).GetMarshallingDescriptor()
+            if !descriptor.IsNil {
+                marshals.Add(
+                    "parent=${MetadataTableDigest.Token(handle)}|blob=${MetadataTokens.GetHeapOffset(descriptor)}|${Hex(md.GetBlobBytes(descriptor))}"
+                )
+            }
+        }
+        for row in Enumerable.Range(1, md.GetTableRowCount(TableIndex.Param)) {
+            let handle = MetadataTokens.ParameterHandle(row)
+            let descriptor = md.GetParameter(handle).GetMarshallingDescriptor()
+            if !descriptor.IsNil {
+                marshals.Add(
+                    "parent=${MetadataTableDigest.Token(handle)}|blob=${MetadataTokens.GetHeapOffset(descriptor)}|${Hex(md.GetBlobBytes(descriptor))}"
+                )
+            }
+        }
+        tables["FieldMarshal"] = Summarise(marshals)
+        tables["ClassLayout"] = Summarise(
+            md
+                .TypeDefinitions
+                .Where((h TypeDefinitionHandle) -> !md.GetTypeDefinition(h).GetLayout().IsDefault)
+                .Select(
+                (h TypeDefinitionHandle) -> {
+                    let layout = md.GetTypeDefinition(h).GetLayout()
+                    return "parent=${MetadataTableDigest.Token(h)}|${layout.PackingSize}|${layout.Size}"
+                }
+            )
+        )
+        tables["FieldLayout"] = Summarise(
+            md
+                .FieldDefinitions
+                .Where((h FieldDefinitionHandle) -> md.GetFieldDefinition(h).GetOffset() >= 0)
+                .Select(
+                (
+                    h FieldDefinitionHandle
+                ) -> "parent=${MetadataTableDigest.Token(h)}|${md.GetFieldDefinition(h).GetOffset()}"
+            )
+        )
+        tables["ImplMap"] = Summarise(
+            md
+                .MethodDefinitions
+                .Where((h MethodDefinitionHandle) -> !md.GetMethodDefinition(h).GetImport().Module.IsNil)
+                .Select(
+                (h MethodDefinitionHandle) -> {
+                    let methodImport = md.GetMethodDefinition(h).GetImport()
+                    return "parent=${MetadataTableDigest.Token(h)}|${int32(methodImport.Attributes)}|${md.GetString(methodImport.Name)}|${MetadataTableDigest.Token(methodImport.Module)}"
+                }
+            )
+        )
         tables[CustomAttribute] = Summarise(
             md.CustomAttributes.Select(
                 (h CustomAttributeHandle) -> {

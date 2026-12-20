@@ -787,6 +787,13 @@ partial class Binder {
             dirtyList.Sort((a MemberBindDescriptor, b MemberBindDescriptor) -> a.OrderIndex.CompareTo(b.OrderIndex))
 
             for descriptor in dirtyList {
+                // Declaration-initializer diagnostics may have been seeded from a body that is now edited.
+                if baseDelta.BodyDiagnosticsByOrder.TryGetValue(descriptor.OrderIndex, out var previousDiagnostics) &&
+                    previousDiagnostics.Any(
+                    (d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id
+                ) {
+                    return nil
+                }
                 if descriptor.IsInferredRichAnonymousReturn || baseDelta.SynthesisMembers.Contains(
                     descriptor.Function
                 ) ||
@@ -882,6 +889,11 @@ partial class Binder {
                     return nil
                 }
 
+                if bindResult.Diagnostics.Any(
+                    (d Diagnostic) -> d.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id
+                ) {
+                    return nil
+                }
                 SyntaxAnchoringWalker.Anchor(bindResult.Body, member.Declaration)
                 reboundBodies.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](member, bindResult.Body))
                 updatedBodyDiags.Add(

@@ -2721,7 +2721,7 @@ The modern source-generator-shaped `@LibraryImport(...)` form is also accepted o
 
 ### Struct and class marshalling
 
-A `struct` or `class` declaration may carry an `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation, and the fields of an `Explicit`-layout type each carry an `@FieldOffset(N)` annotation. `LayoutKind.Auto` is rejected (GS0346) — the CLR may reorder fields under `Auto`, which breaks the bit-for-bit ABI contract that P/Invoke relies on. The optional `Pack` and `Size` named arguments are forwarded to the emitted `ClassLayout` row.
+A `struct` or `class` declaration may carry an `@StructLayout(LayoutKind.Sequential)` or `@StructLayout(LayoutKind.Explicit)` annotation, and the fields of an `Explicit`-layout type each carry an `@FieldOffset(N)` annotation. `LayoutKind.Auto` is rejected (GS0346) — the CLR may reorder fields under `Auto`, which breaks the bit-for-bit ABI contract that P/Invoke relies on. The optional `Pack` and `Size` named arguments are forwarded to the emitted `ClassLayout` row. `CharSet` selects the type string-format flags for structs and classes. `Pack` must be 0, 1, 2, 4, 8, 16, 32, 64, or 128; `Size` must be non-negative (GS0649).
 
 ```gs
 // hide-next-line
@@ -2742,7 +2742,7 @@ struct LargeInteger {
 
 Both `@StructLayout` and `@FieldOffset` are CLR *pseudo-custom attributes* — the runtime reconstructs them at reflection time from the `ClassLayout` and `FieldLayout` metadata-table rows, so the emitter writes those rows directly and skips the normal `CustomAttribute` encoding (decompilers therefore see exactly one `[StructLayout]` per type, not two).
 
-A struct or class that appears in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder rejects them with GS0349. Per-field `[MarshalAs]` for non-blittable fields remains a follow-up.
+A struct or class that appears in a P/Invoke signature must be *blittable*: every field is a primitive integer/float, an `nint` / `nuint`, a pointer (`*T`), or a blittable nested struct. `bool`, `char`, `string`, `decimal`, slices, sequences, and unannotated classes are non-blittable in v1; the binder rejects them with GS0349. Field marshalling metadata does not make a non-blittable type blittable.
 
 Classes follow a stricter rule: a `class` must carry an explicit `@StructLayout(LayoutKind.Sequential|Explicit)` annotation before it can appear in a P/Invoke signature (the default class layout is `Auto`), and even then it can only flow *by reference* — using a class as a P/Invoke return type is rejected with GS0351. Return a struct or `nint` instead. The full diagnostic catalogue (GS0346–GS0351) is listed in the [Diagnostics reference](./diagnostics.md).
 
@@ -2796,9 +2796,9 @@ func native_sum_buf(
 func native_set_flag(@MarshalAs(UnmanagedType.I4) on bool) int32;
 ```
 
-The v1 supported `UnmanagedType` set is `LPStr`, `LPWStr`, `LPUTF8Str`, `BStr`, `LPArray`, `SafeArray`, `I1`, `U1`, `I2`, `U2`, `I4`, `U4`, `I8`, `U8`, `Bool`, `VariantBool`, `SysInt`, `SysUInt`, `Struct`, `ByValTStr` (requires `SizeConst:`), `ByValArray` (requires `SizeConst:`). `LPArray` requires `SizeConst:` and/or `SizeParamIndex:`. Anything outside the set (`CustomMarshaler`, `IUnknown`, `IDispatch`, `FunctionPtr`, `Currency`, `LPStruct`) is rejected with GS0357. The binder enforces a per-UnmanagedType/G#-type compatibility table; mismatches surface as GS0358. Missing required knobs (`SizeConst:` for inline forms, `SizeParamIndex:` for `LPArray`) surface as GS0359. `@MarshalAs` on a non-P/Invoke function — or on a `@LibraryImport` *string* parameter, which is governed by the function-wide `StringMarshalling:` knob — surfaces as GS0360.
+The compiler encodes defined `UnmanagedType` values and their descriptor arguments. `ByValArray` and `ByValTStr` are valid only on fields; `ByValTStr` requires `SizeConst`; `CustomMarshaler` requires `MarshalType` or `MarshalTypeRef`. The binder reports GS0358 for incompatible combinations and GS0359 for missing required arguments. A `@LibraryImport` string override is rejected with GS0360; use `StringMarshalling` instead.
 
-`@MarshalAs` is encoded as a CLR `FieldMarshal` table row (ECMA-335 II.23.4) and the `HasFieldMarshal` flag on the Param row; the emitter does not also write a `CustomAttribute` row, matching C#'s `[MarshalAs]` shape. The full diagnostic catalogue (GS0357–GS0360) is listed in the [Diagnostics reference](./diagnostics.md).
+`@MarshalAs` is encoded as a CLR `FieldMarshal` table row (ECMA-335 II.23.4) and the `HasFieldMarshal` flag on the Field or Param row; the emitter does not also write a `CustomAttribute` row, matching C#'s `[MarshalAs]` shape. The full diagnostic catalogue (GS0357–GS0360) is listed in the [Diagnostics reference](./diagnostics.md).
 
 ### Return `@MarshalAs` overrides
 
@@ -2814,7 +2814,7 @@ func IsReady() bool;
 
 Return overrides use the same compatibility rules, descriptor encoder, and diagnostics (`GS0357`–`GS0360`) as parameter overrides. The emitter writes a sequence-zero `Param` row carrying `ParameterAttributes.HasFieldMarshal` and the encoded `FieldMarshal` descriptor without emitting a duplicate `MarshalAsAttribute` custom-attribute row. For `@DllImport`, this metadata is attached to the native method's return parameter; for `@LibraryImport`, it is attached to both the public managed wrapper and the hidden inner P/Invoke (while other return-target custom attributes remain on the public wrapper).
 
-Inline field representations (`ByValArray`, `ByValTStr`), `@LibraryImport` string return overrides (which remain governed by `StringMarshalling:` and its non-owning return policy), and delegate return marshalling are rejected with `GS0360`.
+Inline field representations (`ByValArray`, `ByValTStr`) on parameters or returns and `@LibraryImport` string return overrides are rejected with `GS0360`. Delegate parameters and returns use the same descriptor encoding.
 
 Interpolated strings interoperate with the CLR formatting types. By default they lower to `System.Runtime.CompilerServices.DefaultInterpolatedStringHandler` (value-type holes are not boxed); a string targeted at `IFormattable` or `FormattableString` lowers to `FormattableStringFactory.Create` for deferred, culture-aware formatting; and a parameter annotated with `[InterpolatedStringHandler]` receives the handler directly, including `[InterpolatedStringHandlerArgument]` forwarding.
 

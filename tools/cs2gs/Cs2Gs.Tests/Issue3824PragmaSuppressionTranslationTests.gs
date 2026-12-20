@@ -98,6 +98,20 @@ public class Sample
     }
 
     @Fact
+    func NestedTypePragma_StillAnnotatesTheType() {
+        const source = `
+public class Outer
+{
+#pragma warning disable GSA0005
+    public class Inner { }
+#pragma warning restore GSA0005
+}
+`
+        let printed = Translate(source)
+        Assert.Equal(1, CountOccurrences(printed, "@SuppressDiagnostic(\"GSA0005\")"))
+    }
+
+    @Fact
     func FileWideRegion_AnnotatesEveryCoveredMethod() {
         const source = `
 #pragma warning disable GSA0005

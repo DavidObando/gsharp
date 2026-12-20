@@ -80,19 +80,32 @@ class BoundClrConstructorCallExpression : BoundExpression {
         set;
     }
 
+    internal prop RequiredMemberAssignments ImmutableArray[MemberInfo] {
+        get;
+        set;
+    }
+
     private var _type TypeSymbol
     override prop Type TypeSymbol -> _type
     override prop Kind BoundNodeKind -> BoundNodeKind.ClrConstructorCallExpression
 
     /// Creates a copy of this constructor call with rewritten arguments.
-    internal func WithArguments(arguments ImmutableArray[BoundExpression]) BoundClrConstructorCallExpression ->
-    BoundClrConstructorCallExpression(
-        Syntax,
-        ClrType,
-        Constructor,
-        arguments,
-        _type,
-        ArgumentRefKinds,
-        FunctionLocalEscape
-    )
+    internal func WithArguments(arguments ImmutableArray[BoundExpression]) BoundClrConstructorCallExpression {
+        return WithArgumentsAndType(arguments, _type)
+    }
+
+    internal func WithArgumentsAndType(
+        arguments ImmutableArray[BoundExpression],
+        type TypeSymbol
+    ) BoundClrConstructorCallExpression {
+        return BoundClrConstructorCallExpression(
+            Syntax,
+            ClrType,
+            Constructor,
+            arguments,
+            type,
+            ArgumentRefKinds,
+            FunctionLocalEscape
+        ){ConstructorGroup = ConstructorGroup, RequiredMemberAssignments = RequiredMemberAssignments}
+    }
 }

@@ -1887,7 +1887,7 @@ internal class SymbolMemberOverlay {
             if object.ReferenceEquals(type, node.Type) {
                 return node
             }
-            return BoundDefaultExpression(node.Syntax, type)
+            return node.WithType(type)
         }
 
         protected override func RewriteConversionExpression(node BoundConversionExpression) BoundExpression {
@@ -2304,14 +2304,7 @@ internal class SymbolMemberOverlay {
             if args.Equals(node.Arguments) && object.ReferenceEquals(type, node.Type) {
                 return node
             }
-            return BoundClrConstructorCallExpression(
-                node.Syntax,
-                node.ClrType,
-                node.Constructor,
-                args,
-                type,
-                node.ArgumentRefKinds
-            ){ConstructorGroup = node.ConstructorGroup}
+            return node.WithArgumentsAndType(args, type)
         }
 
         protected override func RewriteClrStaticCallExpression(node BoundClrStaticCallExpression) BoundExpression {
@@ -2864,7 +2857,7 @@ internal class SymbolMemberOverlay {
                 object.ReferenceEquals(copySource, node.CopySource) && initBuilder == nil {
                 return node
             }
-            return BoundStructLiteralExpression(
+            return node.Rebuild(
                 node.Syntax,
                 structType,
                 initBuilder?.MoveToImmutable() ?? node.Initializers,

@@ -57,6 +57,22 @@ internal shared class ParameterMetadataEmitter {
         return handle
     }
 
+    func AddMarshalledParameter(
+        emitCtx EmitContext,
+        getTypeReference(Type) -> TypeReferenceHandle,
+        parameter ParameterSymbol,
+        sequenceNumber int32,
+        attributes ParameterAttributes = ParameterAttributes.None,
+        fallbackName string = ""
+    ) ParameterHandle {
+        let flags = if parameter.MarshalAsMetadata != nil {
+            attributes | ParameterAttributes.HasFieldMarshal
+        } else {
+            attributes
+        }
+        return AddParameter(emitCtx, getTypeReference, parameter, sequenceNumber, flags, fallbackName)
+    }
+
     /// Issue #4988: whether a signature needs the sequence-0 `Param` row. A
     /// MethodDef has one only when something is attached to its return
     /// position: a `[Nullable]` the plan calls for, tuple element names, a
@@ -123,6 +139,15 @@ internal shared class ParameterMetadataEmitter {
         returnType TypeSymbol,
         returnRefKind RefKind,
         parameters ImmutableArray[ParameterSymbol]
+    ) SignatureRows -> AddSignatureRows(emitCtx, getTypeReference, returnType, returnRefKind, parameters, false)
+
+    func AddSignatureRows(
+        emitCtx EmitContext,
+        getTypeReference(Type) -> TypeReferenceHandle,
+        returnType TypeSymbol,
+        returnRefKind RefKind,
+        parameters ImmutableArray[ParameterSymbol],
+        includeMarshalling bool
     ) SignatureRows {
         let first = MetadataTokens.ParameterHandle(emitCtx.Metadata.GetRowCount(TableIndex.Param) + 1)
         let plan = MethodNullabilityPlan.ForParameters(returnType, parameters)
@@ -133,7 +158,12 @@ internal shared class ParameterMetadataEmitter {
         }
         let rows = ImmutableArray.CreateBuilder[ParameterHandle](parameters.Length)
         for var i = 0; i < parameters.Length; i++ {
-            rows.Add(AddParameter(emitCtx, getTypeReference, parameters[i], sequenceNumber: i + 1))
+            let row = if includeMarshalling {
+                AddMarshalledParameter(emitCtx, getTypeReference, parameters[i], sequenceNumber: i + 1)
+            } else {
+                AddParameter(emitCtx, getTypeReference, parameters[i], sequenceNumber: i + 1)
+            }
+            rows.Add(row)
         }
         return SignatureRows(first, plan, returnRow, returnType, parameters, rows.MoveToImmutable())
     }

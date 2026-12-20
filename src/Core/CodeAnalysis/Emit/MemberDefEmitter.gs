@@ -311,7 +311,8 @@ internal class MemberDefEmitter {
             this.getTypeReference,
             returnType,
             readOnlyRefProperty?.ReturnRefKind ?? RefKind.None,
-            parameters
+            parameters,
+            includeMarshalling: true
         )
         if rows.ReturnRow is {} returnRow && readOnlyRefProperty != nil {
             this.EmitReadOnlyRefAttribute(returnRow, readOnlyRefProperty)

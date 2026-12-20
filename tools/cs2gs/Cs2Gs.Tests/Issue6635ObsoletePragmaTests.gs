@@ -1,0 +1,928 @@
+// <copyright file="Issue6635ObsoletePragmaTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import GCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.IO
+import System.Linq
+import Xunit
+
+open class Issue6635ObsoletePragmaTests {
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func ObsoleteSwitchArm_UsesCSharpSuppression(suppressed bool) {
+        let before = if suppressed {
+            "#pragma warning disable CS0618\n"
+        } else {
+            ""
+        }
+        let after = if suppressed {
+            "#pragma warning restore CS0618\n"
+        } else {
+            ""
+        }
+        let source = `
+using System.Reflection.Emit;
+public static class C
+{
+    public static int Size(OperandType operandType) => operandType switch
+    {
+` + before + `        OperandType.InlinePhi => 0,
+` + after + `        _ => 4,
+    };
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){
+            IsLibrary = true,
+            SeverityOptions = DiagnosticSeverityOptions.Default.WithTreatWarningsAsErrors(true)
+        }
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        let obsolete = result.Diagnostics.Where((d Diagnostic) -> d.Id == "GS0204").ToList()
+        if suppressed {
+            Assert.True(result.Success, printed)
+            Assert.Empty(obsolete)
+        } else {
+            Assert.False(result.Success)
+            Assert.Single(obsolete)
+        }
+    }
+
+    @Fact
+    func SuppressedSwitchPattern_PreservesGoverningOutVariable() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("message")] private const int Old = 1;
+    private static int Get(out int x) { x = 2; return 1; }
+    public static int Use() => (Get(out var x) switch {
+#pragma warning disable CS0618
+        Old => 10,
+#pragma warning restore CS0618
+        _ => 0
+    }) + x;
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.DoesNotContain(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        Assert.Equal(12, Convert.ToInt32(type_.GetMethod("Use")!!.Invoke(nil, nil)))
+    }
+
+    @Fact
+    func CustomObsoleteId_DoesNotSuppressErrorWithSameId() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("warning", DiagnosticId = "CS0618")] private static int Warn() => 1;
+    [Obsolete("fatal", true, DiagnosticId = "CS0618")] private static int Fatal() => 2;
+#pragma warning disable CS0618
+    public static int Use() => Warn() + Fatal();
+#pragma warning restore CS0618
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.Contains(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "CS0618" &&
+                d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.Contains(
+            result.Diagnostics,
+            (d Diagnostic) -> d.Id == "CS0618" && d.IsError && d.Message.Contains("fatal")
+        )
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func SuppressedSwitchStatement_PreservesGoverningOutVariable(discarded bool) {
+        let statement = if discarded {
+            "_ = Get(out var x) switch {\n#pragma warning disable CS0618\nOld => Tick(),\n#pragma warning restore CS0618\n_ => 0 };"
+        } else {
+            "switch (Get(out var x)) {\n#pragma warning disable CS0618\ncase Old: Tick(); break;\n#pragma warning restore CS0618\ndefault: break; }"
+        }
+        let source = `
+using System;
+public class C {
+    [Obsolete("message")] private const int Old = 1;
+    private static int Get(out int x) { x = 2; return 1; }
+    private static int Tick() => 10;
+    public static int Use() {
+` + statement + `
+        return x;
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.DoesNotContain(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        Assert.Equal(2, Convert.ToInt32(type_.GetMethod("Use")!!.Invoke(nil, nil)))
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func CustomObsoleteId_DifferentCaseCannotSuppressError(partial bool) {
+        let member = if partial {
+            "public static int Use() =>\n#pragma warning disable FEATURE001\nWarn()\n#pragma warning restore FEATURE001\n+ Fatal();"
+        } else {
+            "#pragma warning disable FEATURE001\npublic static int Use() => Warn() + Fatal();\n#pragma warning restore FEATURE001"
+        }
+        let source = `
+using System;
+public class C {
+    [Obsolete("warning", DiagnosticId = "FEATURE001")] private static int Warn() => 1;
+    [Obsolete("fatal", true, DiagnosticId = "feature001")] private static int Fatal() => 2;
+` + member + `
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.Contains(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "feature001" &&
+                d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.Contains(
+            result.Diagnostics,
+            (d Diagnostic) -> d.Id == "feature001" && d.IsError && d.Message.Contains("fatal")
+        )
+    }
+
+    @Fact
+    func SuppressedSwitchPattern_NullThrowUsesCollisionSafeAlias() {
+        const source = `
+#nullable enable
+using System;
+public class NullReferenceException { }
+public class C {
+    [Obsolete("message")] private const int Old = 1;
+    public static int Use(int System, int SystemNullReferenceException) => System switch {
+#pragma warning disable CS0618
+        Old => throw null!,
+#pragma warning restore CS0618
+        _ => 42
+    };
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){
+            IsLibrary = true,
+            SeverityOptions = DiagnosticSeverityOptions.Default.WithTreatWarningsAsErrors(true)
+        }
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        let method = type_.GetMethod("Use")!!
+        Assert.Equal(42, Convert.ToInt32(method.Invoke(nil, []object? {0, 0})))
+        let error = Assert.Throws[System.Reflection.TargetInvocationException](
+            func () object? {
+                return method.Invoke(nil, []object? {1, 0})
+            }
+        )
+        Assert.IsType[System.NullReferenceException](error.InnerException)
+    }
+
+    @Theory
+    @InlineData("CS0612", "")
+    @InlineData("CS0618", "message")
+    func ObsoleteMethodPragma_MapsWithoutSuppressingOtherMethods(id string, message string) {
+        let source = `
+using System;
+public class C
+{
+    [Obsolete("` + message + `")] public static int Old() => 1;
+#pragma warning disable ` + id + `
+    public static int Suppressed() => Old();
+#pragma warning restore ` + id + `
+    public static int Visible() => Old();
+}
+`
+        let actualSource = if id == "CS0612" {
+            source.Replace("[Obsolete(\"\")]", "[Obsolete]")
+        } else {
+            source
+        }
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", actualSource)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(
+            result.Success,
+            printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        )
+        Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+    }
+
+    @Theory
+    @InlineData("IL2026", "RequiresUnreferencedCode")
+    @InlineData("IL3050", "RequiresDynamicCode")
+    @InlineData("IL3002", "RequiresAssemblyFiles")
+    func RequiresPragma_SuppressesOnlyTheCoveredUse(id string, attribute string) {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class C
+{
+    [` + attribute + `("message")] public static int Marked() => 1;
+#pragma warning disable ` + id + `
+    public static int Suppressed() => Marked();
+#pragma warning restore ` + id + `
+    public static int Visible() => Marked();
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){
+            IsLibrary = true,
+            EnableTrimAnalyzer = true,
+            EnableAotAnalyzer = true,
+            EnableSingleFileAnalyzer = true
+        }
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(
+            result.Success,
+            printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        )
+        Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == id)
+    }
+
+    @Theory
+    @InlineData(true, "FEATURE001")
+    @InlineData(false, "FEATURE001")
+    func ExperimentalPragma_CarriesTheAttributeDiagnosticId(suppressed bool, id string) {
+        let before = if suppressed {
+            "#pragma warning disable " + id + "\n"
+        } else {
+            ""
+        }
+        let after = if suppressed {
+            "#pragma warning restore " + id + "\n"
+        } else {
+            ""
+        }
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+[Experimental("` + id + `")] public class Preview { public static int Get() => 1; }
+public class C
+{
+` + before + `    public static int Use() => Preview.Get();
+` + after + `}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        let found = result.Diagnostics.Where((d Diagnostic) -> d.Id == id).ToList()
+        if suppressed {
+            Assert.Empty(found)
+            Assert.True(result.Success, printed)
+        } else {
+            Assert.NotEmpty(found)
+            Assert.False(result.Success)
+        }
+    }
+
+    @Fact
+    func UnsupportedCustomId_ReportsDroppedPragmaWithoutInvalidAnnotation() {
+        const source = `
+using System.Diagnostics.CodeAnalysis;
+[Experimental("FEATURE_PREVIEW")] public class Preview { public static int Get() => 1; }
+public class C
+{
+#pragma warning disable FEATURE_PREVIEW
+    public static int Use() => Preview.Get();
+#pragma warning restore FEATURE_PREVIEW
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
+        Assert.DoesNotContain("@SuppressDiagnostic(\"FEATURE_PREVIEW\")", printed, StringComparison.Ordinal)
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS9305")
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "FEATURE_PREVIEW")
+    }
+
+    @Fact
+    func ConditionalAccessObsoleteCall_UsesSafeSuppressionScope() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("message")] public int Old() => 3;
+    public static int? Use(C c) =>
+#pragma warning disable CS0618
+        c?.Old()
+#pragma warning restore CS0618
+        ;
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        let use = type_.GetMethod("Use")!!
+        Assert.Null(use.Invoke(nil, []object? {nil}))
+        Assert.Equal(3, Convert.ToInt32(use.Invoke(nil, []object? {Activator.CreateInstance(type_)})))
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func SuppressedOutVariable_RemainsVisible(expressionBody bool) {
+        let body = if expressionBody {
+            "=>\n#pragma warning disable CS0618\nMarked(out var x) + x\n#pragma warning restore CS0618\n;"
+        } else {
+            "{\n#pragma warning disable CS0618\nMarked(out var x);\n#pragma warning restore CS0618\nreturn x; }"
+        }
+        let source = `
+using System;
+public class C {
+    [Obsolete("message")] private static int Marked(out int x) { x = 7; return 3; }
+    public static int Use() ` + body + `
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        let assembly = System.Reflection.Assembly.Load(stream.ToArray())
+        let type_ = Assert.Single(assembly.GetTypes(), (t Type) -> t.Name == "C")
+        Assert.Equal(
+            if expressionBody {
+                10
+            } else {
+                7
+            },
+            Convert.ToInt32(type_.GetMethod("Use")!!.Invoke(nil, nil))
+        )
+    }
+
+    @Fact
+    func RestoredMidExpression_ReportsOrPreservesEverySuppressedUse() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("message")] private static int Old() => 1;
+    [Obsolete("message")] private static int OldProperty => 2;
+    public static int Use() {
+#pragma warning disable CS0618
+        int a = Old();
+        return a + OldProperty + OldProperty
+#pragma warning restore CS0618
+            + 1;
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        let note = Assert.Single(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED"
+        )
+        Assert.Equal(TranslationSeverity.Info, note.Severity)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED"
+        )
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func SplitFields_AllEmittedDeclarationsAreCovered(partial bool) {
+        let fields = if partial {
+            "public static int A =\n#pragma warning disable CS0618\nOld(), B = Old()\n#pragma warning restore CS0618\n;"
+        } else {
+            "#pragma warning disable CS0618\npublic static int A = Old(), B = Old();\n#pragma warning restore CS0618"
+        }
+        let source = `
+using System;
+public class C {
+    [Obsolete("message")] private static int Old() => 1;
+` + fields + `
+    public static int Sum() => A + B;
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed + "\n" + string.Join("\n", result.Diagnostics))
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED"
+        )
+        if partial {
+            Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        }
+        let type_ = Assert.Single(
+            System.Reflection.Assembly.Load(stream.ToArray()).GetTypes(),
+            (t Type) -> t.Name == "C"
+        )
+        Assert.Equal(2, Convert.ToInt32(type_.GetMethod("Sum")!!.Invoke(nil, nil)))
+    }
+
+    @Fact
+    func UncoveredUseAfterConsumedPragma_ReportsDropped() {
+        const source = `
+using System;
+public class C {
+    [Obsolete("message")] private static int Old() => 1;
+    [Obsolete("message")] private static int OldProperty => 2;
+    [Obsolete("fatal", true)] private static int Fatal() => 3;
+    public static int Use() {
+#pragma warning disable CS0618
+        int a = Old();
+        return a + OldProperty
+#pragma warning restore CS0618
+            + Fatal();
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204" && d.IsError)
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204" && d.Message.Contains("OldProperty"))
+    }
+
+    @Fact
+    func MixedObsoleteKinds_ReportsMemberCoarsening() {
+        let source = `
+using System;
+public class C
+{
+    [Obsolete("message")] public static int Warn() => 1;
+    [Obsolete] public static int Other() => 2;
+#pragma warning disable CS0618
+    public static int Use() => Warn() + Other();
+#pragma warning restore CS0618
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed)
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+    }
+
+    @Fact
+    func RestoredIds_AreTrackedIndependentlyInSwitchStatements() {
+        let source = `
+using System;
+public class E
+{
+    [Obsolete("message")] public const int A = 1;
+    [Obsolete] public const int B = 2;
+    [Obsolete("message")] public const int C = 3;
+    [Obsolete] public const int D = 4;
+}
+public class Test
+{
+    public static int Run(int value)
+    {
+#pragma warning disable CS0618
+#pragma warning disable CS0612
+        switch (value)
+        {
+            case E.A: return 1;
+#pragma warning restore CS0612
+            case E.B: return 2;
+#pragma warning restore CS0618
+            case E.C: return 3;
+            case E.D: return 4;
+            default: return 0;
+        }
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(
+            result.Success,
+            printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        )
+        Assert.True(
+            result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204") == 3,
+            printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        )
+    }
+
+    @Fact
+    func MixedObsoleteKinds_EvaluateCallsOnce() {
+        let source = `
+using System;
+public class C
+{
+    private static int Count;
+    [Obsolete("message")] public static int Warn() { Count++; return 3; }
+    [Obsolete] public static int Other() => 2;
+#pragma warning disable CS0618
+    public static int Use() => Warn() + Other();
+#pragma warning restore CS0618
+    public static int Run() { int value = Use(); return value * 10 + Count; }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(
+            result.Success,
+            printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        )
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+        Assert.Single(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-WIDENED")
+        let assembly = System.Reflection.Assembly.Load(stream.ToArray())
+        let type_ = Assert.Single(assembly.GetTypes(), (t Type) -> t.Name == "C")
+        Assert.Equal(51, Convert.ToInt32(type_.GetMethod("Run")!!.Invoke(nil, nil)))
+    }
+
+    @Fact
+    func ImplicitBaseConstructor_PragmaCoversTheReportedLocation() {
+        let source = `
+using System;
+public class Base { [Obsolete("message")] public Base() {} }
+#pragma warning disable CS0618
+public class Hidden : Base {}
+#pragma warning restore CS0618
+public class Visible : Base {}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(
+            result.Success,
+            printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        )
+        Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+    }
+
+    @Fact
+    func PartiallyCoveredType_DoesNotHideOtherObsoleteUses() {
+        let source = `
+using System;
+public class Base { [Obsolete("base")] public Base() {} }
+#pragma warning disable CS0618
+public class Derived : Base
+#pragma warning restore CS0618
+{
+    [Obsolete("other")] private static int Old() => 1;
+    public static int Use() => Old();
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.Single(project.Compilation.GetDiagnostics(), (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "CS0618")
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.DiagnosticId == "CS2GS-PRAGMA-DROPPED")
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed)
+        Assert.Equal(2, result.Diagnostics.Count((d Diagnostic) -> d.Id == "GS0204"))
+    }
+
+    @Fact
+    func ImplicitLength_PragmaCoversTheReportedLocation() {
+        let source = `
+using System;
+using System.Diagnostics.CodeAnalysis;
+public class Target {
+    [Experimental("FEATURE100")] public int Length => 4;
+    public int this[int index] => index;
+}
+public class Test {
+#pragma warning disable FEATURE100
+    public static int HiddenIndex(Target value) => value[^1];
+#pragma warning restore FEATURE100
+    public static int VisibleIndex(Target value) => value[^1];
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        let output = printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        Assert.True(result.Diagnostics.Count((d Diagnostic) -> d.Id == "FEATURE100") == 1, output)
+        Assert.True(result.Diagnostics.All((d Diagnostic) -> !d.IsError || d.Id == "FEATURE100"), output)
+        Assert.DoesNotContain("GS9305", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ImplicitLength_StatementScopeDoesNotHideTheFollowingUse() {
+        let source = `
+using System.Diagnostics.CodeAnalysis;
+public class Target {
+    [Experimental("FEATURE100")] public int Length => 4;
+    public int this[int index] => index;
+}
+public class Test {
+    public static int Run(Target value) {
+#pragma warning disable FEATURE100
+        int hidden = value[^1];
+#pragma warning restore FEATURE100
+        int visible = value[^2];
+        return hidden + visible;
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        Assert.Single(
+            project.Compilation.GetDiagnostics(),
+            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == "FEATURE100"
+        )
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        let output = printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+        Assert.True(result.Diagnostics.All((d Diagnostic) -> !d.IsError || d.Id == "FEATURE100"), output)
+        Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == "FEATURE100")
+    }
+
+    @Fact
+    func ImplicitSlice_PragmaCoversTheReportedLocation() {
+        AssertImplicitImportedMember(`
+using Contracts;
+public class Test {
+#pragma warning disable FEATURE101
+    public static RangeTarget Hidden(RangeTarget value) => value[1..3];
+#pragma warning restore FEATURE101
+    public static RangeTarget Visible(RangeTarget value) => value[1..3];
+}
+`, "FEATURE101")
+    }
+
+    @Fact
+    func ImplicitPinnableReference_PragmaCoversTheReportedLocation() {
+        AssertImplicitImportedMember(`
+using System.Diagnostics.CodeAnalysis;
+using Contracts;
+public class Test {
+#pragma warning disable FEATURE102
+    public static unsafe void Hidden(Pin value) { fixed (int* p = value) { *p = 1; } }
+#pragma warning restore FEATURE102
+    public static unsafe void Visible(Pin value) { fixed (int* p = value) { *p = 1; } }
+}
+`, "FEATURE102")
+    }
+
+    @Fact
+    func ImplicitWithClone_PragmaCoversTheReportedLocation() {
+        AssertImplicitImportedMember(`
+using System.Diagnostics.CodeAnalysis;
+using Contracts;
+public class Test {
+#pragma warning disable FEATURE103
+    public static CloneTarget Hidden(CloneTarget value) => value with { Value = 1 };
+#pragma warning restore FEATURE103
+    public static CloneTarget Visible(CloneTarget value) => value with { Value = 2 };
+}
+`, "FEATURE103")
+    }
+
+    private func AssertImplicitImportedMember(source string, id string) {
+        let fixture = CSharpProjectLoader.LoadInMemory([](string, source string){("Fixture.cs", `
+using System;
+using System.Diagnostics.CodeAnalysis;
+namespace Contracts {
+public class RangeTarget {
+    public int Length => 4;
+    [Experimental("FEATURE101")] public RangeTarget Slice(int start, int count) => this;
+}
+public struct Pin {
+    private static int storage;
+    [Experimental("FEATURE102")] public ref int GetPinnableReference() => ref storage;
+}
+public record CloneTarget {
+    public int Value { get; set; }
+    [Experimental("FEATURE103")] public virtual CloneTarget CloneFor() => new(this);
+}
+}
+`)}, assemblyName: "ImplicitContracts")
+        using let imageStream = MemoryStream()
+        let fixtureResult = fixture.Compilation.Emit(imageStream)
+        Assert.True(fixtureResult.Success, string.Join("\n", fixtureResult.Diagnostics))
+        let image = imageStream.ToArray()
+        let name = System.Text.Encoding.ASCII.GetBytes("CloneFor\0")
+        let offset = image.AsSpan().IndexOf(name)
+        Assert.True(offset >= 0)
+        Assert.Equal(-1, image.AsSpan(offset + name.Length).IndexOf(name))
+        let cloneName = System.Text.Encoding.ASCII.GetBytes("<Clone>$$\0")
+        let cloneOffset = image.AsSpan().IndexOf(cloneName)
+        Assert.True(cloneOffset >= 0)
+        Assert.Equal(-1, image.AsSpan(cloneOffset + cloneName.Length).IndexOf(cloneName))
+        cloneName.CopyTo(image, offset)
+        name.CopyTo(image, cloneOffset)
+        let folder = Path.Combine("out", "6635", "fixture-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(folder)
+        try {
+            let path = Path.GetFullPath(Path.Combine(folder, "ImplicitContracts.dll"))
+            File.WriteAllBytes(path, image)
+            let references = System
+                .Collections
+                .Generic
+                .List[Microsoft.CodeAnalysis.MetadataReference](CSharpProjectLoader.RuntimeReferences())
+            references.Add(Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path))
+            let project = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){("Program.cs", source)},
+                references
+            )
+            let csharpDiagnostics = project.Compilation.GetDiagnostics()
+            if id == "FEATURE103" {
+                Assert.DoesNotContain(csharpDiagnostics, (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == id)
+            } else {
+                Assert.Single(csharpDiagnostics, (d Microsoft.CodeAnalysis.Diagnostic) -> d.Id == id)
+            }
+            let document = Assert.Single(project.Documents)
+            let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+            let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+            using let resolver = GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver.WithReferences([]string{path})
+            let compilation = GCompilation(resolver, SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+            using let stream = MemoryStream()
+            let result = compilation.Emit(stream)
+            let output = printed + "\n" + string.Join("\n", result.Diagnostics.Select((d Diagnostic) -> d.ToString()))
+            Assert.True(result.Diagnostics.All((d Diagnostic) -> !d.IsError || d.Id == id), output)
+            Assert.Single(result.Diagnostics, (d Diagnostic) -> d.Id == id)
+        } finally {
+            Directory.Delete(folder, recursive: true)
+        }
+    }
+
+    @Fact
+    func CustomObsoleteError_IsNotSilencedByPragma() {
+        let source = `
+using System;
+public class C
+{
+    [Obsolete("message", true, DiagnosticId = "CUSTOM001")] public static int Bad() => 1;
+#pragma warning disable CUSTOM001
+    public static int Use() => Bad();
+#pragma warning restore CUSTOM001
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.False(result.Success)
+        Assert.Contains(result.Diagnostics, (d Diagnostic) -> d.Id == "CUSTOM001" && d.IsError)
+    }
+
+    @Fact
+    func NumericPragma_SuppressesTheObsoleteWarning() {
+        let source = `
+using System;
+public class C
+{
+    [Obsolete("message")] public static int Warn() => 1;
+#pragma warning disable 618
+    public static int Use() => Warn();
+#pragma warning restore 618
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, source string){("Program.cs", source)})
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        let compilation = GCompilation(SyntaxTree.Parse(SourceText.From(printed))){IsLibrary = true}
+        using let stream = MemoryStream()
+        let result = compilation.Emit(stream)
+        Assert.True(result.Success, printed)
+        Assert.DoesNotContain(result.Diagnostics, (d Diagnostic) -> d.Id == "GS0204")
+    }
+}

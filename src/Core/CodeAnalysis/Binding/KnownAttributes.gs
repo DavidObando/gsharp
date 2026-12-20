@@ -1946,6 +1946,30 @@ internal shared class KnownAttributes {
     /// @returns `true` when the attribute is `[MarshalAs]`.
     func IsMarshalAs(attribute BoundAttribute?) bool -> IsMarshalAsType(attribute?.AttributeType)
 
+    internal func GetMarshallingNamedArgument(attribute BoundAttribute?, name string) object? {
+        if attribute != nil {
+            for argument in attribute.NamedArguments {
+                if argument.Name == name {
+                    return argument.Value
+                }
+            }
+        }
+        return nil
+    }
+
+    internal func GetSourceStructCharSet(type StructSymbol) CharSet {
+        let attribute = FindStructLayout((type.Definition ?? type).Attributes)
+        let value = GetMarshallingNamedArgument(attribute, "CharSet")
+        return if value != nil && TryConvertAttributeEnum[CharSet](value, out var charSet) {
+            charSet
+        } else {
+            CharSet.Ansi
+        }
+    }
+
+    internal func GetFieldMarshallingAttributes(field FieldSymbol) ImmutableArray[BoundAttribute] ->
+    (field.OriginalDefinition ?? field).Attributes
+
     /// Finds the first `@MarshalAs(...)` attribute on
     /// [`attributes`](paramref), or `null` when none is present
     /// (ADR-0096 / issue #762).

@@ -29,6 +29,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         featureName string
     ) -> Report(location, DiagnosticDescriptors.UnsupportedCompilerFeatureRequired, symbolName, featureName)
 
+    internal func ReportRequiredMemberNotInitialized(location TextLocation, memberName string, identity string) ->
+    ReportWithProperties(
+        location,
+        DiagnosticDescriptors.RequiredMemberNotInitialized,
+        ImmutableDictionary[string, string?].Empty.Add(RequiredMembersMetadata.DiagnosticIdentityProperty, identity),
+        memberName
+    )
+
     /// Reports GS0645 when Runtime Async is enabled against a target corlib without AsyncHelpers (ADR-0232, #6340).
     /// @param location The diagnostic location.
     internal func ReportRuntimeAsyncUnsupportedByTargetFramework(location TextLocation) -> Report(

@@ -717,6 +717,22 @@ internal shared class MetadataStructLayout {
         return SpecialType.None
     }
 
+    internal func ClassifyUnmanagedCallbackSourceField(field FieldSymbol, charSet CharSet) bool? ->
+    ClassifyUnmanagedCallbackSourceField(field, field.Type, charSet)
+
+    internal func ClassifyUnmanagedCallbackSourceField(field FieldSymbol, type TypeSymbol, charSet CharSet) bool? {
+        let attr = KnownAttributes.FindMarshalAs(KnownAttributes.GetFieldMarshallingAttributes(field))
+        var nativeType = -1
+        if attr != nil {
+            nativeType = -2
+            let value = attr.GetConstructorArgument(0, "unmanagedType")?.Value
+            if value != nil && KnownAttributes.TryConvertAttributeEnum[UnmanagedType](value, out var kind) {
+                nativeType = int32(kind)
+            }
+        }
+        return ClassifyUnmanagedCallbackField(type, nativeType, charSet)
+    }
+
     /// Classifies a callback struct field, or returns nil when its value type needs recursive classification.
     internal func ClassifyUnmanagedCallbackField(type TypeSymbol, nativeType int32, charSet CharSet) bool? {
         let unwrapped = MetadataModifiers.Strip(type.StripTopLevelPlatform())
@@ -1975,7 +1991,7 @@ internal shared class MetadataStructLayout {
             if unmanaged || callback {
                 return false
             }
-            let layout = structSym.LayoutMetadata
+            let layout = structSym.LayoutMetadata ?? structSym.Definition?.LayoutMetadata
             if layout == nil || (layout.Layout != LayoutKind.Sequential && layout.Layout != LayoutKind.Explicit) {
                 return false
             }
@@ -1986,11 +2002,29 @@ internal shared class MetadataStructLayout {
             return false
         }
         try {
+            if structSym.BaseClass is {} baseClass && !BlittableDetector().IsBlittableBaseLayout(baseClass, visiting) {
+                return false
+            }
+            if structSym.ImportedBaseType is {} importedBase && !BlittableDetector().IsBlittableBaseLayout(
+                importedBase,
+                visiting
+            ) {
+                return false
+            }
             for field in structSym.Fields {
                 if field.IsStatic || field.IsConst {
                     continue
                 }
-                if callback && ClassifyUnmanagedCallbackField(field.Type, -1, CharSet.Ansi) is {} fieldResult {
+                if !unmanaged && !callback && KnownAttributes.FindMarshalAs(
+                    KnownAttributes.GetFieldMarshallingAttributes(field)
+                ) != nil {
+                    return false
+                }
+                if callback &&
+                    ClassifyUnmanagedCallbackSourceField(
+                    field,
+                    KnownAttributes.GetSourceStructCharSet(structSym)
+                ) is {} fieldResult {
                     if !fieldResult {
                         return false
                     }
@@ -2015,8 +2049,26 @@ internal shared class MetadataStructLayout {
                     if !property.IsStatic &&
                         !property.IsIndexer &&
                         (property.IsAutoProperty || property.BackingField != nil) {
-                        if callback &&
-                            ClassifyUnmanagedCallbackField(property.Type, -1, CharSet.Ansi) is {} fieldResult {
+                        let backingField = property.BackingField
+                        if !unmanaged && !callback && backingField != nil && KnownAttributes.FindMarshalAs(
+                            KnownAttributes.GetFieldMarshallingAttributes(backingField)
+                        ) != nil {
+                            return false
+                        }
+                        let classification = if backingField != nil {
+                            ClassifyUnmanagedCallbackSourceField(
+                                backingField,
+                                property.Type,
+                                KnownAttributes.GetSourceStructCharSet(structSym)
+                            )
+                        } else {
+                            ClassifyUnmanagedCallbackField(
+                                property.Type,
+                                -1,
+                                KnownAttributes.GetSourceStructCharSet(structSym)
+                            )
+                        }
+                        if callback && classification is {} fieldResult {
                             if !fieldResult {
                                 return false
                             }
@@ -2051,6 +2103,37 @@ internal shared class MetadataStructLayout {
         }
     }
 
+    internal func ClassifyHandleBackedBaseClass(type TypeSymbol, visiting HashSet[TypeSymbol]) bool {
+        let definition = if type is ConstructedMetadataTypeSymbol constructed {
+            constructed.Definition
+        } else {
+            type as MetadataTypeSymbol
+        }
+        if definition == nil {
+            return false
+        }
+        let arguments = if type is ConstructedMetadataTypeSymbol constructed {
+            constructed.TypeArguments
+        } else {
+            ImmutableArray[TypeSymbol].Empty
+        }
+        let memo = Dictionary[TypeSymbol, bool](ReferenceEqualityComparer.Instance)
+        var hitDepthLimit = false
+        return ClassifyMetadataTypeBlittable(
+            type,
+            definition,
+            arguments,
+            visiting,
+            memo,
+            false,
+            false,
+            nil,
+            0,
+            &hitDepthLimit,
+            allowClassLayout: true
+        )
+    }
+
     private func ClassifyMetadataTypeBlittable(
         ownerSymbol TypeSymbol,
         definition MetadataTypeSymbol,
@@ -2061,9 +2144,10 @@ internal shared class MetadataStructLayout {
         callback bool,
         context CompilationImportContext?,
         depth int32,
-        ref hitDepthLimit bool
+        ref hitDepthLimit bool,
+        allowClassLayout bool = false
     ) bool {
-        if !definition.Kinds.IsValueType {
+        if !definition.Kinds.IsValueType && !allowClassLayout {
             return false
         }
         if definition.IsByRefLike && !callback {
@@ -2110,9 +2194,22 @@ internal shared class MetadataStructLayout {
             } else {
                 MetadataTypeMap.ForType(definition, typeArguments)
             }
+            if allowClassLayout && definition.BaseType is {} baseType {
+                let effectiveBase = if typeMap.IsEmpty {
+                    baseType
+                } else {
+                    MetadataTypeSubstitution.Substitute(set, baseType, typeMap, effectiveContext)
+                }
+                if !BlittableDetector().IsBlittableBaseLayout(effectiveBase, visiting) {
+                    return false
+                }
+            }
             for field in definition.Fields {
                 if (field.Flags & FieldAttributes.Static) != 0 {
                     continue
+                }
+                if !unmanaged && !callback && (field.Flags & FieldAttributes.HasFieldMarshal) != 0 {
+                    return false
                 }
                 let rawFieldType = field.FieldType
                 if MetadataTypeKeys.ContainsMissing(rawFieldType) {

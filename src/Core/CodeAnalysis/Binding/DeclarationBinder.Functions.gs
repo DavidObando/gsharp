@@ -349,6 +349,7 @@ internal partial class DeclarationBinder {
                 function.IsSpecialName = true
                 Binder.AttachDocumentation(function, syntax)
                 function.SetAttributes(functionAttributes)
+                PInvokeBinder.BindFunctionReturnMarshalAs(function, Diagnostics)
                 ValidateInlineDataNilArguments(functionAttributes, function.Parameters)
                 ValidateUnscopedRefPlacement(function)
                 // Duplicate-signature detection against existing static
@@ -365,7 +366,6 @@ internal partial class DeclarationBinder {
                     }
                 }
                 methodReceiverStruct.AddStaticMethods(ImmutableArray.Create(function))
-                PInvokeBinder.ReportMarshalAsOnNonPInvokeFunction(syntax, Diagnostics)
                 return
             }
             function = FunctionSymbol(
@@ -404,6 +404,7 @@ internal partial class DeclarationBinder {
             }
             Binder.AttachDocumentation(function, syntax)
             function.SetAttributes(functionAttributes)
+            PInvokeBinder.BindFunctionReturnMarshalAs(function, Diagnostics)
             ValidateInlineDataNilArguments(functionAttributes, function.Parameters)
             ValidateUnscopedRefPlacement(function)
             let methodCandidates = ImmutableArray.Create(function)
@@ -421,11 +422,6 @@ internal partial class DeclarationBinder {
                 }
             }
             methodReceiverStruct.AddMethods(methodCandidates)
-            // ADR-0096 / issue #762: a receiver-clause method is
-            // never a P/Invoke (GS0326 would also fire for the
-            // shape), so any `@MarshalAs` on a parameter is rejected
-            // with GS0360 to make the misuse explicit.
-            PInvokeBinder.ReportMarshalAsOnNonPInvokeFunction(syntax, Diagnostics)
             return
         }
         function = FunctionSymbol(
@@ -455,6 +451,7 @@ internal partial class DeclarationBinder {
         function.ReturnRefKind = returnRefKind
         Binder.AttachDocumentation(function, syntax)
         function.SetAttributes(functionAttributes)
+        PInvokeBinder.BindFunctionReturnMarshalAs(function, Diagnostics)
         ValidateInlineDataNilArguments(functionAttributes, function.Parameters)
         // ADR-0184: `function.IsExtension` is set further below (the
         // `syntax.IsExtension` branch), so a receiver-clause function's
@@ -468,14 +465,6 @@ internal partial class DeclarationBinder {
         let isPInvoke = PInvokeBinder.TryAttachPInvokeMetadata(function, syntax, Diagnostics)
         if !isPInvoke && syntax.HasSemicolonBody {
             Diagnostics.ReportSemicolonBodyRequiresDllImport(syntax.Identifier.Location, function.Name)
-        }
-        // ADR-0096 / issue #762: `@MarshalAs` on a non-P/Invoke
-        // parameter has no CLR-defined meaning (it is a pseudo-custom
-        // attribute encoded into a FieldMarshal table row, but the
-        // managed-call ABI does not consult that row). Report GS0360
-        // so the misuse is not silently elided.
-        if !isPInvoke {
-            PInvokeBinder.ReportMarshalAsOnNonPInvokeFunction(syntax, Diagnostics)
         }
         let functions = ImmutableArray.Create(function)
         if syntax.IsExtension {
@@ -770,6 +759,65 @@ internal partial class DeclarationBinder {
         return FunctionReturnBindingResult(type, typeIsValueTask, returnRefKind, isAsyncVoid)
     }
 
+    internal func ValidateInteropDeclarations(
+        functions ImmutableArray[FunctionSymbol],
+        structs ImmutableArray[StructSymbol],
+        interfaces ImmutableArray[InterfaceSymbol]
+    ) {
+        let checkedFields = HashSet[FieldSymbol](ReferenceEqualityComparer.Instance)
+        let bindField = (field FieldSymbol?) -> {
+            if field != nil && checkedFields.Add(field) {
+                StructLayoutBinder.BindFieldMarshalAs(field, Diagnostics)
+            }
+        }
+        // Finish every descriptor before any recursive aggregate classification.
+        for owner in structs {
+            for field in owner.Fields.AddRange(owner.StaticFields).AddRange(owner.ConstFields) {
+                bindField(field)
+            }
+            for property in owner.Properties.AddRange(owner.StaticProperties) {
+                bindField(property.BackingField)
+            }
+            for eventSymbol in owner.Events.AddRange(owner.StaticEvents) {
+                bindField(eventSymbol.BackingField)
+            }
+        }
+        for owner in interfaces {
+            for field in owner.StaticFields.AddRange(owner.ConstFields) {
+                bindField(field)
+            }
+        }
+        let detector = BlittableDetector()
+        let checkedFunctions = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+        let validateFunction = (function FunctionSymbol) -> {
+            if checkedFunctions.Add(function) {
+                ValidateInteropFunction(function, detector)
+            }
+        }
+        for function in functions {
+            validateFunction(function)
+        }
+        for owner in structs {
+            for function in owner.GetDeclaredInstanceMethods().AddRange(owner.StaticMethods) {
+                validateFunction(function)
+            }
+        }
+        for owner in interfaces {
+            for function in owner
+                .Methods
+                .AddRange(owner.StaticMethods)
+                .AddRange(owner.PrivateMethods)
+                .AddRange(owner.StaticPrivateMethods) {
+                validateFunction(function)
+            }
+        }
+    }
+
+    internal func ValidateInteropFunction(function FunctionSymbol, detector BlittableDetector) {
+        PInvokeBinder.ValidatePInvokeSignature(function, detector, Diagnostics)
+        ValidateUnmanagedCallersOnly(function, detector)
+    }
+
     internal func ValidateUnmanagedCallersOnly(function FunctionSymbol, detector BlittableDetector) {
         let syntax = function.Declaration
         if KnownAttributes.FindUnmanagedCallersOnly(function.Attributes) == nil || syntax == nil {
@@ -939,6 +987,7 @@ internal partial class DeclarationBinder {
             return
         }
         parameterSymbol.SetAttributes(paramAttrs)
+        PInvokeBinder.BindParameterMarshalAs(parameterSymbol, Diagnostics)
         ValidateUnscopedRefParameter(parameterSymbol)
         // Issue #180 / ADR-0040: validate @EnumeratorCancellation.
         // The attribute marks the cancellation-token parameter that
@@ -1067,6 +1116,7 @@ internal partial class DeclarationBinder {
         Binder.AttachDocumentation(function, syntax)
         if !functionAttributes.IsDefaultOrEmpty {
             function.SetAttributes(functionAttributes)
+            PInvokeBinder.BindFunctionReturnMarshalAs(function, Diagnostics)
             ValidateUnscopedRefPlacement(function)
         }
         // Reject a duplicate conversion (same source/target pair), whether the

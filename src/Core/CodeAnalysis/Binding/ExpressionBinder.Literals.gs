@@ -3594,6 +3594,7 @@ internal partial class ExpressionBinder {
                 ImmutableArray[BoundFieldInitializer].Empty
             )
         )
+        let requiredAssignments = ImmutableArray.CreateBuilder[MemberInfo]()
         for initializer in orderedInitializers {
             if initializer.Content != nil {
                 let content = initializer.Content
@@ -3673,8 +3674,12 @@ internal partial class ExpressionBinder {
                 )
             }
             ApplySubExpressionNarrowingEffects(memberSyntax, assignment)
+            if RequiredMembersMetadata.AssignedMember(assignment) is {} assignedMember {
+                requiredAssignments.Add(assignedMember)
+            }
             bracedStatements.Add(BoundExpressionStatement(memberSyntax, assignment))
         }
+        RequiredMembersMetadata.RecordAssignments(structLiteral, requiredAssignments.ToImmutable())
         let litResult = BoundVariableExpression(syntax, litTemp)
         return BoundBlockExpression(syntax, bracedStatements.ToImmutable(), litResult)
     }
@@ -4142,7 +4147,9 @@ internal partial class ExpressionBinder {
                 BoundClrConstructorCallExpression(syntax, clrType, constructor, arguments.ToImmutable(), resultType)
             )
         } else {
-            cast[BoundExpression](BoundDefaultExpression(syntax, resultType))
+            let zeroConstruction = BoundDefaultExpression(syntax, resultType)
+            zeroConstruction.RequiredMemberConstructionType = clrType
+            cast[BoundExpression](zeroConstruction)
         }
         let initialized = BindImportedTypeObjectInitializer(
             syntax,
@@ -4237,6 +4244,7 @@ internal partial class ExpressionBinder {
             statements.AddRange(zeroValueStatements)
         }
         let seen = HashSet[string]()
+        let requiredAssignments = ImmutableArray.CreateBuilder[MemberInfo]()
         for element in syntax.Elements {
             if element is StructLiteralContentElementSyntax contentElement {
                 if contentElement.Expression is SpreadElementExpressionSyntax spread {
@@ -4319,6 +4327,7 @@ internal partial class ExpressionBinder {
                 continue
             }
             binderCtx.UseSiteSelections(initSyntax.FieldIdentifier.Location).Property(member, write: true)
+            requiredAssignments.Add(member)
             let converted = BindExpression(initSyntax.Value, targetSymbol)
             let receiverExpr = BoundVariableExpression(initSyntax, tempVar)
             statements.Add(
@@ -4335,6 +4344,7 @@ internal partial class ExpressionBinder {
                 )
             )
         }
+        RequiredMembersMetadata.RecordAssignments(construction, requiredAssignments.ToImmutable())
         // Keep the historical omitted-field ordering for members-only literals.
         if !hasContentElement {
             statements.AddRange(zeroValueStatements)

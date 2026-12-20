@@ -31,6 +31,11 @@ class GlobalVariableSymbol : VariableSymbol {
     /// ```
     override prop Kind SymbolKind -> SymbolKind.GlobalVariable
 
+    internal prop MarshalAsMetadata MarshalAsMetadata? {
+        get;
+        set;
+    }
+
     /// Gets the CLR visibility level for this global variable.
     prop Accessibility Accessibility {
         get;
