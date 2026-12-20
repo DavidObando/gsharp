@@ -166,9 +166,9 @@ namespace Demo
         Assert.DoesNotContain("Parent Frame?", printed[0])
     }
 
-    /// Row 6: `parent!` is the author's assertion, not a forward.
+    /// Suppression is erased when the source destination joins the widening closure.
     @Fact
-    func NullForgivenForward_DoesNotPromoteStoredSlot() {
+    func NullForgivenForward_PromotesTheStoredSlotWithoutThrowing() {
         let printed = TranslateEnabled(("Holder.cs", `
 namespace Demo
 {
@@ -181,7 +181,8 @@ namespace Demo
     }
 }`))
         Assert.Contains("node Node?", printed[0])
-        Assert.DoesNotContain("Stored Node?", printed[0].Replace("  ", " "))
+        Assert.Contains("Stored Node?", printed[0].Replace("  ", " "))
+        Assert.DoesNotContain("node!!", printed[0])
     }
 
     /// #5524: source overrides and forwarding storage share one decision.
@@ -1396,13 +1397,12 @@ namespace Demo
         Assert.DoesNotContain("e.Item!!", printed[0])
     }
 
-    /// Row 41: a local deconstructed from a positional member that a call passes `null`. Since #5574
-    /// a deconstruction is a read of the positional property that keeps it non-null (G# infers the
-    /// locals from it and asserts their later reads), so the member stays `Node` and nothing asserts.
+    /// Row 41: a deconstructed local follows the nullable positional property; its later dereference
+    /// retains the C# null failure.
     @Fact
     func DeconstructedLocalOfPromotedPositionalMember_IsAssertedOnDereference() {
         let printed = TranslateEnabled(
-            "the deconstruction pins `Item` non-null (#5574), so the hand-authored `Entry(null!, 0)` stays `Entry(nil, 0)`, which is GS0154 since #4316",
+            "the positional declaration and source consumer widen together; only dereferences assert",
             ("Entry.cs", `
 namespace Demo
 {
@@ -1434,8 +1434,10 @@ namespace Demo
     }
 }`)
         )
-        Assert.DoesNotContain("Item Node?", printed[0])
-        Assert.DoesNotContain("Take(item!!)", printed[0])
+        Assert.Contains("Item Node?", printed[0])
+        Assert.Contains("Take(item)", printed[0])
+        Assert.Contains("Take(node Node?)", printed[0])
+        Assert.Contains("node!!.GetHashCode()", printed[0])
     }
 
     /// Issue #4316 (SpillSequenceSpiller.cs:1087): an unreachable `return null;`
