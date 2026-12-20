@@ -279,6 +279,38 @@ public class Runner {
     }
 
     @Theory
+    @InlineData("(1, 2)", "(Read(ref other), 2)", "(int, int)")
+    @InlineData("numbers?[0]", "numbers?[Read(ref other)]", "int?")
+    func NonCallArgumentShapes_DoNotBlockSuppression(value string, nested string, type string) {
+        let source = `
+#nullable enable
+public class Runner {
+    private string? key;
+    private string? other;
+    private int[]? numbers = new int[] { 1 };
+    private static int Read(ref string value) => 0;
+    private static void Use(ref string key, TYPE value) { }
+    public void Go() { Use(ref key!, VALUE); }
+}`.Replace("TYPE", type).Replace("VALUE", value)
+        let printed = Translate(source)
+        Assert.Contains("@SuppressDiagnostic(\"GS0612\")", printed, StringComparison.Ordinal)
+        AssertCompilesWithoutGS0612(printed)
+
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("Program.cs", source.Replace(value, nested))}
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let nestedPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.DoesNotContain("@SuppressDiagnostic(\"GS0612\")", nestedPrinted, StringComparison.Ordinal)
+        Assert.Contains(context.Diagnostics, (d TranslationDiagnostic) -> d.Message?.Contains("GS0612") == true)
+        let diagnostics = Compile(nestedPrinted)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Id == "GS0612")
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+    }
+
+    @Theory
     @InlineData("string", true)
     @InlineData("string?", false)
     func ArrayElementAlias_PreservesStorageNullability(element string, suppress bool) {

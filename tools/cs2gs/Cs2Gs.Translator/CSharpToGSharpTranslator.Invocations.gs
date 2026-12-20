@@ -2252,7 +2252,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             for other in enclosingNode.DescendantNodes().OfType[ArgumentSyntax]() {
-                if object.ReferenceEquals(argument, other) ||
+                if other.Parent is not ArgumentListSyntax || object.ReferenceEquals(argument, other) ||
                     (
                     IsNameOfArgument(other) &&
                         other.Parent?.Parent is InvocationExpressionSyntax nameOf &&
@@ -2268,10 +2268,6 @@ partial class CSharpToGSharpTranslator {
                     } discard &&
                         this.IsTrueDiscard(discard)
                 ) {
-                    continue
-                }
-                if other.Parent?.Parent is ElementAccessExpressionSyntax indexed &&
-                    this.context.SemanticModel.GetOperation(indexed) is IArrayElementReferenceOperation {
                     continue
                 }
                 let parameter = this.GetArgumentParameter(other)

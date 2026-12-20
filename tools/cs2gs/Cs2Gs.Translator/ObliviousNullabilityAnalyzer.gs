@@ -5622,7 +5622,20 @@ internal shared class ObliviousNullabilityAnalyzer {
         if !candidates.Contains(candidate) {
             return
         }
-        if !SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, model.Compilation.Assembly) {
+        // Oblivious imports keep their platform contract. Reference assemblies can expose a stated translated-source contract.
+        let imported = !SymbolEqualityComparer.Default.Equals(read.ContainingAssembly, model.Compilation.Assembly)
+        let sourceContract = !NullabilityImportAdapter.IsDeclaredOblivious(SymbolDeclaredType(original)) &&
+            (
+            original.DeclaringSyntaxReferences.Length != 0 ||
+                read
+                .ContainingAssembly
+                ?.GetAttributes()
+                .Any(
+                (attribute AttributeData) -> attribute.AttributeClass?.ToDisplayString() ==
+                "System.Runtime.CompilerServices.ReferenceAssemblyAttribute"
+            ) == true
+        )
+        if !IsEmittedByRun(original, run.Members) || (imported && !sourceContract) {
             AddNullArgumentRead(reads, candidate, (false, default(string?)))
             return
         }
