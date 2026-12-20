@@ -455,6 +455,13 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        // Emitted G# suppressions match IDs without regard to case; C# pragma state remains source-specific.
+        private func GSharpDiagnosticIdsEqual(left string, right string) bool -> string.Equals(
+            left,
+            right,
+            StringComparison.OrdinalIgnoreCase
+        )
+
         private func HasConflictingPragmaError(source SyntaxNode, target string) bool {
             let model = this.context.Compilation.GetSemanticModel(source.SyntaxTree)
             for diagnostic in model.GetDiagnostics(source.Span) {
@@ -468,7 +475,7 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     diagnostic.Id
                 }
-                if mapped == target {
+                if GSharpDiagnosticIdsEqual(mapped, target) {
                     return true
                 }
             }
@@ -721,8 +728,9 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     csharpId
                 }
-                ids.Remove(target)
-                ids.Remove(csharpId)
+                ids.RemoveAll(
+                    (id string) -> GSharpDiagnosticIdsEqual(id, target) || GSharpDiagnosticIdsEqual(id, csharpId)
+                )
             }
             for sourceId in activeDirectives.Keys.ToList() {
                 let target = if CSharpPragmaDiagnosticIds.TryGetValue(sourceId, out var mapped) {

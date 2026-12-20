@@ -1489,7 +1489,8 @@ partial class CSharpToGSharpTranslator {
                         guards,
                         mutableBindings,
                         node.GoverningExpression,
-                        guardDeclarations
+                        // Suppression declarations would hide governing out variables from later statements.
+                        nil
                     )
                 } finally {
                     this.activeSwitchEvaluationCache = previousSwitchCache
