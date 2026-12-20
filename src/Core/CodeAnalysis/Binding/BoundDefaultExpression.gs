@@ -30,6 +30,11 @@ class BoundDefaultExpression : BoundExpression {
         set;
     }
 
+    internal func WithType(type TypeSymbol) BoundDefaultExpression -> BoundDefaultExpression(Syntax, type){
+        RequiredMemberConstructionType = RequiredMemberConstructionType,
+        RequiredMemberAssignments = RequiredMemberAssignments
+    }
+
     /// ```xmldoc
     /// <inheritdoc />
     /// ```

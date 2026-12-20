@@ -17896,10 +17896,12 @@ partial class Binder {
             if MemberLookupHandleQueries.HasUnsupportedMetadataDefaultConstructorFeature(type) {
                 return false
             }
-            if type is ImportedTypeSymbol importedCandidate && MemberLookupHandleQueries.TryGetLegacyClrType(
-                importedCandidate,
-                out var importedClr
-            ) {
+            if (
+                type is ImportedTypeSymbol ||
+                    type is StructSymbol importedAggregate &&
+                    MetadataTypeSymbolQueries.IsImportedAggregate(importedAggregate)
+            ) &&
+                MemberLookupHandleQueries.TryGetLegacyClrType(type, out var importedClr) {
                 try {
                     let ctor ConstructorInfo? = importedClr.GetConstructor(Type.EmptyTypes)
                     if !RequiredMembersMetadata.TryGetMissing(
@@ -17921,7 +17923,9 @@ partial class Binder {
                     ) {
                         return false
                     }
-                } catch { }
+                } catch {
+                    return false
+                }
             }
             if IsNonNullableValueTypeForConstraint(type) {
                 return true

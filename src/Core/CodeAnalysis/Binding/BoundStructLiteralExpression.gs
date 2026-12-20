@@ -96,6 +96,22 @@ class BoundStructLiteralExpression : BoundExpression {
         }
     }
 
+    internal func Rebuild(
+        syntax SyntaxNode?,
+        structType StructSymbol,
+        initializers ImmutableArray[BoundFieldInitializer],
+        copySource BoundExpression?,
+        isZeroInitialization bool,
+        resultType TypeSymbol?
+    ) BoundStructLiteralExpression -> BoundStructLiteralExpression(
+        syntax,
+        structType,
+        initializers,
+        copySource,
+        isZeroInitialization,
+        resultType
+    ){RequiredMemberAssignments = RequiredMemberAssignments}
+
     prop StructType StructSymbol {
         get;
     }

@@ -352,7 +352,16 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             case ctor is BoundClrConstructorCallExpression {
                 let validated = CheckRequiredMembers(
                     location,
-                    ctor.ClrType,
+                    if MetadataTypeSymbolQueries.TryGetReflectionType(
+                        ctor.Type,
+                        references,
+                        out var constructedType,
+                        allowSymbolicErasure: true
+                    ) {
+                        constructedType
+                    } else {
+                        Invariant.Required(ctor.Constructor.DeclaringType, "a CLR constructor has a declaring type")
+                    },
                     ctor.Constructor,
                     ctor.RequiredMemberAssignments
                 )

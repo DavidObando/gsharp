@@ -72,8 +72,16 @@ class BoundClrConstructorCallExpression : BoundExpression {
 
     /// Creates a copy of this constructor call with rewritten arguments.
     internal func WithArguments(arguments ImmutableArray[BoundExpression]) BoundClrConstructorCallExpression {
-        let copy = BoundClrConstructorCallExpression(Syntax, ClrType, Constructor, arguments, _type, ArgumentRefKinds)
-        copy.RequiredMemberAssignments = RequiredMemberAssignments
-        return copy
+        return WithArgumentsAndType(arguments, _type)
+    }
+
+    internal func WithArgumentsAndType(
+        arguments ImmutableArray[BoundExpression],
+        type TypeSymbol
+    ) BoundClrConstructorCallExpression {
+        return BoundClrConstructorCallExpression(Syntax, ClrType, Constructor, arguments, type, ArgumentRefKinds){
+            ConstructorGroup = ConstructorGroup,
+            RequiredMemberAssignments = RequiredMemberAssignments
+        }
     }
 }

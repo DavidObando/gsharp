@@ -452,12 +452,13 @@ internal partial class ExpressionBinder {
                     initializers.Add(BoundFieldInitializer(field, zeroValue))
                 }
             }
-            target = BoundStructLiteralExpression(
+            target = literal.Rebuild(
                 literal.Syntax,
                 literal.StructType,
                 initializers.ToImmutable(),
                 literal.CopySource,
-                literal.IsZeroInitialization
+                literal.IsZeroInitialization,
+                literal.ResultType
             )
         }
         let resultType = target.Type

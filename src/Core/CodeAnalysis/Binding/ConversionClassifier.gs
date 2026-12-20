@@ -6497,6 +6497,7 @@ internal class ConversionClassifier {
                 }
             }
             let literal = BoundStructLiteralExpression(expression.Syntax, userType, initializers.ToImmutable())
+            RequiredMembersMetadata.RecordProjectionAssignments(literal, initializerSlots)
             return BoundBlockExpression(expression.Syntax, statements.ToImmutable(), literal)
         }
         let construction BoundExpression = switch plan!!.Construction.Kind {
@@ -6573,13 +6574,7 @@ internal class ConversionClassifier {
         ) {
             zero.RequiredMemberConstructionType = projectedClrType
         }
-        let assignedMembers = ImmutableArray.CreateBuilder[MemberInfo]()
-        for slot in initializerSlots {
-            if slot.TargetClrMember is {} member {
-                assignedMembers.Add(member)
-            }
-        }
-        RequiredMembersMetadata.RecordAssignments(construction, assignedMembers.ToImmutable())
+        RequiredMembersMetadata.RecordProjectionAssignments(construction, initializerSlots)
         if plan!!.InitializerSlots.IsDefaultOrEmpty {
             return BoundBlockExpression(expression.Syntax, statements.ToImmutable(), construction)
         }

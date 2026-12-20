@@ -470,6 +470,66 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
     }
 
     @Fact
+    func RequiredMembers_RecordStructDoesNotSatisfyNewConstraint() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Make[T init()]() T -> T()\nlet value = Make[RequiredRecordStruct]()\n",
+            "required-record-new",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("constraint", output, StringComparison.OrdinalIgnoreCase)
+    }
+
+    @Fact
+    func RequiredMembers_RecordStructProjection_AssignsRequiredMember() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let source = `import System
+import FeatureLib6331
+class Source {
+    var Id int32 = 1
+    var Value int32 = 7
+}
+let value = RequiredRecordStruct{ ...Source() }
+Console.WriteLine(value.Value)`
+        let program = fixture.Compile(source, "required-record-projection", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Fact
+    func RequiredMembers_ProjectionConstructorArgumentIsNotAnAssignment() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nclass Source { var Value int32 = 7 }\nlet value = RequiredPositional{ ...Source() }\n",
+            "required-positional-projection",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0651") && output.Contains("Value"), output)
+    }
+
+    @Fact
+    func RequiredMembers_ClonedRecordLiteral_PreservesAssignments() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let source = `import System
+import FeatureLib6331
+class Wrapper {
+    var Item RequiredRecordStruct = RequiredRecordStruct{ Id: 1, Items: { 1 }, Value: 7 }
+}
+Console.WriteLine(Wrapper().Item.Value)`
+        let program = fixture.Compile(source, "required-record-clone", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("7\n", fixture.Run(program))
+    }
+
+    @Fact
     func RequiredMembers_SetsRequiredMembersSatisfiesNewConstraint() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let library = CompileFeatureLibrary(fixture)

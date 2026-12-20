@@ -30,12 +30,36 @@ internal shared class RequiredMembersMetadata {
     internal func RecordAssignments(target BoundExpression, assignments ImmutableArray[MemberInfo]) {
         let construction = target
         if construction is BoundClrConstructorCallExpression constructor {
-            constructor.RequiredMemberAssignments = assignments
+            constructor.RequiredMemberAssignments = MergeAssignments(constructor.RequiredMemberAssignments, assignments)
         } else if construction is BoundStructLiteralExpression literal {
-            literal.RequiredMemberAssignments = assignments
+            literal.RequiredMemberAssignments = MergeAssignments(literal.RequiredMemberAssignments, assignments)
         } else if construction is BoundDefaultExpression zero && zero.RequiredMemberConstructionType != nil {
-            zero.RequiredMemberAssignments = assignments
+            zero.RequiredMemberAssignments = MergeAssignments(zero.RequiredMemberAssignments, assignments)
         }
+    }
+
+    private func MergeAssignments(existing ImmutableArray[MemberInfo], added ImmutableArray[MemberInfo]) ImmutableArray[
+        MemberInfo
+    ] ->
+    if existing.IsDefaultOrEmpty {
+        added
+    } else if added.IsDefaultOrEmpty {
+        existing
+    } else {
+        existing.AddRange(added)
+    }
+
+    internal func RecordProjectionAssignments(target BoundExpression, slots ImmutableArray[StructuralProjectionSlot]) {
+        let assigned = ImmutableArray.CreateBuilder[MemberInfo]()
+        for slot in slots {
+            let member MemberInfo? = slot.TargetClrMember ??
+                slot.TargetProperty?.ImportedMember ??
+                cast[MemberInfo?](slot.TargetField?.ImportedMember)
+            if member != nil {
+                assigned.Add(member)
+            }
+        }
+        RecordAssignments(target, assigned.ToImmutable())
     }
 
     internal func LiteralAssignments(literal BoundStructLiteralExpression, constructor ConstructorInfo?) ImmutableArray[
