@@ -20,12 +20,13 @@ The formatter also ships inside `Gsharp.NET.Sdk`, and the language server calls 
 ## Usage
 
 ```text
-gsfmt [flags] [path ...]
-  -w, --write        rewrite files in place
-  -l, --list         print files that would change
-      --check        exit 1 if any file would change
-  -d, --diff         print a unified diff
-      --stdin-name   diagnostic filename for standard input
+Usage: gsfmt [flags] [path ...]
+  -w, --write               rewrite files in place
+  -l, --list                list files whose formatting would change
+      --check               list files that would change and exit 1
+  -d, --diff                print a unified diff
+      --stdin-name <name>   diagnostic filename for standard input
+  -h, --help                show this help
 ```
 
 Paths default to the current directory and directories recurse through `.gs` files. With redirected standard input and no paths, `gsfmt` reads stdin and writes the result to stdout. Parse or I/O errors exit 2; `--check` exits 1 only for unformatted input.

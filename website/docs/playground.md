@@ -13,7 +13,7 @@ You can go from zero to running G# on your machine in under a minute using the s
 Install the published G# templates and run a starter console app:
 
 ```bash
-dotnet new install Gsharp.Templates::0.6.85
+dotnet new install Gsharp.Templates::0.6.174
 dotnet new gsharp-console -n MyApp
 cd MyApp
 dotnet run

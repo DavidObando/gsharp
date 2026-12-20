@@ -8,11 +8,11 @@ sidebar_position: 2
 
 Trail scans local project files, computes SHA-256 hashes, and writes a sorted JSON report. This walkthrough connects language concepts to one complete program instead of a collection of unrelated fragments.
 
-**Verified example:** G# SDK 0.6.85 and .NET 10. The project is original code; Oahu's task-oriented workflows and goo's concrete G# examples informed the presentation, not its implementation.
+**Verified example:** G# SDK 0.6.174 and .NET 10. The project is original code; Oahu's task-oriented workflows and goo's concrete G# examples informed the presentation, not its implementation.
 
 ## 1. Run the complete project
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), download [Trail for SDK 0.6.85](/downloads/trail-0.6.85.zip), and unzip it. From the extracted `Trail` directory:
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), download [Trail for SDK 0.6.174](/downloads/trail-0.6.174.zip), and unzip it. From the extracted `Trail` directory:
 
 ```bash
 dotnet run -- demo
@@ -48,11 +48,19 @@ The report can describe individual failures without pretending every file succee
 The extension is a `string?`. In `discover`, `if let` supplies a non-null suffix only when the caller provided one:
 
 ```gsharp
+// hide-start
+func discover(paths []string, extension string?) {
+    for path in paths {
+// hide-end
 if let suffix = extension {
     if !path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) {
         continue
     }
 }
+// hide-start
+    }
+}
+// hide-end
 ```
 
 This excerpt sits inside the discovery loop. The command boundary first validates that an extension resembles `.txt` and does not contain a path separator.
@@ -64,6 +72,10 @@ This excerpt sits inside the discovery loop. The command boundary first validate
 Discovery owns the jobs channel. Four workers read those paths and send `FileEntry` values to the results channel. One collector owns the list:
 
 ```gsharp
+// hide-start
+data class FileEntry(Path string, Bytes int64, Sha256 string?, Error string?)
+func inspect(path string, root string) FileEntry -> FileEntry(path, 0, nil, nil)
+// hide-end
 func worker(root string, jobs in chan[string], results out chan[FileEntry]) {
     for path in jobs {
         results <- inspect(path, root)

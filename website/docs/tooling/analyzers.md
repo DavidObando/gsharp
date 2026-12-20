@@ -26,7 +26,7 @@ A matching caller annotation suppresses the diagnostic inside nested functions a
 Analyzers ship as ordinary .NET assemblies. Wire one into a `.gsproj` with the `GsharpCodeAnalyzer` item:
 
 ```xml
-<Project Sdk="Gsharp.NET.Sdk/0.6.85">
+<Project Sdk="Gsharp.NET.Sdk/0.6.174">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

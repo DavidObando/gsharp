@@ -37,17 +37,13 @@ Attribute names below omit the `Attribute` suffix.
 
 Source variadic collection carriers can emit `ParamCollection`; their source-call packing support does not establish imported params-collection support. Likewise, importing an attribute class for use in a source annotation does not establish support for its semantics on imported declarations. This table does not mean that all CLR attributes are ignored.
 
-<span id="persistent-managed-references-adr-0188"></span>
-
-## Persistent managed references
+## Unmanaged callbacks
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
-| GS0604 | Error | Invalid persistent-reference type, origin, permission, initialization, scoped escape, or suspension of a temporary borrow. | Use an admitted GC-owned location and compatible runtime; initialize non-null handles on every path, weaken permissions explicitly, and evaluate suspending values before borrowing. Unknown borrowed storage is never copied into a replacement location. |
-| GS0605 | Error | A rich anonymous field with an omitted type has no unambiguous heap-storable inferred type. | Add an explicit field type; `nil`, untyped lambdas/method groups, cycles, and ref-like values are not widened to `object`. |
-| GS0606 | Error | `adapt[I](source)` cannot produce a complete exact forwarding plan. | Supply an interface target and a non-null admitted source whose accessible public instance members exactly match every required slot. Static abstract/virtual members and operators require a separate design. |
+| GS0648 | Error | An `@UnmanagedCallersOnly` method is instance, virtual, generic, declared in a generic type, async task-returning or suspending, or uses by-reference or non-blittable signature values. | Use a synchronous non-generic static method in a non-generic type and pass supported values by value; use raw pointers for reference-like arguments. |
 
-## Fixed-array ABI imports {/* #fixed-array-abi-imports-next-adr-0210-f1 */}
+## Fixed-array ABI imports
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
@@ -56,19 +52,54 @@ Source variadic collection carriers can emit `ParamCollection`; their source-cal
 This validates explicitly marked CLR contracts; it does not enable the planned
 value lowering of ordinary source `[N]T`.
 
-## Native protocols {/* #native-protocols-next-adr-0205 */}
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0629 | Error | Unsupported native protocol declaration, payload/signature/escape, absent required initialization, or unknown/invalid/incompatible canonical evidence. | Use the admitted nongeneric synchronous by-value core and exact accessible witnesses; initialize required storage, reference the canonical origin/contracts and matching implementation/ref metadata. Unknown evidence is not negative conformance. |
-
-## Native CLR span aliases {/* #native-clr-span-aliases-next-adr-0211 */}
+## Native CLR span aliases
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
 | GS0631 | Error | Invalid native CLR span alias: wrong arity or element type, a shadowed readonly form, unavailable core-library span types, a nullable constructor target, or an unsupported allocation literal. | Use one heap-storable element type and a target core library providing CLR spans. If `span` is shadowed, use `System.ReadOnlySpan[T]` explicitly. Construct a non-nullable CLR span; use existing CLR span constructors, not native collection allocation syntax. |
 | GS0632 | Error | Invalid UTF-8 span literal, unsupported literal form, invalid decoded Unicode scalar, lossy source decoding, unavailable target span helpers, or a constant initializer. | Use adjacent lowercase `u8"..."`, valid text escapes, and a target core library with `RuntimeHelpers.CreateSpan` and readonly span slicing. Use literal-only `+` explicitly; the span value is not a metadata constant. |
 | GS0633 | Error | `'ref'` or `'out'` modifier on an indexer parameter. | Use `'in'` for a readonly-by-reference indexer parameter, or pass the parameter by value; `'ref'` and `'out'` are not valid on indexer parameters. |
+
+## Native protocols
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0629 | Error | Unsupported native protocol declaration, payload/signature/escape, absent required initialization, or unknown/invalid/incompatible canonical evidence. | Use the admitted nongeneric synchronous by-value core and exact accessible witnesses; initialize required storage, reference the canonical origin/contracts and matching implementation/ref metadata. Unknown evidence is not negative conformance. |
+
+<span id="immutable-byte-string-diagnostics-gs0627gs0628"></span>
+
+## Immutable byte strings
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0627 | Error | Native byte strings require a matching immutable `Gsharp.Runtime.Values` runtime. | Reference the matching SDK runtime; CLR text and mutable arrays are never fallback representations. |
+| GS0628 | Error | A byte literal has a malformed escape/scalar, or its source file was decoded with replacement. | Use exact `\xHH` byte escapes or valid scalar escapes and save source in a valid BOM-selected Unicode encoding. |
+
+<span id="native-slice-diagnostics-gs0600gs0603"></span>
+
+## Native slices
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
+| GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
+| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
+| GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
+
+<span id="persistent-managed-references-adr-0188"></span>
+
+## Persistent managed references
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0604 | Error | Invalid persistent-reference type, origin, permission, initialization, scoped escape, or suspension of a temporary borrow. | Use an admitted GC-owned location and compatible runtime; initialize non-null handles on every path, weaken permissions explicitly, and evaluate suspending values before borrowing. Unknown borrowed storage is never copied into a replacement location. |
+
+## Capturing rich objects and structural adaptation
+
+| Code | Severity | Meaning | Remedy |
+| --- | --- | --- | --- |
+| GS0605 | Error | A rich anonymous field with an omitted type has no unambiguous heap-storable inferred type. | Add an explicit field type; `nil`, untyped lambdas/method groups, cycles, and ref-like values are not widened to `object`. |
+| GS0606 | Error | `adapt[I](source)` cannot produce a complete exact forwarding plan. | Supply an interface target and a non-null admitted source whose accessible public instance members exactly match every required slot. Static abstract/virtual members and operators require a separate design. |
 
 ## Severity levels
 
@@ -239,8 +270,8 @@ Selected binding diagnostics populate `Diagnostic.Properties` with stable string
 | GS0151 | Error | Type argument inference failed. | The compiler could not infer a type argument from the call arguments. |
 | GS0152 | Error | Type argument does not satisfy constraint. | `f[MyStruct]()` where `MyStruct` does not implement the required interface constraint. |
 | GS0153 | Error | Constraint is neither an interface, a class, nor a type parameter. | A generic type-parameter constraint must be an interface (any interface — sealed or not, generic or not;), a base class, or another type parameter (`[TBase, TDerived TBase]`, C#'s `where TDerived : TBase`); a value type such as a struct or enum is rejected. |
-| GS0154 | Error | Wrong argument type. | A free, instance, extension, or shared call argument has no permitted conversion to its parameter type. |
-| GS0155 | Error | Cannot convert type. | Outside call-argument matching, no built-in or user-defined conversion exists; use a compatible value or an API that performs the transformation (for example, `Parse`/`TryParse` for text). |
+| GS0154 | Error | Wrong argument type. | A free, instance, extension, or shared call argument has no permitted conversion to its parameter type. When the only mismatch is inner reference nullability on an array (`[]T` vs `[]T?`, `[N]T` vs `[N]T?`) or an invariant generic container (`List[T]` vs `List[T?]`, `map[K, V]` vs `map[K, V?]`), GS0154 explains the invariance rule (an intentional soundness difference from C#, where `string[]` converts to `string?[]` without a warning) and suggests a covariant read-only view (`IReadOnlyList[T?]` / `IEnumerable[T?]`), matching element nullability, or copying. |
+| GS0155 | Error | Cannot convert type. | Outside call-argument matching, no built-in or user-defined conversion exists; use a compatible value or an API that performs the transformation (for example, `Parse`/`TryParse` for text). When the only mismatch is inner reference nullability on an array or invariant generic container (for example `let xs []string? = nonNullStrings` or `let ys List[string?] = listOfStrings`), GS0155 explains why mutable containers are invariant in element nullability (unlike C#) and suggests `IReadOnlyList[T?]` / `IEnumerable[T?]`, declaring the source with matching element nullability, or copying. |
 | GS0156 | Error | Cannot convert implicitly; explicit conversion exists. | `var x int32 = 3.14` — write `var x int32 = int32(3.14)` to apply the available explicit conversion. |
 | GS0157 | Error | Cannot find type (possibly missing import). | A package-qualified type name that resolves to nothing. |
 | GS0158 | Error | Cannot resolve member access. | A field, property, or event access does not resolve, or its nullable receiver lacks valid non-null narrowing. |
@@ -280,7 +311,7 @@ Selected binding diagnostics populate `Diagnostic.Properties` with stable string
 
 | ID | Severity | Description | Example trigger |
 |----|----------|-------------|-----------------|
-| GS0190 | Error | Async state machine unavailable for this function. | An `async func` uses a language feature that the GSharp async emitter does not yet support (e.g. `await` inside a nested `try` block). |
+| GS0190 | Error | Async state machine unavailable for this function. | State-machine synthesis failed for an `async` or `suspend` function — for example, the awaitable's method-builder type could not be resolved. (Ordinary `await` inside `try`, `catch`, and `finally` blocks is supported.) |
 
 ### Character literal diagnostics (GS0191–GS0195)
 
@@ -357,8 +388,8 @@ G# can also **declare** its own by-ref-like value types with a `ref` modifier on
 
 ```gsharp
 ref struct Window {
-    Items ReadOnlySpan[int32]   // a ref struct may hold by-ref-like fields
-    Label string
+    var Items ReadOnlySpan[int32]   // a ref struct may hold by-ref-like fields
+    var Label string
 }
 ```
 
@@ -435,7 +466,7 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS0402 | Error | The operand of an increment/decrement operator must be writable storage or a writable ref-returning call. | A prefix or postfix `++`/`--` applied to something that is not writable storage, e.g. `5++`, `(a + b)--`, or a by-value function-call result. Mutable variables, fields, properties, indexed elements, pointers, and writable `ref`-returning calls are valid targets. |
 | GS0403 | Error | Cannot dereference, index, or perform arithmetic on a void pointer `*void`. | A true void-element pointer `*void` (C# `void*`) carries no element type, so `*p`, `p[i]`, `p + i`, `p - i`, and `p - q` are rejected; cast it to a typed pointer `*T` (e.g. `*int32(p)`) first. Casts to/from typed pointers and `nint`, and comparison/equality, are allowed. |
 | GS0404 | Error | A managed function-pointer type `*func(...) R` requires an `unsafe` context. | A managed function-pointer type clause `*func(T1, T2) R` used outside an `unsafe` context; like the raw pointer `*T`, a function pointer is only legal inside `unsafe`. |
-| GS0405 | Error | Cannot take the address of this method as a function pointer. | `&Method` where the operand is not a single static/free, non-generic method (e.g. an instance method, an overloaded method group, or a generic method), or it is used outside an `unsafe` context. |
+| GS0405 | Error | Cannot take the address of this method as a function pointer. | `&Method` where the operand is not a single static/free, non-generic, non-abstract method (e.g. an instance method, an overloaded method group, an abstract or virtual interface member, a generic method, or a CLR varargs method), is async task-returning or suspending, or is used outside an `unsafe` context. Also reported for imported `@UnmanagedCallersOnly` methods with invalid callback signatures and when taking or invoking a function pointer with unsupported signature modifiers. |
 | GS0406 | Error | A fixed-size buffer field `fixed name [N]T` requires an `unsafe` context. | A `fixed name [N]T` buffer field declared in a non-`unsafe` struct; declare it inside an `unsafe struct`. |
 | GS0407 | Error | A fixed-size buffer field must have a fixed-length array element type `[N]T`. | A `fixed name <T>` field whose type clause is not a fixed-length array `[N]T`. |
 | GS0408 | Error | A fixed-size buffer field must have a positive length. | A `fixed name [N]T` field with `N <= 0`. |
@@ -443,23 +474,6 @@ func firstElement(scoped s ReadOnlySpan[int32]) int32 {
 | GS0411 | Error | A count-inferred `stackalloc []T` requires an initializer. | A count-inferred `stackalloc []T` written without a brace-delimited initializer, so its length is undeterminable (e.g. `stackalloc []int32`). Supply an initializer (`stackalloc []int32{1, 2, 3}`) or spell the count explicitly (`stackalloc [n]T`). |
 | GS0412 | Error | A `stackalloc [n]T{…}` initializer length must match the explicit count. | A `stackalloc [n]T{…}` whose explicit constant count `n` disagrees with the number of initializer elements (e.g. `stackalloc [2]int32{1, 2, 3}`). As in C#, the two must match; use the count-inferred `stackalloc []T{…}` to avoid repeating the length. |
 | GS9007 | Error | A type may contain at most one `shared` block. | A class or struct with two `shared { ... }` blocks; merge them into one. |
-
-### Immutable byte-string diagnostics (GS0627–GS0628)
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0627 | Error | Native byte strings require a matching immutable `Gsharp.Runtime.Values` runtime. | Reference the matching SDK runtime; CLR text and mutable arrays are never fallback representations. |
-| GS0628 | Error | A byte literal has a malformed escape/scalar, or its source file was decoded with replacement. | Use exact `\xHH` byte escapes or valid scalar escapes and save source in a valid BOM-selected Unicode encoding. |
-
-### Native slice diagnostics (GS0600–GS0603)
-
-| Code | Severity | Meaning | Remedy |
-| --- | --- | --- | --- |
-| GS0600 | Error | Native slices require compatible `Gsharp.Runtime.Values` support and the .NET 10 target. | Use the matching SDK runtime reference; no fallback to arrays occurs. |
-| GS0601 | Error | Invalid native-buffer type, element, sharing conversion or literal shape. | Supply one heap-storable element type, preserve element nullability when sharing, and use positional literal elements (`AppendRange` for ranges). |
-| GS0602 | Error | A selected native element/value-field write would suspend while its location is borrowed. | Evaluate the suspending value before selecting the element. Ordinary async slice values and segment-local borrows are supported. |
-| GS0603 | Error | A store requires writable elements but its descriptor is `readonly slice[T]`. | Use a writable alias or explicitly clone; readonly views are not deep immutable copies. |
-
 
 ### Reference closure diagnostics (GS9100)
 
@@ -488,7 +502,7 @@ in this block.
 | GS9305 | Error | `@SuppressDiagnostic` was given an argument that is not a constant string shaped like a diagnostic ID, or no argument at all. |
 | GS9306 | Error | `@ExtensionOwner`, synthesized by cs2gs to preserve a migrated C# static extension class's CLR owner-type identity, was used outside the one shape it supports: a top-level extension function carrying a single `typeof(T)` argument naming a non-generic class declared in the same package. |
 | GS9307 | Error | `@Oblivious` / `@NullabilityEnabled` was written in a shape it does not support: with arguments, with a target specifier, or both annotations on the same declaration. Neither takes arguments; the nearest annotation decides whether the unadorned reference types written inside it are oblivious (`T!`). |
-| GS9308 | Warning | A code-fix provider threw while it registered fixes for a diagnostic. The provider gives no fix for that diagnostic; other providers are not affected (ADR-0227). |
+| GS9308 | Warning | A code-fix provider threw while it registered fixes for a diagnostic. The provider gives no fix for that diagnostic; other providers are not affected. |
 | GS9309 | Error | A scoped `@DefineSymbol` or `@UndefineSymbol` annotation has an invalid target, arguments, symbol name, or contradictory same-owner definitions. |
 | GS9310 | Error | An `@If` annotation has an invalid target or predicate, or more than one `@If` applies to the same owner. Predicates accept only `@defined("NAME")`, Boolean literals, `!`, `&&`, `\|\|`, and parentheses. |
 | GS9311 | Error | An `@defined` expression does not have exactly one literal string containing a valid conditional symbol name. |
@@ -746,7 +760,7 @@ entry point depends on.
 
 ## Constant floating-point conversion diagnostics (GS0635)
 
-gsc folds a constant `float32` or `float64` value that converts to an integer type, `char`, or an enum of one of these types. A value in range truncates toward zero. Run-time conversions of a value that is NaN or out of range give different results on .NET 10 and .NET 11, so such a constant needs an explicit `unchecked` context. See ADR-0219 and issue #5767.
+gsc folds a constant `float32` or `float64` value that converts to an integer type, `char`, or an enum of one of these types. A value in range truncates toward zero. Run-time conversions of a value that is NaN or out of range give different results on .NET 10 and .NET 11, so such a constant needs an explicit `unchecked` context.
 
 | Code | Severity | Meaning | Remedy |
 | --- | --- | --- | --- |
@@ -952,7 +966,7 @@ Cause/fix:
 
 - **GS0306** — `type Foo class { … }` → `class Foo { … }`. Same for
   `struct`, `enum`, `interface`. Type aliases (`type Count = int32`) and
-  named delegates (`delegate Greeter(name string) `) are;
+  named delegates (`delegate Greeter(name string);`) are
   unaffected.
 - **GS0307** — `record Point { x int32; y int32 }` →
   `data struct Point(x int32, y int32)` (preserves value semantics) or
@@ -1222,7 +1236,7 @@ removed by the author, and the second already names its target.
 
 Silence it by saying which type you mean, using the spellings G# already has:
 
-```gs
+```gs nocheck
 import Probe.Alpha
 import Probe.Beta
 
@@ -1976,7 +1990,7 @@ Cause/fix:
   passed to a native callback parameter is marshalled through a
   runtime-synthesized thunk that needs an explicit calling
   convention. Add `@UnmanagedFunctionPointer(CallingConvention.Cdecl)`
-  on the `delegate Name(...) R` declaration.;
+  on the `delegate Name(...) R;` declaration.
 - **GS0354 — unknown calling convention.** A convention identifier
   must be one of the four legacy names or resolve to a
   `System.Runtime.CompilerServices.CallConv<Name>` type in the
@@ -2252,7 +2266,7 @@ nothing to pin; use the buffer directly as a `*T` pointer instead
 | GS0508 | Error | Historical iterator-only diagnostic; source nullable type parameters now use GS0641. |
 
 `sequence[T?]` needs one stable CLR element representation.
-ADR-0224 applies the same source eligibility rule as other `T?` positions.
+The same source eligibility rule applies as in other `T?` positions.
 The compiler no longer generates implicit reference/value iterator variants.
 Declare the appropriate constrained families explicitly.
 Use different names when their CLR signatures would otherwise collide.
@@ -2430,12 +2444,12 @@ above retain their longer explanations and examples.
 | GS0638 | Error | Cannot take the pointer value of a fixed-size buffer in movable storage outside a `fixed` statement; pin it with `fixed` or index an element directly (`name[i]`).  | |
 | GS0639 | Error | Lazy declaration dependencies exceed the available execution stack. | Reduce or split cross-declaration attribute dependencies. The compiler reports this error instead of terminating the process. |
 | GS0640 | Error | A property declaration has an initializer (`prop X T = value`). The `PropertyDecl` grammar has no initializer. | Declare a field (`var X T = value`) or assign the property in `init`. |
-| GS0641 | Error | A source annotation or nullable-producing operator requires `T?`, but `T` has no proven reference or nonnullable value kind. | Constrain the actual domain with `class`, `class?`, a sufficient reference-class bound, `struct`, or `unmanaged`. `notnull`, interface-only bounds, and a dependent parameter's bare class bound are insufficient. Use bare `T` for a complete nullable type argument. See ADR-0224. |
+| GS0641 | Error | A source annotation or nullable-producing operator requires `T?`, but `T` has no proven reference or nonnullable value kind. | Constrain the actual domain with `class`, `class?`, a sufficient reference-class bound, `struct`, or `unmanaged`. `notnull`, interface-only bounds, and a dependent parameter's bare class bound are insufficient. Use bare `T` for a complete nullable type argument. |
 | GS0642 | Error | A constructor initializer uses a target other than `base` after `:`. | Use `: base(args)` for a superclass constructor, or `convenience init() { init(args) }` for same-class chaining. |
 | GS0643 | Error | Call, construction, or conversion position gives type arguments to a function, method, function value, delegate `Invoke`, or type that is not generic (`Use[int32](x)`, `c.M[int32](x)`, `Plain[int32]()`, `Pt[int32]{X: 1}`, `D[int32](Id)`, `Color[int32](0)`). Type positions — including type clauses (`var p Plain[int32]`), `typeof`, `default`, `cast`, base types, constraints, aliases, and static-member type receivers (`Plain[int32].Make()`) — report GS0149 instead. | Remove the type arguments, or call, construct, or convert with a generic function or type. |
 | GS0644 | Error | An imported CLR type, constructor, or member carries a non-optional `System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute` naming a compiler feature that `gsc` does not support (for example `ClosedClasses`, `RequiredMembers`, or an unknown feature). Attributes with `IsOptional = true`, `RefStructs`, `GSharp.NativeProtocols.v1`, and `GSharp.NativeStorage.v1` are allowed. | Use an API or constructor that does not require the unsupported compiler feature (for example, do not instantiate or derive from an imported C# 15 closed class, or use a factory method or `[SetsRequiredMembers]` constructor). |
-| GS0645 | Error | Runtime Async emission (`/runtime-async+`, `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>`, or `<Features>runtime-async=on</Features>`) was explicitly enabled against a target framework whose core libraries do not expose `System.Runtime.CompilerServices.AsyncHelpers` (with all 10 required suspension entry points) and `MethodImplOptions.Async` (`0x2000`), such as `net10.0` or earlier. See ADR-0232. | Target `.NET 11` (`net11.0`) or newer, or disable `/runtime-async+`. |
-| GS0646 | Error | User source manually applied `@MethodImpl(MethodImplOptions.Async)` (or raw bit `0x2000`). Only the compiler's Runtime Async emitter may set `MethodImplAttributes.Async` (`0x2000`). See ADR-0232. | Remove `MethodImplOptions.Async` (and bit `0x2000`) from `@MethodImpl`; opt into Runtime Async emission with `/runtime-async+` or `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>` instead. |
+| GS0645 | Error | Runtime Async emission (`/runtime-async+`, `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>`, or `<Features>runtime-async=on</Features>`) was explicitly enabled against a target framework whose core libraries do not expose `System.Runtime.CompilerServices.AsyncHelpers` (with all 10 required suspension entry points) and `MethodImplOptions.Async` (`0x2000`), such as `net10.0` or earlier. | Target `.NET 11` (`net11.0`) or newer, or disable `/runtime-async+`. |
+| GS0646 | Error | User source manually applied `@MethodImpl(MethodImplOptions.Async)` (or raw bit `0x2000`). Only the compiler's Runtime Async emitter may set `MethodImplAttributes.Async` (`0x2000`). | Remove `MethodImplOptions.Async` (and bit `0x2000`) from `@MethodImpl`; opt into Runtime Async emission with `/runtime-async+` or `<GSharpRuntimeAsync>true</GSharpRuntimeAsync>` instead. |
 | GS0647 | Error | An imported type, base class, interface, constraint, or member signature depends on a type defined in an assembly that is not referenced by the compilation (C# spells the same rule CS0012). | Add a reference (`/r:`, `<Reference>`, or `<PackageReference>`) to the assembly named in the diagnostic. |
 | GS0499 | Error | A field assignment targets a temporary struct value rather than writable storage.  | |
 | GS0500 | Error | A user-defined compound-assignment operator is not an instance method with exactly one parameter and no return value.  | |
