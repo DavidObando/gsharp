@@ -2770,7 +2770,15 @@ internal class TypeDefEmitter {
             importedParameter ParameterInfo? = nil
         ) {
             let paramEncoder = ps.AddParameter()
-            if parameter.RefKind == RefKind.In {
+            if parameter.RefKind == RefKind.In ||
+                (
+                parameter.RefKind == RefKind.RefReadOnly &&
+                    importedParameter != nil &&
+                    importedParameter.GetRequiredCustomModifiers().Any(
+                    (modifier Type) -> modifier.FullName is "System.Runtime.InteropServices.InAttribute" or
+                        "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                )
+            ) {
                 let isReadOnlyAttrType = wellKnown.GetInParameterModifierTypeRef(importedParameter)
                 if !isReadOnlyAttrType.IsNil {
                     paramEncoder.CustomModifiers().AddModifier(isReadOnlyAttrType, isOptional: false)

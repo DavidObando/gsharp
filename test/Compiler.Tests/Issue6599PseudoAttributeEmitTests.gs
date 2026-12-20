@@ -520,6 +520,43 @@ Console.WriteLine(api.Read(value))`, "virtualreadonlyconsumer6599", true, "/r:" 
     @Theory
     @InlineData(MetadataModelMode.Mlc)
     @InlineData(MetadataModelMode.Handles)
+    func ImportedReadonlyAdapterForwardsAddress(mode MetadataModelMode) {
+        using let modeOverride = MetadataModel.Override(mode)
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let contracts = fixture.CompileCSharp(`namespace AdapterRef6599 {
+    public interface IReader {
+        int Read(ref readonly int value);
+        int Mixed(in int value);
+        int Reverse(ref readonly int value);
+        void Change(ref int value);
+        void Init(out int value);
+    }
+    public sealed class Source {
+        public int Read(ref readonly int value) => value + 1;
+        public int Mixed(ref readonly int value) => value + 2;
+        public int Reverse(in int value) => value + 3;
+        public void Change(ref int value) => value++;
+        public void Init(out int value) => value = 7;
+    }
+}`, "AdapterRef6599")
+        let consumer = fixture.Compile(`import System
+import AdapterRef6599
+let reader = adapt[IReader](Source())
+var value int32 = 41
+Console.WriteLine(reader.Read(in value))
+Console.WriteLine(reader.Mixed(in value))
+Console.WriteLine(reader.Reverse(in value))
+reader.Change(ref value)
+Console.WriteLine(value)
+reader.Init(out value)
+Console.WriteLine(value)`, "adapterrefconsumer6599", true, "/r:" + contracts)
+        IlVerifier.Verify(consumer, []string{contracts})
+        Assert.Equal("42\n43\n44\n42\n7\n", fixture.Run(consumer))
+    }
+
+    @Theory
+    @InlineData(MetadataModelMode.Mlc)
+    @InlineData(MetadataModelMode.Handles)
     func ReadonlyDelegateAcceptsInMethodGroups(mode MetadataModelMode) {
         using let modeOverride = MetadataModel.Override(mode)
         using let fixture = NativeSliceLanguageTests.Fixture()
