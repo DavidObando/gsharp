@@ -432,6 +432,22 @@ Console.WriteLine(Contracts.NullableLongOnly((x uint32) -> x))
     }
 
     @Fact
+    func NumericLambdaPrefersSignedReturnTarget() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.SignedLambda((x uint32) -> x))
+`, "long\n")
+    }
+
+    @Fact
+    func NullableNumericLambdaPrefersNarrowerLiftedReturnTarget() {
+        AssertRuntime(`import System
+import Probe
+Console.WriteLine(Contracts.LiftedLambda((x int32) -> cast[int32?](x)))
+`, "long?\n")
+    }
+
+    @Fact
     func StoredDelegateCannotBeWidenedWithoutAnAdapter() {
         using let fixture = Fixture()
         for mode in[]MetadataModelMode{MetadataModelMode.Mlc, MetadataModelMode.Handles} {
@@ -996,6 +1012,10 @@ namespace Probe {
   public static string OptionalOrArray(params int[] xs) => "array";
   public static string CrossedConversions(int a, object b) => "normal";
   public static string CrossedConversions(object a, int b, params int[] tail) => "expanded";
+  public static string SignedLambda(Func<uint, long> f) => "long";
+  public static string SignedLambda(Func<uint, ulong> f) => "ulong";
+  public static string LiftedLambda(Func<int, long?> f) => "long?";
+  public static string LiftedLambda(Func<int, double?> f) => "double?";
   public static string NumericDelegate(Func<uint, long> f) => "long";
   public static string NumericDelegate(Func<uint, decimal> f) => "decimal";
   public static string NumericDelegate(Func<uint, decimal?> f) => "nullable decimal";

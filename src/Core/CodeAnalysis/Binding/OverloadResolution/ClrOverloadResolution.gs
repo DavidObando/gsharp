@@ -9217,8 +9217,11 @@ internal shared class ClrOverloadResolution {
             !ClrLoadContext.TryGetDelegateSignature(paramB, out _, out var returnB) ||
             sourceReturn == nil ||
             returnA == nil ||
-            returnB == nil ||
-            !NumericWideningLattice.IsNumericPrimitive(sourceReturn.FullName) {
+            returnB == nil {
+            return nil
+        }
+        let sourceNumeric = NullableLifting.GetValueTypeNullableUnderlyingClr(sourceReturn) ?? sourceReturn
+        if !NumericWideningLattice.IsNumericPrimitive(sourceNumeric.FullName) {
             return nil
         }
         let underlyingA = NullableLifting.GetValueTypeNullableUnderlyingClr(returnA)
@@ -9229,6 +9232,14 @@ internal shared class ClrOverloadResolution {
             numericB.FullName
         ) {
             return nil
+        }
+        if underlyingA == nil && underlyingB == nil {
+            let comparison = CompareNumericTargets(numericA, numericB, sourceNumeric)
+            return if comparison == 0 {
+                nil
+            } else {
+                comparison
+            }
         }
         let aToB = (underlyingA == nil || underlyingB != nil) &&
             (ClrTypeUtilities.AreSame(numericA, numericB) || IsNumericWidening(numericA, numericB))
