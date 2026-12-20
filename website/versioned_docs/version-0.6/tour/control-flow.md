@@ -13,18 +13,12 @@ G# uses `if`, `switch`, `for`, `while`, and `do`-`while` for ordinary control fl
 
 `if` conditions are expressions and blocks use braces.
 
-```gsharp title="If.gs"
-package Tour.ControlFlow.If
-
-import System
-
-func Main() {
-    let n = 7
-    if n > 0 {
-        Console.WriteLine("positive")
-    } else {
-        Console.WriteLine("zero or negative")
-    }
+```gsharp
+let n = 7
+if n > 0 {
+    Console.WriteLine("positive")
+} else {
+    Console.WriteLine("zero or negative")
 }
 ```
 
@@ -61,6 +55,9 @@ The result type is the common type of all branch tails. Missing the terminal `el
 Both forms of `if` can start with a simple statement and a `;`, such as a `var` declaration, an assignment or a call. It runs once, before the condition, and what it declares is visible in the condition and in every branch, but not after the `if`:
 
 ```gsharp
+// hide-start
+func ReadCount() int32 -> 3
+// hide-end
 if var n = ReadCount(); n > 0 {
     Console.WriteLine("read $n")
 } else {
@@ -377,6 +374,8 @@ switch 1 {
 }
 ```
 
+<CodeOutput>
+
 ```text
 one/two/end
 two/end
@@ -384,6 +383,8 @@ end
 selected
 explicit target
 ```
+
+</CodeOutput>
 
 The constant switch enters `case 99` even though `1` does not match it, then exits because that body has no `fallthrough`. `GS0168` reports invalid placement, `GS0533` reports a final-arm use, and `GS0534` reports a destination with pattern bindings or a guard. This is a switch-statement feature, not a switch-expression arm value.
 
@@ -474,7 +475,7 @@ func AddInterface(value System.Type?) {
 }
 ```
 
-The guard returns for nil receivers. By contrast, `if value?.IsInterface == false { return }` leaves a nil receiver on the path after the guard and does not narrow it. A getter or call that can replace the receiver prevents the proof from surviving. These rules follow [ADR-0208](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0208-narrowing-as-flow-state-with-a-query.md); loop and backward-jump entry rules follow [ADR-0213](https://github.com/DavidObando/gsharp/blob/main/docs/adr/0213-narrowing-across-loops-and-backward-jumps.md).
+The guard returns for nil receivers. By contrast, `if value?.IsInterface == false { return }` leaves a nil receiver on the path after the guard and does not narrow it. A getter or call that can replace the receiver prevents the proof from surviving. See [Smart casts (flow narrowing)](../ref/spec.md#smart-casts-flow-narrowing) for the complete flow-state, loop, and backward-jump entry rules.
 
 Reassignment to a narrowed receiver inside the narrowed region drops the narrowing for the remainder of the region. Across a loop or a backward-`goto` span, G# removes at region entry any inherited narrowing (or external-callable alias) that the region's statements can write or invalidate, binds the region once, and (in a function without a user label or `goto`) joins all reachable `break` states targeting the loop with the negated loop condition's narrowing at loop exit (or over the reachable `break` states alone when the header is unconditional such as `while true` or `for { }`); forward `goto` jumps join their narrowing state at the target label. A stable member path — a local, parameter, or read-only top-level `let` followed by read-only (`let`) instance fields or immutable, non-overridable auto-properties (such as `b.Pet` or `o.Box.Pet`) — also narrows, and its narrowing is invalidated when its root is reassigned or when an intervening call, non-auto or overridable property access, unlisted CLR accessor, or member/indexed/indirect write can run user code or mutate storage. Mutable (`var`) fields, settable or computed or overridable properties, static members, and indexed expressions are not narrowed.
 

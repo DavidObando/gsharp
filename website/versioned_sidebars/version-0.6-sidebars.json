@@ -3,7 +3,7 @@
     "intro",
     {
       "type": "category",
-      "label": "Getting started",
+      "label": "Get started",
       "collapsed": false,
       "items": [
         "getting-started/install",
@@ -12,7 +12,7 @@
     },
     {
       "type": "category",
-      "label": "A Tour of G#",
+      "label": "Tour of G#",
       "link": {
         "type": "doc",
         "id": "tour/index"
@@ -27,21 +27,7 @@
     },
     {
       "type": "category",
-      "label": "Tutorials",
-      "items": [
-        "tutorials/getting-started",
-        "tutorials/trail",
-        "tutorials/project-and-packages",
-        "tutorials/data-and-types",
-        "tutorials/control-flow",
-        "tutorials/concurrency",
-        "tutorials/async-and-sequences",
-        "tutorials/dotnet-interop"
-      ]
-    },
-    {
-      "type": "category",
-      "label": "Language guide",
+      "label": "Core language guide",
       "items": [
         "guide/effective-gsharp",
         "guide/lexical-structure",
@@ -49,23 +35,49 @@
         "guide/types-and-values",
         "guide/expressions-and-statements",
         "guide/concurrency",
-        "guide/errors-and-cleanup"
+        "guide/errors-and-cleanup",
+        {
+          "type": "category",
+          "label": "Go-style extensions",
+          "items": [
+            "extensions/go-concurrency",
+            "extensions/go-builtins"
+          ]
+        }
       ]
     },
     {
       "type": "category",
-      "label": "Extensions",
+      "label": "Tutorials",
       "items": [
-        "extensions/go-concurrency",
-        "extensions/go-builtins"
+        {
+          "type": "category",
+          "label": "Guided projects",
+          "items": [
+            "tutorials/trail",
+            "tutorials/getting-started",
+            "tutorials/project-and-packages"
+          ]
+        },
+        {
+          "type": "category",
+          "label": "Topic walkthroughs",
+          "items": [
+            "tutorials/data-and-types",
+            "tutorials/control-flow",
+            "tutorials/concurrency",
+            "tutorials/async-and-sequences",
+            "tutorials/dotnet-interop"
+          ]
+        }
       ]
     },
     {
       "type": "category",
       "label": "Coming from another language",
       "items": [
-        "bridges/gsharp-for-go-developers",
         "bridges/gsharp-for-csharp-developers",
+        "bridges/gsharp-for-go-developers",
         "bridges/gsharp-for-kotlin-developers",
         "bridges/gsharp-for-swift-developers"
       ]
@@ -85,14 +97,17 @@
   "toolingSidebar": [
     "tooling/sdk-projects",
     "tooling/vscode",
+    "tooling/visual-studio",
     "tooling/repl",
     "tooling/gsfmt",
     "tooling/debugging",
     "tooling/analyzers",
+    "tooling/gsgen",
     "tooling/cs2gs",
     "tooling/go2gs",
     "tooling/gsc",
     "tooling/lsp",
+    "tooling/compiler-library",
     "tooling/compiler-architecture",
     "playground"
   ]

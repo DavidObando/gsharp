@@ -10,6 +10,51 @@ G# will look familiar in places: data classes, nullable types, explicit read-onl
 
 Start with [installation](../getting-started/install.md), then use this guide to translate concepts rather than mechanically translating source.
 
+## At a glance: G# vs Kotlin
+
+<Tabs groupId="kotlin-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Greeting.gs"
+package Acme.Greeting
+
+import System
+
+data class Profile(Name string, Bio string?)
+
+func summarize(profile Profile) string {
+    let bio = profile.Bio ?? "No bio yet"
+    return "${profile.Name}: $bio"
+}
+
+let ada = Profile("Ada", nil)
+let updated = ada with{Bio = "Builds compilers on .NET"}
+Console.WriteLine(summarize(updated))
+```
+
+</TabItem>
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin title="Greeting.kt"
+package acme.greeting
+
+data class Profile(val name: String, val bio: String?)
+
+fun summarize(profile: Profile): String {
+    val bio = profile.bio ?: "No bio yet"
+    return "${profile.name}: $bio"
+}
+
+fun main() {
+    val ada = Profile("Ada", null)
+    val updated = ada.copy(bio = "Builds compilers on the JVM")
+    println(summarize(updated))
+}
+```
+
+</TabItem>
+</Tabs>
+
 ## The essentials at a glance
 
 | Kotlin | G# | What to notice |
@@ -26,6 +71,11 @@ Start with [installation](../getting-started/install.md), then use this guide to
 | `copy(years = 3)` | `with { Years = 3 }` | Copy/update is familiar, but don't assume every object-model rule is identical. |
 | `call(name = value)` | `call(name: value)` | Named call arguments use a colon. |
 | `.use { ... }` on a resource | `using let resource = ...` | Cleanup follows .NET's disposable-resource contracts. |
+| `T : Any` (non-null generic) | `[T notnull]` | Requires any non-nullable reference or value type argument. |
+| `ByteArray` / UTF-8 literals | `bytestring` (`b"..."`) / `u8"..."` (`readonly span[byte]`) | `bytestring` holds immutable arbitrary bytes with explicit UTF-8 boundaries; `u8"..."` yields a zero-allocation `readonly span[byte]`. |
+| views and locations | `slice[T]`, `readonly slice[T]`, `span[T]`, `readonly span[T]`, `managed[T]`, `readonly managed[T]` | Native shared-storage slices, CLR stack spans, and permissioned heap-storable managed locations. |
+| structural capabilities / adapters | `protocol` and `adapt[I](source)` | Native `protocol` adds type-preserving structural capabilities; `adapt[I](source)` forwards structurally to a nominal CLR interface. |
+| build-variant flags | `@DefineSymbol`, `@UndefineSymbol`, `@If` / `@file:If`, `@defined("NAME")` | Lexically scoped compile-time symbol state and semantic conditional inclusion driven by `/define:` or `<DefineConstants>`. |
 
 For visibility defaults, type constraints, and other precise rules, use the [language specification](../ref/spec.md); similar spelling is not a promise of identical semantics.
 
@@ -88,6 +138,8 @@ The last Kotlin line prints `true`; the .NET console prints `True`. More importa
 Safe access and coalescing compose naturally:
 
 ```gsharp
+// hide-next-line
+let name string? = "Ada"
 let length = name?.Length ?? 0
 ```
 

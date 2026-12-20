@@ -26,6 +26,15 @@ Arguments may be positional, named (`f(timeout: 30, retries: 3)`), or ref-kind-p
 Named arguments use `name: value`. In argument position, `=` is an ordinary assignment expression: `f(x = value)` assigns and passes the result. When a bare assignment target also names a parameter, `GS0524` asks you to choose explicitly between `f(x: value)` and `f((x = value))`.
 
 ```gsharp
+// hide-start
+data struct Point {
+    var X int32
+    var Y int32
+}
+let maybePoint Point? = nil
+let matrix = [][]int32{[]int32{7}}
+let numbers = []int32{1, 2, 3, 4}
+// hide-end
 let p = Point{X: 3, Y: 4}
 let q = p with { X = 10 }
 let value = maybePoint?.X ?? 0
@@ -38,6 +47,11 @@ let trimmed = numbers[1..^1]
 Array, slice, and CLR collection initializers accept spread elements:
 
 ```gsharp
+// hide-start
+import System.Collections.Generic
+func Source() []int64 -> []int64{2, 3}
+let items = []int32{1, 2}
+// hide-end
 let values = []int64{ 1, ...Source(), 4 }
 let list = List[int32](){ 0, ...items, 9 }
 ```
@@ -51,6 +65,15 @@ position, or explicit with a leading object spread; explicit entries override
 projected members:
 
 ```gsharp
+// hide-start
+class PersonEntity {
+    var Name string = "ada"
+    var DisplayName string = "Ada"
+    var Age int32 = 36
+}
+data class PersonDto(Name string, Age int32)
+let entity = PersonEntity()
+// hide-end
 let dto PersonDto = entity
 let renamed = PersonDto{ ...entity, Name: entity.DisplayName }
 ```
@@ -62,6 +85,8 @@ Writes through the enclosing scope or another closure are visible to every
 closure that captures the same variable.
 
 Members can also use `->` for a single-expression body: `func Square(x int32) int32 -> x * x`, `prop Count int32 -> items.Length`, `get -> field`, and `set -> field = value`. `-> { … }` takes the same block body a lambda does, so `return` statements and void endings work as in a block-bodied member, and a void arrow body accepts what the equivalent block body does (`set -> if value > 0 { n = value }`). The C# fat arrow `=>` is not G# syntax.
+
+To query compile-time conditional symbol state inside an expression, use the intrinsic `@defined("NAME")` primary expression, which evaluates to a constant `bool` valid anywhere a constant boolean expression is accepted. Ordinary `if` statements and expressions still typecheck both arms even when the condition uses `@defined("NAME")`; to exclude code that references unavailable APIs, use `@If(...)` on a declaration or block — see [Scoped conditional symbols and conditional inclusion](declarations-and-packages.md#scoped-conditional-symbols-and-conditional-inclusion).
 
 ## Interpolation
 
@@ -93,6 +118,19 @@ with one parameter and no return value, mutates its receiver, and takes
 precedence over a separately declared binary `operator +`.
 
 ```gsharp
+// hide-start
+class Box {
+    var Value int32
+}
+func Pair() (int32, int32) -> (3, 4)
+let pair = (1, 2)
+var left = 1
+var right = 2
+var items = []int32{0, 0}
+let i = 0
+let box = Box()
+var count = 0
+// hide-end
 let (x, y) = pair
 left, right = right, left
 items[i], box.Value = 1, 2
@@ -113,6 +151,9 @@ let name = (cached ??= "computed") // name is a string: "computed"
 `if` can include a simple statement before the condition. Switch statements use block-bodied cases and do not fall through implicitly. A direct trailing `fallthrough` in a non-final arm jumps to the next body without retesting its pattern; targets with pattern bindings or a `when` guard are rejected. Switch expressions use `:` arms and require semantic coverage or a default arm when their value is used. Both forms accept several comma-separated patterns per arm (`case 1, 2`). A `switch` with `:` arms also works as a statement, and as the last item of a block it is the block's value; used as a statement with void arms it needs no default, like a switch statement. See [explicit fallthrough](../tour/control-flow.md#explicit-fallthrough) for a complete program and the placement diagnostics.
 
 ```gsharp
+// hide-start
+let n = 1
+// hide-end
 let label = switch n {
 case 0: "zero"
 case 1: "one"
@@ -123,6 +164,14 @@ default: "many"
 `if` itself is also a value-producing expression. In expression position the form requires an exhaustive `else` chain and uses brace blocks whose last expression is the branch value — there is no `yield`. The result type is the common type of every branch tail, computed by the same rule as the ternary conditional. Multi-statement blocks run their prefix statements for side effects and then yield the trailing expression.
 
 ```gsharp
+// hide-start
+class User {
+    var IsAdmin bool
+}
+func log(message string) {}
+let n = -3
+let user = User()
+// hide-end
 let label = if n > 0 { "positive" }
            else if n < 0 { "negative" }
            else { "zero" }
@@ -143,6 +192,14 @@ Missing the terminal `else` in value position reports `GS0276`. A branch can end
 accepted. Prefix statements run in order and the tail runs once:
 
 ```gsharp
+// hide-start
+func readLeft() int32 -> 1
+func readRight() int32 -> 2
+func next() int32 -> 3
+func consume(item int32) {}
+
+func Total() int32 {
+// hide-end
 let answer = {
     let left = readLeft()
     let right = readRight()
@@ -151,6 +208,9 @@ let answer = {
 
 consume({ let item = next() item })
 return 2 * { let item = next() item }
+// hide-start
+}
+// hide-end
 ```
 
 The block creates a lexical scope and receives the surrounding expected type.
@@ -167,6 +227,9 @@ inside those expressions keep their normal return rules.
 G# has infinite `for`, condition `for`, three-part `for`, `for in`, ellipsis range loops, `while`, and `do`-`while`. Use `for in` for collection iteration.
 
 ```gsharp
+// hide-start
+let items = []string{"a", "b"}
+// hide-end
 for item in items {
     Console.WriteLine(item)
 }
@@ -181,6 +244,9 @@ into key and value, and the single-variable form yields each entry as a
 `KeyValuePair[K,V]`; iteration order is unspecified.
 
 ```gsharp
+// hide-start
+let inventory = map[string, int32]{"apples": 3, "pears": 5}
+// hide-end
 for name, count in inventory {
     Console.WriteLine("$name: $count")
 }
@@ -220,4 +286,4 @@ done: Console.WriteLine("done")
 
 ## Concurrency statements
 
-`go` starts a concurrent call; `scope` joins child work at block exit. Channel send is `ch <- value`; receive is the prefix expression `<-ch`. `select` waits on channel operations and optional default cases. See [Concurrency and async](./concurrency).
+`go` starts a concurrent call; `scope` joins child work at block exit. Channel send is `ch <- value`; receive is the prefix expression `<-ch`. `select` waits on channel operations and optional default cases. See [Concurrency and async](./concurrency.md).

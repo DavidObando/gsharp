@@ -57,6 +57,23 @@ Deconstruction is available in `let` forms. Multi-target assignment accepts
 writable storage targets and either one value per target or one matching tuple.
 
 ```gsharp
+// hide-start
+data struct Person {
+    var Name string
+    var Age int32
+}
+class Box {
+    var Value int32
+}
+func Pair() (int32, int32) -> (3, 4)
+let pair = (1, 2)
+let person = Person{Name: "Ada", Age: 36}
+var left = 1
+var right = 2
+var values = []int32{0, 0}
+let i = 0
+let box = Box()
+// hide-end
 let (x, y) = pair
 let { Name = n, Age = a } = person
 left, right = right, left
@@ -133,12 +150,12 @@ Named delegates emit as real CLR `MulticastDelegate`-derived types so C# consume
 
 ## Type declarations
 
-The aggregate keyword (`class`, `struct`, `enum`, `interface`) is the declaration head. `data` adds structural synthesis (equality, `with`-copy, deconstruction). `inline struct` declares a single-field value wrapper. `partial class`, `partial struct`, and `partial interface` split one type across files or generated sources; every duplicate part must carry `partial`, and partial enums are not supported. Inside a `partial class` or `partial struct`, an individual `func` member may also be `partial`, splitting one method into a signature-only declaring part (`partial func F() int32;` — carrying any annotations) and one implementing part with the body; unlike C#, G# requires the implementing part to exist. A Roslyn source generator can supply the implementing part at build time: `shared { @GeneratedRegex("\\d+") private partial func Digits() Regex; }` (a static partial method goes in a `shared` block; `private shared partial func` is not valid). Partial properties, partial interface members, and top-level partial functions are not supported. `sealed class` / `sealed interface` declare Kotlin-style closed hierarchies. Payload-bearing enums (`enum Shape { Circle(r float64); Square(s float64) }`) are discriminated unions. Use contextual `type` for aliases (`type Count = int32`); named delegates have a separate declaration head (`delegate Greeter(name string);`).
+The aggregate keyword (`class`, `struct`, `enum`, `interface`) is the declaration head. `data` adds C# record-ABI structural synthesis (`IEquatable<Self>`, record-format `ToString`/`PrintMembers`, structural equality, `with`-copy, deconstruction); fresh `data struct` literals run the owning constructor before post-construction member overrides, and `data class` primary collection omissions preserve their declared slice, fixed-array, map, or sequence zero shape across assembly boundaries (see [Structs, data classes/structs, and inline structs](types-and-values.md#structs-data-classesstructs-and-inline-structs)). `inline struct` declares a single-field value wrapper. `partial class`, `partial struct`, and `partial interface` split one type across files or generated sources; every duplicate part must carry `partial`, and partial enums are not supported. Inside a `partial class` or `partial struct`, an individual `func` member may also be `partial`, splitting one method into a signature-only declaring part (`partial func F() int32;` — carrying any annotations) and one implementing part with the body; unlike C#, G# requires the implementing part to exist. A Roslyn source generator can supply the implementing part at build time: `shared { @GeneratedRegex("\\d+") private partial func Digits() Regex; }` (a static partial method goes in a `shared` block; `private shared partial func` is not valid). Partial properties, partial interface members, and top-level partial functions are not supported. `sealed class` / `sealed interface` declare Kotlin-style closed hierarchies. Payload-bearing enums (`enum Shape { Circle(r float64); Square(s float64) }`) are discriminated unions. Use contextual `type` for aliases (`type Count = int32`); named delegates have a separate declaration head (`delegate Greeter(name string);`).
 
 ```gsharp
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 open class Service(name string) {
@@ -252,6 +269,14 @@ the interface type in a qualifier clause immediately after `func`, `prop`, or
 `event`:
 
 ```gsharp
+// hide-start
+interface ILeft {
+    func Name() string;
+}
+interface IRight {
+    func Name() string;
+}
+// hide-end
 class Both : ILeft, IRight {
     func (ILeft) Name() string -> "left"
     func (IRight) Name() string -> "right"
@@ -266,4 +291,42 @@ interface view and emits the normal CLR explicit-implementation bridge.
 
 ## Annotations
 
-Annotations start with `@` and may include a use-site target such as `@field:` or `@return:`. They are part of declaration syntax and map toward CLR metadata attributes. A function annotated with `@DllImport("libname", ...)` whose body is a single `;` is bound as a P/Invoke stub; see [CLR interop &gt; Unmanaged interop (P/Invoke)](../ref/clr-interop.md#unmanaged-interop-pinvoke).
+Annotations start with `@` and may include a use-site target such as `@field:`, `@return:`, or (for conditional symbol intrinsics) `@file:`. They are part of declaration syntax and map toward CLR metadata attributes unless recognized as compiler intrinsics. A function annotated with `@DllImport("libname", ...)` whose body is a single `;` is bound as a P/Invoke stub; see [CLR interop &gt; Unmanaged interop (P/Invoke)](../ref/clr-interop.md#unmanaged-interop-pinvoke).
+
+## Scoped conditional symbols and conditional inclusion
+
+Instead of textual preprocessor directives (`#define`, `#if`), G# uses lexically scoped compiler-intrinsic annotations and a constant boolean query expression:
+
+- `@DefineSymbol("NAME", ...)` and `@UndefineSymbol("NAME", ...)` set compile-time symbol state on a file (`@file:DefineSymbol("TRACE")` after `package`/`import` clauses), a type, a member, a local declaration (covering its initializer), or an ordinary block (`@DefineSymbol("TRACE") { ... }`). The nearest enclosing override wins independently for each case-sensitive symbol; leaving the scope restores the outer state.
+- `@defined("NAME")` evaluates to a compile-time constant `bool` reflecting effective symbol state at its source position without colliding with any user function named `defined`.
+- `@If(predicate)` and `@file:If(predicate)` include a file, eligible declaration, or block only when `predicate` (`@defined("NAME")`, `true`, `false`, `!`, `&&`, `||`, parentheses) evaluates to `true` under strictly enclosing symbol state. Inactive code still parses syntactically, but contributes no declarations, binding errors, or emitted IL.
+
+```gsharp
+import System
+import System.Diagnostics
+
+@file:DefineSymbol("TRACE")
+
+@Conditional("TRACE")
+func Log(message string) {
+    Console.WriteLine(message)
+}
+
+@If(@defined("WINDOWS") && !@defined("MINIMAL"))
+func PlatformName() string -> "Windows"
+
+@If(!@defined("WINDOWS") || @defined("MINIMAL"))
+func PlatformName() string -> "Other"
+
+@UndefineSymbol("TRACE")
+func Run() {
+    Log("omitted")
+    @DefineSymbol("TRACE") {
+        Log("included")
+    }
+    let verbose = @defined("TRACE")
+    Console.WriteLine("${PlatformName()}: $verbose")
+}
+```
+
+Pass compilation-wide base symbols via repeatable `/define:DEBUG,TRACE` or `/d:FEATURE` CLI options, or through `<DefineConstants>DEBUG;TRACE</DefineConstants>` in a `.gsproj` file. Ordinary `if` statements and expressions still bind both arms even when their condition uses `@defined("NAME")`; use `@If(...)` when excluded code references unavailable APIs. See [Scoped conditional symbols and conditional inclusion](../ref/spec.md#scoped-conditional-symbols-and-conditional-inclusion) for the complete grammar and eligibility rules.

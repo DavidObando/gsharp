@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-14T05:31:22.604599+00:00",
-  "sdkVersion": "0.6.85",
+  "checkedAt": "2026-12-20T00:20:18.094357+00:00",
+  "sdkVersion": "0.6.174",
   "dotnetSdk": "11.0.101",
   "goVersion": "go version go1.27.0 linux/amd64",
   "goRaceDetector": true,
-  "bundleSha256": "96270823d8abb488196f076c1eff88a0bc0130364c090276d2dabd54cbe16298",
+  "bundleSha256": "09b550c1a9d330e396967d24e5b4a3d62e20ad409aa70e0336468ac508a8591b",
   "patterns": [
     {
       "id": "worker-pool",
