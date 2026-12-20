@@ -220,6 +220,12 @@ internal class IdentifierBodyIndex {
                         }
                     }
                 }
+                if !ifaceSym.Events.IsDefaultOrEmpty {
+                    for ev in ifaceSym.Events {
+                        indexBody(ev.AddMethodSymbol, ev.AddBodySyntax)
+                        indexBody(ev.RemoveMethodSymbol, ev.RemoveBodySyntax)
+                    }
+                }
             }
 
             let finalBodies = Dictionary[string, ImmutableArray[FunctionSymbol]](
