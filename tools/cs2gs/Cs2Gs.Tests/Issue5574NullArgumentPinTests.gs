@@ -136,7 +136,7 @@ namespace Demo
     }
 
     /// Pinning is reachability, so the order of the declarations cannot change it: `A` forwards to
-    /// a virtual (fixed) sink and to `B`, `B` forwards back to `A`, both store into `Stored`, and
+    /// a sink pinned by a local-function read and to `B`, `B` forwards back to `A`, both store into `Stored`, and
     /// only `B` receives the null. Both parameters are pinned and `Stored` is not widened.
     /// @param aFirst Whether `A` is declared before `B`.
     @Theory
@@ -149,7 +149,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual void Take(Node n) { } }
+    public class Sink { public virtual void Take(Node n) { void Local(Node x) { } Local(n); } }
     public class Holder
     {
         public Node Stored = new Node();
@@ -214,7 +214,7 @@ namespace Demo
     }
 
     /// A linked source file is one declaration in every project that compiles it. `Forward.cs` is
-    /// linked into A, whose sink can be widened, and into B, whose sink is virtual. The parameter is
+    /// linked into A, whose sink can be widened, and into B, whose sink is pinned by a local-function read. The parameter is
     /// pinned in both translations and for a consumer that sees it through A's emitted reference,
     /// which therefore bridges its own maybe-null argument instead of passing a `Node?` to `Node`.
     @Fact
@@ -236,7 +236,7 @@ namespace Demo
         let b = CompileFiles("B", nil, ("Forward.cs", forward), ("SinkB.cs", `
 namespace Demo
 {
-    public class Sinks { public virtual void Sink(Node value) { } }
+    public class Sinks { public virtual void Sink(Node value) { void Local(Node x) { } Local(value); } }
 }`))
         let image = MemoryStream()
         Assert.True(a.Emit(image).Success)
@@ -340,7 +340,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink { public virtual string Take(Node n) { string Local(Node x) => "taken"; return Local(n); } }
     public class Holder
     {
         private readonly Node stored;
@@ -442,7 +442,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink { public virtual string Take(Node n) { string Local(Node x) => "taken"; return Local(n); } }
     public static class Fwd { public static string Forward(Node p) => new Sink().Take(p); }
 }`))
         let image = MemoryStream()
@@ -557,7 +557,7 @@ public static class Use {
         let compilation = CompileFiles("App", nil, ("Aliases.cs", `
 using System.Collections.Generic;
 public class Node { }
-public class Sink { public virtual string Take(Node value) => "taken"; }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node value) { Compare(value, value); return "taken"; } }
 public static class Use {
     static List<Node> Create() => new List<Node> { default(Node)! };
     public static string Run() {
@@ -720,7 +720,7 @@ public static class Use {
         let compilation = CompileFiles("App", nil, ("Scopes.cs", `
 using System.Collections.Generic;
 public class Node { }
-public class Sink { public virtual string Take(Node value) => "taken"; }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node value) { Compare(value, value); return "taken"; } }
 ` + declaration + `
 public static partial class Use { static List<Node> Create(Node value) => new List<Node> { value }; public static string Run() { ` + body + ` } }
 `))
@@ -901,10 +901,10 @@ public static class Use {
     @Theory
     @InlineData("field", true)
     @InlineData("property", true)
-    @InlineData("virtual-property", false)
+    @InlineData("virtual-property", true)
     @InlineData("parameter", true)
-    @InlineData("indexer", false)
-    @InlineData("virtual-parameter", false)
+    @InlineData("indexer", true)
+    @InlineData("virtual-parameter", true)
     func DeconstructionDestinations_JoinOrPinTheSharedClosure(kind string, widened bool) {
         let holder = switch kind {
             case "field": "public class Holder { public Node Value; }"
@@ -963,7 +963,7 @@ public static class Use {
         let compilation = CompileFiles("App", nil, ("Elements.cs", `
 using System.Collections.Generic;
 public class Node { }
-public class Sink { public virtual string Take(Node item) => "taken"; }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node item) { Compare(item, item); return "taken"; } }
 public static class Use {
     static List<Node> Create(Node value) => new List<Node> { value };
     public static string Run() => new Sink().Take(` + call + `[0]);
@@ -1056,7 +1056,7 @@ public static class Use {
         let compilation = CompileFiles("App", nil, ("Elements.cs", `
 using System.Collections.Generic;
 public class Node { }
-public class Sink { public virtual string Take(Node item) => "taken"; }
+public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node item) { Compare(item, item); return "taken"; } }
 public static class Use {
     static List<Node> Create(Node value) => new List<Node> { value };
     public static string Run() => new Sink().Take(Create(default(Node)!)[0]);
@@ -1077,7 +1077,7 @@ namespace Demo
 {
     public class Node { }
     public record Entry(Node Item, int Id);
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class Use
     {
         public static Entry Null() => new Entry(default(Node)!, 0);
@@ -1147,7 +1147,7 @@ namespace Demo
 {
     public class Node { }
     public record Entry(Node Item, int Id);
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class Make { public static Entry Null() => new Entry(default(Node)!, 0); }
 }`))
         let image = MemoryStream()
@@ -1185,7 +1185,7 @@ namespace Demo
 {
     public class Node { }
     public record Entry(Node Item, int Id);
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class Use
     {
         public static Entry Null() => new Entry(default(Node)!, 0);
@@ -1294,7 +1294,7 @@ namespace Demo
         let b = CompileFiles("B", nil, ("Entry.cs", entry), ("SinkB.cs", `
 namespace Demo
 {
-    public class Sink { public virtual string Take(Node n) => "taken"; }
+    public class Sink : System.Collections.Generic.IComparer<Node> { public int Compare(Node x, Node y) => 0; public virtual string Take(Node n) { Compare(n, n); return "taken"; } }
     public static class MakeB { public static Entry Make() => new Entry(new Node(), 1); }
 }`))
         let image = MemoryStream()
@@ -1496,7 +1496,7 @@ namespace Demo
 namespace Demo
 {
     public class Node { }
-    public class Sinks { public virtual string Accept(Node node) => "virtual"; }
+    public class Sinks { public virtual string Accept(Node node) { string Local(Node x) => "virtual"; return Local(node); } }
     public static class Flow
     {
         public static string ThroughLocal(Sinks sinks, Node node) { var copy = node; return sinks.Accept(copy); }

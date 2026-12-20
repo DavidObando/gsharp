@@ -3850,6 +3850,12 @@ internal shared class MemberLookupHandleQueries {
         if !DeclarationBinderHandleQueries.TryGetMetadataDefinition(type, out var def) {
             return false
         }
+        let required = MetadataAttributes.HasAttribute(
+            def.Module.Reader,
+            def.Handle,
+            "System.Runtime.CompilerServices",
+            "RequiredMemberAttribute"
+        )
         for ctor in def.Constructors {
             if (ctor.Flags & MethodAttributes.Static) == 0 &&
                 (ctor.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
@@ -3858,10 +3864,17 @@ internal shared class MemberLookupHandleQueries {
                     ctor.Owner.Module,
                     ctor.Handle,
                     out _
+                ) ||
+                    required &&
+                    !MetadataAttributes.HasAttribute(
+                    def.Module.Reader,
+                    ctor.Handle,
+                    "System.Diagnostics.CodeAnalysis",
+                    "SetsRequiredMembersAttribute"
                 )
             }
         }
-        return false
+        return required && def.Kinds.IsValueType
     }
 
     /// Walks [`source`](paramref) and its substituted metadata base chain for an `op_Implicit`
@@ -4508,6 +4521,10 @@ internal shared class MemberLookupHandleQueries {
 
     /// Tells whether a handle-backed type satisfies a `new()` parameterless constructor constraint.
     internal func TryCheckMetadataDefaultConstructorConstraint(type TypeSymbol, out result bool) bool {
+        if HasUnsupportedMetadataDefaultConstructorFeature(type) {
+            result = false
+            return true
+        }
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         if bare is MetadataTypeSymbol md {
             result = HasPublicParameterlessConstructor(md)

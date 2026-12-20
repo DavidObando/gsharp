@@ -21,6 +21,69 @@ import Xunit
 /// `[InterpolatedStringHandler]` `ref struct` types.
 open class Issue5965InterpolatedStringHandlerTests {
     @Fact
+    func DeferredReceiverArgumentType_UsesCallSiteAcrossFiles() {
+        let source = `#nullable enable
+namespace Demo {
+    public class Consumer {
+        public static Payload Make() => new Payload();
+        public static void Run(Target? target) { target!.Call(Make()); }
+    }
+}`
+        let declaration = "//" + String('x', 5000) + `
+namespace Demo {
+    public class Payload { }
+    public class Target { public void Call(Payload value) { } }
+}`
+        let project = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("Call.cs", source), ("Target.cs", declaration)}
+        )
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = project.Documents.First(
+            (d LoadedDocument) -> d.FilePath.EndsWith("Call.cs", StringComparison.Ordinal)
+        )
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+        Assert.Contains("Make()", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain(
+            context.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
+    func NestedNullableReceiver_WithExpandedParams_PreservesEvaluationOrder() {
+        Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
+#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+[InterpolatedStringHandler]
+public struct Handler {
+    public Handler(int literals, int formatted, int seed) { }
+    public void AppendLiteral(string text) { }
+    public void AppendFormatted(int value) { }
+}
+public class Target {
+    public int Call(params int[] values) => values[0];
+}
+public static class Demo {
+    private static string trace = "";
+    private static int Mark() { trace += "M"; return 7; }
+    private static void Outer(int seed, [InterpolatedStringHandlerArgument("seed")] Handler handler) { trace += seed.ToString(); }
+    private static void RunOne(Target? target) {
+        try { Outer(target!.Call(Mark()), $"value:{Mark()}"); }
+        catch (NullReferenceException) { trace += "N"; }
+    }
+    public static string Run() {
+        RunOne(null);
+        trace += "|";
+        RunOne(new Target());
+        return trace;
+    }
+}
+`, strictIl: true, expectedOutput: "MN|MM7")
+    }
+
+    @Fact
     func ImportedAndSourceHandlers_SourceAndImportedCallees_RunLikeCSharp() {
         let printed = Issue5617ByReferenceAccessorNarrowingTests.AssertRunsLikeCSharp(`
 using System.Runtime.CompilerServices;

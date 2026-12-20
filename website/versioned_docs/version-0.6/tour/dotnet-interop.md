@@ -111,10 +111,14 @@ func Main() {
 }
 ```
 
+<CodeOutput>
+
 ```text
 7
 10
 ```
+
+</CodeOutput>
 
 G# can also call imported CLR extension methods with receiver syntax. LINQ methods are a good example:
 

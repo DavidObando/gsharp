@@ -130,13 +130,24 @@ internal shared class CompilerFeatureRequiredMetadata {
     internal func TryGetUnsupportedConstructorFeature(
         constructor ConstructorInfo?,
         out unsupported UnsupportedCompilerFeature,
-        checkDeclaringType bool = true
+        checkDeclaringType bool = true,
+        requiredMembersValidated bool = false
     ) bool {
         unsupported = default(UnsupportedCompilerFeature)
         if constructor == nil {
             return false
         }
-        if TryGetDirectUnsupportedFeature(constructor, out var feature) {
+        let direct = if requiredMembersValidated {
+            ReadDirectMemberFeatureCore(
+                ResolveMetadataDefinition(constructor) ?? constructor,
+                ignoreRequiredMembers: true
+            ).Value
+        } else if TryGetDirectUnsupportedFeature(constructor, out var feature) {
+            feature
+        } else {
+            default(string?)
+        }
+        if direct is {} feature {
             unsupported = UnsupportedCompilerFeature(FormatConstructorName(constructor), feature)
             return true
         }
@@ -904,7 +915,10 @@ internal shared class CompilerFeatureRequiredMetadata {
         )
     }
 
-    private func ReadDirectMemberFeature(member MemberInfo) CachedString {
+    private func ReadDirectMemberFeature(member MemberInfo) CachedString ->
+    ReadDirectMemberFeatureCore(member, ignoreRequiredMembers: false)
+
+    private func ReadDirectMemberFeatureCore(member MemberInfo, ignoreRequiredMembers bool) CachedString {
         try {
             for attribute in member.GetCustomAttributesData() {
                 if attribute.AttributeType?.FullName != AttributeFullName ||
@@ -919,7 +933,9 @@ internal shared class CompilerFeatureRequiredMetadata {
                         break
                     }
                 }
-                if !isOptional && !IsSupportedFeature(featureName) {
+                if !isOptional &&
+                    !IsSupportedFeature(featureName) &&
+                    !(ignoreRequiredMembers && featureName == "RequiredMembers") {
                     return CachedString(featureName)
                 }
             }

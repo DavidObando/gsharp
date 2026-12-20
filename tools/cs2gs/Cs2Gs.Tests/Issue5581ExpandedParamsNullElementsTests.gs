@@ -69,7 +69,7 @@ public static class P {
 #nullable enable
 using System;
 using System.Collections.Generic;
-public class Sink { public virtual string Take(string value) => "taken"; }
+public class Sink : System.Collections.Generic.IComparer<string> { public int Compare(string x, string y) => 0; public virtual string Take(string value) { Compare(value, value); return "taken"; } }
 public static class P {
     static List<string> Nulls() => new List<string> { default(string)! };
     static List<string> Empty() => new List<string> { default(string)! };

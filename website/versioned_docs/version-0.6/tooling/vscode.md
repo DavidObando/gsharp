@@ -80,8 +80,6 @@ The extension contributes these command IDs and titles:
 | `gsharp.test.runInContext` | GSharp: Run Tests at Cursor |
 | `gsharp.test.debugInContext` | GSharp: Debug Tests at Cursor |
 | `gsharp.generateAssets` | GSharp: Generate Build & Debug Assets |
-| `gsharp.fixAll.document` | GSharp: Fix All (Document) |
-| `gsharp.fixAll.project` | GSharp: Fix All (Project) |
 | `gsharp.reportIssue` | GSharp: Report Issue |
 
 The default keybinding maps `Ctrl+Shift+B` on Windows/Linux and `Cmd+Shift+B` on macOS to `gsharp.buildProject` when the active editor is G#.

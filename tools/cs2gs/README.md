@@ -72,7 +72,10 @@ every branch producer before the closure is decided. New reference-element
 widening is limited to exact BCL `List<T>`, one-dimensional arrays and
 `IEnumerable<T>`, with source-owned incoming producers. Custom collection runtime
 types and imported container inputs pin the closure, even in nullable-enabled C#.
-Imported or fixed contracts, and unclassified reads such as enumeration,
+Source-only virtual/override/interface hierarchies widen all-or-none through the
+same decision; any imported member pins the connected hierarchy. Guard-dominated
+reads retain main's non-null forwarding behavior. Imported or fixed contracts,
+and unclassified reads such as enumeration,
 patterns and opaque captures, pin the connected declarations. This may leave an
 explicit null argument as a compile error; adding a throwing G# `!!` is not a
 substitute for C# null pass-through. Deconstructed collection elements pin until

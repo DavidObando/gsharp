@@ -7,7 +7,78 @@ description: "Bring your C# and .NET experience to G#: compare syntax, data mode
 
 # G# for C# developers
 
-G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and Swift. It emits CLR assemblies, imports CLR namespaces, and interoperates with C#, but it chooses packages, functions, structural data types, channels, and explicit width-bearing primitives.
+G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and Swift. It emits CLR assemblies, imports CLR namespaces, and interoperates with C#, while choosing packages, top-level functions, structural data types, channels, and explicit width-bearing primitives.
+
+## At a glance: G# vs C#
+
+<Tabs groupId="csharp-bridge-glance">
+<TabItem value="gsharp" label="G#">
+
+```gsharp title="Users.gs"
+package Acme.Users
+
+import System
+import System.Collections.Generic
+import System.Linq
+
+data class User(Name string, Email string?)
+
+func display(user User) string {
+    if let email = user.Email {
+        return "${user.Name} <${email}>"
+    }
+    return user.Name
+}
+
+let users = List[User]{
+    User("Ada", "ada@example.com"),
+    User("Lin", nil),
+}
+
+for line in users.Select(u -> display(u)) {
+    Console.WriteLine(line)
+}
+```
+
+</TabItem>
+<TabItem value="csharp" label="C#">
+
+```csharp title="Users.cs"
+namespace Acme.Users;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+record User(string Name, string? Email);
+
+static class Program
+{
+    static string Display(User user)
+    {
+        if (user.Email is string email)
+            return $"{user.Name} <{email}>";
+        return user.Name;
+    }
+
+    static void Main()
+    {
+        var users = new List<User>
+        {
+            new("Ada", "ada@example.com"),
+            new("Lin", null),
+        };
+
+        foreach (var line in users.Select(Display))
+        {
+            Console.WriteLine(line);
+        }
+    }
+}
+```
+
+</TabItem>
+</Tabs>
 
 ## Quick comparison
 
@@ -50,6 +121,13 @@ G# is a modern .NET language with concise syntax influenced by Go, Kotlin, and S
 | extension method | `func (r Receiver) M()` | A receiver clause always declares a CLR-visible extension method, for any receiver type — including one this package owns, or an enum. No marker is needed. |
 | explicit interface implementation `void IFoo.M()` | `func (IFoo) M()` | The qualifier clause supports methods, properties, indexers, events, and static interface members. |
 | collection spread `[..items]` | `[]T{ ...items }` / `List[T]{ ...items }` | Spread sources are evaluated once and enumerated in lexical order. |
+| `"text"u8` UTF-8 literal | `u8"text"` | Produces `readonly span[byte]` (`System.ReadOnlySpan[byte]`) backed by static RVA storage. |
+| immutable byte sequence | `bytestring` / `b"\xCA\xFE"` | Arbitrary immutable bytes (`Gsharp.Values.ByteString`), distinct from CLR UTF-16 `string`. |
+| `Span<T>` / `ReadOnlySpan<T>` | `span[T]` / `readonly span[T]` | Native span aliases alongside `slice[T]` / `readonly slice[T]` and `managed[T]` / `readonly managed[T]` handles. |
+| `where T : notnull` | `[T notnull]` | Contextual generic constraint requiring a non-nullable reference or value type. |
+| `#define` / `#undef` / `#if` | `@DefineSymbol`, `@UndefineSymbol`, `@If` / `@file:If`, `@defined("NAME")` | Lexically scoped compile-time symbol state and semantic conditional inclusion; no textual preprocessor. |
+| structural capabilities / adapters | `protocol` / `adapt[I](source)` | Native `protocol` provides type-preserving structural capabilities; `adapt[I](source)` wraps a compatible value in a nominal CLR interface. |
+| C# 14/15 `extension(...)`, `[IsClosedType]`, `[Union]` | imported directly | Extension properties/indexers/statics, closed-hierarchy exhaustiveness, and union conversions/patterns interoperate directly. |
 
 ## Packages replace namespaces in source
 
@@ -109,8 +187,8 @@ Use `class` for reference identity and inheritance. Use `struct` for value aggre
 
 ```gsharp
 data struct Point {
-    X int32
-    Y int32
+    var X int32
+    var Y int32
 }
 
 let p = Point{X: 1, Y: 2}
@@ -141,6 +219,10 @@ default {
 Lambdas use arrow syntax with delegate conversions on the emit path. Parameter and return types are inferred from the target delegate (the canonical form); they can also be written explicitly:
 
 ```gsharp
+// hide-start
+import System.Linq
+let nums = []int32{1, 2, 3, 4}
+// hide-end
 let evens = nums.Where(x -> x % 2 == 0)   // canonical: inferred, bare single param
 let twice = func (x int32) int32 { return x * 2 }   // explicit alternative
 ```
@@ -165,11 +247,42 @@ unsafe func scratch() {
 
 Use `unmanaged` constraints and `sizeof(T)` for generic pointer code. Pointer member access supports `p->Field` as sugar for `(*p).Field`.
 
+## Array and container nullability invariance
+
+In C#, `string[]` converts to `string?[]` without a nullable warning even though writing `null` through the `string?[]` alias corrupts the underlying `string[]`. G# intentionally rejects `[]T` → `[]T?`, `[N]T` → `[N]T?`, `List[T]` → `List[T?]`, and `map[K, V]` → `map[K, V?]` (and the reverse directions) with `GS0154`/`GS0155`.
+
+For read-only consumption, take a covariant read-only view (`IReadOnlyList[T?]` or `IEnumerable[T?]`):
+
+```gsharp
+import System.Collections.Generic
+
+// Rejected (GS0154): []string does not convert to []string?
+// func Count(items []string?) int32 -> items.Length
+
+// Accepted: IReadOnlyList[out T] and IEnumerable[out T] are covariant.
+func Count(items IReadOnlyList[string?]) int32 -> items.Count
+
+let arr = []string{"a", "b"}
+let n = Count(arr)
+```
+
+When the target must be mutable, declare the source with matching element nullability (`[]string?`) or copy the elements into a new container.
+
 ## Anonymous and partial types
 
 C# anonymous types translate to `object { ... }` literals. Field-only literals infer member types; `data object` adds value semantics and `with` copy/update. Rich anonymous objects can implement an interface or extend a base class, but rich object fields need explicit types.
 
 Use `partial` on every split declaration of a class, struct, or interface. The compiler merges parts into one emitted CLR type. A `func` member of a `partial class`/`partial struct` may also be `partial`, split into a signature-only declaring part (which carries the annotations) and one implementing part with the body; both parts carry `partial`, and the compiler merges them into one emitted method. Unlike C#, G# requires the implementing part: there is no silent elision of an unimplemented partial method. Partial properties, partial interface members, and partial enums are not part of the surface.
+
+## C# 14 and C# 15 interop
+
+G# imports modern C# 14 and C# 15 metadata shapes directly from referenced assemblies:
+
+- **C# 14/15 extension members:** Extension properties, extension indexers, and static extension methods or properties defined inside C# `extension(...)` blocks are imported through their lowered grouping-type metadata and resolve cleanly when their namespace is imported.
+- **C# 15 closed hierarchies (`IsClosedTypeAttribute`):** `switch` expressions and statements over imported `[IsClosedType]` classes use full closed-hierarchy exhaustiveness without requiring `default`, and cross-assembly derivation is rejected (`GS0181`). When targeting `net11.0+`, G# also emits `[IsClosedTypeAttribute]` on abstract `sealed class` and payload-bearing `enum` base types and `[CompilerFeatureRequired("ClosedClasses")]` on their constructors so C# 15 consumers get the same guarantees.
+- **C# 15 union types (`UnionAttribute` / `IUnion`):** Expressions implicitly convert to imported C# 15 union types when a unique best case matches; `is` and `switch` unwrap union scrutinees once using non-boxing `HasValue` / `TryGetValue` accessors when available and enforce exhaustive case coverage.
+
+See [CLR interop](../ref/clr-interop.md) for the complete metadata and diagnostic rules.
 
 ## Where to go next
 
