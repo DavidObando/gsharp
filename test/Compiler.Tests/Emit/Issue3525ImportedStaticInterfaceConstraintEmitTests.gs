@@ -121,6 +121,49 @@ Console.WriteLine(n.V)`
     }
 
     @Fact
+    func SourceStaticVirtual_OutArgumentOfWrongStorageType_IsRejected() {
+        let source = `package P
+
+interface IMake[TSelf] {
+    shared {
+        func Set(out result int64) bool;
+    }
+}
+
+func Make[T IMake[T]]() bool {
+    var x int32 = 0
+    return T.Set(out x)
+}`
+        Assert.Contains("GS0154", CompileExpectingFailure(source))
+    }
+
+    @Fact
+    func SourceStaticVirtual_InArgumentToRefParameter_IsRejected() {
+        let source = `package P
+
+interface IMake[TSelf] {
+    shared {
+        func Set(ref result int64) bool;
+    }
+}
+
+func Make[T IMake[T]]() bool {
+    var x int64 = 0
+    return T.Set(in x)
+}`
+        Assert.Contains("GS0235", CompileExpectingFailure(source))
+    }
+
+    @Fact
+    func TryParse_ThroughImportedIParsableConstraint_RejectsInArgumentToOut() {
+        let source = `package P
+import System
+
+func Parse[T IParsable[T]](s string, in result T) bool -> T.TryParse(s, nil, in result)`
+        Assert.Contains("GS9009", CompileExpectingFailure(source))
+    }
+
+    @Fact
     func NonExistentStaticMember_OnImportedInterfaceConstraint_IsBindingError() {
         let source = `package P
 import System

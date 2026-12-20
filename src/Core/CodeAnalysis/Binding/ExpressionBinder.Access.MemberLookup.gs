@@ -12759,22 +12759,30 @@ internal partial class ExpressionBinder {
                         if slot != nil {
                             let boundArgs = ImmutableArray.CreateBuilder[BoundExpression](callSyntax.Arguments.Count)
                             for var i = 0; i < callSyntax.Arguments.Count; i++ {
+                                let argSyntax = callSyntax.Arguments[i]
+                                let slotParameter = slot.Parameters[i]
+                                if slotParameter.RefKind == RefKind.None {
+                                    boundArgs.Add(BindExpression(argSyntax))
+                                    continue
+                                }
+                                let parameterType = SubstituteThroughConstructedInterface(
+                                    slotParameter.Type,
+                                    tpSym.InterfaceConstraint!!
+                                )
+                                let parameter = ParameterSymbol(slotParameter, parameterType)
+                                let bound = if argSyntax is RefArgumentExpressionSyntax refArgument {
+                                    BindRefArgumentExpression(refArgument, parameter)
+                                } else {
+                                    BindExpression(argSyntax)
+                                }
                                 boundArgs.Add(
-                                    if callSyntax.Arguments[i] is RefArgumentExpressionSyntax refArgument {
-                                        let slotParameter = slot.Parameters[i]
-                                        BindRefArgumentExpression(
-                                            refArgument,
-                                            ParameterSymbol(
-                                                slotParameter,
-                                                SubstituteThroughConstructedInterface(
-                                                    slotParameter.Type,
-                                                    tpSym.InterfaceConstraint!!
-                                                )
-                                            )
-                                        )
-                                    } else {
-                                        BindExpression(callSyntax.Arguments[i])
-                                    }
+                                    conversions.BindCallArgumentWithRefKind(
+                                        argSyntax.Location,
+                                        bound,
+                                        parameterType,
+                                        parameter,
+                                        i + 1
+                                    )
                                 )
                             }
                             // Substitute the slot's return type T → caller's T
@@ -12787,11 +12795,19 @@ internal partial class ExpressionBinder {
                                 slot.Type,
                                 tpSym.InterfaceConstraint!!
                             )
+                            let slotArguments = boundArgs.MoveToImmutable()
+                            overloads.ValidateRefArguments(
+                                slotArguments,
+                                ImmutableArray.CreateRange(slot.Parameters.Select((p ParameterSymbol) -> p.RefKind)),
+                                methodName,
+                                callSyntax.Location,
+                                sourceParameters: slot.Parameters
+                            )
                             return BoundConstrainedStaticCallExpression(
                                 callSyntax,
                                 tpSym,
                                 slot,
-                                boundArgs.MoveToImmutable(),
+                                slotArguments,
                                 returnType
                             )
                         }
@@ -13186,6 +13202,7 @@ internal partial class ExpressionBinder {
             )
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
+        overloads.ValidateRefArguments(orderedArgs, refKinds, methodName, callSyntax.Location, parameters)
         result = BoundConstrainedStaticCallExpression(
             callSyntax,
             tp,
