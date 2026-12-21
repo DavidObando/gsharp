@@ -198,7 +198,7 @@ func viaExplicit() IAsyncEnumerable[int32] {
             return (asm, loadContext)
         }
 
-        private func InvokeFunction(asm Assembly, functionName string, args[]?object?) object? {
+        private func InvokeFunction(asm Assembly, functionName string, args []?object?) object? {
             let programType Type? = asm.GetTypes().FirstOrDefault((t Type) -> t.Name == "<Program>")
             Assert.NotNull(programType)
             let method MethodInfo? = programType!!.GetMethod(

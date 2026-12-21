@@ -177,11 +177,8 @@ class Issue5402SourceVersionTests : IDisposable {
             Path.GetDirectoryName(run)!!,
             MigrationPipeline.ArtifactDirectoryName("VersionProbe.csproj", MigrationOutputLayout.Repository)
         )
-        let runtimeConfig = Directory.GetFiles(
-            Path.Combine(appArtifacts, "bin"),
-            "VersionProbe.runtimeconfig.json",
-            SearchOption.AllDirectories
-        )
+        let runtimeConfig = Directory
+            .GetFiles(Path.Combine(appArtifacts, "bin"), "VersionProbe.runtimeconfig.json", SearchOption.AllDirectories)
             .Single()
         let assembly = Path.Combine(Path.GetDirectoryName(runtimeConfig)!!, "VersionProbe.dll")
         let migrated = Run("dotnet", mirror, assembly, "--version")
@@ -397,11 +394,8 @@ class Issue5402SourceVersionTests : IDisposable {
         // Global rewrites and local credential/hook settings are not copied into mirror local config.
         Assert.Equal(
             1,
-            ProcessRunner.Run(
-                "git",
-                []string{"config", "--local", "--get-all", "url.https://global.invalid/.insteadof"},
-                mirror
-            )
+            ProcessRunner
+                .Run("git", []string{"config", "--local", "--get-all", "url.https://global.invalid/.insteadof"}, mirror)
                 .ExitCode
         )
         Assert.Equal(
@@ -443,7 +437,7 @@ class Issue5402SourceVersionTests : IDisposable {
 
         private func Git(directory string, arguments ...string) string -> Run("git", directory, arguments)
 
-        private func GitRefs(directory string)[]byte -> Encoding.UTF8.GetBytes(
+        private func GitRefs(directory string) []byte -> Encoding.UTF8.GetBytes(
             Git(directory, "for-each-ref", "--sort=refname", "--format=%(refname) %(objectname)")
         )
 

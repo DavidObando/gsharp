@@ -34,10 +34,10 @@ import System.Text
 open class WriteGsharpAssemblyInfoTask : Task {
     /// Gets or sets the `@(AssemblyAttribute)` items to render. Each item's
     /// identity is the attribute type name; its metadata supplies the arguments.
-    private var _assemblyAttributes[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _assemblyAttributes []ITaskItem = Array.Empty[ITaskItem]()!!
 
     @Required
-    prop AssemblyAttributes[]ITaskItem {
+    prop AssemblyAttributes []ITaskItem {
         get {
             return _assemblyAttributes
         }

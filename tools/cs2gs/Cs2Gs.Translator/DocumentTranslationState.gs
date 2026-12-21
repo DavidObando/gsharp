@@ -944,10 +944,10 @@ internal class ProjectedBareContractKeyComparer : IEqualityComparer[
         obj(Pattern ITypeSymbol, TargetTp ITypeParameterSymbol, TargetType ITypeParameterSymbol)
     ) int32 -> HashCode
         .Combine(
-        SymbolEqualityComparer.IncludeNullability.GetHashCode(obj.Pattern),
-        SymbolEqualityComparer.Default.GetHashCode(obj.TargetTp),
-        SymbolEqualityComparer.Default.GetHashCode(obj.TargetType)
-    )
+            SymbolEqualityComparer.IncludeNullability.GetHashCode(obj.Pattern),
+            SymbolEqualityComparer.Default.GetHashCode(obj.TargetTp),
+            SymbolEqualityComparer.Default.GetHashCode(obj.TargetType)
+        )
 
     shared {
         let Instance ProjectedBareContractKeyComparer = ProjectedBareContractKeyComparer()

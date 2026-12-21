@@ -156,9 +156,9 @@ Compute(` + "$arguments" + `)
     func Render_KeepsIndependentOperandFitAllocationsBounded() {
         const operandCount = 512
         let document = Doc.Concat(
-            Enumerable.Range(0, operandCount).Select(
-                (index int32) -> Doc.Concat(Doc.Group(Doc.Text("value")), Doc.HardLine)
-            )
+            Enumerable
+                .Range(0, operandCount)
+                .Select((index int32) -> Doc.Concat(Doc.Group(Doc.Text("value")), Doc.HardLine))
         )
         let expected = string.Concat(Enumerable.Repeat("value\n", operandCount))
         Assert.Equal(expected, Doc.Render(document, MaxLineWidth))
@@ -394,8 +394,8 @@ return 0
         private func WidestToken(line string) int32 -> SyntaxTree
             .ParseTokens(line)
             .Where(
-            (token SyntaxToken) -> (token.Kind is not SyntaxKind.WhitespaceToken and not SyntaxKind.EndOfFileToken)
-        )
+                (token SyntaxToken) -> (token.Kind is not SyntaxKind.WhitespaceToken and not SyntaxKind.EndOfFileToken)
+            )
             .Select((token SyntaxToken) -> token.Text.Length)
             .DefaultIfEmpty()
             .Max()

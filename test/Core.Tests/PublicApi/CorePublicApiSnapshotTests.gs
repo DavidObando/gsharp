@@ -153,15 +153,16 @@ public class SnapshotFixture
         let rendered = RenderPublicApi(fixture.AssemblyPath)
         let baseline = string.Join(
             "\n",
-            rendered.SkipWhile(
-                (line string) -> !line.StartsWith(
-                    "type class GSharp.Core.Tests.PublicApi.SnapshotFixture",
-                    StringComparison.Ordinal
+            rendered
+                .SkipWhile(
+                    (line string) -> !line.StartsWith(
+                        "type class GSharp.Core.Tests.PublicApi.SnapshotFixture",
+                        StringComparison.Ordinal
+                    )
                 )
-            )
                 .TakeWhile(
-                (line string, index int32) -> index == 0 || !line.StartsWith("type ", StringComparison.Ordinal)
-            )
+                    (line string, index int32) -> index == 0 || !line.StartsWith("type ", StringComparison.Ordinal)
+                )
         )
         Assert.Contains(
             "type class GSharp.Core.Tests.PublicApi.SnapshotFixture : System.Object",
@@ -263,7 +264,8 @@ public class SnapshotFixture
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
@@ -291,12 +293,12 @@ public class SnapshotFixture
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
             (
-            if isRequired {
-                " modreq("
-            } else {
-                " modopt("
-            }
-        ) +
+                if isRequired {
+                    " modreq("
+                } else {
+                    " modopt("
+                }
+            ) +
             modifier +
             ")"
 
@@ -450,10 +452,10 @@ public class SnapshotFixture
                 type
                     .GetInterfaceImplementations()
                     .Select(
-                    (i InterfaceImplementationHandle) -> provider.Describe(
-                        reader.GetInterfaceImplementation(i).Interface
+                        (i InterfaceImplementationHandle) -> provider.Describe(
+                            reader.GetInterfaceImplementation(i).Interface
+                        )
                     )
-                )
                     .OrderBy((name string) -> name, StringComparer.Ordinal)
             )
             if supertypes.Count > 0 {
@@ -500,10 +502,10 @@ public class SnapshotFixture
                     parameter
                         .GetConstraints()
                         .Select(
-                        (c GenericParameterConstraintHandle) -> provider.Describe(
-                            reader.GetGenericParameterConstraint(c).Type
+                            (c GenericParameterConstraintHandle) -> provider.Describe(
+                                reader.GetGenericParameterConstraint(c).Type
+                            )
                         )
-                    )
                         .OrderBy((name string) -> name, StringComparer.Ordinal)
                 )
                 let variance = if (flags & GenericParameterAttributes.Covariant) != 0 {
@@ -553,12 +555,12 @@ public class SnapshotFixture
                         }
                     )
                         .Append(
-                        if (field.Attributes & FieldAttributes.InitOnly) != 0 {
-                            " readonly"
-                        } else {
-                            string.Empty
-                        }
-                    )
+                            if (field.Attributes & FieldAttributes.InitOnly) != 0 {
+                                " readonly"
+                            } else {
+                                string.Empty
+                            }
+                        )
                 }
                 line
                     .Append(' ')
@@ -644,12 +646,12 @@ public class SnapshotFixture
                     rendered += " " +
                         parameter.Name +
                         (
-                        if parameter.Default == nil {
-                            string.Empty
-                        } else {
-                            " = " + parameter.Default
-                        }
-                    )
+                            if parameter.Default == nil {
+                                string.Empty
+                            } else {
+                                " = " + parameter.Default
+                            }
+                        )
                     parameters.Add(rendered)
                 }
                 line.Append('(').Append(string.Join(", ", parameters)).Append(')')

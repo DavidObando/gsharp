@@ -2162,7 +2162,7 @@ Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[Nullable
     }
 
     shared {
-        private func CompileVerifyAndRun(source string, name string, additionalReferences[]?string = nil) string {
+        private func CompileVerifyAndRun(source string, name string, additionalReferences []?string = nil) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_6290_${name}_").FullName
             try {
                 let srcPath = Path.Combine(tempDir, "$name.gs")
@@ -2214,12 +2214,12 @@ Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[Nullable
             }
         }
 
-        private func RunCompiler(args[]string) {
+        private func RunCompiler(args []string) {
             let (compileExit, combined) = RunCompilerRaw(args)
             Assert.True(compileExit == 0, "gsc failed:\n$combined")
         }
 
-        private func RunCompilerRaw(args[]string)(ExitCode int32, Output string) {
+        private func RunCompilerRaw(args []string)(ExitCode int32, Output string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out
@@ -2236,7 +2236,7 @@ Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[Nullable
             return (compileExit, "stdout:\n$stdoutWriter\nstderr:\n$stderrWriter")
         }
 
-        private func ReadBridgeMetadata(assemblyPath string)[]string {
+        private func ReadBridgeMetadata(assemblyPath string) []string {
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let reader = pe.GetMetadataReader()
@@ -2255,7 +2255,7 @@ Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[Nullable
             return rows.ToArray()
         }
 
-        private func ReadBridgeGenericConstraints(assemblyPath string)[](
+        private func ReadBridgeGenericConstraints(assemblyPath string) [](
             MethodName string,
             ParamName string,
             ConstraintCount int32
@@ -2282,7 +2282,7 @@ Console.WriteLine("${m.Pick[NullableBox](a, b).Value ?? "nil"},${d.Pick[Nullable
             return rows.ToArray()
         }
 
-        private func ReadBridgeGenericAttributes(assemblyPath string)[]GenericParameterAttributes {
+        private func ReadBridgeGenericAttributes(assemblyPath string) []GenericParameterAttributes {
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let reader = pe.GetMetadataReader()

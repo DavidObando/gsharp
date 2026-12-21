@@ -588,10 +588,10 @@ internal shared class MetadataAccessibility {
                 )
                 let isAsmMeta = !isIvt &&
                     IsResolvedAttribute(
-                    attributeType,
-                    MetadataAttributes.ReflectionNamespace,
-                    MetadataAttributes.AssemblyMetadataName
-                )
+                        attributeType,
+                        MetadataAttributes.ReflectionNamespace,
+                        MetadataAttributes.AssemblyMetadataName
+                    )
                 if !isIvt && !isAsmMeta {
                     continue
                 }

@@ -214,17 +214,17 @@ open class SyncMapTests {
         let writers = Enumerable
             .Range(0, 8)
             .Select(
-            (w int32) -> Task.Run(
-                () -> {
-                    var i = 0
-                    while !stop.Token.IsCancellationRequested {
-                        m.Store("k" + (i % 32).ToString(), i)
-                        m.Delete("k" + ((i + 16) % 32).ToString())
-                        i++
+                (w int32) -> Task.Run(
+                    () -> {
+                        var i = 0
+                        while !stop.Token.IsCancellationRequested {
+                            m.Store("k" + (i % 32).ToString(), i)
+                            m.Delete("k" + ((i + 16) % 32).ToString())
+                            i++
+                        }
                     }
-                }
+                )
             )
-        )
             .ToArray()
         // The guarantee under test: ranging concurrently with writers never
         // throws (no "collection was modified", no corruption).
@@ -248,17 +248,17 @@ open class SyncMapTests {
         let writers = Enumerable
             .Range(0, 8)
             .Select(
-            (w int32) -> Task.Run(
-                () -> {
-                    var i = 0
-                    while !stop.Token.IsCancellationRequested {
-                        m.Store("k" + (i % 32).ToString(), i)
-                        m.Delete("k" + ((i + 16) % 32).ToString())
-                        i++
+                (w int32) -> Task.Run(
+                    () -> {
+                        var i = 0
+                        while !stop.Token.IsCancellationRequested {
+                            m.Store("k" + (i % 32).ToString(), i)
+                            m.Delete("k" + ((i + 16) % 32).ToString())
+                            i++
+                        }
                     }
-                }
+                )
             )
-        )
             .ToArray()
         for var pass = 0; pass < 400; pass++ {
             let len = m.Length()

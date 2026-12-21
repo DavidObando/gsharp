@@ -235,7 +235,7 @@ class Other {
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]EventSubscriptionAccessibilityBinderTests.DiagnosticInfo
+        Diagnostics []EventSubscriptionAccessibilityBinderTests.DiagnosticInfo
     ) : IEquatable[EventSubscriptionAccessibilityBinderTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -344,10 +344,10 @@ namespace EventAccess.Library
                         .Diagnostics
                         .Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
                         .Select(
-                        (
-                            d GSharp.Core.CodeAnalysis.Diagnostic
-                        ) -> EventSubscriptionAccessibilityBinderTests.DiagnosticInfo(d.Id, d.Message)
-                    )
+                            (
+                                d GSharp.Core.CodeAnalysis.Diagnostic
+                            ) -> EventSubscriptionAccessibilityBinderTests.DiagnosticInfo(d.Id, d.Message)
+                        )
                         .ToArray()
                 )
             } finally {
@@ -398,9 +398,8 @@ namespace EventAccess.Library
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft

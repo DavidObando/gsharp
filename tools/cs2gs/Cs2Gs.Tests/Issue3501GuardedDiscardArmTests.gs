@@ -52,7 +52,7 @@ namespace N
     }
 }`
 
-        private func SplitOccurrences(haystack string, needle string)[]string -> haystack.Split(
+        private func SplitOccurrences(haystack string, needle string) []string -> haystack.Split(
             needle,
             StringSplitOptions.None
         )[1 ..]

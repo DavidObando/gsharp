@@ -228,10 +228,10 @@ func Make() Box[int32] { return Box[int32]() }`)
             return compilation
                 .SyntaxTrees
                 .SelectMany(
-                func (tree SyntaxTree) IEnumerable[Diagnostic] {
-                    return tree.Diagnostics
-                }
-            )
+                    func (tree SyntaxTree) IEnumerable[Diagnostic] {
+                        return tree.Diagnostics
+                    }
+                )
                 .Concat(compilation.GlobalScope.Diagnostics)
                 .Concat(compilation.BoundProgram.Diagnostics)
                 .Where((diagnostic Diagnostic) -> diagnostic.IsError)
@@ -247,9 +247,9 @@ func Make() Box[int32] { return Box[int32]() }`)
             id string,
             message string
         ) -> Assert.Contains(
-            diagnostics,
-            (diagnostic Diagnostic) -> diagnostic.Id == id && diagnostic.Message == message
-        )
+                diagnostics,
+                (diagnostic Diagnostic) -> diagnostic.Id == id && diagnostic.Message == message
+            )
 
         private func MakeLocation() TextLocation -> TextLocation(SourceText.From("x"), TextSpan(0, 1))
     }

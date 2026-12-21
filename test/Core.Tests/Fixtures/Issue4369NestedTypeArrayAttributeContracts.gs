@@ -17,7 +17,7 @@ internal class Issue4369NestedTypeArrayAttributeContracts : IDisposable {
     prop Path string -> fixture.AssemblyPath
 
     /// Loads the contract and one subject assembly together.
-    func LoadWith(subjectImage[]uint8)(Contract Assembly, Subject Assembly) {
+    func LoadWith(subjectImage []uint8)(Contract Assembly, Subject Assembly) {
         let assemblies = fixture.LoadTogether(File.ReadAllBytes(fixture.AssemblyPath), subjectImage)
         return (assemblies[0], assemblies[1])
     }

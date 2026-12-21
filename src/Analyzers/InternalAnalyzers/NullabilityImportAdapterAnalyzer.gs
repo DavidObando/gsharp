@@ -879,11 +879,11 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             }
             return ns != nil &&
                 (
-                ns == TranslatorNamespacePrefix || ns.StartsWith(
-                    TranslatorNamespacePrefix + ".",
-                    StringComparison.Ordinal
+                    ns == TranslatorNamespacePrefix || ns.StartsWith(
+                        TranslatorNamespacePrefix + ".",
+                        StringComparison.Ordinal
+                    )
                 )
-            )
         }
 
         private func IsExemptAdapterMember(member Symbol) bool {

@@ -168,7 +168,7 @@ class BuildTaskOptionsDocumentationTests : IDisposable {
         ProvideCommandLineArgs: "true"
     }
 
-    private func Arguments(task BuildTask)[]string {
+    private func Arguments(task BuildTask) []string {
         Assert.True(task.Execute())
         return task.CommandLineArgs.Select[ITaskItem, string]((item ITaskItem) -> item.ItemSpec).ToArray()
     }

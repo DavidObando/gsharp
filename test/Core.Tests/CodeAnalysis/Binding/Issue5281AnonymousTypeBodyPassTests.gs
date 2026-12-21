@@ -57,19 +57,19 @@ func F() int32 {
     }
 
     shared {
-        private func AnonymousNames(program BoundProgram)[]string -> program
+        private func AnonymousNames(program BoundProgram) []string -> program
             .Structs
             .Where((s StructSymbol) -> s.Name.StartsWith("<>AnonymousType", System.StringComparison.Ordinal))
             .Select(
-            (s StructSymbol) -> s.Name + ":" + string.Join(
-                ",",
-                s
-                    .Properties
-                    .Select((p PropertySymbol) -> p.Name)
-                    .Concat(s.Fields.Select((f FieldSymbol) -> f.Name))
-                    .Where((n string) -> !n.Contains('<'))
+                (s StructSymbol) -> s.Name + ":" + string.Join(
+                    ",",
+                    s
+                        .Properties
+                        .Select((p PropertySymbol) -> p.Name)
+                        .Concat(s.Fields.Select((f FieldSymbol) -> f.Name))
+                        .Where((n string) -> !n.Contains('<'))
+                )
             )
-        )
             .ToArray()
 
         private func Parse(fileName string, source string) SyntaxTree -> SyntaxTree.Parse(

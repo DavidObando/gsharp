@@ -80,10 +80,9 @@ class Issue6105CapturingRecursiveDelegateTests {
 }
 System.Console.Write("${Run(true)}|${Run(false)}")`
         Issue5392ConstructedInterfaceMethodDriverTests.CompileVerifyAndRun(
-            source.Replace("__BASE__", baseType + (nullable ? "?" : "")).Replace(
-                "__SELECTION__",
-                nullable ? "choose ? first : nil" : "first"
-            ),
+            source
+                .Replace("__BASE__", baseType + (nullable ? "?" : ""))
+                .Replace("__SELECTION__", nullable ? "choose ? first : nil" : "first"),
             nullable ? "True,False,43,2|True,True,43,2" : "True,False,43,2|True,False,43,2",
             "6105"
         )

@@ -110,9 +110,9 @@ open class SelectWaiterStressTests {
                 }
             )
         }
-        await Task.WhenAll(producers, Task.WhenAll(thieves), Task.WhenAll(selectors)).WaitAsync(
-            SelectWaiterStressTests.Timeout
-        )
+        await Task
+            .WhenAll(producers, Task.WhenAll(thieves), Task.WhenAll(selectors))
+            .WaitAsync(SelectWaiterStressTests.Timeout)
         Assert.Equal(0, duplicates)
         Assert.Equal(Items, seen.Count)
     }

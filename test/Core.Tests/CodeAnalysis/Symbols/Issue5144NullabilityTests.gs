@@ -336,14 +336,16 @@ open class Issue5144NullabilityTests {
             .Emit
             .AssemblyBuilder
             .DefineDynamicAssembly(
-            System.Reflection.AssemblyName("Namesake5144"),
-            System.Reflection.Emit.AssemblyBuilderAccess.Run
-        )
-        let builder = assembly.DefineDynamicModule("Namesake5144").DefineType(
-            "System.Nullable`1",
-            System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Sealed,
-            typeof(ValueType)
-        )
+                System.Reflection.AssemblyName("Namesake5144"),
+                System.Reflection.Emit.AssemblyBuilderAccess.Run
+            )
+        let builder = assembly
+            .DefineDynamicModule("Namesake5144")
+            .DefineType(
+                "System.Nullable`1",
+                System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Sealed,
+                typeof(ValueType)
+            )
         builder.DefineGenericParameters([]string{"T"})
         let namesake = builder.CreateType().MakeGenericType(typeof(int))
         Assert.Equal("System.Nullable`1", namesake.GetGenericTypeDefinition().FullName)
@@ -586,7 +588,7 @@ open class Issue5144NullabilityTests {
     }
 
     shared {
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }

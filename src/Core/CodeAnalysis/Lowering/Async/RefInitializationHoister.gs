@@ -655,11 +655,11 @@ shared class RefInitializationHoister {
             let unwrapped = RefInitializationHoister.UnwrapManagedAddressOfDeref(rhs)
             if !object.ReferenceEquals(unwrapped, rhs) &&
                 !(
-                unwrapped is BoundVariableExpression{Variable: LocalVariableSymbol unwrappedLocal} &&
-                    unwrappedLocal.RefKind != RefKind.None &&
-                    !IsSelfVariable(unwrapped, local) &&
-                    !(sharedSites != nil && TryGetSharedSourceTag(info, unwrapped, out _))
-            ) {
+                    unwrapped is BoundVariableExpression{Variable: LocalVariableSymbol unwrappedLocal} &&
+                        unwrappedLocal.RefKind != RefKind.None &&
+                        !IsSelfVariable(unwrapped, local) &&
+                        !(sharedSites != nil && TryGetSharedSourceTag(info, unwrapped, out _))
+                ) {
                 EmitAssignmentStatements(local, info, unwrapped, syntax, statements, out rebuiltTemplate)
                 return
             }
@@ -766,9 +766,9 @@ shared class RefInitializationHoister {
             }
             if rhs is BoundConditionalExpression condExpr &&
                 (
-                RequiresBranchLowering(info, local, condExpr.WhenTrue) ||
-                    RequiresBranchLowering(info, local, condExpr.WhenFalse)
-            ) {
+                    RequiresBranchLowering(info, local, condExpr.WhenTrue) ||
+                        RequiresBranchLowering(info, local, condExpr.WhenFalse)
+                ) {
                 let cond = RewriteExpression(condExpr.Condition)
                 let trueIsSelf = IsSelfVariable(condExpr.WhenTrue, local)
                 let falseIsSelf = IsSelfVariable(condExpr.WhenFalse, local)
@@ -910,10 +910,10 @@ shared class RefInitializationHoister {
                     BoundAddressOfExpression(condAddr.Syntax, condAddr.WhenTrueOperand)
                 ) ||
                     RequiresBranchLowering(
-                    info,
-                    local,
-                    BoundAddressOfExpression(condAddr.Syntax, condAddr.WhenFalseOperand)
-                )
+                        info,
+                        local,
+                        BoundAddressOfExpression(condAddr.Syntax, condAddr.WhenFalseOperand)
+                    )
             }
             return false
         }
@@ -1359,8 +1359,8 @@ shared class RefInitializationHoister {
                                 prelude,
                                 forceCapture: captureComponents &&
                                     receiverLocation is not BoundVariableExpression{
-                                    Variable: LocalVariableSymbol{IsReadOnly: true, RefKind: RefKind.None}
-                                }
+                                        Variable: LocalVariableSymbol{IsReadOnly: true, RefKind: RefKind.None}
+                                    }
                             )
                         } else {
                             receiverLocation

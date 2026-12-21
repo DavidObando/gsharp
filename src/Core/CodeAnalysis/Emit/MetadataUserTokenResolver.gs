@@ -265,11 +265,11 @@ internal class MetadataUserTokenResolver {
                 }
                 if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
                     !(
-                    MetadataSymbolEmitter.StripModifiersAndAnnotations(
-                        nullableUnderlying
-                    ) is MetadataFunctionPointerTypeSymbol or
-                        FunctionPointerTypeSymbol
-                ) &&
+                        MetadataSymbolEmitter.StripModifiersAndAnnotations(
+                            nullableUnderlying
+                        ) is MetadataFunctionPointerTypeSymbol or
+                            FunctionPointerTypeSymbol
+                    ) &&
                     !MetadataAssignability.IsNonNullableValueType(set, nullableUnderlying) {
                     current = nullableUnderlying
                     continue
@@ -322,9 +322,9 @@ internal class MetadataUserTokenResolver {
             if type is ConstructedMetadataTypeSymbol constructed &&
                 constructed.Definition.Namespace == "System" &&
                 (
-                constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
-                    constructed.Definition.Name.StartsWith("Action`", StringComparison.Ordinal)
-            ) {
+                    constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
+                        constructed.Definition.Name.StartsWith("Action`", StringComparison.Ordinal)
+                ) {
                 slots = constructed.TypeArguments
                 return !slots.IsEmpty
             }

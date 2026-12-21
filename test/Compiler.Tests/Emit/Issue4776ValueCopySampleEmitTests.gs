@@ -162,7 +162,7 @@ True
             }
             let body MethodBody? = main.GetMethodBody()
             Assert.NotNull(body)
-            let il[]?uint8 = body!!.GetILAsByteArray()
+            let il []?uint8 = body!!.GetILAsByteArray()
             Assert.NotNull(il)
             let instructions = IlInstructionReader.Read(il)
             Assert.NotEmpty(instructions)
@@ -174,12 +174,12 @@ True
                     ) == point
                 ) ||
                     (
-                    instruction.OpCode == OpCodes.Newobj &&
-                        main
-                        .Module
-                        .ResolveMethod(BitConverter.ToInt32(il!!, instruction.Offset + instruction.OpCode.Size))
-                        ?.DeclaringType == point
-                )
+                        instruction.OpCode == OpCodes.Newobj &&
+                            main
+                                .Module
+                                .ResolveMethod(BitConverter.ToInt32(il!!, instruction.Offset + instruction.OpCode.Size))
+                                ?.DeclaringType == point
+                    )
             )
             Assert.True(
                 constructions == freshConstructions,

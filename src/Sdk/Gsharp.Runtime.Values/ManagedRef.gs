@@ -18,7 +18,7 @@ abstract class ManagedRef[T] : ManagedLocation[T] {
 
     override func GetHashCode() int32 -> base.GetHashCode()
 
-    private class ArrayLocation(owner[]T, index int32) : ManagedRef[T] {
+    private class ArrayLocation(owner []T, index int32) : ManagedRef[T] {
         private var location ManagedLocationKey?
 
         override func Borrow() ref T {
@@ -44,14 +44,14 @@ abstract class ManagedRef[T] : ManagedLocation[T] {
     }
 
     shared {
-        func FromArray(array[]T, index int32) ManagedRef[T] -> FromArrayNative(array, index)
+        func FromArray(array []T, index int32) ManagedRef[T] -> FromArrayNative(array, index)
 
-        func FromArrayNative(array[]T, index nint) ManagedRef[T] {
+        func FromArrayNative(array []T, index nint) ManagedRef[T] {
             CheckArray(array, index)
             return ArrayLocation(array, int32(index))
         }
 
-        internal func CheckArray(array[]T, index nint) {
+        internal func CheckArray(array []T, index nint) {
             ArgumentNullException.ThrowIfNull(array, paramName: "array")
             if !array.GetType().Equals(typeof([]T)) {
                 throw ArrayTypeMismatchException()

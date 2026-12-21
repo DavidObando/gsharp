@@ -16,7 +16,7 @@ import System.Runtime.InteropServices
 /// over imported metadata symbols (ADR-0209 §7 Q4, Q5, Q15).
 /// @remarks Never invokes reflection `Type.IsAssignableFrom` or throws on open definitions or missing types.
 internal shared class MetadataAssignability {
-    private let SzArrayGenericInterfaceNames[]string = []string{
+    private let SzArrayGenericInterfaceNames []string = []string{
         "System.Collections.Generic.IList`1",
         "System.Collections.Generic.ICollection`1",
         "System.Collections.Generic.IEnumerable`1",
@@ -315,13 +315,13 @@ internal shared class MetadataAssignability {
         if a is ArrayTypeSymbol fixedA && b is ArrayTypeSymbol fixedB {
             return fixedA.Length == fixedB.Length &&
                 AreStructurallyEqualNormalized(
-                set,
-                fixedA.ElementType,
-                fixedB.ElementType,
-                context,
-                &visits,
-                &equalPairs
-            )
+                    set,
+                    fixedA.ElementType,
+                    fixedB.ElementType,
+                    context,
+                    &visits,
+                    &equalPairs
+                )
         }
         if a is PointerTypeSymbol ptrA && b is PointerTypeSymbol ptrB {
             return AreStructurallyEqualNormalized(

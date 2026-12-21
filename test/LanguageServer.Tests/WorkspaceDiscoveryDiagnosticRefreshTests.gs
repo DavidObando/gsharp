@@ -135,9 +135,10 @@ class Example {
                         )
                         Assert.Equal(
                             name,
-                            BoundSemantics.GetImportedMemberMetadata(
-                                BoundSemantics.GetImportedSymbol(currentCompilation, currentToken)
-                            )
+                            BoundSemantics
+                                .GetImportedMemberMetadata(
+                                    BoundSemantics.GetImportedSymbol(currentCompilation, currentToken)
+                                )
                                 ?.Name
                         )
                         Assert.Contains(snapshot.SyntaxTree, compilation.SyntaxTrees)
@@ -425,9 +426,8 @@ class Example {
             using let doc = JsonDocument.Parse("{}")
             server.Initialized(doc.RootElement.Clone())
             await discoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(10))
-            let symbols = await server.DocumentSymbolAsync(
-                DocumentSymbolParams{TextDocument: TextDocumentIdentifier{Uri: uri}}
-            )
+            let symbols = await server
+                .DocumentSymbolAsync(DocumentSymbolParams{TextDocument: TextDocumentIdentifier{Uri: uri}})
                 .WaitAsync(TimeSpan.FromSeconds(10))
             Assert.NotEmpty(symbols)
         } finally {

@@ -124,7 +124,7 @@ value.Value = 9
         Assert.False(File.Exists(Path.Combine(fixture.Directory, "RejectedMemberWrite.dll")))
     }
 
-    private func ConsoleBytes(value string)[]uint8 {
+    private func ConsoleBytes(value string) []uint8 {
         return Encoding.UTF8.GetBytes(value.Replace("\n", Environment.NewLine, StringComparison.Ordinal))
     }
 }

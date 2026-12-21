@@ -127,11 +127,10 @@ import System.Threading.Tasks
                 .TypeDefinitions
                 .Select(metadata.GetTypeDefinition)
                 .Single(
-                (type TypeDefinition) -> metadata.GetString(type.Name).StartsWith(
-                    "<Values>d__",
-                    StringComparison.Ordinal
+                    (type TypeDefinition) -> metadata
+                        .GetString(type.Name)
+                        .StartsWith("<Values>d__", StringComparison.Ordinal)
                 )
-            )
             let methods = stateMachine
                 .GetMethods()
                 .Select(metadata.GetMethodDefinition)
@@ -358,7 +357,7 @@ open class ExplicitBase {
 class ExplicitLeaf : ExplicitBase, ISelected {
     private func (ISelected) Chosen() int32 { return 2 }
     private prop (ISelected) Token int32 -> 2
-}`, referenceAssembly bool = false)[]uint8 {
+}`, referenceAssembly bool = false) []uint8 {
             using let stream = MemoryStream()
             using let referenceStream = MemoryStream()
             let tree = GSharpSyntaxTree.Parse(GSharpSourceText.From(source))
@@ -384,7 +383,7 @@ class ExplicitLeaf : ExplicitBase, ISelected {
             }
         }
 
-        private func EmitCSharp()[]uint8 {
+        private func EmitCSharp() []uint8 {
             using let stream = MemoryStream()
             let trustedAssemblies string? = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
             let references = cast[[]?MetadataReference](
@@ -410,18 +409,18 @@ class ExplicitLeaf : ExplicitBase, ISelected {
                     result
                         .Diagnostics
                         .Where(
-                        (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
-                            .CodeAnalysis
-                            .DiagnosticSeverity
-                            .Error
-                    )
+                            (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                                .CodeAnalysis
+                                .DiagnosticSeverity
+                                .Error
+                        )
                         .Select((d Microsoft.CodeAnalysis.Diagnostic) -> d.ToString())
                 )
             )
             return stream.ToArray()
         }
 
-        private func FindMethod(image[]uint8, typeName string, methodName string) MethodAttributes {
+        private func FindMethod(image []uint8, typeName string, methodName string) MethodAttributes {
             using let stream = MemoryStream(image)
             using let peReader = PEReader(stream)
             let metadata = peReader.GetMetadataReader()

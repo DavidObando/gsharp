@@ -95,10 +95,10 @@ namespace Contracts {
         let callbacks = fixture.Load().GetType("Contracts.Callbacks")!!
         let runtimeAccepts = accepted ||
             (
-            layout == "LayoutKind.Sequential, CharSet = CharSet.Auto" && RuntimeInformation.IsOSPlatform(
-                OSPlatform.Windows
+                layout == "LayoutKind.Sequential, CharSet = CharSet.Auto" && RuntimeInformation.IsOSPlatform(
+                    OSPlatform.Windows
+                )
             )
-        )
         for probe in[]string{"ProbeParam", "ProbeReturn"} {
             let outcome = callbacks.GetMethod(probe)!!.Invoke(nil, nil)
             if runtimeAccepts {
@@ -1142,7 +1142,7 @@ unsafe func Main() {
     }
 
     shared {
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "UnmanagedPointer",
             "StackUnexpected",
             "StackByRef",

@@ -391,7 +391,7 @@ internal shared class ImportedExtensionBlockMetadata {
         if holderType.IsNested || !holderType.IsAbstract || !holderType.IsSealed || holderType.IsGenericTypeDefinition {
             return ImportedExtensionBlockMembers.Empty
         }
-        var nestedTypes[]Type
+        var nestedTypes []Type
         try {
             nestedTypes = holderType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -416,9 +416,9 @@ internal shared class ImportedExtensionBlockMetadata {
         groupingTypes.Sort((left Type, right Type) -> left.MetadataToken.CompareTo(right.MetadataToken))
         let staticMethods = ClrTypeUtilities
             .SafeGetMethods(
-            holderType,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
-        )
+                holderType,
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+            )
             .OrderBy((m MethodInfo) -> m.MetadataToken)
             .ToArray()
         let instancePropsByName = Dictionary[string, List[ImportedExtensionProperty]](StringComparer.Ordinal)
@@ -550,9 +550,9 @@ internal shared class ImportedExtensionBlockMetadata {
                         extraInstanceMethods.Add(impl)
                     }
                 }
-                for unavailableMethod in ClrTypeUtilities.GetUnavailableDeclaredMethods(grouping, AllDeclared).OrderBy(
-                    (m MethodInfo) -> m.MetadataToken
-                ) {
+                for unavailableMethod in ClrTypeUtilities
+                    .GetUnavailableDeclaredMethods(grouping, AllDeclared)
+                    .OrderBy((m MethodInfo) -> m.MetadataToken) {
                     if unavailableMethod.IsSpecialName {
                         continue
                     }
@@ -572,9 +572,9 @@ internal shared class ImportedExtensionBlockMetadata {
                         )
                     )
                 }
-                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(grouping, AllDeclared).OrderBy(
-                    (p PropertyInfo) -> p.MetadataToken
-                ) {
+                for unavailableProp in ClrTypeUtilities
+                    .GetUnavailableDeclaredProperties(grouping, AllDeclared)
+                    .OrderBy((p PropertyInfo) -> p.MetadataToken) {
                     let skelGet MethodInfo? = unavailableProp.GetGetMethod(nonPublic: true)
                     let skelSet MethodInfo? = unavailableProp.GetSetMethod(nonPublic: true)
                     let primaryAccessor MethodInfo? = skelGet ?? skelSet
@@ -685,11 +685,11 @@ internal shared class ImportedExtensionBlockMetadata {
                     ExtensionMarkerAttributeName
                 ) ??
                     TryReadMetadataStringAttribute(
-                    module,
-                    primaryAccessor.Handle,
-                    ExtensionAttributeNamespace,
-                    ExtensionMarkerAttributeName
-                )
+                        module,
+                        primaryAccessor.Handle,
+                        ExtensionAttributeNamespace,
+                        ExtensionMarkerAttributeName
+                    )
                 if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
                     continue
                 }
@@ -944,7 +944,7 @@ internal shared class ImportedExtensionBlockMetadata {
 
     private func ReadMarkerMethods(groupingType Type) Dictionary[string, MethodInfo] {
         let markers = Dictionary[string, MethodInfo](StringComparer.Ordinal)
-        var nested[]Type
+        var nested []Type
         try {
             nested = groupingType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -963,7 +963,7 @@ internal shared class ImportedExtensionBlockMetadata {
     }
 
     private func FindLoweredImplementation(
-        staticMethods[]MethodInfo,
+        staticMethods []MethodInfo,
         groupingArity int32,
         markerMethod MethodInfo,
         skeletonMethod MethodInfo,
@@ -1000,7 +1000,7 @@ internal shared class ImportedExtensionBlockMetadata {
             if candidateArity != expectedGenericArity {
                 continue
             }
-            var candidateParams[]ParameterInfo
+            var candidateParams []ParameterInfo
             try {
                 candidateParams = candidate.GetParameters()
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -1030,13 +1030,13 @@ internal shared class ImportedExtensionBlockMetadata {
             }
             if useRawMetadataForFnPtr &&
                 TryMatchReflectionMetadataSignature(
-                skeletonMethod,
-                markerMethod,
-                candidate,
-                groupingArity,
-                isStatic,
-                out var rawMatched
-            ) {
+                    skeletonMethod,
+                    markerMethod,
+                    candidate,
+                    groupingArity,
+                    isStatic,
+                    out var rawMatched
+                ) {
                 if rawMatched {
                     return candidate
                 }
@@ -1044,10 +1044,10 @@ internal shared class ImportedExtensionBlockMetadata {
             }
             if !isStatic &&
                 !ReflectionSignatureTypesMatch(
-                ClrNullability.GetSignatureType(markerParams[0]),
-                ClrNullability.GetSignatureType(candidateParams[0]),
-                groupingArity
-            ) {
+                    ClrNullability.GetSignatureType(markerParams[0]),
+                    ClrNullability.GetSignatureType(candidateParams[0]),
+                    groupingArity
+                ) {
                 continue
             }
             var paramsMatch = true
@@ -1124,10 +1124,9 @@ internal shared class ImportedExtensionBlockMetadata {
             }
             if !isStatic {
                 let markerHandle = MetadataTokens.MethodDefinitionHandle(markerMethod.MetadataToken & 0xffffff)
-                let markerSig = reader.GetMethodDefinition(markerHandle).DecodeSignature(
-                    provider,
-                    (IsSkeleton: true, GroupingArity: groupingArity)
-                )
+                let markerSig = reader
+                    .GetMethodDefinition(markerHandle)
+                    .DecodeSignature(provider, (IsSkeleton: true, GroupingArity: groupingArity))
                 if markerSig.ParameterTypes.Length != 1 || !string.Equals(
                     markerSig.ParameterTypes[0],
                     candSig.ParameterTypes[0],
@@ -1177,7 +1176,8 @@ internal shared class ImportedExtensionBlockMetadata {
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         func GetSZArrayType(elementType string) string -> elementType + "[]"
 
@@ -1341,7 +1341,7 @@ internal shared class ImportedExtensionBlockMetadata {
         return ClrTypeUtilities.AreSame(sLeaf, iLeaf)
     }
 
-    private func SafeGetFunctionPointerCallingConventions(type Type)[]Type {
+    private func SafeGetFunctionPointerCallingConventions(type Type) []Type {
         try {
             return type.GetFunctionPointerCallingConventions()
         } catch (ex Exception) when ex is InvalidOperationException or NotSupportedException {

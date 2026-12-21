@@ -112,7 +112,7 @@ internal shared class ClosedTypeMetadata {
 
     /// Decodes an `IsClosedTypeAttribute` custom attribute blob and extracts `DerivedTypes` type names when present.
     internal func TryDecodeDerivedTypesBlob(
-        blob[]uint8,
+        blob []uint8,
         out hasDerivedTypesProperty bool,
         out derivedTypeNames ImmutableArray[string]
     ) bool {
@@ -301,7 +301,7 @@ internal shared class ClosedTypeMetadata {
         }
     }
 
-    private func GetAssemblyTypesSafe(assembly Assembly, out isComplete bool)[]Type {
+    private func GetAssemblyTypesSafe(assembly Assembly, out isComplete bool) []Type {
         isComplete = true
         try {
             return assembly.GetTypes()
@@ -432,7 +432,7 @@ internal shared class ClosedTypeMetadata {
         }
     }
 
-    private func TryReadSerString(blob[]uint8, ref pos int32, out value string?) bool {
+    private func TryReadSerString(blob []uint8, ref pos int32, out value string?) bool {
         value = nil
         if pos >= blob.Length {
             return false
@@ -452,7 +452,7 @@ internal shared class ClosedTypeMetadata {
         return true
     }
 
-    private func TryReadCompressedUInt32(blob[]uint8, ref pos int32, out value uint32) bool {
+    private func TryReadCompressedUInt32(blob []uint8, ref pos int32, out value uint32) bool {
         value = 0
         if pos >= blob.Length {
             return false

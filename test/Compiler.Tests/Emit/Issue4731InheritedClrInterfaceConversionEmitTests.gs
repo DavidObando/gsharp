@@ -78,12 +78,12 @@ public func Probe() int32 {
                 .Read(Assert.IsType[[]uint8](body.GetILAsByteArray()))
                 .Where((instruction IlInstruction) -> instruction.OpCode == OpCodes.Callvirt)
                 .Select(
-                (instruction IlInstruction) -> dispatch.Module.ResolveMethod(
-                    instruction.MetadataToken.GetValueOrDefault(),
-                    nil,
-                    dispatch.GetGenericArguments()
+                    (instruction IlInstruction) -> dispatch.Module.ResolveMethod(
+                        instruction.MetadataToken.GetValueOrDefault(),
+                        nil,
+                        dispatch.GetGenericArguments()
+                    )
                 )
-            )
                 .OfType[MethodInfo](),
             (method MethodInfo) -> method.Name == "Choose"
         )
@@ -142,12 +142,12 @@ public func Probe() int32 {
                 .Read(Assert.IsType[[]uint8](body.GetILAsByteArray()))
                 .Where((instruction IlInstruction) -> instruction.OpCode == OpCodes.Call)
                 .Select(
-                (instruction IlInstruction) -> open_.Module.ResolveMethod(
-                    instruction.MetadataToken.GetValueOrDefault(),
-                    nil,
-                    open_.GetGenericArguments()
+                    (instruction IlInstruction) -> open_.Module.ResolveMethod(
+                        instruction.MetadataToken.GetValueOrDefault(),
+                        nil,
+                        open_.GetGenericArguments()
+                    )
                 )
-            )
                 .OfType[MethodInfo](),
             (method MethodInfo) -> method.Name == "Count"
         )
@@ -231,10 +231,10 @@ public func Probe() int32 {
             .Read(Assert.IsType[[]uint8](body.GetILAsByteArray()))
             .Where((instruction IlInstruction) -> instruction.OpCode == OpCodes.Call)
             .Select(
-            (instruction IlInstruction) -> navigation.Module.ResolveMethod(
-                instruction.MetadataToken.GetValueOrDefault()
+                (instruction IlInstruction) -> navigation.Module.ResolveMethod(
+                    instruction.MetadataToken.GetValueOrDefault()
+                )
             )
-        )
             .OfType[MethodInfo]()
             .ToArray()
         let include = Assert.Single(calls, (method MethodInfo) -> method.Name == "IncludeChild")
@@ -433,9 +433,9 @@ public func CountCalls() int32 {
         let mergeBody = Assert.IsAssignableFrom[MethodBody](merge.GetMethodBody())
         Assert.Equal(
             2,
-            IlInstructionReader.Read(Assert.IsType[[]uint8](mergeBody.GetILAsByteArray())).Count(
-                (instruction IlInstruction) -> instruction.OpCode == OpCodes.Castclass
-            )
+            IlInstructionReader
+                .Read(Assert.IsType[[]uint8](mergeBody.GetILAsByteArray()))
+                .Count((instruction IlInstruction) -> instruction.OpCode == OpCodes.Castclass)
         )
     }
 
@@ -500,10 +500,10 @@ public func Probe() int32 {
                 instructions
                     .Where((instruction IlInstruction) -> instruction.OpCode == OpCodes.Call)
                     .Select(
-                    (instruction IlInstruction) -> method.Module.ResolveMethod(
-                        instruction.MetadataToken.GetValueOrDefault()
+                        (instruction IlInstruction) -> method.Module.ResolveMethod(
+                            instruction.MetadataToken.GetValueOrDefault()
+                        )
                     )
-                )
                     .OfType[MethodInfo](),
                 (callee MethodInfo) -> callee.DeclaringType == typeof(Enumerable) && callee.Name == "SequenceEqual"
             )
@@ -551,8 +551,8 @@ sealed class Sample : IContract
 }`)}, ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                    (path string) -> MetadataReference.CreateFromFile(path)
+                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
@@ -843,7 +843,7 @@ class Matrix {
             let rows = Assert.IsAssignableFrom[IEnumerable[[]object]](FindMethod(assembly, name).Invoke(nil, nil))
             Assert.Equal(
                 Enumerable.Repeat("one", count),
-                rows.Select((row[]object) -> Assert.IsType[string](Assert.Single(row)))
+                rows.Select((row []object) -> Assert.IsType[string](Assert.Single(row)))
             )
             let state = Assert.Single(
                 assembly.GetTypes(),
@@ -863,15 +863,15 @@ class Matrix {
                 IlInstructionReader
                     .Read(bytes)
                     .Where(
-                    (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
-                        instruction.OpCode == OpCodes.Callvirt
-                )
+                        (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
+                            instruction.OpCode == OpCodes.Callvirt
+                    )
                     .Where((instruction IlInstruction) -> (instruction.MetadataToken != nil))
                     .Select(
-                    (instruction IlInstruction) -> moveNext.Module.ResolveMethod(
-                        instruction.MetadataToken.GetValueOrDefault()
+                        (instruction IlInstruction) -> moveNext.Module.ResolveMethod(
+                            instruction.MetadataToken.GetValueOrDefault()
+                        )
                     )
-                )
                     .OfType[MethodInfo](),
                 (method MethodInfo) -> method.DeclaringType == typeof(Enumerable) && method.Name == producer
             )
@@ -974,9 +974,9 @@ func Convert(value ` + "$sourceType" + `) ` + "$targetType" + ` -> ` + "$express
                 []SyntaxTree{
                     CSharpSyntaxTree.ParseText(Issue4731InheritedClrInterfaceConversionEmitTests.ContractSource)
                 },
-                ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                    (path string) -> MetadataReference.CreateFromFile(path)
-                ),
+                ReferenceResolver
+                    .HostTrustedPlatformAssemblyPaths()
+                    .Select((path string) -> MetadataReference.CreateFromFile(path)),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             using let stream = File.Create(AssemblyPath)
@@ -1012,7 +1012,8 @@ func Convert(value ` + "$sourceType" + `) ` + "$targetType" + ` -> ` + "$express
                         "/out:" + outputPath,
                         sourcePath
                     }
-                        .Concat(additionalReferences.Select((path string) -> ("/r:" + path))).ToArray()
+                        .Concat(additionalReferences.Select((path string) -> ("/r:" + path)))
+                        .ToArray()
                 )
             } finally {
                 Console.SetOut(previousOut)

@@ -826,7 +826,7 @@ class BadTarget {}
         Assert.True(resolver.TryResolveType("TieOrd5144.Phantom`1", out var clrPhantomOpen))
         Assert.True(resolver.TryResolveType("System.Object", out var clrObject))
 
-        let emitWithPhantom = func (useHandleBacked bool)[]uint8 {
+        let emitWithPhantom = func (useHandleBacked bool) []uint8 {
             let outerT = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None){
                 IsMethodTypeParameter = true
             }
@@ -913,7 +913,7 @@ class BadTarget {}
         let mlcBytes = emitWithPhantom(false)
         let handlesBytes = emitWithPhantom(true)
 
-        let readLambdaHostGenericParamNames = func (peBytes[]uint8) List[string] {
+        let readLambdaHostGenericParamNames = func (peBytes []uint8) List[string] {
             using let pe = PEReader(MemoryStream(peBytes))
             let reader = pe.GetMetadataReader()
             for th in reader.TypeDefinitions {
@@ -1128,14 +1128,14 @@ class BadTarget {}
             witnessSource string,
             assemblyName string
         )(MlcBytes[]uint8, HandlesBytes[]uint8) {
-            var mlcBytes[]uint8
+            var mlcBytes []uint8
             {
                 using let mlcOverride = MetadataModel.Override(MetadataModelMode.Mlc)
                 using let resolver = ReferenceResolver.WithReferences([]string{referencePath})
                 mlcBytes = EmitDeterministicBytes(source, resolver, assemblyName)
             }
-            var handlesBytes[]uint8
-            var witnessBytes[]uint8
+            var handlesBytes []uint8
+            var witnessBytes []uint8
             {
                 using let handlesOverride = MetadataModel.Override(MetadataModelMode.Handles)
                 using let resolver = ReferenceResolver.WithReferences([]string{referencePath})
@@ -1143,7 +1143,7 @@ class BadTarget {}
                 handlesBytes = EmitDeterministicBytes(source, resolver, assemblyName)
                 witnessBytes = EmitDeterministicBytes(witnessSource, resolver, assemblyName)
             }
-            var compareBytes[]uint8
+            var compareBytes []uint8
             {
                 using let compareOverride = MetadataModel.Override(MetadataModelMode.Compare)
                 using let measurements = CompilationMeasurements.Start("parity-6h")
@@ -1162,7 +1162,7 @@ class BadTarget {}
             return (mlcBytes, handlesBytes)
         }
 
-        private func EmitDeterministicBytes(source string, resolver ReferenceResolver, assemblyName string)[]uint8 {
+        private func EmitDeterministicBytes(source string, resolver ReferenceResolver, assemblyName string) []uint8 {
             let tree = SyntaxTree.Parse(SourceText.From(source, "$assemblyName.gs"))
             using let compilation = Compilation(resolver, ownsReferences: false, tree)
             using let stream = MemoryStream()
@@ -1180,7 +1180,7 @@ class BadTarget {}
             return stream.ToArray()
         }
 
-        private func CollectCachedDelegateFieldNames(peBytes[]uint8) List[string] {
+        private func CollectCachedDelegateFieldNames(peBytes []uint8) List[string] {
             using let pe = PEReader(MemoryStream(peBytes))
             let reader = pe.GetMetadataReader()
             let names = List[string]()
@@ -1194,7 +1194,7 @@ class BadTarget {}
             return names
         }
 
-        private func CollectTypeRefFullNames(peBytes[]uint8) List[string] {
+        private func CollectTypeRefFullNames(peBytes []uint8) List[string] {
             using let pe = PEReader(MemoryStream(peBytes))
             let reader = pe.GetMetadataReader()
             let names = List[string]()
@@ -1213,7 +1213,7 @@ class BadTarget {}
             return names
         }
 
-        private func CountCustomAttributesByTypeName(peBytes[]uint8, typeName string, attrTypeName string) int32 {
+        private func CountCustomAttributesByTypeName(peBytes []uint8, typeName string, attrTypeName string) int32 {
             using let pe = PEReader(MemoryStream(peBytes))
             let reader = pe.GetMetadataReader()
             var count = 0
@@ -1239,10 +1239,10 @@ class BadTarget {}
         }
 
         private func GetFirstCustomAttributeBlobByTypeName(
-            peBytes[]uint8,
+            peBytes []uint8,
             typeName string,
             attrTypeName string
-        )[]uint8 {
+        ) []uint8 {
             using let pe = PEReader(MemoryStream(peBytes))
             let reader = pe.GetMetadataReader()
             for th in reader.TypeDefinitions {

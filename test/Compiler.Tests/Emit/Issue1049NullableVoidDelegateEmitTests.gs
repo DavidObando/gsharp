@@ -78,13 +78,16 @@ class C {
     shared {
         private func FindField(asm Assembly, ns string, typeName string, fieldName string) FieldInfo? {
             let full = ns + "." + typeName
-            let type Type? = asm.GetType(full, throwOnError: false) ?? asm.GetTypes().FirstOrDefault(
-                (t Type) -> string.Equals(t.Namespace, ns, StringComparison.Ordinal) && string.Equals(
-                    t.Name,
-                    typeName,
-                    StringComparison.Ordinal
-                )
-            )
+            let type Type? = asm.GetType(full, throwOnError: false) ??
+                asm
+                    .GetTypes()
+                    .FirstOrDefault(
+                        (t Type) -> string.Equals(t.Namespace, ns, StringComparison.Ordinal) && string.Equals(
+                            t.Name,
+                            typeName,
+                            StringComparison.Ordinal
+                        )
+                    )
             Assert.NotNull(type)
             let field FieldInfo? = type!!.GetField(
                 fieldName,

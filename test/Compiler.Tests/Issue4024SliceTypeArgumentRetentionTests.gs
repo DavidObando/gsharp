@@ -168,7 +168,7 @@ open class Issue4024SliceTypeArgumentRetentionTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func ALegitimateSliceGeneric_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ALegitimateSliceGeneric_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4024_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -192,7 +192,7 @@ open class Issue4024SliceTypeArgumentRetentionTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("InteropCases")
-    func AMetadataRecoveredArray_StaysLenient(name string, source string, expectedLines[]string) {
+    func AMetadataRecoveredArray_StaysLenient(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4024_interop_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -997,16 +997,15 @@ func main2() {
 main2()`, []string{"5"}}
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

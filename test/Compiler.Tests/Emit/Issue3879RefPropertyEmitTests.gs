@@ -386,11 +386,11 @@ public class Holder {
             let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             return library.GetType("Repro.Holder") ??
                 throw InvalidOperationException(
-                "Repro.Holder is missing from the emitted assembly: " + string.Join(
-                    ", ",
-                    library.GetTypes().Select((t Type) -> t.FullName)
+                    "Repro.Holder is missing from the emitted assembly: " + string.Join(
+                        ", ",
+                        library.GetTypes().Select((t Type) -> t.FullName)
+                    )
                 )
-            )
         }
 
         private func AssertRejected(source string, expectedDiagnostic string, testName string) {
@@ -479,7 +479,7 @@ public class Holder {
         private func CompileTo(source string, outputPath string, target string)(ExitCode int32, Diagnostics string) {
             let sourcePath = Path.Combine(Path.GetDirectoryName(outputPath)!!, "test.gs")
             File.WriteAllText(sourcePath, source)
-            let args[]string = []string{"/out:" + outputPath, target, "/targetframework:net10.0", sourcePath}
+            let args []string = []string{"/out:" + outputPath, target, "/targetframework:net10.0", sourcePath}
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let previousOut = Console.Out

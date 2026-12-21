@@ -2212,7 +2212,8 @@ open class Issue5144ConversionHandleBackedTests {
         )
         Assert.True(Conversion.Classify(metaListInt, SequenceTypeSymbol.Get(TypeSymbol.Int32)).IsImplicit)
         Assert.True(
-            Conversion.Classify(metaListStr, SequenceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.String)))
+            Conversion
+                .Classify(metaListStr, SequenceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.String)))
                 .IsImplicit
         )
         Assert.False(Conversion.Classify(metaListNullStr, SequenceTypeSymbol.Get(TypeSymbol.String)).IsImplicit)
@@ -2790,7 +2791,8 @@ open class Issue5144ConversionHandleBackedTests {
         Assert.False(Conversion.Classify(fakeInt32Class, TypeSymbol.Int64).Exists)
         Assert.False(Conversion.Classify(TypeSymbol.Int32, fakeInt32Class).Exists)
         Assert.False(
-            Conversion.Classify(NullableTypeSymbol.Get(fakeInt16Struct), NullableTypeSymbol.Get(TypeSymbol.Int64))
+            Conversion
+                .Classify(NullableTypeSymbol.Get(fakeInt16Struct), NullableTypeSymbol.Get(TypeSymbol.Int64))
                 .Exists
         )
         Assert.False(Conversion.Classify(colorEnum, fakeInt32Class).Exists)
@@ -3540,11 +3542,13 @@ open class Issue5144ConversionHandleBackedTests {
             TypeSymbol.Void
         )
         Assert.True(
-            Conversion.Classify(reordered.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.None), metaUnmanaged)
+            Conversion
+                .Classify(reordered.WithRefKinds(ImmutableArray.Create(RefKind.In), RefKind.None), metaUnmanaged)
                 .IsImplicit
         )
         Assert.False(
-            Conversion.Classify(reordered.WithRefKinds(ImmutableArray.Create(RefKind.Out), RefKind.None), metaUnmanaged)
+            Conversion
+                .Classify(reordered.WithRefKinds(ImmutableArray.Create(RefKind.Out), RefKind.None), metaUnmanaged)
                 .IsImplicit
         )
     }
@@ -3576,7 +3580,7 @@ open class Issue5144ConversionHandleBackedTests {
             return program
         }
 
-        private func EmitLibraryBytes(source string, assemblyName string)[]uint8 {
+        private func EmitLibraryBytes(source string, assemblyName string) []uint8 {
             using let resolver = ReferenceResolver.Default()
             let program = BindProgram(source, resolver)
             using let ms = MemoryStream()
@@ -3584,7 +3588,7 @@ open class Issue5144ConversionHandleBackedTests {
             return ms.ToArray()
         }
 
-        private func BuildImageSetWithLibraries(libraryBytes[][]uint8) ReferenceImageSet {
+        private func BuildImageSetWithLibraries(libraryBytes [][]uint8) ReferenceImageSet {
             using let mode = MetadataModel.Override(MetadataModelMode.Handles)
             using let defaultResolver = SampleReferences.CreateResolver()
             let hostSet = defaultResolver.ImageSet!!
@@ -3669,7 +3673,7 @@ open class Issue5144ConversionHandleBackedTests {
             return sb.ToString()
         }
 
-        private func BuildModReqInReturnDelegateAssembly(assemblyName string)[]uint8 {
+        private func BuildModReqInReturnDelegateAssembly(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -3785,7 +3789,7 @@ open class Issue5144ConversionHandleBackedTests {
             return opcodes
         }
 
-        private func GetIlOperandByteLength(op ILOpCode, il[]uint8, offset int32) int32 {
+        private func GetIlOperandByteLength(op ILOpCode, il []uint8, offset int32) int32 {
             if op == ILOpCode.Switch {
                 let count = BitConverter.ToInt32(il, offset)
                 return 4 + count * 4

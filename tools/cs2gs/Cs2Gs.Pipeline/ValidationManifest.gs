@@ -181,9 +181,9 @@ class ValidationManifest {
         context.ProjectReferences.AddRange(DeclaredProjectItems.Read(context.App.ProjectPath, "ProjectReference"))
         if context.Options.EvaluatedProjectReferences != nil && !string.IsNullOrEmpty(context.App.ProjectPath) &&
             context.Options.EvaluatedProjectReferences!!.TryGetValue(
-            Path.GetFullPath(context.App.ProjectPath),
-            out var evaluatedReferencePaths
-        ) {
+                Path.GetFullPath(context.App.ProjectPath),
+                out var evaluatedReferencePaths
+            ) {
             context.EvaluatedProjectReferencePaths.Clear()
             for evaluatedReferencePath in evaluatedReferencePaths {
                 if !string.IsNullOrEmpty(evaluatedReferencePath) {
@@ -421,12 +421,11 @@ class ValidationManifest {
             let path string? = Normalize(original)
             if string.IsNullOrEmpty(root) ||
                 !(
-                root.StartsWith("/", StringComparison.Ordinal) ||
-                    (root.Length > 2 && char.IsLetter(root[0]) && root[1] == ':' && root[2] == '/')
-            ) ||
-                root.Contains('\u0000', StringComparison.Ordinal) || root.Split('/').Any(
-                (segment string) -> segment == "." || segment == ".."
-            ) ||
+                    root.StartsWith("/", StringComparison.Ordinal) ||
+                        (root.Length > 2 && char.IsLetter(root[0]) && root[1] == ':' && root[2] == '/')
+                ) ||
+                root.Contains('\u0000', StringComparison.Ordinal) ||
+                root.Split('/').Any((segment string) -> segment == "." || segment == "..") ||
                 !path!!.StartsWith(prefix, ProducingPathComparison(root)) {
                 throw InvalidOperationException(
                     "Validation source '$original' is outside producing corpus '$producingRoot'."
@@ -449,9 +448,8 @@ class ValidationManifest {
 
         private func ValidateRelativePath(relative string?) {
             if string.IsNullOrEmpty(relative) || relative.StartsWith("/", StringComparison.Ordinal) ||
-                relative.Contains(':', StringComparison.Ordinal) || relative.Split('/').Any(
-                (segment string) -> segment == "" || segment == "." || segment == ".."
-            ) {
+                relative.Contains(':', StringComparison.Ordinal) ||
+                relative.Split('/').Any((segment string) -> segment == "" || segment == "." || segment == "..") {
                 throw InvalidOperationException("Invalid corpus-relative validation path '$relative'.")
             }
         }

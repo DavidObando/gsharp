@@ -229,10 +229,12 @@ class Sequences {
         Assert.Equal("T", typeParams[0].Name)
         // It must implement IEnumerable<T> closed over its own type
         // parameter (Var(0)), NOT over Object.
-        let implementsIEnumerableOfT = smType.GetInterfaces().Any(
-            (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
-                i.GetGenericArguments()[0] == typeParams[0]
-        )
+        let implementsIEnumerableOfT = smType
+            .GetInterfaces()
+            .Any(
+                (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
+                    i.GetGenericArguments()[0] == typeParams[0]
+            )
         Assert.True(
             implementsIEnumerableOfT,
             "State machine '${smType.FullName}' must implement IEnumerable<!0> (its own VAR(0)), not IEnumerable<object>."

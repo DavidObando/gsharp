@@ -51,9 +51,9 @@ unsafe func Run(sink Sink) {
         Assert.Equal(TextSpan(source.LastIndexOf("&first", StringComparison.Ordinal), 1), error.Location.Span)
         let inactive = source.Replace(call, "@If(false) { " + call + " }", StringComparison.Ordinal)
         Assert.Empty(
-            Compilation(SyntaxTree.Parse(inactive)){IsLibrary = true}.GetDiagnostics().Where(
-                (d Diagnostic) -> d.IsError
-            )
+            Compilation(SyntaxTree.Parse(inactive)){IsLibrary = true}
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.IsError)
         )
     }
 
@@ -164,13 +164,13 @@ unsafe func Run(sink Sink) {
     @InlineData("ToString")
     @InlineData("Log")
     func ImportedConditionalMetadata_IsReadOncePerMethodWithoutCachingLexicalState(member string) {
-        let paths = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!).Split(Path.PathSeparator).Concat(
-            []string{typeof(ConditionalMetadataDerived).Assembly.Location}
-        )
+        let paths = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)
+            .Split(Path.PathSeparator)
+            .Concat([]string{typeof(ConditionalMetadataDerived).Assembly.Location})
         using let metadata = MetadataLoadContext(PathAssemblyResolver(paths))
-        let owner = metadata.LoadFromAssemblyPath(typeof(ConditionalMetadataDerived).Assembly.Location).GetType(
-            typeof(ConditionalMetadataDerived).FullName!!
-        )!!
+        let owner = metadata
+            .LoadFromAssemblyPath(typeof(ConditionalMetadataDerived).Assembly.Location)
+            .GetType(typeof(ConditionalMetadataDerived).FullName!!)!!
         let method = owner.GetMethod(member)!!
         let imported = ImportedFunctionSymbol(member, ImportedClassSymbol(owner, nil), method, nil)
         let tree = SyntaxTree.Parse("")
@@ -704,16 +704,16 @@ class Child : Parent {
             .Cast[object]()
             .OrderBy((region object) -> cast[int32](region.GetType().GetProperty("Order", flags)!!.GetValue(region)!!))
             .Select(
-            (region object) -> (
-                Span: cast[TextSpan](region.GetType().GetProperty("Span", flags)!!.GetValue(region)!!),
-                Symbols: cast[ImmutableHashSet[string]](
-                    region.GetType().GetProperty("Symbols", flags)!!.GetValue(region)!!
-                ),
-                Active: cast[bool](region.GetType().GetProperty("Active", flags)!!.GetValue(region)!!),
-                Open: cast[bool](region.GetType().GetProperty("OpenAtEnd", flags)!!.GetValue(region)!!),
-                Order: cast[int32](region.GetType().GetProperty("Order", flags)!!.GetValue(region)!!)
+                (region object) -> (
+                    Span: cast[TextSpan](region.GetType().GetProperty("Span", flags)!!.GetValue(region)!!),
+                    Symbols: cast[ImmutableHashSet[string]](
+                        region.GetType().GetProperty("Symbols", flags)!!.GetValue(region)!!
+                    ),
+                    Active: cast[bool](region.GetType().GetProperty("Active", flags)!!.GetValue(region)!!),
+                    Open: cast[bool](region.GetType().GetProperty("OpenAtEnd", flags)!!.GetValue(region)!!),
+                    Order: cast[int32](region.GetType().GetProperty("Order", flags)!!.GetValue(region)!!)
+                )
             )
-        )
             .ToArray()
         for var position = 0; position <= source.Length; position++ {
             let span = TextSpan(position, 0)
@@ -1069,10 +1069,11 @@ func Disabled() { let outside = 0 }
         Assert.Equal(TypeSymbol.Int32, cast[FunctionTypeSymbol](enabled.Type).ReturnType)
         Assert.Equal(TypeSymbol.Void, cast[FunctionTypeSymbol](disabled.Type).ReturnType)
         Assert.Null(
-            model.GetSpeculativeTypeInfo(
-                source.IndexOf("inactive", StringComparison.Ordinal),
-                SyntaxTree.ParseExpression("1")!!
-            )
+            model
+                .GetSpeculativeTypeInfo(
+                    source.IndexOf("inactive", StringComparison.Ordinal),
+                    SyntaxTree.ParseExpression("1")!!
+                )
                 .Type
         )
     }
@@ -1085,12 +1086,12 @@ func Disabled() { let outside = 0 }
         let source = prefix +
             "}\n@DefineSymbol(\"HIDE\") @If(@defined(\"HIDE\")) " +
             (
-            if isPartial {
-                "partial "
-            } else {
-                ""
-            }
-        ) +
+                if isPartial {
+                    "partial "
+                } else {
+                    ""
+                }
+            ) +
             "class Console { shared { let Title int32 = 0 } }\n"
         let tree = SyntaxTree.Parse(SourceText.From(source, "hiding.gs"))
         let compilation = Compilation(tree){IsLibrary = true}
@@ -1196,19 +1197,19 @@ func Disabled() { let outside = 0 }
                 } else {
                     "@file:DefineSymbol(\"LOCAL\")\n" +
                         (
-                        if suppress {
-                            "@file:UndefineSymbol(\"ACTIVE\")\n"
-                        } else {
-                            ""
-                        }
-                    ) +
+                            if suppress {
+                                "@file:UndefineSymbol(\"ACTIVE\")\n"
+                            } else {
+                                ""
+                            }
+                        ) +
                         (
-                        if shape == "file" {
-                            "@file:If(@defined(\"ACTIVE\"))\n"
-                        } else {
-                            ""
-                        }
-                    ) +
+                            if shape == "file" {
+                                "@file:If(@defined(\"ACTIVE\"))\n"
+                            } else {
+                                ""
+                            }
+                        ) +
                         "@If(@defined(\"ACTIVE\") && @defined(\"LOCAL\")) " +
                         "func (self string) Length() System.Text.StringBuilder -> System.Text.StringBuilder()\n"
                 },

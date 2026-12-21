@@ -885,12 +885,13 @@ public static class Obj
                 let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
                 let unit = translator.TranslateDocument(document, context)
                 translated.Add(
-                    sources.Single(
-                        (source(Path string, Source string)) -> document.FilePath.EndsWith(
-                            source.Path,
-                            StringComparison.Ordinal
+                    sources
+                        .Single(
+                            (source(Path string, Source string)) -> document.FilePath.EndsWith(
+                                source.Path,
+                                StringComparison.Ordinal
+                            )
                         )
-                    )
                         .Path,
                     GSharpPrinter.Print(unit)
                 )

@@ -156,10 +156,10 @@ internal partial class MethodBodyEmitter {
                             .outer
                             .memberRefs
                             .GetMethodEntityHandle(
-                            impCall.Function.Method,
-                            impCall.TypeArgumentSymbols,
-                            impCall.StaticContainerType
-                        )
+                                impCall.Function.Method,
+                                impCall.TypeArgumentSymbols,
+                                impCall.StaticContainerType
+                            )
                     )
                     break
                 }
@@ -180,10 +180,10 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .userTokens
                     .TryGetSymbolicSubstitutedImportedCallReturn(
-                    impCall.Function.Method,
-                    impCall.TypeArgumentSymbols,
-                    out _
-                ) {
+                        impCall.Function.Method,
+                        impCall.TypeArgumentSymbols,
+                        out _
+                    ) {
                     break
                 }
                 this.EmitErasedObjectReturnWidening(impCall.Function.Method.ReturnType, impCall.Type)
@@ -215,10 +215,10 @@ internal partial class MethodBodyEmitter {
                             .outer
                             .memberRefs
                             .GetMethodEntityHandle(
-                            instCall.Method,
-                            instCall.TypeArgumentSymbols,
-                            instCall.ConstrainedInterfaceType
-                        )
+                                instCall.Method,
+                                instCall.TypeArgumentSymbols,
+                                instCall.ConstrainedInterfaceType
+                            )
                         if !boxed {
                             this.il.OpCode(ILOpCode.Constrained)
                             this.il.Token(this.ResolveElementTypeToken(instCall.ConstrainedReceiverTypeParameter!!))
@@ -325,10 +325,10 @@ internal partial class MethodBodyEmitter {
                         .outer
                         .userTokens
                         .TryGetSymbolicSubstitutedImportedCallReturn(
-                        instCall.Method,
-                        instCall.TypeArgumentSymbols,
-                        out _
-                    ) {
+                            instCall.Method,
+                            instCall.TypeArgumentSymbols,
+                            out _
+                        ) {
                         break
                     }
                     this.EmitErasedObjectReturnWidening(instCall.Method.ReturnType, instCall.Type)
@@ -441,11 +441,11 @@ internal partial class MethodBodyEmitter {
                             .outer
                             .memberRefs
                             .GetNonSzArrayMemberReference(
-                            assignmentNonSzArray!!,
-                            assignmentNonSzElement!!,
-                            assignmentNonSzRank,
-                            "Set"
-                        )
+                                assignmentNonSzArray!!,
+                                assignmentNonSzElement!!,
+                                assignmentNonSzRank,
+                                "Set"
+                            )
                     )
                     this.il.LoadLocal(tmp)
                 } else {
@@ -524,12 +524,12 @@ internal partial class MethodBodyEmitter {
                 this.EmitRefReturnDereferenceIfNeeded(
                     bcc.Method?.ReturnRefKind ??
                         (
-                        if bcc.IsSetterAccessor {
-                            RefKind.None
-                        } else {
-                            bcc.Property?.ReturnRefKind ?? RefKind.None
-                        }
-                    ),
+                            if bcc.IsSetterAccessor {
+                                RefKind.None
+                            } else {
+                                bcc.Property?.ReturnRefKind ?? RefKind.None
+                            }
+                        ),
                     bcc.Type
                 )
             }
@@ -814,12 +814,12 @@ internal partial class MethodBodyEmitter {
                                 .outer
                                 .memberRefs
                                 .GetTypeReference(
-                                Invariant.Required(
-                                    field.DeclaringType,
-                                    "a selected CLR field has a declaring type",
-                                    expression: "field.DeclaringType"
+                                    Invariant.Required(
+                                        field.DeclaringType,
+                                        "a selected CLR field has a declaring type",
+                                        expression: "field.DeclaringType"
+                                    )
                                 )
-                            )
                         }
                     )
                     this.il.Call(
@@ -827,13 +827,13 @@ internal partial class MethodBodyEmitter {
                             .outer
                             .memberRefs
                             .GetMethodReference(
-                            BclMember.Method(
-                                typeof(FieldInfo),
-                                "GetFieldFromHandle",
-                                typeof(RuntimeFieldHandle),
-                                typeof(RuntimeTypeHandle)
+                                BclMember.Method(
+                                    typeof(FieldInfo),
+                                    "GetFieldFromHandle",
+                                    typeof(RuntimeFieldHandle),
+                                    typeof(RuntimeTypeHandle)
+                                )
                             )
-                        )
                     )
                 } else {
                     throw NotSupportedException("A CLR member literal requires a property or field.")
@@ -846,13 +846,13 @@ internal partial class MethodBodyEmitter {
                         .outer
                         .memberRefs
                         .GetCtorReference(
-                        Invariant.Required(
-                            constructor.StructType.GetDataConstructionConstructor(),
-                            "a constructor-owned imported literal has a selected constructor",
-                            expression: "constructor.StructType.GetDataConstructionConstructor()"
-                        ),
-                        constructor.StructType
-                    )
+                            Invariant.Required(
+                                constructor.StructType.GetDataConstructionConstructor(),
+                                "a constructor-owned imported literal has a selected constructor",
+                                expression: "constructor.StructType.GetDataConstructionConstructor()"
+                            ),
+                            constructor.StructType
+                        )
                 } else {
                     this.outer.userTokens.ResolveUserCtorToken(constructor)
                 }
@@ -1121,10 +1121,9 @@ internal partial class MethodBodyEmitter {
         var spanCtorToken EntityHandle
         if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(node.ResultType) &&
             MethodBodyHandleQueries.TryFindMetadataSpanPointerCtor(node.ResultType, out var mdSpanCtor) {
-            spanCtorToken = this.GetMetadataTokenResolverFor(node.ResultType).ResolveConstructorToken(
-                mdSpanCtor,
-                node.ResultType
-            )
+            spanCtorToken = this
+                .GetMetadataTokenResolverFor(node.ResultType)
+                .ResolveConstructorToken(mdSpanCtor, node.ResultType)
         } else {
             let spanClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(
                 node.ResultType,
@@ -1152,11 +1151,11 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .memberRefs
                     .GetMethodReference(
-                    dictType.GetMethod("get_Count") ??
-                        throw InvalidOperationException(
-                        "Dictionary type '${dictType.FullName}' has no get_Count method."
+                        dictType.GetMethod("get_Count") ??
+                            throw InvalidOperationException(
+                                "Dictionary type '${dictType.FullName}' has no get_Count method."
+                            )
                     )
-                )
             } else {
                 this.ResolveMapMemberRef(mapType, "get_Count")
             }
@@ -1333,14 +1332,14 @@ internal partial class MethodBodyEmitter {
             if !isGeneric &&
                 !this.outer.cache.ClassCtorHandles.ContainsKey(literal.StructType) &&
                 MetadataTypeSymbolQueries.TryGetLegacyClrType(
-                literal.StructType,
-                out var importedClrTypeForCtorCheck
-            ) &&
+                    literal.StructType,
+                    out var importedClrTypeForCtorCheck
+                ) &&
                 (
-                importedClrTypeForCtorCheck.GetConstructor(Type.EmptyTypes) == nil || literal.Initializers.Any(
-                    (init BoundFieldInitializer) -> init.Property is {HasSetter: false}
-                )
-            ) {
+                    importedClrTypeForCtorCheck.GetConstructor(Type.EmptyTypes) == nil || literal.Initializers.Any(
+                        (init BoundFieldInitializer) -> init.Property is {HasSetter: false}
+                    )
+                ) {
                 this.EmitImportedPositionalRecordLiteral(literal, importedClrTypeForCtorCheck)
                 return
             }
@@ -1381,8 +1380,8 @@ internal partial class MethodBodyEmitter {
                 ) {
                     let clrCtor = importedDataClassClr.GetConstructor(Type.EmptyTypes) ??
                         throw InvalidOperationException(
-                        "Imported data class '${literal.StructType.Name}' has no parameterless constructor."
-                    )
+                            "Imported data class '${literal.StructType.Name}' has no parameterless constructor."
+                        )
                     ctorHandle = this.outer.memberRefs.GetCtorReference(clrCtor)
                 } else {
                     throw InvalidOperationException("Class '${literal.StructType.Name}' has no emitted default ctor.")
@@ -1438,12 +1437,12 @@ internal partial class MethodBodyEmitter {
         }
         let usesOwningInitializerConstructor = this.outer.cache.ClassCtorHandles.ContainsKey(structDefinition) &&
             (
-            if literal.IsZeroInitialization {
-                structDefinition.UsesOwningZeroInitializerConstructor
-            } else {
-                ConstructorBodyEmitter.NeedsSynthesizedValueStructDefaultCtor(structDefinition)
-            }
-        )
+                if literal.IsZeroInitialization {
+                    structDefinition.UsesOwningZeroInitializerConstructor
+                } else {
+                    ConstructorBodyEmitter.NeedsSynthesizedValueStructDefaultCtor(structDefinition)
+                }
+            )
         let isImportedValueStruct = MetadataTypeSymbolQueries.IsImportedAggregate(literal.StructType)
         if literal.CopySource != nil {
             this.EmitExpression(literal.CopySource)
@@ -1520,14 +1519,14 @@ internal partial class MethodBodyEmitter {
             if (initField.IsReadOnly || initField.Accessibility != Accessibility.Public) &&
                 !isImportedValueStruct &&
                 this
-                .outer
-                .userTokens
-                .TryResolveStructLetFieldCtorToken(
-                literal.StructType,
-                initField,
-                out var letFieldCtorHandle,
-                out var letFieldMarkerCount
-            ) {
+                    .outer
+                    .userTokens
+                    .TryResolveStructLetFieldCtorToken(
+                        literal.StructType,
+                        initField,
+                        out var letFieldCtorHandle,
+                        out var letFieldMarkerCount
+                    ) {
                 this.il.LoadLocalAddress(slot)
                 this.EmitExpression(init.Value)
                 for var marker = 0; marker < letFieldMarkerCount; marker++ {
@@ -1568,17 +1567,17 @@ internal partial class MethodBodyEmitter {
             .outer
             .userTokens
             .ResolveFieldToken(
-            Invariant.Required(
-                fieldContainer,
-                "every caller reaches here only after testing FieldDeclaringType, and ResolveFieldReferenceContainer returns null only for a null declaring type",
-                expression: "fieldContainer"
-            ),
-            Invariant.Required(
-                initializer.Field,
-                "a field initializer targets either a field or a property, and the property form is handled above",
-                expression: "initializer.Field"
+                Invariant.Required(
+                    fieldContainer,
+                    "every caller reaches here only after testing FieldDeclaringType, and ResolveFieldReferenceContainer returns null only for a null declaring type",
+                    expression: "fieldContainer"
+                ),
+                Invariant.Required(
+                    initializer.Field,
+                    "a field initializer targets either a field or a property, and the property form is handled above",
+                    expression: "initializer.Field"
+                )
             )
-        )
     }
 
     /// Issue #2291: constructs an imported C# `record class` — which has no
@@ -1603,8 +1602,8 @@ internal partial class MethodBodyEmitter {
             parameters.Length
         ) ??
             throw InvalidOperationException(
-            "Imported data class '${literal.StructType.Name}' has no positional constructor matching its ${parameters.Length}-member shape."
-        )
+                "Imported data class '${literal.StructType.Name}' has no positional constructor matching its ${parameters.Length}-member shape."
+            )
         let initializersByName = Dictionary[string, BoundFieldInitializer](StringComparer.Ordinal)
         for init in literal.Initializers {
             initializersByName[init.MemberName] = init
@@ -1988,10 +1987,10 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .userTokens
                     .ResolveUserInstanceMethodToken(
-                    genericLocal.Info.ConstructedClassSym,
-                    genericLocal.Info.InvokeMethod,
-                    invokeHandle
-                )
+                        genericLocal.Info.ConstructedClassSym,
+                        genericLocal.Info.InvokeMethod,
+                        invokeHandle
+                    )
             } else {
                 invokeHandle
             }
@@ -2090,10 +2089,10 @@ internal partial class MethodBodyEmitter {
             node.FixedBufferEscapeSyntax != nil &&
             node.Operand is BoundFieldAccessExpression{Field: {IsFixedBuffer: true}} buffer &&
             !StatementBinder.IsFixedVariable(
-            buffer,
-            this.IsHeapPromotedFixedBufferVariable,
-            allowTemporaryValues: this.asyncFieldMap == nil && !this.isRuntimeAsync && this.iteratorEmitCtx == nil
-        ) {
+                buffer,
+                this.IsHeapPromotedFixedBufferVariable,
+                allowTemporaryValues: this.asyncFieldMap == nil && !this.isRuntimeAsync && this.iteratorEmitCtx == nil
+            ) {
             EmitDiagnosticException.ThrowDiagnostic(
                 node.FixedBufferEscapeSyntax,
                 DiagnosticDescriptors.MovableFixedBufferRequiresFixed,

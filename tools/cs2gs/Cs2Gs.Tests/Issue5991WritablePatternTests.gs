@@ -150,16 +150,16 @@ public static class P {
     }
 }
 `.Replace(
-            "PATTERN",
-            pattern
-        ).Replace(
-            "RECEIVERTYPE",
-            if pattern.StartsWith("{", StringComparison.Ordinal) {
-                "Box"
-            } else {
-                "object"
-            }
-        ).Replace("RECEIVER", receiver)
+                "PATTERN",
+                pattern
+            ).Replace(
+                "RECEIVERTYPE",
+                if pattern.StartsWith("{", StringComparison.Ordinal) {
+                    "Box"
+                } else {
+                    "object"
+                }
+            ).Replace("RECEIVER", receiver)
         AssertParity(source, "node7|7|6")
     }
 
@@ -475,12 +475,12 @@ public static class P {
     public static void Main() { Console.Write(Read("old")); }
 }
 `.Replace(
-                "CALLBACK",
-                callback
-            ).Replace(
-                "PATTERN",
-                pattern
-            ).Replace("CAPTURETYPE", captureType).Replace("WRITE", write).Replace("RESULT", result), expected)
+                    "CALLBACK",
+                    callback
+                ).Replace(
+                    "PATTERN",
+                    pattern
+                ).Replace("CAPTURETYPE", captureType).Replace("WRITE", write).Replace("RESULT", result), expected)
     }
 
     @Theory
@@ -627,35 +627,35 @@ public static class P
                 translated string
             ) -> {
                 Assert.Contains(
-                    "in this",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "in this",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "in x.Value",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "in x.Value",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "in xs[0]",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "in xs[0]",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "&this",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "&this",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "&x.Value",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "&x.Value",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "&xs[0]",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "&xs[0]",
+                        translated,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -701,20 +701,20 @@ public static class P
                 translated string
             ) -> {
                 Assert.Contains(
-                    "in left int32, in right int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "in left int32, in right int32",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "Same(in x, in x)",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "Same(in x, in x)",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "Same(in pair.Value, in pair.Value)",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "Same(in pair.Value, in pair.Value)",
+                        translated,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -750,19 +750,19 @@ public static class P {
                 translated string
             ) -> {
                 Assert.Contains(
-                    "ref p Node?",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "ref p Node?",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "ref p Node)",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "ref p Node)",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.Equal(
-                    read == "p.Read()",
-                    translated.Contains("p!!.Read()", StringComparison.Ordinal)
-                )
+                        read == "p.Read()",
+                        translated.Contains("p!!.Read()", StringComparison.Ordinal)
+                    )
             })
     }
 
@@ -937,15 +937,15 @@ class P {
                 translated string
             ) -> {
                 Assert.Contains(
-                    "in x int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "in x int32",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "// unsupported:",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "// unsupported:",
+                        translated,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -967,20 +967,20 @@ class P {
                 translated string
             ) -> {
                 Assert.DoesNotContain(
-                    "in x int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "in x int32",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "ref x int32",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "ref x int32",
+                        translated,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "// unsupported:",
-                    translated,
-                    StringComparison.Ordinal
-                )
+                        "// unsupported:",
+                        translated,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -1061,9 +1061,9 @@ class P {
                     (artifact TriageArtifact) -> artifact.SourceLocation.CsLine == expectedLine &&
                         artifact.SourceLocation.CsColumn == expectedColumn &&
                         artifact.OffendingCSharpConstruct!!.Snippet!!.Contains(
-                        expectedSnippet,
-                        StringComparison.Ordinal
-                    )
+                            expectedSnippet,
+                            StringComparison.Ordinal
+                        )
                 )
             } finally {
                 Directory.Delete(directory, recursive: true)
@@ -1145,13 +1145,13 @@ class P {
             Path.Combine(AppContext.BaseDirectory, "..", project, file)
         )
 
-        private func Run(executable string, arguments[]string, directory string) {
+        private func Run(executable string, arguments []string, directory string) {
             let result = ProcessRunner.Run(executable, arguments, directory)
             Assert.False(result.TimedOut, result.Output)
             Assert.True(result.ExitCode == 0, result.Output)
         }
 
-        private func RunProgram(assembly string)[]uint8 {
+        private func RunProgram(assembly string) []uint8 {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

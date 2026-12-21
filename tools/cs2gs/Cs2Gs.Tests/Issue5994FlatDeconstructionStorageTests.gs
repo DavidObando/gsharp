@@ -112,15 +112,15 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "kept Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "kept Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "var changed Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var changed Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -162,15 +162,15 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "var changed Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var changed Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "return changed!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "return changed!!.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -198,15 +198,15 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "let item Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let item Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "return item!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "return item!!.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -285,15 +285,15 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "var changed Node =",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var changed Node =",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "var changed Node? =",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var changed Node? =",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, nativeExpected: "stored|NRE")
     }
 }

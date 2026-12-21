@@ -82,25 +82,25 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "func Direct(ns string?) object -> ns!!",
-                    printed
-                )
+                        "func Direct(ns string?) object -> ns!!",
+                        printed
+                    )
                 Assert.Contains(
-                    "return x!!",
-                    printed
-                )
+                        "return x!!",
+                        printed
+                    )
                 Assert.Contains(
-                    "c!!",
-                    printed
-                )
+                        "c!!",
+                        printed
+                    )
                 Assert.Contains(
-                    "return read()!!",
-                    printed
-                )
+                        "return read()!!",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "return ns!!",
-                    printed
-                )
+                        "return ns!!",
+                        printed
+                    )
             }, nativeExpected: "nil|nil|nil|nil|nil|nil|nil|nil", analyzerApiMode: true)
     }
 
@@ -147,17 +147,17 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "func Direct(p Node)",
-                    printed
-                )
+                        "func Direct(p Node)",
+                        printed
+                    )
                 Assert.Contains(
-                    "prop Child Node {",
-                    printed
-                )
+                        "prop Child Node {",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
             })
     }
 
@@ -195,17 +195,17 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "func Direct(q Node?)",
-                    printed
-                )
+                        "func Direct(q Node?)",
+                        printed
+                    )
                 Assert.Contains(
-                    "Items.Add(q!!)",
-                    printed
-                )
+                        "Items.Add(q!!)",
+                        printed
+                    )
                 Assert.Contains(
-                    "Add(c!!)",
-                    printed
-                )
+                        "Add(c!!)",
+                        printed
+                    )
             }, nativeExpected: "taken:taken|taken:taken|taken:taken|taken:taken")
     }
 
@@ -228,9 +228,9 @@ public static class Host {
 }`, "NRE", (
                 printed string
             ) -> Assert.Contains(
-                "Legacy.Read()!!",
-                printed
-            ), nativeExpected: "taken", legacySource: "namespace LegacyLib { public static class Legacy { public static string Read() => null; } }")
+                    "Legacy.Read()!!",
+                    printed
+                ), nativeExpected: "taken", legacySource: "namespace LegacyLib { public static class Legacy { public static string Read() => null; } }")
     }
 
     /// The non-null inferred store must assert, unlike the redundant author assertion on its initializer.
@@ -384,23 +384,23 @@ public static class Host {
                     .Cli
                     .Program
                     .Main(
-                    []string{
-                        "migrate",
-                        "--corpus",
-                        root,
-                        "--out",
-                        Path.Combine(directory, "migrated"),
-                        "--artifacts",
-                        Path.Combine(directory, "runs"),
-                        "--gsc",
-                        compiler!!,
-                        "--sdk-version",
-                        sdk!!,
-                        "--no-format",
-                        "--stop-after",
-                        "translate"
-                    }
-                )
+                        []string{
+                            "migrate",
+                            "--corpus",
+                            root,
+                            "--out",
+                            Path.Combine(directory, "migrated"),
+                            "--artifacts",
+                            Path.Combine(directory, "runs"),
+                            "--gsc",
+                            compiler!!,
+                            "--sdk-version",
+                            sdk!!,
+                            "--no-format",
+                            "--stop-after",
+                            "translate"
+                        }
+                    )
                     .GetAwaiter()
                     .GetResult()
             } finally {

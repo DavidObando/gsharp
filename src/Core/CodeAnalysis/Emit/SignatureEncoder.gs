@@ -1110,12 +1110,12 @@ internal class SignatureEncoder {
         let args = [
             arity +
                 (
-                if isVoid {
-                    0
-                } else {
-                    1
-                }
-            )
+                    if isVoid {
+                        0
+                    } else {
+                        1
+                    }
+                )
         ]Type
         for var i = 0; i < arity; i++ {
             args[i] = this.ResolveDelegateArgClrType(fnType.ParameterTypes[i])
@@ -1158,9 +1158,8 @@ internal class SignatureEncoder {
             case imported is ImportedTypeSymbol: this.ResolveImportedDelegateArgClrType(imported)
             case slice is SliceTypeSymbol: this.ResolveEffectiveDelegateArgClrType(slice.ElementType)?.MakeArrayType()
             case array is ArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(array.ElementType)?.MakeArrayType()
-            case rectangular is RectangularArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
-                rectangular.ElementType
-            )
+            case rectangular is RectangularArrayTypeSymbol: this
+                .ResolveEffectiveDelegateArgClrType(rectangular.ElementType)
                 ?.MakeArrayType(rectangular.Rank)
             case fn is FunctionTypeSymbol when MetadataTypeSymbolQueries.HasLegacyClrType(fn):
             this.ResolveDelegateClrType(fn)
@@ -1243,12 +1242,12 @@ internal class SignatureEncoder {
         let openHandle = this.outer.memberRefs.GetTypeReference(openDef)
         let typeArgCount = arity +
             (
-            if isVoid {
-                0
-            } else {
-                1
-            }
-        )
+                if isVoid {
+                    0
+                } else {
+                    1
+                }
+            )
         let gi = encoder.GenericInstantiation(openHandle, typeArgCount, isValueType: openDef.IsValueTypeSafe())
         for var i = 0; i < arity; i++ {
             this.EncodeTypeSymbol(gi.AddArgument(), fnType.ParameterTypes[i])

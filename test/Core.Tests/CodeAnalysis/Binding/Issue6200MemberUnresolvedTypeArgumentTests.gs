@@ -186,7 +186,7 @@ func F(c C, n Named, xs List[int32], seq MySeq) {
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func Errors(source string, compilation Compilation)[]string -> compilation
+        private func Errors(source string, compilation Compilation) []string -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select((d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length))

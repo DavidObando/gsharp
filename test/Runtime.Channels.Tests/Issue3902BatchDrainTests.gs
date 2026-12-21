@@ -60,7 +60,7 @@ open class Issue3902BatchDrainTests {
 
     @Fact
     func BatchReceive_OfReferenceElements_LeavesNoLiveReferenceInTheRing() {
-        let Fill = func (ch Chan[object])[]WeakReference {
+        let Fill = func (ch Chan[object]) []WeakReference {
             let witnesses = [4]WeakReference
             for var i = 0; i < 4; i++ {
                 let element = SystemObject()

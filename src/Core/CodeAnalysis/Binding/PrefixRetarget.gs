@@ -218,13 +218,13 @@ internal shared class PrefixRetarget {
         // conversion call inside a member or function body (#6229).
         if kind == PrefixCallKind.Name &&
             (
-            node is BoundImportedCallExpression ||
-                node is BoundClrStaticCallExpression ||
-                (
-                cut.LaterDeclarationsPossible && PrefixBindingContext.IsInMemberOrFunctionBody(syntax) &&
-                    IsSimpleNameConversionCall(syntax, node)
-            )
-        ) {
+                node is BoundImportedCallExpression ||
+                    node is BoundClrStaticCallExpression ||
+                    (
+                        cut.LaterDeclarationsPossible && PrefixBindingContext.IsInMemberOrFunctionBody(syntax) &&
+                            IsSimpleNameConversionCall(syntax, node)
+                    )
+            ) {
             return true
         }
         // A function value has a declared signature, and a constructor call has the type that it names,
@@ -304,10 +304,10 @@ internal shared class PrefixRetarget {
     private func CanBeShadowedByLaterGlobal(syntax SyntaxNode, node BoundExpression) bool {
         if syntax is CallExpressionSyntax callSyntax &&
             (
-            callSyntax.ConversionTypeClause != nil ||
-                callSyntax.Callee != nil ||
-                callSyntax.Identifier.ValueText == "cast"
-        ) {
+                callSyntax.ConversionTypeClause != nil ||
+                    callSyntax.Callee != nil ||
+                    callSyntax.Identifier.ValueText == "cast"
+            ) {
             return false
         }
         if node is BoundIndirectCallExpression ||
@@ -391,12 +391,12 @@ internal shared class PrefixRetarget {
                 let declaredHere = function.ContainingType is StructSymbol owner &&
                     owner.Declaration is {} ownerDeclaration &&
                     (
-                    object.ReferenceEquals(ownerDeclaration, declaration) ||
-                        (
-                        declaration.IsPartial &&
-                            ownerDeclaration.Identifier.ValueText == declaration.Identifier.ValueText
+                        object.ReferenceEquals(ownerDeclaration, declaration) ||
+                            (
+                                declaration.IsPartial &&
+                                    ownerDeclaration.Identifier.ValueText == declaration.Identifier.ValueText
+                            )
                     )
-                )
                 if !declaredHere {
                     return true
                 }

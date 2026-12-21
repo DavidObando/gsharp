@@ -122,7 +122,7 @@ open class Issue4016ExplicitTypeArgumentErasureTests {
     func AStructuralSpellingAtAnInferredSlot_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4016_").FullName
         try {
@@ -345,9 +345,8 @@ Console.WriteLine(Probes.TakeBaseList(items))`, "GS0159"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

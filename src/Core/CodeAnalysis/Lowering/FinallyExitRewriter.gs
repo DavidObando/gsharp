@@ -125,17 +125,13 @@ internal shared class FinallyExitRewriter {
             let NewLabel = func () BoundLabel {
                 return BoundLabel("<>finally_skip_${currentOrdinal}_${ordinal++}")
             }
-            let tryBody = FinallyExitRewriter.ExitFunneler(
-                plan,
-                ProtectedRegionBranchAnalysis.Create(rewritten.TryBlock)
-            )
+            let tryBody = FinallyExitRewriter
+                .ExitFunneler(plan, ProtectedRegionBranchAnalysis.Create(rewritten.TryBlock))
                 .RewriteStatement(rewritten.TryBlock)
             let catches = ImmutableArray.CreateBuilder[BoundCatchClause](rewritten.CatchClauses.Length)
             for clause in rewritten.CatchClauses {
-                let catchBody = FinallyExitRewriter.ExitFunneler(
-                    plan,
-                    ProtectedRegionBranchAnalysis.Create(clause.Body)
-                )
+                let catchBody = FinallyExitRewriter
+                    .ExitFunneler(plan, ProtectedRegionBranchAnalysis.Create(clause.Body))
                     .RewriteStatement(clause.Body)
                 catches.Add(clause.WithBody(catchBody))
             }

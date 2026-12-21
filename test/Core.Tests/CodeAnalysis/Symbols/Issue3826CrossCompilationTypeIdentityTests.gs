@@ -102,9 +102,9 @@ open class Issue3826CrossCompilationTypeIdentityTests : IDisposable {
         Assert.Same(secondNode, element)
         // The operation #3818 died on: the receiver's type and the explicit
         // type argument must be closable together.
-        let open_ = element.GetMethods().Single(
-            (m MethodInfo) -> m.Name == "FirstAncestorOrSelf" && m.IsGenericMethodDefinition
-        )
+        let open_ = element
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == "FirstAncestorOrSelf" && m.IsGenericMethodDefinition)
         let argument = element.Assembly.GetType(
             "GSharp.Core.CodeAnalysis.Syntax.FunctionDeclarationSyntax",
             throwOnError: true

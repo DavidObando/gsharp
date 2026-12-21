@@ -102,9 +102,9 @@ abstract class BoundExpression : BoundNode {
                 storage.Receiver
             ) &&
                 object.ReferenceEquals(
-                property.Property,
-                TypeMemberModel.PropertyForBackingField(storage.StructType, storage.Field)
-            )
+                    property.Property,
+                    TypeMemberModel.PropertyForBackingField(storage.StructType, storage.Field)
+                )
         }
         return SameSelectedCall(copy)
     }
@@ -327,9 +327,9 @@ abstract class BoundExpression : BoundNode {
             replacement.Receiver.Type
         ) &&
             object.ReferenceEquals(
-            call.ConstrainedReceiverTypeParameter,
-            replacement.ConstrainedReceiverTypeParameter
-        ) &&
+                call.ConstrainedReceiverTypeParameter,
+                replacement.ConstrainedReceiverTypeParameter
+            ) &&
             object.ReferenceEquals(call.ConstrainedInterfaceType, replacement.ConstrainedInterfaceType) &&
             object.ReferenceEquals(call.NonVirtualBaseTargetType, replacement.NonVirtualBaseTargetType) &&
             object.ReferenceEquals(call.AssociatedProperty, replacement.AssociatedProperty) &&
@@ -343,9 +343,9 @@ abstract class BoundExpression : BoundNode {
             replacement.Receiver.Type
         ) &&
             object.ReferenceEquals(
-            call.ConstrainedReceiverTypeParameter,
-            replacement.ConstrainedReceiverTypeParameter
-        ) &&
+                call.ConstrainedReceiverTypeParameter,
+                replacement.ConstrainedReceiverTypeParameter
+            ) &&
             object.ReferenceEquals(call.ConstrainedInterfaceType, replacement.ConstrainedInterfaceType) &&
             call.MethodTypeArguments.Equals(replacement.MethodTypeArguments)
         case call is BoundBaseClassCallExpression when copy is BoundBaseClassCallExpression replacement:

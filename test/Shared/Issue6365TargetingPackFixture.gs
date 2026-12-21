@@ -39,7 +39,7 @@ internal class Issue6365TargetingPackFixture : IDisposable {
         }
 
         // The PE checksum is not part of the metadata, and the loader does not verify it for managed images.
-        private func ChangeChecksum(image[]uint8)[]uint8 {
+        private func ChangeChecksum(image []uint8) []uint8 {
             let peHeader = BitConverter.ToInt32(image, 0x3C)
             let checksumOffset = peHeader + 4 + 20 + 64
             let checksum = BitConverter.ToUInt32(image, checksumOffset)

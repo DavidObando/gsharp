@@ -427,12 +427,12 @@ namespace Consumer
             let translated = project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let unit = translator.TranslateDocument(document, context)
-                    return (document.FilePath, Printed: GSharpPrinter.Print(unit))
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let unit = translator.TranslateDocument(document, context)
+                        return (document.FilePath, Printed: GSharpPrinter.Print(unit))
+                    }
+                )
                 .ToArray()
             for result in translated {
                 let roundTrip = TranslationTestValidation.ValidateRoundTripOnly(
@@ -441,9 +441,13 @@ namespace Consumer
                 )
                 Assert.True(roundTrip.Success, string.Join(Environment.NewLine, roundTrip.Errors))
             }
-            return translated.Single(
-                (result(FilePath string, Printed string)) -> result.Item1.EndsWith(targetFile, StringComparison.Ordinal)
-            )
+            return translated
+                .Single(
+                    (result(FilePath string, Printed string)) -> result.Item1.EndsWith(
+                        targetFile,
+                        StringComparison.Ordinal
+                    )
+                )
                 .Item2
         }
 

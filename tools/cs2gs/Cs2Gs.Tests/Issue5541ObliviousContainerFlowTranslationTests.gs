@@ -543,12 +543,13 @@ public static class Use
         )
         let model = consumer.GetSemanticModel(tree)
         let document = LoadedDocument("Snippet.cs", tree, model)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                document,
-                TranslationContext(consumer, model, document.FilePath)
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    document,
+                    TranslationContext(consumer, model, document.FilePath)
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("let rows = List[[]string]{ []string{p} }", printed, StringComparison.Ordinal)
         Assert.Contains("default: cast[IEnumerable[[]string?]](rows)", printed, StringComparison.Ordinal)
@@ -621,12 +622,13 @@ public static class Use
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumer.GetSemanticModel(tree)
         let document = LoadedDocument("Snippet.cs", tree, model)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                document,
-                TranslationContext(consumer, model, document.FilePath)
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    document,
+                    TranslationContext(consumer, model, document.FilePath)
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("default: default(IProducer[[][]managed[int32]?]?)", printed, StringComparison.Ordinal)
         Assert.Contains("case false: default(IProducer[[][]managed[int32]?]?)", printed, StringComparison.Ordinal)
@@ -1521,12 +1523,13 @@ public static class Use
             )
         )
         let enabledOverrideModel = enabledOverrideComp.GetSemanticModel(enabledOverrideTree)
-        let enabledOverridePrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("EnabledOverride.cs", enabledOverrideTree, enabledOverrideModel),
-                TranslationContext(enabledOverrideComp, enabledOverrideModel, "EnabledOverride.cs")
+        let enabledOverridePrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("EnabledOverride.cs", enabledOverrideTree, enabledOverrideModel),
+                    TranslationContext(enabledOverrideComp, enabledOverrideModel, "EnabledOverride.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("open override func Get(p string) []string {", enabledOverridePrinted, StringComparison.Ordinal)
         Assert.DoesNotContain("[]string?", enabledOverridePrinted, StringComparison.Ordinal)
@@ -1890,19 +1893,19 @@ public static class Use
                     .RuntimeReferences()
                     .Append(MetadataReference.CreateFromFile(libraryPath))
                     .ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             let model = consumer.GetSemanticModel(tree)
             let document = LoadedDocument("Snippet.cs", tree, model)
-            let printed = GSharpPrinter.Print(
-                CSharpToGSharpTranslator().TranslateDocument(
-                    document,
-                    TranslationContext(consumer, model, document.FilePath)
+            let printed = GSharpPrinter
+                .Print(
+                    CSharpToGSharpTranslator().TranslateDocument(
+                        document,
+                        TranslationContext(consumer, model, document.FilePath)
+                    )
                 )
-            )
                 .Replace("\r\n", "\n")
             Assert.DoesNotContain("class?", printed, StringComparison.Ordinal)
             Assert.Contains("let fixedElem = []string{\"d\"}", printed, StringComparison.Ordinal)
@@ -2021,12 +2024,13 @@ public static class Use
             )
             let model = consumer.GetSemanticModel(tree)
             let document = LoadedDocument("Snippet.cs", tree, model)
-            let printed = GSharpPrinter.Print(
-                CSharpToGSharpTranslator().TranslateDocument(
-                    document,
-                    TranslationContext(consumer, model, document.FilePath)
+            let printed = GSharpPrinter
+                .Print(
+                    CSharpToGSharpTranslator().TranslateDocument(
+                        document,
+                        TranslationContext(consumer, model, document.FilePath)
+                    )
                 )
-            )
                 .Replace("\r\n", "\n")
             using let resolver = ReferenceResolver.WithReferences([]string{})
             let compilation = GCompilation(resolver, []GSyntaxTree{GSyntaxTree.Parse(GSourceText.From(printed))})
@@ -2069,9 +2073,13 @@ public static class Use
         )
         let objModel = objComp.GetSemanticModel(objTree)
         let objDoc = LoadedDocument("ObjCaller.cs", objTree, objModel)
-        let objPrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(objDoc, TranslationContext(objComp, objModel, objDoc.FilePath))
-        )
+        let objPrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    objDoc,
+                    TranslationContext(objComp, objModel, objDoc.FilePath)
+                )
+            )
             .Replace("\r\n", "\n")
         Assert.Contains("private func Items() List[string]", objPrinted, StringComparison.Ordinal)
         using let objResolver = ReferenceResolver.WithReferences([]string{})
@@ -2118,12 +2126,13 @@ public static class Use
         )
         let dictModel = dictComp.GetSemanticModel(dictTree)
         let dictDoc = LoadedDocument("DictStrict.cs", dictTree, dictModel)
-        let dictPrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                dictDoc,
-                TranslationContext(dictComp, dictModel, dictDoc.FilePath)
+        let dictPrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    dictDoc,
+                    TranslationContext(dictComp, dictModel, dictDoc.FilePath)
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("private func Rows() List[Dictionary[int32, []string]]", dictPrinted, StringComparison.Ordinal)
         using let dictResolver = ReferenceResolver.WithReferences([]string{})
@@ -2168,9 +2177,13 @@ public static class Use
         )
         let boxModel = boxComp.GetSemanticModel(boxTree)
         let boxDoc = LoadedDocument("NonScalarCount.cs", boxTree, boxModel)
-        let boxPrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(boxDoc, TranslationContext(boxComp, boxModel, boxDoc.FilePath))
-        )
+        let boxPrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    boxDoc,
+                    TranslationContext(boxComp, boxModel, boxDoc.FilePath)
+                )
+            )
             .Replace("\r\n", "\n")
         Assert.Contains("private func Rows() Box[[]string]", boxPrinted, StringComparison.Ordinal)
         using let boxResolver = ReferenceResolver.WithReferences([]string{})
@@ -2222,9 +2235,13 @@ public static class Use
         )
         let argModel = argComp.GetSemanticModel(argTree)
         let argDoc = LoadedDocument("UnadaptableArg.cs", argTree, argModel)
-        let argPrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(argDoc, TranslationContext(argComp, argModel, argDoc.FilePath))
-        )
+        let argPrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    argDoc,
+                    TranslationContext(argComp, argModel, argDoc.FilePath)
+                )
+            )
             .Replace("\r\n", "\n")
         Assert.DoesNotContain("class?", argPrinted, StringComparison.Ordinal)
         Assert.Contains("let xs = External.Strict()", argPrinted, StringComparison.Ordinal)
@@ -2264,9 +2281,13 @@ public static class Use
         )
         let mutModel = mutComp.GetSemanticModel(mutTree)
         let mutDoc = LoadedDocument("MutatedLocal.cs", mutTree, mutModel)
-        let mutPrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(mutDoc, TranslationContext(mutComp, mutModel, mutDoc.FilePath))
-        )
+        let mutPrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    mutDoc,
+                    TranslationContext(mutComp, mutModel, mutDoc.FilePath)
+                )
+            )
             .Replace("\r\n", "\n")
         Assert.Contains("private func Rows() List[[]string]", mutPrinted, StringComparison.Ordinal)
 
@@ -2363,12 +2384,13 @@ public static class Use
             )
             let guardModel = guardComp.GetSemanticModel(guardTree)
             let guardDoc = LoadedDocument("GuardSnippet.cs", guardTree, guardModel)
-            let guardPrinted = GSharpPrinter.Print(
-                CSharpToGSharpTranslator().TranslateDocument(
-                    guardDoc,
-                    TranslationContext(guardComp, guardModel, guardDoc.FilePath)
+            let guardPrinted = GSharpPrinter
+                .Print(
+                    CSharpToGSharpTranslator().TranslateDocument(
+                        guardDoc,
+                        TranslationContext(guardComp, guardModel, guardDoc.FilePath)
+                    )
                 )
-            )
                 .Replace("\r\n", "\n")
             Assert.DoesNotContain("private func Rows() List[[]string?]", guardPrinted, StringComparison.Ordinal)
             Assert.DoesNotContain("private func Rows() [][]string?", guardPrinted, StringComparison.Ordinal)
@@ -2574,12 +2596,13 @@ public static class Use
         let oracleEmit = consumerComp.Emit(oraclePath)
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumerComp.GetSemanticModel(tree)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("Consumer.cs", tree, model),
-                TranslationContext(consumerComp, model, "Consumer.cs")
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("Consumer.cs", tree, model),
+                    TranslationContext(consumerComp, model, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("Api.View[Base, Derived](value)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("Api.View[Base, Derived?]", printed, StringComparison.Ordinal)
@@ -2617,12 +2640,13 @@ public static class Use
             )
         )
         let inferredModel = inferredComp.GetSemanticModel(inferredTree)
-        let inferredPrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("InferredBound.cs", inferredTree, inferredModel),
-                TranslationContext(inferredComp, inferredModel, "InferredBound.cs")
+        let inferredPrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("InferredBound.cs", inferredTree, inferredModel),
+                    TranslationContext(inferredComp, inferredModel, "InferredBound.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.DoesNotContain("Make[object, string?]", inferredPrinted, StringComparison.Ordinal)
     }
@@ -2879,12 +2903,13 @@ OutItem = new OutHolder<string, DerivedOut> { Key = p, Value = dout }
         let oracleEmit = consumerComp.Emit(oraclePath)
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumerComp.GetSemanticModel(tree)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("Consumer.cs", tree, model),
-                TranslationContext(consumerComp, model, "Consumer.cs")
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("Consumer.cs", tree, model),
+                    TranslationContext(consumerComp, model, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("Holder[string, Derived?]", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("Holder[string?, Derived?]", printed, StringComparison.Ordinal)
@@ -3099,12 +3124,13 @@ NestedReval = new FixedOuterWrapper<OuterPair<string, List<string>>>
         let oracleEmit = consumerComp.Emit(oraclePath)
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumerComp.GetSemanticModel(tree)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("Consumer.cs", tree, model),
-                TranslationContext(consumerComp, model, "Consumer.cs")
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("Consumer.cs", tree, model),
+                    TranslationContext(consumerComp, model, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("ListHolder[string?, List[string?]?]", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("ListHolder[string, List[string?]?]", printed, StringComparison.Ordinal)
@@ -3265,12 +3291,13 @@ LongChainNullable = new ChainHolder<string, ChainNullable69> { Key = p, Value = 
         let oracleEmit = consumerComp.Emit(oraclePath)
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumerComp.GetSemanticModel(tree)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("Consumer.cs", tree, model),
-                TranslationContext(consumerComp, model, "Consumer.cs")
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("Consumer.cs", tree, model),
+                    TranslationContext(consumerComp, model, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("DeepApi.View[string, DeepBox](value, box)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("DeepApi.View[string?, DeepBox]", printed, StringComparison.Ordinal)
@@ -3397,12 +3424,13 @@ public static class Use
         let oracleEmit = consumerComp.Emit(oraclePath)
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumerComp.GetSemanticModel(tree)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("Consumer.cs", tree, model),
-                TranslationContext(consumerComp, model, "Consumer.cs")
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("Consumer.cs", tree, model),
+                    TranslationContext(consumerComp, model, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("Api.MakeOne[string?, ProofOne](value, proof)", printed, StringComparison.Ordinal)
         Assert.Contains("Api.MakeTwo[string?, ProofTwo](value, proof)", printed, StringComparison.Ordinal)
@@ -3528,12 +3556,13 @@ public static class Use
         let oracleEmit = consumerComp.Emit(oraclePath)
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumerComp.GetSemanticModel(tree)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("Consumer.cs", tree, model),
-                TranslationContext(consumerComp, model, "Consumer.cs")
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("Consumer.cs", tree, model),
+                    TranslationContext(consumerComp, model, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("Api.Make[string?, Proof](value, proof)", printed, StringComparison.Ordinal)
         Assert.DoesNotContain("Api.Make[string, Proof]", printed, StringComparison.Ordinal)
@@ -3613,12 +3642,13 @@ public static class CycleUse
             )
         )
         let cycleModel = cycleComp.GetSemanticModel(cycleTree)
-        let cyclePrinted = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                LoadedDocument("CycleUse.cs", cycleTree, cycleModel),
-                TranslationContext(cycleComp, cycleModel, "CycleUse.cs")
+        let cyclePrinted = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    LoadedDocument("CycleUse.cs", cycleTree, cycleModel),
+                    TranslationContext(cycleComp, cycleModel, "CycleUse.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("CycleApi.GrowView[string, Grow[string]](value, grow)", cyclePrinted, StringComparison.Ordinal)
         Assert.DoesNotContain("CycleApi.GrowView[string?, Grow[string]]", cyclePrinted, StringComparison.Ordinal)
@@ -3775,19 +3805,21 @@ public static class Foreign
         let consumerModel = consumerComp.GetSemanticModel(consumerTree)
         let foreignModel = consumerComp.GetSemanticModel(foreignTree)
         let translator = CSharpToGSharpTranslator()
-        let consumerPrinted = GSharpPrinter.Print(
-            translator.TranslateDocument(
-                LoadedDocument("Consumer.cs", consumerTree, consumerModel),
-                TranslationContext(consumerComp, consumerModel, "Consumer.cs")
+        let consumerPrinted = GSharpPrinter
+            .Print(
+                translator.TranslateDocument(
+                    LoadedDocument("Consumer.cs", consumerTree, consumerModel),
+                    TranslationContext(consumerComp, consumerModel, "Consumer.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
-        let foreignPrinted = GSharpPrinter.Print(
-            translator.TranslateDocument(
-                LoadedDocument("Foreign.cs", foreignTree, foreignModel),
-                TranslationContext(consumerComp, foreignModel, "Foreign.cs")
+        let foreignPrinted = GSharpPrinter
+            .Print(
+                translator.TranslateDocument(
+                    LoadedDocument("Foreign.cs", foreignTree, foreignModel),
+                    TranslationContext(consumerComp, foreignModel, "Foreign.cs")
+                )
             )
-        )
             .Replace("\r\n", "\n")
         Assert.Contains("Api.AcceptObjects([]object{", consumerPrinted, StringComparison.Ordinal)
         Assert.Contains("Api.AcceptTargets([]Target{", consumerPrinted, StringComparison.Ordinal)
@@ -3906,7 +3938,7 @@ public static class Use
 
     // Translates the C#, checks the printed form, compiles and verifies the G#, and
     // compares each named method with the C# oracle and the expected result.
-    private func Check(name string, source string, printedFragments[]string, expectations[]string) {
+    private func Check(name string, source string, printedFragments []string, expectations []string) {
         Directory.CreateDirectory(this.directory)
         let libraryPath = Path.Combine(this.directory, "Lib5541" + name + ".dll")
         let library = CSharpCompilation.Create(
@@ -3934,12 +3966,13 @@ public static class Use
         Assert.True(oracleEmit.Success, string.Join(Environment.NewLine, oracleEmit.Diagnostics))
         let model = consumer.GetSemanticModel(tree)
         let document = LoadedDocument("Snippet.cs", tree, model)
-        let printed = GSharpPrinter.Print(
-            CSharpToGSharpTranslator().TranslateDocument(
-                document,
-                TranslationContext(consumer, model, document.FilePath)
+        let printed = GSharpPrinter
+            .Print(
+                CSharpToGSharpTranslator().TranslateDocument(
+                    document,
+                    TranslationContext(consumer, model, document.FilePath)
+                )
             )
-        )
             .Replace("\r\n", "\n")
         for fragment in printedFragments {
             Assert.Contains(fragment, printed, StringComparison.Ordinal)

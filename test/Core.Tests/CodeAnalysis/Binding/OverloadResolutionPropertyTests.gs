@@ -18,7 +18,7 @@ open class OverloadResolutionPropertyTests {
     /// @param argTypes The generated argument types.
     /// @returns `true` when both attempts produce the same result.
     @Property(MaxTest = int32(300), Arbitrary = []Type{typeof(OverloadResolutionGenerators)})
-    func Resolution_is_deterministic(candidates[]MethodInfo, argTypes[]Type) bool {
+    func Resolution_is_deterministic(candidates []MethodInfo, argTypes []Type) bool {
         let first = ClrOverloadResolution.Resolve(candidates, argTypes)
         let second = ClrOverloadResolution.Resolve(candidates, argTypes)
         return first.Outcome == second.Outcome && MethodIdentityComparer.Instance.Equals(first.Best, second.Best) &&
@@ -30,7 +30,7 @@ open class OverloadResolutionPropertyTests {
     /// @param argTypes The generated argument types.
     /// @returns `true` when the outcome and payload agree.
     @Property(MaxTest = int32(300), Arbitrary = []Type{typeof(OverloadResolutionGenerators)})
-    func Outcome_payloads_match_outcome(candidates[]MethodInfo, argTypes[]Type) bool {
+    func Outcome_payloads_match_outcome(candidates []MethodInfo, argTypes []Type) bool {
         let result = ClrOverloadResolution.Resolve(candidates, argTypes)
         return switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.NoneApplicable: result.Best == nil && result.Ambiguous.IsEmpty
@@ -45,7 +45,7 @@ open class OverloadResolutionPropertyTests {
     /// @param argTypes The generated argument types.
     /// @returns `true` when all returned methods were supplied as candidates.
     @Property(MaxTest = int32(300), Arbitrary = []Type{typeof(OverloadResolutionGenerators)})
-    func Resolution_only_returns_input_candidates(candidates[]MethodInfo, argTypes[]Type) bool {
+    func Resolution_only_returns_input_candidates(candidates []MethodInfo, argTypes []Type) bool {
         let result = ClrOverloadResolution.Resolve(candidates, argTypes)
         return switch result.Outcome {
             case ClrOverloadResolution.ResolutionOutcome.Resolved: Contains(candidates, result.Best)
@@ -61,7 +61,7 @@ open class OverloadResolutionPropertyTests {
     /// @param distractors The generated non-exact candidates competing with it.
     /// @returns `true` when the exact candidate resolves.
     @Property(MaxTest = int32(200), Arbitrary = []Type{typeof(OverloadResolutionGenerators)})
-    func Exact_match_is_preferred(argumentType Type, distractors[]MethodInfo) bool {
+    func Exact_match_is_preferred(argumentType Type, distractors []MethodInfo) bool {
         let exact = OverloadResolutionGenerators.FindExactOneParameterMethod(argumentType)
         let candidates = []MethodInfo{exact}
             .Concat(distractors.Where((m MethodInfo) -> !MethodIdentityComparer.Instance.Equals(m, exact)))
@@ -130,7 +130,7 @@ open class OverloadResolutionPropertyTests {
             ((int64(value) - int64(int32.MinValue)) % int64(modulus))
         )
 
-        private func Contains(candidates[]MethodInfo, method MethodInfo?) bool -> candidates.Any(
+        private func Contains(candidates []MethodInfo, method MethodInfo?) bool -> candidates.Any(
             (candidate MethodInfo) -> MethodIdentityComparer.Instance.Equals(candidate, method)
         )
     }

@@ -39,8 +39,8 @@ open class Issue3795SymbolContainmentTests {
             .DescendantNodes()
             .OfType[FunctionDeclarationSyntax]()
             .Single(
-            (function FunctionDeclarationSyntax) -> function.Identifier.Text == "Rewrite" && function.IsOverride
-        )
+                (function FunctionDeclarationSyntax) -> function.Identifier.Text == "Rewrite" && function.IsOverride
+            )
         let method = Assert.IsType[FunctionSymbol](model.GetDeclaredSymbol(declaration))
         Assert.NotNull(method.ContainingType)
         Assert.Equal("Broken", method.ContainingType!!.Name)

@@ -89,7 +89,7 @@ internal sealed class BackwardJumpSpan {
     }
 
     /// Gets the statements of the span.
-    func Statements()[]SyntaxNode {
+    func Statements() []SyntaxNode {
         let result = List[SyntaxNode]()
         for var i = FirstIndex; i <= LastIndex; i++ {
             result.Add(NodeAt(i))
@@ -164,7 +164,7 @@ internal sealed class BackwardJumpSpans {
     }
 
     private sealed class LabelSite {
-        init(name string, position int32, path[]Step) {
+        init(name string, position int32, path []Step) {
             Name = name
             Position = position
             Path = path
@@ -178,13 +178,13 @@ internal sealed class BackwardJumpSpans {
             get;
         }
 
-        prop Path[]Step {
+        prop Path []Step {
             get;
         }
     }
 
     private sealed class GotoSite {
-        init(name string, position int32, path[]Step, participates bool) {
+        init(name string, position int32, path []Step, participates bool) {
             Name = name
             Position = position
             Path = path
@@ -199,7 +199,7 @@ internal sealed class BackwardJumpSpans {
             get;
         }
 
-        prop Path[]Step {
+        prop Path []Step {
             get;
         }
 

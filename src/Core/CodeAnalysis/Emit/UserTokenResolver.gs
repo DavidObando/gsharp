@@ -184,16 +184,17 @@ internal class UserTokenResolver {
     /// Returns the handle-backed token resolver, throwing when no (cref:ReferenceImageSet) is loaded.
     internal func GetMetadataResolver() MetadataUserTokenResolver -> this.TryGetMetadataResolver() ??
         throw InvalidOperationException(
-        "Handle-backed token resolution requires a ReferenceImageSet on EmitContext.References."
-    )
+            "Handle-backed token resolution requires a ReferenceImageSet on EmitContext.References."
+        )
 
     /// Symbol-keyed type token resolution (`TypeDef` / `TypeRef` / `TypeSpec`) without `System.Type` (ADR-0209 PR 5).
-    internal func ResolveImportedTypeToken(type TypeSymbol) EntityHandle -> this.GetMetadataResolver().ResolveTypeToken(
-        type
-    )
+    internal func ResolveImportedTypeToken(type TypeSymbol) EntityHandle -> this
+        .GetMetadataResolver()
+        .ResolveTypeToken(type)
 
     /// Symbol-keyed exact identity type token resolution preserving `FNPTR` `TypeSpec` rows (ADR-0209 PR 5).
-    internal func ResolveImportedExactTypeToken(type TypeSymbol) EntityHandle -> this.GetMetadataResolver()
+    internal func ResolveImportedExactTypeToken(type TypeSymbol) EntityHandle -> this
+        .GetMetadataResolver()
         .ResolveExactTypeToken(type)
 
     /// Symbol-keyed method token resolution (`MemberRef` or `MethodSpec`) without `MethodInfo` (ADR-0209 PR 5).
@@ -202,21 +203,24 @@ internal class UserTokenResolver {
         containingType TypeSymbol? = nil,
         methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
     ) EntityHandle -> this
-        .GetMetadataResolver().ResolveMethodToken(method, containingType, methodTypeArguments)
+        .GetMetadataResolver()
+        .ResolveMethodToken(method, containingType, methodTypeArguments)
 
     /// Symbol-keyed constructor token resolution (`MemberRef`) without `ConstructorInfo` (ADR-0209 PR 5).
     internal func ResolveImportedConstructorToken(
         ctor MetadataMethodSymbol,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle -> this
-        .GetMetadataResolver().ResolveConstructorToken(ctor, containingType)
+        .GetMetadataResolver()
+        .ResolveConstructorToken(ctor, containingType)
 
     /// Symbol-keyed field token resolution (`MemberRef`) without `FieldInfo` (ADR-0209 PR 5).
     internal func ResolveImportedFieldToken(
         field MetadataFieldSymbol,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle -> this
-        .GetMetadataResolver().ResolveFieldToken(field, containingType)
+        .GetMetadataResolver()
+        .ResolveFieldToken(field, containingType)
 
     /// Symbol-keyed property accessor token resolution (`MemberRef`) without `PropertyInfo` (ADR-0209 PR 5).
     internal func ResolveImportedPropertyAccessorToken(
@@ -224,7 +228,8 @@ internal class UserTokenResolver {
         isSetter bool,
         containingType TypeSymbol? = nil
     ) MemberReferenceHandle? -> this
-        .GetMetadataResolver().ResolvePropertyAccessorToken(property, isSetter, containingType)
+        .GetMetadataResolver()
+        .ResolvePropertyAccessorToken(property, isSetter, containingType)
 
     /// Issue #2118, extended by #4223: promotes a zero-capture local
     /// function/lambda that references one or more ENCLOSING method/class type
@@ -495,7 +500,7 @@ internal class UserTokenResolver {
         // node — see BuildMethodSpecForGenericInstanceCall for the rationale.
         // The bound node was recorded before any enclosing-type-parameter
         // promotion, so its arity always matches the OWN (pre-promotion) list.
-        var ownArgs[]TypeSymbol
+        var ownArgs []TypeSymbol
         if ownCount == 0 {
             ownArgs = Array.Empty[TypeSymbol]()
         } else if !call.MethodTypeArguments.IsDefaultOrEmpty && call.MethodTypeArguments.Length == ownCount {
@@ -565,7 +570,7 @@ internal class UserTokenResolver {
     /// @returns The MethodSpec handle.
     internal func BuildMethodSpecForLiftedGenericCall(
         openMethod EntityHandle,
-        liftedTypeArguments[]TypeSymbol
+        liftedTypeArguments []TypeSymbol
     ) EntityHandle -> this.BuildMethodSpec(openMethod, liftedTypeArguments)
 
     /// ADR-0087 §3 R3+R4: builds a MethodSpec for a generic G# user
@@ -607,7 +612,7 @@ internal class UserTokenResolver {
         return this.BuildMethodSpec(openMethod, args)
     }
 
-    private func BuildMethodSpec(openMethod EntityHandle, args[]TypeSymbol) EntityHandle {
+    private func BuildMethodSpec(openMethod EntityHandle, args []TypeSymbol) EntityHandle {
         let sigBlob = BlobBuilder()
         let argsEnc = BlobEncoder(sigBlob).MethodSpecificationSignature(args.Length)
         for var i = 0; i < args.Length; i++ {
@@ -892,10 +897,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
         )
         this.userDelegateCtorRefCache[this.GetUserDelegateRemapKey(delegateSym)] = memberRef
         return memberRef
@@ -945,10 +950,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString("Invoke"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString("Invoke"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
         )
         this.userDelegateInvokeRefCache[this.GetUserDelegateRemapKey(delegateSym)] = memberRef
         return memberRef
@@ -1027,10 +1032,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(fieldMetadataName),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(fieldMetadataName),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
         )
         this.userStructFieldRefCache[key] = memberRef
         return memberRef
@@ -1115,10 +1120,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(defField.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(defField.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
         )
         this.userInterfaceFieldRefCache[key] = memberRef
         return memberRef
@@ -1148,10 +1153,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(methodName),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(signature)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(methodName),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(signature)
+                )
         )
         this.userStructMethodRefCache[key] = memberRef
         return memberRef
@@ -1250,30 +1255,30 @@ internal class UserTokenResolver {
             }
         )
             .Parameters(
-            paramCount,
-            (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod, importedSlotOverride),
-            (ps ParametersEncoder) -> {
-                var paramIndex = 0
-                for p in emittedParameters {
-                    if object.ReferenceEquals(p, openMethod.ThisParameter) {
-                        continue
+                paramCount,
+                (r ReturnTypeEncoder) -> this.EncodeFunctionReturnSymbol(r, openMethod, importedSlotOverride),
+                (ps ParametersEncoder) -> {
+                    var paramIndex = 0
+                    for p in emittedParameters {
+                        if object.ReferenceEquals(p, openMethod.ThisParameter) {
+                            continue
+                        }
+                        let importedParam = if paramIndex < importedParameters.Length {
+                            importedParameters[paramIndex]
+                        } else {
+                            default(ParameterInfo?)
+                        }
+                        TypeDefEmitter.EncodeParameterSignature(
+                            ps,
+                            p,
+                            this.signatures.EncodeTypeSymbol,
+                            this.outer.wellKnown,
+                            importedParam
+                        )
+                        paramIndex++
                     }
-                    let importedParam = if paramIndex < importedParameters.Length {
-                        importedParameters[paramIndex]
-                    } else {
-                        default(ParameterInfo?)
-                    }
-                    TypeDefEmitter.EncodeParameterSignature(
-                        ps,
-                        p,
-                        this.signatures.EncodeTypeSymbol,
-                        this.outer.wellKnown,
-                        importedParam
-                    )
-                    paramIndex++
                 }
-            }
-        )
+            )
         return sigBlob
     }
 
@@ -1330,10 +1335,10 @@ internal class UserTokenResolver {
             MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
             let importedMethod MethodInfo? = (method.ImportedMember as MethodInfo) ??
                 ReflectionMetadataEmitter.FindImportedMethod(
-                containingClr,
-                method,
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
-            )
+                    containingClr,
+                    method,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+                )
             if importedMethod != nil {
                 return this.memberRefs.GetMethodReference(importedMethod)
             }
@@ -1411,10 +1416,10 @@ internal class UserTokenResolver {
             if MetadataTypeSymbolQueries.TryGetLegacyClrType(containingType, out var containingClr) {
                 let importedMethod MethodInfo? = (method.ImportedMember as MethodInfo) ??
                     ReflectionMetadataEmitter.FindImportedMethod(
-                    containingClr,
-                    method,
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                )
+                        containingClr,
+                        method,
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+                    )
                 if importedMethod != nil {
                     return this.memberRefs.GetMethodReference(importedMethod)
                 }
@@ -1522,10 +1527,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(methodName),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(signature)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(methodName),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(signature)
+                )
         )
         this.userInterfaceMethodRefCache[key] = memberRef
         return memberRef
@@ -1629,14 +1634,16 @@ internal class UserTokenResolver {
                 ) | BindingFlags.Public | BindingFlags.NonPublic
                 // ADR-0187: an overloaded indexer shares its `Item` name with
                 // its siblings, so match the index-parameter list as well.
-                let importedProperty = containingClr.GetProperties(bindingFlags).FirstOrDefault(
-                    (candidate PropertyInfo) -> candidate.Name == defProp.Name &&
-                        IndexParametersMatch(
-                        candidate.GetIndexParameters(),
-                        defProp.Parameters,
-                        FlattenedTypeParameters(defType)
+                let importedProperty = containingClr
+                    .GetProperties(bindingFlags)
+                    .FirstOrDefault(
+                        (candidate PropertyInfo) -> candidate.Name == defProp.Name &&
+                            IndexParametersMatch(
+                                candidate.GetIndexParameters(),
+                                defProp.Parameters,
+                                FlattenedTypeParameters(defType)
+                            )
                     )
-                )
                 let importedAccessor MethodInfo? = if wantSetter {
                     importedProperty?.SetMethod
                 } else {
@@ -1943,10 +1950,10 @@ internal class UserTokenResolver {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: parent,
-                name: this.emitCtx.Metadata.GetOrAddString(openMethod.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(signatureBlob)
-            )
+                    parent: parent,
+                    name: this.emitCtx.Metadata.GetOrAddString(openMethod.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(signatureBlob)
+                )
         )
         this.userInterfaceMethodRefCache[key] = memberRef
         return memberRef
@@ -2317,13 +2324,13 @@ internal class UserTokenResolver {
         // the historical IL byte-identical.
         let matched = typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
             (
-            MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
-                !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, property.PropertyType)
-        ) ||
+                MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
+                    !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, property.PropertyType)
+            ) ||
             (
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
-                !ClrTypeUtilities.AreSame(substitutedClr, property.PropertyType)
-        )
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
+                    !ClrTypeUtilities.AreSame(substitutedClr, property.PropertyType)
+            )
         this.symbolicPropertyReturnCache[cacheKey] = (matched, substitutedReturn)
         return matched
     }
@@ -2418,13 +2425,13 @@ internal class UserTokenResolver {
         // rationale.
         let matched = typeArguments.Any(TypeSymbol.RequiresSymbolicProjection) ||
             (
-            MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
-                !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, method.ReturnType)
-        ) ||
+                MetadataSymbolEmitter.IsHandleBackedImportedType(substituted) &&
+                    !ReflectionMetadataEmitter.MetadataMatchesReflectionType(substituted, method.ReturnType)
+            ) ||
             (
-            MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
-                !ClrTypeUtilities.AreSame(substitutedClr, method.ReturnType)
-        )
+                MetadataTypeSymbolQueries.TryGetLegacyClrType(substituted, out var substitutedClr) &&
+                    !ClrTypeUtilities.AreSame(substitutedClr, method.ReturnType)
+            )
         this.symbolicInstanceMethodReturnCache[cacheKey] = (matched, substitutedReturn)
         return matched
     }
@@ -2930,9 +2937,9 @@ internal class UserTokenResolver {
                 MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclModule(constructed.Definition.Module) &&
                 constructed.Definition.Namespace == "System" &&
                 (
-                constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
-                    constructed.Definition.Name.StartsWith("Action`", StringComparison.Ordinal)
-            ) {
+                    constructed.Definition.Name.StartsWith("Func`", StringComparison.Ordinal) ||
+                        constructed.Definition.Name.StartsWith("Action`", StringComparison.Ordinal)
+                ) {
                 slots = constructed.TypeArguments
                 return !slots.IsEmpty
             }
@@ -3031,7 +3038,7 @@ internal class UserTokenResolver {
         }
 
         private func IndexParametersMatch(
-            clrParameters[]ParameterInfo,
+            clrParameters []ParameterInfo,
             parameters ImmutableArray[ParameterSymbol],
             declaringTypeParameters ImmutableArray[TypeParameterSymbol]
         ) bool {
@@ -3122,12 +3129,12 @@ internal class UserTokenResolver {
                     }
                     return clrParameterType.IsGenericParameter &&
                         clrParameterType.GenericParameterPosition == (
-                        if flattenedPosition >= 0 {
-                            flattenedPosition
-                        } else {
-                            typeParameter.Ordinal
-                        }
-                    )
+                            if flattenedPosition >= 0 {
+                                flattenedPosition
+                            } else {
+                                typeParameter.Ordinal
+                            }
+                        )
                 }
                 case array is ArrayTypeSymbol {
                     return clrParameterType.IsArray && clrParameterType.GetElementType() is {} arrayElement &&

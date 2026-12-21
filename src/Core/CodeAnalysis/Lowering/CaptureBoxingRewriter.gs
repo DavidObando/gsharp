@@ -1426,19 +1426,19 @@ internal shared class CaptureBoxingRewriter {
         let statements = ImmutableArray.CreateBuilder[BoundStatement](
             1 +
                 (
-                if initialValue == nil {
-                    0
-                } else {
-                    1
-                }
-            ) +
+                    if initialValue == nil {
+                        0
+                    } else {
+                        1
+                    }
+                ) +
                 (
-                if box.RetainedCapture == nil {
-                    0
-                } else {
-                    1
-                }
-            )
+                    if box.RetainedCapture == nil {
+                        0
+                    } else {
+                        1
+                    }
+                )
         )
         statements.Add(
             BoundVariableDeclaration(

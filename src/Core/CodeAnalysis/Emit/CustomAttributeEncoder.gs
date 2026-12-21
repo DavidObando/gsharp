@@ -167,23 +167,23 @@ internal class CustomAttributeEncoder {
     private data class UserAttributeConstructorCandidate(
         Constructor ConstructorSymbol?,
         Form AttributeConstructorArgumentForm,
-        ParamTypes[]Type,
-        EffectiveArguments[]object?,
-        Conversions[]AttributeArgumentConversionKind
+        ParamTypes []Type,
+        EffectiveArguments []object?,
+        Conversions []AttributeArgumentConversionKind
     )
 
     private data class ImportedAttributeConstructorCandidate(
         Constructor ConstructorInfo,
         Form AttributeConstructorArgumentForm,
-        EffectiveArguments[]object?,
-        Conversions[]AttributeArgumentConversionKind
+        EffectiveArguments []object?,
+        Conversions []AttributeArgumentConversionKind
     )
 
     private data class MetadataAttributeConstructorCandidate(
         Constructor MetadataMethodSymbol,
         Form AttributeConstructorArgumentForm,
-        EffectiveArguments[]object?,
-        Conversions[]AttributeArgumentConversionKind,
+        EffectiveArguments []object?,
+        Conversions []AttributeArgumentConversionKind,
         Parameters ImmutableArray[MetadataParameter]
     )
 
@@ -198,19 +198,17 @@ internal class CustomAttributeEncoder {
         }
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
         let ctorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         let valueBlob = BlobBuilder()
         valueBlob.WriteUInt16(0x0001) // Prolog
         valueBlob.WriteSerializedString(value)
@@ -219,10 +217,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     func EmitStringPairAttribute(
@@ -251,10 +249,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         let valueBlob = BlobBuilder()
         valueBlob.WriteUInt16(0x0001) // Prolog
         valueBlob.WriteSerializedString(firstValue)
@@ -264,10 +262,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     func EmitIsReadOnlyAttributeOnParameter(paramHandle ParameterHandle) {
@@ -282,10 +280,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: paramHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: paramHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// ADR-0101 / issue #799: emits a parameter-level
@@ -303,10 +301,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: paramHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: paramHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// ADR-0173 / issue #3627: emits
@@ -327,10 +325,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: paramHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: paramHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Issue #1354: emits a per-field
@@ -382,10 +380,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Issue #1354: emits a per-property
@@ -562,10 +560,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Issue #834: emits
@@ -588,10 +586,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: methodHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: methodHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Issue #1354: emits
@@ -618,10 +616,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: typeHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Phase 3 of #141 / ADR-0047 §3: emits a `CustomAttribute` row for
@@ -828,10 +826,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         let valueBlob = BlobBuilder()
         valueBlob.WriteUInt16(0x0001)
         for var i = 0; i < ctorParams.Length; i++ {
@@ -849,10 +847,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     private func EmitMetadataBoundAttribute(
@@ -1167,7 +1165,7 @@ internal class CustomAttributeEncoder {
         attributeDef MetadataTypeSymbol,
         attributeTypeArgs ImmutableArray[TypeSymbol],
         attribute BoundAttribute,
-        out effectiveArguments[]object?,
+        out effectiveArguments []object?,
         out duplicateNamedArgument BoundAttributeArgument?,
         out positionalConflict BoundAttributeArgument?,
         out isAmbiguous bool,
@@ -1297,8 +1295,8 @@ internal class CustomAttributeEncoder {
         parameters ImmutableArray[MetadataParameter],
         arguments ImmutableArray[BoundAttributeArgument],
         desiredForm AttributeConstructorArgumentForm,
-        out effective[]object?,
-        out conversions[]AttributeArgumentConversionKind,
+        out effective []object?,
+        out conversions []AttributeArgumentConversionKind,
         out duplicateNamedArgument BoundAttributeArgument?,
         out positionalConflict BoundAttributeArgument?,
         out isSlotMatch bool
@@ -1909,10 +1907,10 @@ internal class CustomAttributeEncoder {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: parent,
-            constructor: ctorToken,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: parent,
+                constructor: ctorToken,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Selects the primary or an explicit constructor of [`attributeType`](paramref)
@@ -1936,8 +1934,8 @@ internal class CustomAttributeEncoder {
         attributeType StructSymbol,
         attr BoundAttribute,
         out ctorToken EntityHandle,
-        @NotNullWhen(true) out paramTypes[]?Type,
-        @NotNullWhen(true) out effectiveArguments[]?object?,
+        @NotNullWhen(true) out paramTypes []?Type,
+        @NotNullWhen(true) out effectiveArguments []?object?,
         out unsupportedParameter ParameterSymbol?
     ) bool {
         let argCount = attr.PositionalArguments.Length
@@ -2327,8 +2325,9 @@ internal class CustomAttributeEncoder {
                 interfaceType
             ) &&
                 (
-                !interfaceType.EnclosingTypeArguments.IsDefaultOrEmpty || !interfaceType.TypeArguments.IsDefaultOrEmpty
-            ) {
+                    !interfaceType.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        !interfaceType.TypeArguments.IsDefaultOrEmpty
+                ) {
                 return (
                     GetMetadataTypeName(interfaceType.Definition ?? interfaceType) + this.BuildArgumentList(
                         Flatten(interfaceType.EnclosingTypeArguments, interfaceType.TypeArguments)
@@ -2490,10 +2489,10 @@ internal class CustomAttributeEncoder {
             }
             case _ is SequenceTypeSymbol or
                 _ is AsyncSequenceTypeSymbol when SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
-                type,
-                out var openSequence,
-                out var element
-            ) &&
+                    type,
+                    out var openSequence,
+                    out var element
+                ) &&
                 openSequence is {FullName: {} sequenceName} {
                 return this.TryCloseOpenDefinition(
                     sequenceName,
@@ -2750,9 +2749,9 @@ internal class CustomAttributeEncoder {
             parameters ImmutableArray[ParameterSymbol],
             attribute BoundAttribute,
             desiredForm AttributeConstructorArgumentForm,
-            @NotNullWhen(true) out slots[]?object?,
+            @NotNullWhen(true) out slots []?object?,
             @NotNullWhen(true) out expandedTail List[BoundAttributeArgument]?,
-            @NotNullWhen(true) out argumentSlotIndices[]?int32,
+            @NotNullWhen(true) out argumentSlotIndices []?int32,
             out positionalConflict BoundAttributeArgument?
         ) bool {
             slots = nil
@@ -2842,14 +2841,14 @@ internal class CustomAttributeEncoder {
         }
 
         private func TryBuildUserAttributeConstructorArguments(
-            slots[]object?,
+            slots []object?,
             expandedTail List[BoundAttributeArgument],
-            argumentSlotIndices[]int32,
+            argumentSlotIndices []int32,
             parameters ImmutableArray[ParameterSymbol],
-            parameterTypes[]Type,
+            parameterTypes []Type,
             desiredForm AttributeConstructorArgumentForm,
-            @NotNullWhen(true) out effectiveArguments[]?object?,
-            @NotNullWhen(true) out conversions[]?AttributeArgumentConversionKind
+            @NotNullWhen(true) out effectiveArguments []?object?,
+            @NotNullWhen(true) out conversions []?AttributeArgumentConversionKind
         ) bool {
             effectiveArguments = nil
             conversions = nil
@@ -2934,7 +2933,7 @@ internal class CustomAttributeEncoder {
         /// @returns Whether every parameter projected.
         private func TryGetClrParameterTypes(
             parameters ImmutableArray[ParameterSymbol],
-            @NotNullWhen(true) out clrTypes[]?Type,
+            @NotNullWhen(true) out clrTypes []?Type,
             out unsupported ParameterSymbol?
         ) bool {
             clrTypes = [parameters.Length]Type
@@ -3089,19 +3088,19 @@ internal class CustomAttributeEncoder {
             positional.Select(
                 (argument BoundAttributeArgument) -> argument.Type?.Name ??
                     (
-                    if argument.Value is {} value {
-                        value.GetType().Name
-                    } else {
-                        "nil"
-                    }
-                )
+                        if argument.Value is {} value {
+                            value.GetType().Name
+                        } else {
+                            "nil"
+                        }
+                    )
             )
         )
 
         private func ResolveAttributeConstructor(
             attributeType Type,
             attribute BoundAttribute,
-            out effectiveArguments[]object?,
+            out effectiveArguments []object?,
             out memberArguments ImmutableArray[BoundAttributeArgument]
         ) ConstructorInfo? {
             effectiveArguments = Array.Empty[object?]()
@@ -3444,16 +3443,16 @@ internal class CustomAttributeEncoder {
             }
             if type is StructSymbol aggregate &&
                 TryResolveUserNamedMember(
-                nil,
-                aggregate,
-                argument,
-                out _,
-                out _,
-                out _,
-                out _,
-                out _,
-                out var selected
-            ) {
+                    nil,
+                    aggregate,
+                    argument,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out var selected
+                ) {
                 return selected
             }
             return nil
@@ -3589,7 +3588,7 @@ internal class CustomAttributeEncoder {
         internal func TryResolveImportedAttributeConstructor(
             attributeType Type,
             attribute BoundAttribute,
-            out effectiveArguments[]object?,
+            out effectiveArguments []object?,
             out duplicateNamedArgument BoundAttributeArgument?,
             out positionalConflict BoundAttributeArgument?
         ) ConstructorInfo? -> TryResolveImportedAttributeConstructor(
@@ -3604,7 +3603,7 @@ internal class CustomAttributeEncoder {
         internal func TryResolveImportedAttributeConstructor(
             attributeType Type,
             attribute BoundAttribute,
-            out effectiveArguments[]object?,
+            out effectiveArguments []object?,
             out duplicateNamedArgument BoundAttributeArgument?,
             out positionalConflict BoundAttributeArgument?,
             out isAmbiguous bool
@@ -3621,7 +3620,7 @@ internal class CustomAttributeEncoder {
         internal func TryResolveImportedAttributeConstructor(
             attributeType Type,
             attribute BoundAttribute,
-            out effectiveArguments[]object?,
+            out effectiveArguments []object?,
             out duplicateNamedArgument BoundAttributeArgument?,
             out positionalConflict BoundAttributeArgument?,
             out isAmbiguous bool,
@@ -3740,11 +3739,11 @@ internal class CustomAttributeEncoder {
         }
 
         private func TryMapAttributeConstructorArguments(
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundAttributeArgument],
             desiredForm AttributeConstructorArgumentForm,
-            out effective[]object?,
-            out conversions[]AttributeArgumentConversionKind,
+            out effective []object?,
+            out conversions []AttributeArgumentConversionKind,
             out duplicateNamedArgument BoundAttributeArgument?,
             out positionalConflict BoundAttributeArgument?,
             out isSlotMatch bool
@@ -3768,7 +3767,8 @@ internal class CustomAttributeEncoder {
             let filled = [parameters.Length]bool
             let expandedTail = List[BoundAttributeArgument]()
             let slotIndices = [arguments.Length]int32
-            let parameterNames = parameters.Select((parameter ParameterInfo) -> parameter.Name ?? string.Empty)
+            let parameterNames = parameters
+                .Select((parameter ParameterInfo) -> parameter.Name ?? string.Empty)
                 .ToArray()
             let parameterIndexes = Dictionary[string, int32](StringComparer.Ordinal)
             for var i = 0; i < parameters.Length; i++ {
@@ -3904,7 +3904,7 @@ internal class CustomAttributeEncoder {
             return true
         }
 
-        private func FirstInvalidAttributeConstructorParameter(parameters[]ParameterInfo) ParameterInfo? {
+        private func FirstInvalidAttributeConstructorParameter(parameters []ParameterInfo) ParameterInfo? {
             for parameter in parameters {
                 if !IsValidAttributeMemberType(parameter.ParameterType) {
                     return parameter
@@ -4117,16 +4117,16 @@ internal class CustomAttributeEncoder {
                 }
                 if paramIsEnum &&
                     !(
-                    if suppliedHasMdEnum {
-                        DeclarationBinderHandleQueries.MatchesReflectionType(
-                            unwrappedSupplied,
-                            paramType,
-                            references: nil
-                        )
-                    } else {
-                        string.Equals(suppliedClr?.FullName, paramType.FullName, StringComparison.Ordinal)
-                    }
-                ) {
+                        if suppliedHasMdEnum {
+                            DeclarationBinderHandleQueries.MatchesReflectionType(
+                                unwrappedSupplied,
+                                paramType,
+                                references: nil
+                            )
+                        } else {
+                            string.Equals(suppliedClr?.FullName, paramType.FullName, StringComparison.Ordinal)
+                        }
+                    ) {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
                 let suppliedElementType = GetOneDimensionalArrayElementType(unwrappedSupplied)
@@ -4145,20 +4145,20 @@ internal class CustomAttributeEncoder {
                 }
                 if paramElementIsEnum &&
                     !(
-                    if suppliedElementHasMdEnum {
-                        DeclarationBinderHandleQueries.MatchesReflectionType(
-                            suppliedElementType,
-                            paramElementType!!,
-                            references: nil
-                        )
-                    } else {
-                        string.Equals(
-                            suppliedElementClr?.FullName,
-                            paramElementType?.FullName,
-                            StringComparison.Ordinal
-                        )
-                    }
-                ) {
+                        if suppliedElementHasMdEnum {
+                            DeclarationBinderHandleQueries.MatchesReflectionType(
+                                suppliedElementType,
+                                paramElementType!!,
+                                references: nil
+                            )
+                        } else {
+                            string.Equals(
+                                suppliedElementClr?.FullName,
+                                paramElementType?.FullName,
+                                StringComparison.Ordinal
+                            )
+                        }
+                    ) {
                     return AttributeArgumentConversionKind.NotApplicable
                 }
             }
@@ -4237,9 +4237,9 @@ internal class CustomAttributeEncoder {
                 paramType.GetElementType() is {} parameterElementType &&
                 supplied is []object? widenedElements &&
                 TryGetAttributeEffectiveClrType(
-                GetOneDimensionalArrayElementType(unwrappedSupplied),
-                out var declaredElementType
-            ) &&
+                    GetOneDimensionalArrayElementType(unwrappedSupplied),
+                    out var declaredElementType
+                ) &&
                 NormalizeWellKnownType(declaredElementType) is {} normalizedElementType &&
                 string.Equals(normalizedElementType.FullName, parameterElementType.FullName, StringComparison.Ordinal) {
                 for element in widenedElements {
@@ -4289,10 +4289,10 @@ internal class CustomAttributeEncoder {
                 return if paramType.IsArray && paramType.GetArrayRank() == 1 &&
                     paramType.GetElementType() is {} paramElement && paramElement.IsEnumSafe() &&
                     DeclarationBinderHandleQueries.MatchesReflectionType(
-                    suppliedArrayElement,
-                    paramElement,
-                    references: nil
-                ) {
+                        suppliedArrayElement,
+                        paramElement,
+                        references: nil
+                    ) {
                     AttributeArgumentConversionKind.Exact
                 } else {
                     AttributeArgumentConversionKind.NotApplicable
@@ -4358,10 +4358,10 @@ internal class CustomAttributeEncoder {
         }
 
         private func IsBetterAttributeConstructorCandidate(
-            conversionsA[]AttributeArgumentConversionKind,
+            conversionsA []AttributeArgumentConversionKind,
             formA AttributeConstructorArgumentForm,
             parameterCountA int32,
-            conversionsB[]AttributeArgumentConversionKind,
+            conversionsB []AttributeArgumentConversionKind,
             formB AttributeConstructorArgumentForm,
             parameterCountB int32
         ) bool {
@@ -4411,10 +4411,10 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.UntypedNullToOtherReference
             ) ||
                 (
-                kb is AttributeArgumentConversionKind.UntypedNullToReferenceArray or
-                    AttributeArgumentConversionKind.UntypedNullToObjectArray or
-                    AttributeArgumentConversionKind.UntypedNullToOtherReference
-            ) {
+                    kb is AttributeArgumentConversionKind.UntypedNullToReferenceArray or
+                        AttributeArgumentConversionKind.UntypedNullToObjectArray or
+                        AttributeArgumentConversionKind.UntypedNullToOtherReference
+                ) {
                 return 0
             }
             return (int32(ka)).CompareTo(int32(kb))
@@ -4607,15 +4607,15 @@ internal class CustomAttributeEncoder {
             let members = attributeType
                 .GetMembers(BindingFlags.Public | BindingFlags.Instance)
                 .Where(
-                (candidate MemberInfo) -> (
-                    candidate is PropertyInfo property &&
-                        property.SetMethod?.IsPublic == true &&
-                        property.GetIndexParameters().Length == 0
-                ) ||
-                    candidate is FieldInfo &&
-                    candidate.IsInitOnly == false &&
-                    candidate.IsLiteral == false
-            )
+                    (candidate MemberInfo) -> (
+                        candidate is PropertyInfo property &&
+                            property.SetMethod?.IsPublic == true &&
+                            property.GetIndexParameters().Length == 0
+                    ) ||
+                        candidate is FieldInfo &&
+                        candidate.IsInitOnly == false &&
+                        candidate.IsLiteral == false
+                )
                 .ToArray()
             let memberNames = members
                 .Select((candidate MemberInfo) -> candidate.Name)
@@ -4623,12 +4623,12 @@ internal class CustomAttributeEncoder {
                 .ToArray()
             member = members.FirstOrDefault((candidate MemberInfo) -> candidate.Name == emittedName) ??
                 members.FirstOrDefault(
-                (candidate MemberInfo) -> SyntaxFacts.GetEmittedIdentifier(
-                    candidate.Name,
-                    IdentifierNameContext.General,
-                    memberNames
-                ) == emittedName
-            )
+                    (candidate MemberInfo) -> SyntaxFacts.GetEmittedIdentifier(
+                        candidate.Name,
+                        IdentifierNameContext.General,
+                        memberNames
+                    ) == emittedName
+                )
             metadataName = member?.Name
             return member != nil
         }
@@ -4681,9 +4681,9 @@ internal class CustomAttributeEncoder {
             let runtimeType = supplied.GetType()
             return runtimeType.IsEnum ||
                 (
-                !runtimeType.IsSameAs(typeof(nint)) && !runtimeType.IsSameAs(typeof(nuint)) &&
-                    (runtimeType.IsPrimitive || runtimeType.IsSameAs(typeof(string)))
-            )
+                    !runtimeType.IsSameAs(typeof(nint)) && !runtimeType.IsSameAs(typeof(nuint)) &&
+                        (runtimeType.IsPrimitive || runtimeType.IsSameAs(typeof(string)))
+                )
         }
 
         private func IsValidAttributeMemberType(type Type) bool {
@@ -4696,13 +4696,12 @@ internal class CustomAttributeEncoder {
 
         private func IsValidAttributeMemberScalarType(type Type) bool -> type.IsEnum ||
             (
-            !type.IsSameAs(typeof(nint)) && !type.IsSameAs(typeof(nuint)) &&
-                (
-                type.IsPrimitive || type.IsSameAs(typeof(string)) || type.IsSameAs(typeof(Type)) || type.IsSameAs(
-                    typeof(object)
-                )
+                !type.IsSameAs(typeof(nint)) && !type.IsSameAs(typeof(nuint)) &&
+                    (
+                        type.IsPrimitive || type.IsSameAs(typeof(string)) || type.IsSameAs(typeof(Type)) ||
+                            type.IsSameAs(typeof(object))
+                    )
             )
-        )
 
         private func WriteCustomAttributeFieldOrPropertyType(bb BlobBuilder, t Type) {
             // ECMA-335 II.23.3 — element-type byte for a FIELD/PROPERTY tag.

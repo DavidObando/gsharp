@@ -398,9 +398,8 @@ public static class ExtLibExtensions
                 "Cs2Gs.Issue2425.ExplicitLocalObliviousExternalInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Disable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -432,9 +431,8 @@ public class AnnotatedLib
                 "Cs2Gs.Issue2425.AnnotatedExternalReturnInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Disable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Disable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -463,9 +461,8 @@ public class ExtLib
                 "Cs2Gs.Issue2425.EnabledCallingObliviousInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libRef).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(

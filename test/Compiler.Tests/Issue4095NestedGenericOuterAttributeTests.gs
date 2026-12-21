@@ -341,7 +341,7 @@ Console.WriteLine(Probe.Describe(typeof(OpenImportedDefinitionTarget)))
 Console.WriteLine(Probe.Describe(typeof(OpenNestedGenericDefinitionTarget)))
 Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
 
-        private let ExpectedDescriptions[]string = []string{
+        private let ExpectedDescriptions []string = []string{
             "P.Outer`1+Inner@P[P.Status@P]",
             "P.Outer`1+Kind@P[P.Status@P]",
             "P.Outer`1+GenericInner`1@P[P.Status@P,P.Outer`1+Kind@P[P.Status@P]]",
@@ -383,18 +383,20 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
             Assert.Equal(genericParameterCount, type.GetGenericParameters().Count)
         }
 
-        private func ReadAttributeTypes(assemblyPath string, libPath string, targetNames ...string)[]string {
+        private func ReadAttributeTypes(assemblyPath string, libPath string, targetNames ...string) []string {
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             return targetNames.Select(
                 (name string) -> {
                     let target = assembly.GetTypes().Single((type Type) -> type.Name == name)
-                    let marker = target.GetCustomAttributesData().Single(
-                        (attribute CustomAttributeData) -> attribute
-                            .AttributeType
-                            .FullName == "HelperLib4095.MarkerAttribute"
-                    )
+                    let marker = target
+                        .GetCustomAttributesData()
+                        .Single(
+                            (attribute CustomAttributeData) -> attribute
+                                .AttributeType
+                                .FullName == "HelperLib4095.MarkerAttribute"
+                        )
                     return Describe(cast[Type](marker.ConstructorArguments[0].Value!!))
                 }
             )
@@ -415,9 +417,8 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4095",
@@ -489,7 +490,7 @@ Console.WriteLine(Probe.Describe(typeof(OpenNestedDefinitionTarget)))`
             return (process.ExitCode, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult())
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()

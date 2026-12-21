@@ -407,7 +407,8 @@ class Runner[T ICancellation] {
         {
             using let metadataContext = MetadataLoadContext(metadataResolver, "System.Private.CoreLib")
             let assembly = metadataContext.LoadFromAssemblyPath(libraryPath)
-            let parameter = assembly.GetType("Issue834.GenericLibrary.Runner`1")!!.GetMethod("Run")!!.GetParameters()
+            let parameter = assembly.GetType("Issue834.GenericLibrary.Runner`1")!!.GetMethod("Run")!!
+                .GetParameters()
                 .Single((parameter ParameterInfo) -> parameter.Name == "callback")
             Assert.IsType[NullableTypeSymbol](ClrNullability.GetParameterTypeSymbol(parameter))
         }
@@ -577,7 +578,7 @@ class Annotated {
             return nil
         }
 
-        private func GetNullableAttributeArrayValue(parameter ParameterInfo)[]uint8 {
+        private func GetNullableAttributeArrayValue(parameter ParameterInfo) []uint8 {
             for ad in parameter.GetCustomAttributesData() {
                 if ad.AttributeType?.FullName != "System.Runtime.CompilerServices.NullableAttribute" ||
                     ad.ConstructorArguments.Count != 1 {

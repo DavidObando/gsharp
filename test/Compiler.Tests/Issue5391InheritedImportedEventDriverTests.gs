@@ -165,12 +165,12 @@ namespace Constructed5262 {
             }
         }
 
-        private func Produce(directory string, references[]string) {
+        private func Produce(directory string, references []string) {
             File.WriteAllText(Path.Combine(directory, "EventContracts5391.cs"), Contract)
             Roslyn(directory, "EventContracts5391", Contract, references, executable: false)
         }
 
-        private func Roslyn(directory string, name string, source string, references[]string, executable bool) {
+        private func Roslyn(directory string, name string, source string, references []string, executable bool) {
             let compilation = CSharpCompilation.Create(
                 name,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -197,7 +197,7 @@ namespace Constructed5262 {
             }
         }
 
-        private func Compile(directory string, source string, image string, references[]string)(
+        private func Compile(directory string, source string, image string, references []string)(
             Code int32,
             Output[]uint8,
             Error string
@@ -220,7 +220,7 @@ namespace Constructed5262 {
 
         private func Check(sourceText string, consumer string, expected string, generic bool) {
             WithDirectory(
-                func (directory string, references[]string) {
+                func (directory string, references []string) {
                     Produce(directory, references)
                     let source = Path.Combine(directory, "ImportedEvents.gs")
                     let image = Path.Combine(directory, "Events.dll")
@@ -241,9 +241,9 @@ namespace Constructed5262 {
                             .MemberReferences
                             .Select(reader.GetMemberReference)
                             .Where(
-                            (member MemberReference) -> reader.GetString(member.Name) == "add_Changed" ||
-                                reader.GetString(member.Name) == "remove_Changed"
-                        )
+                                (member MemberReference) -> reader.GetString(member.Name) == "add_Changed" ||
+                                    reader.GetString(member.Name) == "remove_Changed"
+                            )
                             .ToArray()
                         Assert.NotEmpty(accessors)
                         Assert.Contains(
@@ -341,22 +341,24 @@ namespace Constructed5262 {
                         directory,
                         "Consumer",
                         consumer,
-                        references.Concat(
-                            []string{
-                                Path.Combine(directory, "EventContracts5391.ref.dll"),
-                                Path.ChangeExtension(image, ".ref.dll")
-                            }
-                        )
+                        references
+                            .Concat(
+                                []string{
+                                    Path.Combine(directory, "EventContracts5391.ref.dll"),
+                                    Path.ChangeExtension(image, ".ref.dll")
+                                }
+                            )
                             .ToArray(),
                         executable: true
                     )
-                    let closure = references.Concat(
-                        []string{
-                            Path.Combine(directory, "EventContracts5391.dll"),
-                            image,
-                            Path.Combine(directory, "Consumer.dll")
-                        }
-                    )
+                    let closure = references
+                        .Concat(
+                            []string{
+                                Path.Combine(directory, "EventContracts5391.dll"),
+                                image,
+                                Path.Combine(directory, "Consumer.dll")
+                            }
+                        )
                         .ToArray()
                     for target in[]string{"EventContracts5391.dll", "Events.dll", "Consumer.dll"} {
                         let verify = List[string]{

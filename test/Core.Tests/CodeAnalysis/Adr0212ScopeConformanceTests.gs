@@ -29,10 +29,9 @@ open class Adr0212ScopeConformanceTests {
         let mismatches = List[string]()
         let root = RepositoryRoot()
         var compared = 0
-        for file in Directory.GetFiles(Path.Combine(root, "samples"), "*.gs").OrderBy(
-            (f string) -> f,
-            StringComparer.Ordinal
-        ) {
+        for file in Directory
+            .GetFiles(Path.Combine(root, "samples"), "*.gs")
+            .OrderBy((f string) -> f, StringComparer.Ordinal) {
             let tree = SyntaxTree.Parse(SourceText.From(File.ReadAllText(file), file))
             compared += CompareCompilation(Compilation(tree), mismatches)
         }
@@ -64,8 +63,8 @@ open class Adr0212ScopeConformanceTests {
                 .DescendantNodes()
                 .OfType[FieldDeclarationSyntax]()
                 .First(
-                (f FieldDeclarationSyntax) -> f.Identifier.Text == fieldName && f.Type?.Identifier?.Text == "Color"
-            )
+                    (f FieldDeclarationSyntax) -> f.Identifier.Text == fieldName && f.Type?.Identifier?.Text == "Color"
+                )
             Assert.IsType[EnumSymbol](model.GetSymbolInfo(field.Type!!.Identifier).Symbol)
         }
     }
@@ -765,7 +764,8 @@ class C {
             let symbol = model.GetSymbolInfo(identifier).Symbol
             if symbol == nil && NamesAType(model, identifier) {
                 mismatches.Add(
-                    "type clause of " + owner?.GetType().Name +
+                    "type clause of " +
+                        owner?.GetType().Name +
                         " answered nothing @ ${file}:${identifier.Span.Start} '${identifier.Text}'"
                 )
             }

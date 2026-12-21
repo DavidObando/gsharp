@@ -160,7 +160,7 @@ internal shared class InProcessBindBench {
     /// Runs the in-process bind benchmark and writes a deterministic JSON report.
     /// @param args Command-line arguments starting with `--bench-inprocess-bind`.
     /// @returns Zero when every iteration binds without errors, else non-zero.
-    func Run(args[]string) int32 {
+    func Run(args []string) int32 {
         if !TryParseBenchOptions(args, out var benchOptions, out var parseError) {
             Console.Error.WriteLine(parseError)
             return Error
@@ -246,7 +246,7 @@ internal shared class InProcessBindBench {
         return Success
     }
 
-    private func TryParseBenchOptions(args[]string, out options BenchOptions, out error string) bool {
+    private func TryParseBenchOptions(args []string, out options BenchOptions, out error string) bool {
         options = BenchOptions()
         error = ""
         var forwardAll = false
@@ -322,7 +322,7 @@ internal shared class InProcessBindBench {
     @MethodImpl(MethodImplOptions.NoInlining)
     private func RunAllIterations(
         parsed Program.CommandLineArgs,
-        fullPaths[]string,
+        fullPaths []string,
         totalSourceBytes int64,
         largestSourceBytes int64,
         referencePaths IReadOnlyList[string],
@@ -395,7 +395,7 @@ internal shared class InProcessBindBench {
     private func RunIteration(
         index int32,
         parsed Program.CommandLineArgs,
-        fullPaths[]string,
+        fullPaths []string,
         totalSourceBytes int64,
         largestSourceBytes int64,
         referencePaths IReadOnlyList[string],
@@ -472,7 +472,7 @@ internal shared class InProcessBindBench {
     @MethodImpl(MethodImplOptions.NoInlining)
     private func RunNonReuseIterationScope(
         parsed Program.CommandLineArgs,
-        fullPaths[]string,
+        fullPaths []string,
         totalSourceBytes int64,
         largestSourceBytes int64,
         referencePaths IReadOnlyList[string],
@@ -517,7 +517,7 @@ internal shared class InProcessBindBench {
     @MethodImpl(MethodImplOptions.NoInlining)
     private func ExecuteAndMeasureBind(
         parsed Program.CommandLineArgs,
-        fullPaths[]string,
+        fullPaths []string,
         totalSourceBytes int64,
         largestSourceBytes int64,
         referencePaths IReadOnlyList[string],

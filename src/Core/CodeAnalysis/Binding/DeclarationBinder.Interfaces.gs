@@ -413,17 +413,17 @@ internal partial class DeclarationBinder {
                 // classification so an eager delegation body is not discarded.
                 methodSymbol.IsAsync = methodSyntax.IsAsync ||
                     (
-                    isAsyncIteratorReturnType(returnType) &&
-                        (
-                        methodSyntax.HasSemicolonBody ||
+                        isAsyncIteratorReturnType(returnType) &&
                             (
-                            methodSyntax.Body is {} body && IteratorDetection.ContainsActiveYield(
-                                body,
-                                $scope.ConditionalCompilation
+                                methodSyntax.HasSemicolonBody ||
+                                    (
+                                        methodSyntax.Body is {} body && IteratorDetection.ContainsActiveYield(
+                                            body,
+                                            $scope.ConditionalCompilation
+                                        )
+                                    )
                             )
-                        )
                     )
-                )
                 methodSymbol.IsAsyncVoid = methodIsAsyncVoid
                 methodSymbol.SuspendingKind = if methodSyntax.IsSuspend {
                     SuspendingKind.Declared
@@ -557,8 +557,11 @@ internal partial class DeclarationBinder {
                 let isIndexerOverload = isIndexer &&
                     declaredIndexerSignatures.Count > 0 &&
                     !declaredIndexerSignatures.Any(
-                    (declared ImmutableArray[ParameterSymbol]) -> HaveSameIndexerSignature(declared, indexerParameters)
-                )
+                        (declared ImmutableArray[ParameterSymbol]) -> HaveSameIndexerSignature(
+                            declared,
+                            indexerParameters
+                        )
+                    )
                 if !seenNames.Add(propName) && !isIndexerOverload {
                     Diagnostics.ReportSymbolAlreadyDeclared(propSyntax.Identifier.Location, propName)
                     continue
@@ -781,9 +784,13 @@ internal partial class DeclarationBinder {
                 let hasBody = eventSyntax.OpenBraceToken != nil
                 if eventSyntax.HasExplicitInterfaceClause ||
                     (
-                    hasBody &&
-                        (eventSyntax.Accessors.Length != 2 || addAccessor?.Body == nil || removeAccessor?.Body == nil)
-                ) {
+                        hasBody &&
+                            (
+                                eventSyntax.Accessors.Length != 2 ||
+                                    addAccessor?.Body == nil ||
+                                    removeAccessor?.Body == nil
+                            )
+                    ) {
                     Diagnostics.ReportInvalidInterfaceEventAccessors(eventSyntax.Identifier.Location, eventName)
                     continue
                 }

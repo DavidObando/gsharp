@@ -376,9 +376,9 @@ func Inspect(b Box) {
             let emptyListType = Assert.IsType[ImportedTypeSymbol](emptyListProp.Type)
             Assert.Equal(TypeSymbol.String, Assert.Single(emptyListType.TypeArguments))
             let defaultElemMethod = Assert.Single(
-                stringListMembers.OfType[ImportedFunctionSymbol]().Where(
-                    (f ImportedFunctionSymbol) -> f.Name == "DefaultElem"
-                )
+                stringListMembers
+                    .OfType[ImportedFunctionSymbol]()
+                    .Where((f ImportedFunctionSymbol) -> f.Name == "DefaultElem")
             )
             Assert.Equal(TypeSymbol.String, defaultElemMethod.Type)
             let emptyListByName = Assert.Single(
@@ -764,10 +764,10 @@ func Inspect(b Box) {
                 .LookupMembers(offset, listOfString, "Item")
                 .OfType[PropertySymbol]()
                 .Where(
-                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
-                    (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                    (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
+                        (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                    )
                 )
-            )
                 .ToArray()
             Assert.Equal(2, strListIndexers.Length)
             let strListIdx = Assert.Single(strListIndexers, (p PropertySymbol) -> p.Parameters.Length == 1)
@@ -786,10 +786,10 @@ func Inspect(b Box) {
                 .LookupMembers(offset, listOfInt, "Item")
                 .OfType[PropertySymbol]()
                 .Where(
-                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
-                    (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                    (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
+                        (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                    )
                 )
-            )
                 .ToArray()
             let intListIdx = Assert.Single(intListIndexers)
             Assert.Equal(TypeSymbol.Int32, intListIdx.Type)
@@ -865,9 +865,9 @@ func Inspect(n int32?) {
             Assert.True(SymbolEqualityComparer.Default.Equals(seedByAll, seedByName))
 
             let addByAll = Assert.Single(
-                allNullableInt.OfType[ImportedFunctionSymbol]().Where(
-                    (f ImportedFunctionSymbol) -> f.Name == "AddNullableSeed"
-                )
+                allNullableInt
+                    .OfType[ImportedFunctionSymbol]()
+                    .Where((f ImportedFunctionSymbol) -> f.Name == "AddNullableSeed")
             )
             Assert.Equal(TypeSymbol.Int32, addByAll.Type)
             let addByName = Assert.Single(
@@ -1113,7 +1113,8 @@ func Probe[T struct, TUnman unmanaged, XUncon](
                 )
             }
             let ParamType = func (paramName string) TypeSymbol {
-                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                return Assert
+                    .IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
                     .Type
             }
             let ResolveSym = func (name string) TypeSymbol {
@@ -1228,7 +1229,8 @@ func Probe(
                     .Count()
             }
             let ParamType = func (paramName string) TypeSymbol {
-                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                return Assert
+                    .IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
                     .Type
             }
 
@@ -1316,7 +1318,8 @@ func Probe[V](
                     .Count()
             }
             let ParamType = func (paramName string) TypeSymbol {
-                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                return Assert
+                    .IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
                     .Type
             }
 

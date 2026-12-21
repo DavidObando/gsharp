@@ -124,9 +124,9 @@ int Partner(int n) { return Add(n); }`
         }
     }
 }`), if target.StartsWith(
-                "Get",
-                StringComparison.Ordinal
-            ) {
+                    "Get",
+                    StringComparison.Ordinal
+                ) {
                 "32:123"
             } else {
                 "32:23"
@@ -548,18 +548,18 @@ namespace Demo
                 }
             ) +
                 (
-                if returnsValue {
-                    (
-                        if present {
-                            ":42"
-                        } else {
-                            ":-1"
-                        }
-                    )
-                } else {
-                    string.Empty
-                }
-            ))
+                    if returnsValue {
+                        (
+                            if present {
+                                ":42"
+                            } else {
+                                ":-1"
+                            }
+                        )
+                    } else {
+                        string.Empty
+                    }
+                ))
     }
 
     @Theory

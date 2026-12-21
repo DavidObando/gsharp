@@ -356,10 +356,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
                 // `IEnumerable<Local<string>[]>` stay distinct and match legacy SliceTypeSymbol.
                 if mdArray.IsVector &&
                     (
-                    mdArray.IsCompilationOwned ||
-                        ContainsMetadataFunctionPointer(mdArray.ElementType) ||
-                        ContainsSourceType(mdArray.ElementType)
-                ) {
+                        mdArray.IsCompilationOwned ||
+                            ContainsMetadataFunctionPointer(mdArray.ElementType) ||
+                            ContainsSourceType(mdArray.ElementType)
+                    ) {
                     return "[]${FormatTypeArgument(mdArray.ElementType, ownerSet, hasSymbolicSourceProvenance)}"
                 }
                 let effectiveSet = ownerSet ?? TryFindOwnerImageSet(mdArray)
@@ -896,8 +896,10 @@ internal shared class ExplicitInterfaceMetadataNaming {
         }
         let retIsVoid = object.ReferenceEquals(unwrappedReturn, TypeSymbol.Void) ||
             (
-            unwrappedReturn is MetadataTypeSymbol retMd && retMd.Module.IsCoreLibrary && retMd.FullName == "System.Void"
-        )
+                unwrappedReturn is MetadataTypeSymbol retMd &&
+                    retMd.Module.IsCoreLibrary &&
+                    retMd.FullName == "System.Void"
+            )
         if fnPtr.Header.CallingConvention == System.Reflection.Metadata.SignatureCallingConvention.Default {
             return if !retIsVoid {
                 "*func(${string.Join(", ", paramParts)}) ${FormatMetadataFunctionPointerSlot(fnPtr.ReturnType, ownerSet, hasSymbolicSourceProvenance)}"

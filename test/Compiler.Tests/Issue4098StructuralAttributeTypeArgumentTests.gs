@@ -241,12 +241,12 @@ enum Status {
             }
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
 
-        private func ReifiedAttributeArguments(assemblyPath string, libPath string, typeName string)[]string {
+        private func ReifiedAttributeArguments(assemblyPath string, libPath string, typeName string) []string {
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
@@ -292,9 +292,8 @@ enum Status {
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4098",

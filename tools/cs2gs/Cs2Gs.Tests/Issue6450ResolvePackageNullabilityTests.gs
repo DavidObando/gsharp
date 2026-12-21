@@ -111,10 +111,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "GetDeclaredSymbol(member)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "GetDeclaredSymbol(member)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -194,15 +194,15 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeText(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "MaybeItem(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeItem(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -238,10 +238,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeName(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeName(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -320,10 +320,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeText(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -377,10 +377,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeText(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -455,10 +455,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeText(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -529,19 +529,19 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
-                if printed.Contains(
-                    "RunGeneric",
-                    StringComparison.Ordinal
-                ) {
-                    Assert.Contains(
-                        "Unsafe.As",
+                        "MaybeText(s)!!",
                         printed,
                         StringComparison.Ordinal
                     )
+                if printed.Contains(
+                        "RunGeneric",
+                        StringComparison.Ordinal
+                    ) {
+                    Assert.Contains(
+                            "Unsafe.As",
+                            printed,
+                            StringComparison.Ordinal
+                        )
                 }
             }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
@@ -591,10 +591,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "MaybeText(s)!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "MaybeText(s)!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 

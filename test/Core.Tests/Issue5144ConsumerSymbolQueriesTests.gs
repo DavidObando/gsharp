@@ -630,10 +630,9 @@ func Main() {}
             ilistMembers,
             (m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) &&
                 m.Name == "GetEnumerator" &&
-                SymbolDisplay.ToImportedDisplayString(m, SymbolDisplayFormat.Hover, compilation).Contains(
-                "IEnumerator[SourceItem]",
-                StringComparison.Ordinal
-            )
+                SymbolDisplay
+                    .ToImportedDisplayString(m, SymbolDisplayFormat.Hover, compilation)
+                    .Contains("IEnumerator[SourceItem]", StringComparison.Ordinal)
         )
 
         // HasAccessibleCopyConstructor on GenericCopyableBase[SourceItem] must also use a compilation context.
@@ -1172,7 +1171,7 @@ namespace Demo
         }
     }
 
-    private func BuildTruncatedPropertyAssembly(assemblyName string)[]uint8 {
+    private func BuildTruncatedPropertyAssembly(assemblyName string) []uint8 {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,

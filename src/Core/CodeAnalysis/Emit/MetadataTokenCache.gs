@@ -536,12 +536,12 @@ internal class MetadataTokenCache {
                 hash = unchecked(
                     (hash * 31) +
                         (
-                        if this.typeArgs[i] is {} typeArg {
-                            RuntimeHelpers.GetHashCode(typeArg)
-                        } else {
-                            0
-                        }
-                    )
+                            if this.typeArgs[i] is {} typeArg {
+                                RuntimeHelpers.GetHashCode(typeArg)
+                            } else {
+                                0
+                            }
+                        )
                 )
             }
             return hash

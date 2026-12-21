@@ -254,16 +254,16 @@ class Tagged {
             .GetCustomAttributes()
             .Select(md.GetCustomAttribute)
             .Single(
-            (a CustomAttribute) -> {
-                if a.Constructor.Kind != HandleKind.MemberReference {
-                    return false
+                (a CustomAttribute) -> {
+                    if a.Constructor.Kind != HandleKind.MemberReference {
+                        return false
+                    }
+                    let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
+                    return cr.Parent.Kind == HandleKind.TypeReference && md.GetString(
+                        md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
+                    ) == attributeTypeName
                 }
-                let cr = md.GetMemberReference(MemberReferenceHandle(a.Constructor))
-                return cr.Parent.Kind == HandleKind.TypeReference && md.GetString(
-                    md.GetTypeReference(TypeReferenceHandle(cr.Parent)).Name
-                ) == attributeTypeName
-            }
-        )
+            )
 
         private func EmitOrThrow(compilation Compilation) MemoryStream {
             let peStream = MemoryStream()

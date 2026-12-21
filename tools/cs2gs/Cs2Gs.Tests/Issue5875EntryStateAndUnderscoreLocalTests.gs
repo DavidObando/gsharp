@@ -241,18 +241,18 @@ public class P {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "out _",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "out _",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "underscore",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "underscore",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Issue5875ReadabilityCounters.AssertNoSynthetics(
-                    printed
-                )
+                        printed
+                    )
             })
     }
 }

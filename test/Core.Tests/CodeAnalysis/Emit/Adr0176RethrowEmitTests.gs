@@ -350,7 +350,7 @@ run()
         // ECMA-335 III.4.31: `throw` is the single-byte opcode 0x7A.
         private const ThrowOpCode uint8 = uint8(0x7A)
 
-        private func ContainsRethrow(il[]uint8) bool {
+        private func ContainsRethrow(il []uint8) bool {
             for var i = 0; i + 1 < il.Length; i++ {
                 if il[i] == RethrowPrefix && il[i + 1] == RethrowSuffix {
                     return true
@@ -367,7 +367,7 @@ run()
             return string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> "${d.Id} ${d.Message}"))
         }
 
-        private func EmitAndGetMethodIl(source string, methodName string)[]uint8 {
+        private func EmitAndGetMethodIl(source string, methodName string) []uint8 {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)

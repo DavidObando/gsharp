@@ -170,44 +170,44 @@ namespace TypedForEach {
         public static ASYNCRESULT Run() { STATEMENT }
     }
 }`).Replace(
-            "EXTRATYPES",
-            if shape == "captured widened record" {
-                "public class Node { public int Value; } public record Entry(Node Item, int Id);"
-            } else {
-                string.Empty
-            }
-        ).Replace(
-            "EXTRAMEMBER",
-            if shape.StartsWith("captured tainted list", StringComparison.Ordinal) {
-                "public static bool Try(out string value) { value = null; return false; } " +
-                    "private static bool IsMissing(string value) => value == null;"
-            } else if shape.StartsWith("by-reference", StringComparison.Ordinal) {
-                (`public static int Read(ref string? s, (int, int)[] pairs) {
+                "EXTRATYPES",
+                if shape == "captured widened record" {
+                    "public class Node { public int Value; } public record Entry(Node Item, int Id);"
+                } else {
+                    string.Empty
+                }
+            ).Replace(
+                "EXTRAMEMBER",
+                if shape.StartsWith("captured tainted list", StringComparison.Ordinal) {
+                    "public static bool Try(out string value) { value = null; return false; } " +
+                        "private static bool IsMissing(string value) => value == null;"
+                } else if shape.StartsWith("by-reference", StringComparison.Ordinal) {
+                    (`public static int Read(ref string? s, (int, int)[] pairs) {
                     if (s == null) return 0;
                     foreach ((TYPE value, int other) in pairs) { }
                     return s.Length;
                 }`).Replace(
-                    "TYPE",
-                    if shape.Contains("numeric", StringComparison.Ordinal) {
-                        "long"
-                    } else {
-                        "Wrapper"
-                    }
-                )
-            } else {
-                string.Empty
-            }
-        ).Replace(
-            "STATEMENT",
-            statement
-        ).Replace(
-            "ASYNCRESULT",
-            if shape == "await" {
-                "async Task<string>"
-            } else {
-                "string"
-            }
-        )
+                        "TYPE",
+                        if shape.Contains("numeric", StringComparison.Ordinal) {
+                            "long"
+                        } else {
+                            "Wrapper"
+                        }
+                    )
+                } else {
+                    string.Empty
+                }
+            ).Replace(
+                "STATEMENT",
+                statement
+            ).Replace(
+                "ASYNCRESULT",
+                if shape == "await" {
+                    "async Task<string>"
+                } else {
+                    "string"
+                }
+            )
         let printed = Verify(
             if shape.StartsWith("by-reference", StringComparison.Ordinal) && !shape.EndsWith(
                 "oblivious",

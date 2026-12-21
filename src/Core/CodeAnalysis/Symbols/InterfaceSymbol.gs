@@ -1418,7 +1418,7 @@ class InterfaceSymbol : TypeSymbol {
             return type
         }
 
-        private func FormatClrTypes(types[]Type) string {
+        private func FormatClrTypes(types []Type) string {
             let text = [types.Length]string
             for var i = 0; i < types.Length; i++ {
                 text[i] = types[i].ToString()

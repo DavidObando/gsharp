@@ -36,19 +36,19 @@ open class Issue4436BoundBodySurfaceTests {
         let literal = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func (b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .OfType[BoundFunctionLiteralExpression]()
             .Single()
         let holder = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func (b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .Single((n BoundNode) -> n.ChildNodes.Contains(literal))
         Assert.Equal([]BoundNode{literal.Body}, literal.ChildNodes)
         Assert.DoesNotContain(literal.Body, holder.ChildNodes)
@@ -75,10 +75,10 @@ open class Issue4436BoundBodySurfaceTests {
         let assignment = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func (b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .OfType[BoundAssignmentExpression]()
             .Single()
         Assert.Equal(
@@ -94,10 +94,10 @@ open class Issue4436BoundBodySurfaceTests {
         let test = probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func (b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .OfType[BoundIsExpression]()
             .Single()
         Assert.Equal([]BoundNodeKind{BoundNodeKind.VariableExpression}, test.ChildNodes.Select((n BoundNode) -> n.Kind))
@@ -257,10 +257,10 @@ func Outer() int32 {
         private func OuterDescendants(probe BodyProbe) List[BoundNodeKind] -> probe
             .Bodies["Outer"]
             .SelectMany(
-            func (b BoundNode) IEnumerable[BoundNode] {
-                return b.Descendants()
-            }
-        )
+                func (b BoundNode) IEnumerable[BoundNode] {
+                    return b.Descendants()
+                }
+            )
             .Select((n BoundNode) -> n.Kind)
             .ToList()
 

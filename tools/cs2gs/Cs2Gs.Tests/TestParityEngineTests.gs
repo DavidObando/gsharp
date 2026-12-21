@@ -161,10 +161,13 @@ The following Tests are available:
         Assert.All(parsedCustomOutNet10, (r TestCaseOutcome) -> Assert.Equal("net10.0", r.TargetFramework))
         Assert.False(TestNameParity.Compare(customOutOracle, parsedCustomOutNet10).IsMatch)
         Assert.True(
-            TestNameParity.Compare(
-                customOutOracle,
-                parsedCustomOutNet10.Append(TestCaseOutcome("Own.Tests.A.Cells(x: 1)", "Passed", "net8.0")).ToArray()
-            )
+            TestNameParity
+                .Compare(
+                    customOutOracle,
+                    parsedCustomOutNet10
+                        .Append(TestCaseOutcome("Own.Tests.A.Cells(x: 1)", "Passed", "net8.0"))
+                        .ToArray()
+                )
                 .IsMatch
         )
     }

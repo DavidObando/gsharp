@@ -171,9 +171,9 @@ internal partial class ExpressionBinder {
         for var i = 0; i < candidate.Parameters.Length; i++ {
             if existing.Indexer.Parameters[i].RefKind != candidate.Parameters[i].RefKind ||
                 !DeclarationBinder.TypeSignaturesEquivalent(
-                SubstituteIndexerType(existing.Indexer.Parameters[i].Type, existing.Substitution),
-                SubstituteIndexerType(candidate.Parameters[i].Type, candidateSubstitution)
-            ) {
+                    SubstituteIndexerType(existing.Indexer.Parameters[i].Type, existing.Substitution),
+                    SubstituteIndexerType(candidate.Parameters[i].Type, candidateSubstitution)
+                ) {
                 return false
             }
         }
@@ -273,15 +273,15 @@ internal partial class ExpressionBinder {
         for argument in boundArguments {
             if !IsDeferredBranchyArgumentPlaceholder(argument, out _) &&
                 (
-                argument is BoundErrorExpression ||
-                    (
-                    argument.Type == TypeSymbol.Error &&
-                        !(
-                        argument is BoundDefaultExpression &&
-                            argument.Syntax is DefaultExpressionSyntax{TypeClause: nil}
-                    )
-                )
-            ) {
+                    argument is BoundErrorExpression ||
+                        (
+                            argument.Type == TypeSymbol.Error &&
+                                !(
+                                    argument is BoundDefaultExpression &&
+                                        argument.Syntax is DefaultExpressionSyntax{TypeClause: nil}
+                                )
+                        )
+                ) {
                 reported = true
                 return false
             }
@@ -431,12 +431,12 @@ internal partial class ExpressionBinder {
         {
             let receiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, targetLocation.Text) ??
                 (
-                if targetLocation.Span.Length > 0 {
-                    targetLocation.Span
-                } else {
-                    default(TextSpan?)
-                }
-            )
+                    if targetLocation.Span.Length > 0 {
+                        targetLocation.Span
+                    } else {
+                        default(TextSpan?)
+                    }
+                )
             using let _ = Diagnostics.PushCallDiagnosticContext(
                 DiagnosticBag.CallDiagnosticContext(
                     callText: targetLocation.Text,
@@ -454,12 +454,12 @@ internal partial class ExpressionBinder {
                 indexer.Parameters,
                 (k int32) -> indexSyntaxAt?(k) ??
                     (
-                    if k < arguments.Count {
-                        arguments[k].Syntax as ExpressionSyntax
-                    } else {
-                        default(ExpressionSyntax?)
-                    }
-                ),
+                        if k < arguments.Count {
+                            arguments[k].Syntax as ExpressionSyntax
+                        } else {
+                            default(ExpressionSyntax?)
+                        }
+                    ),
                 argumentCount
             )
             for var i = 0; i < indexer.Parameters.Length; i++ {
@@ -559,11 +559,11 @@ internal partial class ExpressionBinder {
             if preBound != nil &&
                 !IsDeferredBranchyArgumentPlaceholder(preBound, out _) &&
                 !(
-                !conversions.ClassifyArgumentConversion(preBound, parameterType).IsImplicit &&
-                    !conversions.CanApplyUserDefinedImplicitArgumentConversion(preBound, parameterType) &&
-                    TryGetUnifiedBranchySyntax(preBound, out _) &&
-                    CanRebindUnifiedBranchyArgumentTo(preBound, parameterType, conversions)
-            ) {
+                    !conversions.ClassifyArgumentConversion(preBound, parameterType).IsImplicit &&
+                        !conversions.CanApplyUserDefinedImplicitArgumentConversion(preBound, parameterType) &&
+                        TryGetUnifiedBranchySyntax(preBound, out _) &&
+                        CanRebindUnifiedBranchyArgumentTo(preBound, parameterType, conversions)
+                ) {
                 bound = preBound
             } else if preBound != nil {
                 bound = if TryGetUnifiedBranchySyntax(preBound, out var unifiedIndexerSyntax) {
@@ -768,11 +768,11 @@ internal partial class ExpressionBinder {
                 ConversionMetadataHelpers.IsHandleBackedType(target.Type)
         ) &&
             MemberLookupHandleQueries.TryGetReflectionType(
-            target.Type,
-            $scope.References,
-            out var clrTarget,
-            allowSymbolicErasure: true
-        ) {
+                target.Type,
+                $scope.References,
+                out var clrTarget,
+                allowSymbolicErasure: true
+            ) {
             return TryBindMultiIndexClrAssignment(
                 target,
                 clrTarget,
@@ -859,12 +859,12 @@ internal partial class ExpressionBinder {
         {
             let writeReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(nil, target.Syntax, nil, location.Text) ??
                 (
-                if location.Span.Length > 0 {
-                    location.Span
-                } else {
-                    default(TextSpan?)
-                }
-            )
+                    if location.Span.Length > 0 {
+                        location.Span
+                    } else {
+                        default(TextSpan?)
+                    }
+                )
             using let _ = Diagnostics.PushCallDiagnosticContext(
                 DiagnosticBag.CallDiagnosticContext(
                     callText: location.Text,
@@ -956,12 +956,12 @@ internal partial class ExpressionBinder {
                                 location.Text
                             ) ??
                                 (
-                                if location.Span.Length > 0 {
-                                    location.Span
-                                } else {
-                                    default(TextSpan?)
-                                }
-                            )
+                                    if location.Span.Length > 0 {
+                                        location.Span
+                                    } else {
+                                        default(TextSpan?)
+                                    }
+                                )
                             using let _ = Diagnostics.PushCallDiagnosticContext(
                                 DiagnosticBag.CallDiagnosticContext(
                                     callText: location.Text,
@@ -1183,11 +1183,12 @@ internal partial class ExpressionBinder {
             Diagnostics.ReportMemberInaccessible(
                 location,
                 indexer.Name,
-                Invariant.Required(
-                    accessor.ReceiverType,
-                    "a source indexer accessor has a receiver type",
-                    expression: "accessor.ReceiverType"
-                )
+                Invariant
+                    .Required(
+                        accessor.ReceiverType,
+                        "a source indexer accessor has a receiver type",
+                        expression: "accessor.ReceiverType"
+                    )
                     .Name,
                 accessibility
             )
@@ -1195,24 +1196,24 @@ internal partial class ExpressionBinder {
         }
         if requireSetter &&
             !Check(
-            Invariant.Required(
-                indexer.SetterSymbol,
-                "a required source indexer setter exists",
-                expression: "indexer.SetterSymbol"
-            ),
-            indexer.SetterAccessibility
-        ) {
+                Invariant.Required(
+                    indexer.SetterSymbol,
+                    "a required source indexer setter exists",
+                    expression: "indexer.SetterSymbol"
+                ),
+                indexer.SetterAccessibility
+            ) {
             return false
         }
         return !requireGetter ||
             Check(
-            Invariant.Required(
-                indexer.GetterSymbol,
-                "a required source indexer getter exists",
-                expression: "indexer.GetterSymbol"
-            ),
-            indexer.GetterAccessibility
-        )
+                Invariant.Required(
+                    indexer.GetterSymbol,
+                    "a required source indexer getter exists",
+                    expression: "indexer.GetterSymbol"
+                ),
+                indexer.GetterAccessibility
+            )
     }
 
     // Issue #4350 (review): a postfix `t[a, b]++` reads the element once into
@@ -1279,26 +1280,28 @@ internal partial class ExpressionBinder {
             if !allowProtectedIndexer &&
                 outcome != ClrIndexerResolutionOutcome.MissingAssemblyReference &&
                 memberLookup.TryResolveClrIndexer(
-                target.Type,
-                clrTarget,
-                boundArgs,
-                out var protWriteIndexer,
-                out _,
-                fromDerivedType: true
-            ) == ClrIndexerResolutionOutcome.Resolved &&
+                    target.Type,
+                    clrTarget,
+                    boundArgs,
+                    out var protWriteIndexer,
+                    out _,
+                    fromDerivedType: true
+                ) == ClrIndexerResolutionOutcome.Resolved &&
                 protWriteIndexer != nil &&
                 CanReportProtectedClrInstanceAccess(protWriteIndexer.DeclaringType, target) &&
                 (
-                (
-                    GetVisibleSetter(protWriteIndexer, fromDerivedType: true) != nil &&
-                        GetVisibleSetter(protWriteIndexer) == nil
-                ) ||
                     (
-                    GetVisibleGetter(protWriteIndexer, fromDerivedType: true) is {ReturnType: {IsByRef: true}} &&
-                        GetVisibleGetter(protWriteIndexer) == nil &&
-                        RefCapabilities.GetReturnRefKind(protWriteIndexer) == RefKind.Ref
-                )
-            ) {
+                        GetVisibleSetter(protWriteIndexer, fromDerivedType: true) != nil &&
+                            GetVisibleSetter(protWriteIndexer) == nil
+                    ) ||
+                        (
+                            GetVisibleGetter(protWriteIndexer, fromDerivedType: true) is {
+                                ReturnType: {IsByRef: true}
+                            } &&
+                                GetVisibleGetter(protWriteIndexer) == nil &&
+                                RefCapabilities.GetReturnRefKind(protWriteIndexer) == RefKind.Ref
+                        )
+                ) {
                 Diagnostics.ReportProtectedMemberInaccessible(
                     location,
                     protWriteIndexer.Name,
@@ -1356,20 +1359,24 @@ internal partial class ExpressionBinder {
             if !allowProtectedIndexer &&
                 CanReportProtectedClrInstanceAccess(indexer.DeclaringType, target) &&
                 (
-                (
-                    !isRefIndexer &&
-                        visibleSetter == nil &&
-                        (
-                        GetVisibleSetter(indexer, fromDerivedType: true) != nil ||
+                    (
+                        !isRefIndexer &&
+                            visibleSetter == nil &&
                             (
-                            GetVisibleGetter(indexer, fromDerivedType: true) != nil &&
-                                elementType is ByRefTypeSymbol &&
-                                RefCapabilities.GetReturnRefKind(indexer) == RefKind.Ref
+                                GetVisibleSetter(indexer, fromDerivedType: true) != nil ||
+                                    (
+                                        GetVisibleGetter(indexer, fromDerivedType: true) != nil &&
+                                            elementType is ByRefTypeSymbol &&
+                                            RefCapabilities.GetReturnRefKind(indexer) == RefKind.Ref
+                                    )
+                            )
+                    ) ||
+                        (
+                            requiresRead &&
+                                visibleGetter == nil &&
+                                GetVisibleGetter(indexer, fromDerivedType: true) != nil
                         )
-                    )
-                ) ||
-                    (requiresRead && visibleGetter == nil && GetVisibleGetter(indexer, fromDerivedType: true) != nil)
-            ) {
+                ) {
                 Diagnostics.ReportProtectedMemberInaccessible(
                     location,
                     indexer.Name,

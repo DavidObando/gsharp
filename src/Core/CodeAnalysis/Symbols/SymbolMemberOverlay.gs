@@ -1503,13 +1503,13 @@ internal class SymbolMemberOverlay {
             NeedsTypeMaterialization(fn.ExplicitInterfaceSlotContainingType, seen) ||
             NeedsTypeMaterialization(fn.ExternalOverrideContainingType, seen) ||
             (
-            fn.OverriddenMethod is {} ov &&
-                (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType, seen))
-        ) ||
+                fn.OverriddenMethod is {} ov &&
+                    (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType, seen))
+            ) ||
             (
-            fn.ExplicitInterfaceMember is {} em &&
-                (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType, seen))
-        ) {
+                fn.ExplicitInterfaceMember is {} em &&
+                    (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType, seen))
+            ) {
             return true
         }
         for param in fn.Parameters {
@@ -1527,13 +1527,13 @@ internal class SymbolMemberOverlay {
             NeedsTypeMaterialization(prop.ExplicitInterfaceSlotContainingType, seen) ||
             NeedsTypeMaterialization(prop.ExternalOverrideContainingType, seen) ||
             (
-            prop.OverriddenProperty is {} ov &&
-                (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType, seen))
-        ) ||
+                prop.OverriddenProperty is {} ov &&
+                    (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType, seen))
+            ) ||
             (
-            prop.ExplicitInterfaceMember is {} em &&
-                (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType, seen))
-        ) {
+                prop.ExplicitInterfaceMember is {} em &&
+                    (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType, seen))
+            ) {
             return true
         }
         for param in prop.Parameters {
@@ -1562,18 +1562,24 @@ internal class SymbolMemberOverlay {
                     NeedsTypeMaterialization(fn.ExplicitInterfaceSlotContainingType) ||
                     NeedsTypeMaterialization(fn.ExternalOverrideContainingType) ||
                     (
-                    fn.OverriddenMethod is {} ov &&
-                        (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType))
-                ) ||
+                        fn.OverriddenMethod is {} ov &&
+                            (
+                                HasMappedSyntax(ov.RawDeclaration) ||
+                                    NeedsTypeMaterialization(ov.RawAnchoredContainingType)
+                            )
+                    ) ||
                     (
-                    fn.ExplicitInterfaceMember is {} em &&
-                        (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType))
-                ) ||
+                        fn.ExplicitInterfaceMember is {} em &&
+                            (
+                                HasMappedSyntax(em.RawDeclaration) ||
+                                    NeedsTypeMaterialization(em.RawAnchoredContainingType)
+                            )
+                    ) ||
                     (fn.ThisParameter is {} tp && NeedsTypeMaterialization(tp.Type)) ||
                     (
-                    fn.ExplicitReceiverParameter is {} erp &&
-                        (HasMappedSyntax(erp.RawDeclaringSyntax) || NeedsTypeMaterialization(erp.Type))
-                ) {
+                        fn.ExplicitReceiverParameter is {} erp &&
+                            (HasMappedSyntax(erp.RawDeclaringSyntax) || NeedsTypeMaterialization(erp.Type))
+                    ) {
                     return true
                 }
                 for param in fn.Parameters {
@@ -1602,13 +1608,19 @@ internal class SymbolMemberOverlay {
                     NeedsTypeMaterialization(prop.ExplicitInterfaceSlotContainingType) ||
                     NeedsTypeMaterialization(prop.ExternalOverrideContainingType) ||
                     (
-                    prop.OverriddenProperty is {} ov &&
-                        (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType))
-                ) ||
+                        prop.OverriddenProperty is {} ov &&
+                            (
+                                HasMappedSyntax(ov.RawDeclaration) ||
+                                    NeedsTypeMaterialization(ov.RawAnchoredContainingType)
+                            )
+                    ) ||
                     (
-                    prop.ExplicitInterfaceMember is {} em &&
-                        (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType))
-                ) {
+                        prop.ExplicitInterfaceMember is {} em &&
+                            (
+                                HasMappedSyntax(em.RawDeclaration) ||
+                                    NeedsTypeMaterialization(em.RawAnchoredContainingType)
+                            )
+                    ) {
                     return true
                 }
                 for param in prop.Parameters {
@@ -1626,13 +1638,19 @@ internal class SymbolMemberOverlay {
                     NeedsTypeMaterialization(ev.ExplicitInterfaceSlotContainingType) ||
                     NeedsTypeMaterialization(ev.ExternalOverrideContainingType) ||
                     (
-                    ev.OverriddenEvent is {} ov &&
-                        (HasMappedSyntax(ov.RawDeclaration) || NeedsTypeMaterialization(ov.RawAnchoredContainingType))
-                ) ||
+                        ev.OverriddenEvent is {} ov &&
+                            (
+                                HasMappedSyntax(ov.RawDeclaration) ||
+                                    NeedsTypeMaterialization(ov.RawAnchoredContainingType)
+                            )
+                    ) ||
                     (
-                    ev.ExplicitInterfaceMember is {} em &&
-                        (HasMappedSyntax(em.RawDeclaration) || NeedsTypeMaterialization(em.RawAnchoredContainingType))
-                )
+                        ev.ExplicitInterfaceMember is {} em &&
+                            (
+                                HasMappedSyntax(em.RawDeclaration) ||
+                                    NeedsTypeMaterialization(em.RawAnchoredContainingType)
+                            )
+                    )
             }
             case alias is TypeAliasSymbol {
                 return HasMappedSyntax(alias.RawDeclaration) || NeedsTypeMaterialization(alias.Target)
@@ -2924,9 +2942,9 @@ internal class SymbolMemberOverlay {
                 let result = RewriteExpression(arm.Result)
                 if builder == nil &&
                     (
-                    !object.ReferenceEquals(pattern, arm.Pattern) || !object.ReferenceEquals(guard_, arm.Guard) ||
-                        !object.ReferenceEquals(result, arm.Result)
-                ) {
+                        !object.ReferenceEquals(pattern, arm.Pattern) || !object.ReferenceEquals(guard_, arm.Guard) ||
+                            !object.ReferenceEquals(result, arm.Result)
+                    ) {
                     builder = ImmutableArray.CreateBuilder[BoundSwitchExpressionArm](node.Arms.Length)
                     for var j = 0; j < i; j++ {
                         builder.Add(node.Arms[j])

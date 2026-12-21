@@ -64,22 +64,21 @@ internal shared class DeclaredProjectItems {
         }
         let projectDirectory = Path.GetDirectoryName(Path.GetFullPath(projectPath))
         let items = List[DeclaredProjectItem]()
-        for itemGroup in document.Descendants().Where(
-            (e XElement) -> e.Name.LocalName.Equals("ItemGroup", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for itemGroup in document
+            .Descendants()
+            .Where((e XElement) -> e.Name.LocalName.Equals("ItemGroup", StringComparison.OrdinalIgnoreCase)) {
             let groupCondition = itemGroup.Attribute(XName?("Condition")!!)?.Value
-            for item in itemGroup.Elements().Where(
-                (e XElement) -> e.Name.LocalName.Equals(itemName, StringComparison.OrdinalIgnoreCase)
-            ) {
+            for item in itemGroup
+                .Elements()
+                .Where((e XElement) -> e.Name.LocalName.Equals(itemName, StringComparison.OrdinalIgnoreCase)) {
                 let clone = StripNamespaces(item)
                 var sourceInclude string? = nil
                 if itemName.Equals("ProjectReference", StringComparison.OrdinalIgnoreCase) {
                     let include = item.Attribute(XName?("Include")!!)?.Value
                     if !string.IsNullOrEmpty(include) && !IsMsbuildExpression(include) {
-                        let normalizedInclude = include.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                            '/',
-                            Path.DirectorySeparatorChar
-                        )
+                        let normalizedInclude = include
+                            .Replace('\\', Path.DirectorySeparatorChar)
+                            .Replace('/', Path.DirectorySeparatorChar)
                         sourceInclude = Path.GetFullPath(Path.Combine(projectDirectory!!, normalizedInclude))
                     }
                 }
@@ -111,10 +110,10 @@ internal shared class DeclaredProjectItems {
         cancellationToken CancellationToken = default(CancellationToken),
         configuration string? = nil
     ) Task[IReadOnlyList[string]] -> CSharpProjectLoader.EvaluateCompileProjectReferencePathsAsync(
-        projectPath,
-        cancellationToken,
-        configuration
-    )
+            projectPath,
+            cancellationToken,
+            configuration
+        )
 
     internal func WorkspaceConfiguration(projectPath string?, config string?) string? {
         return if !string.IsNullOrEmpty(projectPath) && !string.IsNullOrWhiteSpace(config) {
@@ -147,15 +146,15 @@ internal shared class DeclaredProjectItems {
                 }
                 let referenceOutputAssembly = item.Element.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value ??
                     item
-                    .Element
-                    .Elements()
-                    .FirstOrDefault(
-                    (e XElement) -> e
-                        .Name
-                        .LocalName
-                        .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
-                )
-                    ?.Value
+                        .Element
+                        .Elements()
+                        .FirstOrDefault(
+                            (e XElement) -> e
+                                .Name
+                                .LocalName
+                                .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
+                        )
+                        ?.Value
                 if string.Equals(referenceOutputAssembly?.Trim(), "false", StringComparison.OrdinalIgnoreCase) {
                     continue
                 }

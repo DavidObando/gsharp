@@ -1093,7 +1093,8 @@ open class Issue5144EmitDeclHandleBackedTests {
         using let resolver = DefaultHandleResolver()
         let set = resolver.ImageSet!!
         let program = BindProgram("package Demo5144\npublic class Empty {}\n", resolver)
-        let ctor = typeof(ReflectionMetadataEmitter).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+        let ctor = typeof(ReflectionMetadataEmitter)
+            .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single()
         let emitter = cast[ReflectionMetadataEmitter](
             ctor.Invoke([]object? {program, resolver, "Demo5144DeepArr", false, nil})
@@ -1356,7 +1357,8 @@ open class Issue5144EmitDeclHandleBackedTests {
         Assert.Null(annotatedMdString.ClrType)
         let listOfAnnotated = importCtx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](annotatedMdString))
         let program = BindProgram("package Demo5144\npublic class Empty {}\n", resolver)
-        let ctor = typeof(ReflectionMetadataEmitter).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+        let ctor = typeof(ReflectionMetadataEmitter)
+            .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single()
         let emitter = cast[ReflectionMetadataEmitter](
             ctor.Invoke([]object? {program, resolver, "Demo5144AnnotatedArg", false, nil})
@@ -1387,7 +1389,8 @@ open class Issue5144EmitDeclHandleBackedTests {
         Assert.Null(annotatedDateTime.ClrType)
 
         let program = BindProgram("package Demo5144\npublic class Empty {}\n", resolver)
-        let ctor = typeof(ReflectionMetadataEmitter).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+        let ctor = typeof(ReflectionMetadataEmitter)
+            .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single()
         let emitter = cast[ReflectionMetadataEmitter](
             ctor.Invoke([]object? {program, resolver, "Demo5144NullableAnnotatedVt", false, nil})
@@ -1546,7 +1549,7 @@ open class Issue5144EmitDeclHandleBackedTests {
     // Helpers
     // -------------------------------------------------------------------------
 
-    private func BuildSetWithExtraImage(baseSet ReferenceImageSet, extraPe[]uint8) ReferenceImageSet {
+    private func BuildSetWithExtraImage(baseSet ReferenceImageSet, extraPe []uint8) ReferenceImageSet {
         let builder = ImmutableArray.CreateBuilder[ReferenceImage](baseSet.Modules.Length + 1)
         for m in baseSet.Modules {
             builder.Add(ReferenceImage(m.Image, m.Path, m.IsSearched))
@@ -1555,7 +1558,7 @@ open class Issue5144EmitDeclHandleBackedTests {
         return ReferenceImageSet(builder.MoveToImmutable())
     }
 
-    private func BuildSyntheticStaticVirtualInterfacesPe()[]uint8 {
+    private func BuildSyntheticStaticVirtualInterfacesPe() []uint8 {
         let mb = MetadataBuilder()
         mb.AddModule(
             0,
@@ -1618,11 +1621,13 @@ open class Issue5144EmitDeclHandleBackedTests {
             (_ ParametersEncoder) -> { }
         )
         let evAccessorSig = BlobBuilder()
-        BlobEncoder(evAccessorSig).MethodSignature(isInstanceMethod: false).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
-        )
+        BlobEncoder(evAccessorSig)
+            .MethodSignature(isInstanceMethod: false)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
+            )
         let staticAbstract = MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot
         let staticAbstractSpecial = staticAbstract | MethodAttributes.SpecialName
 
@@ -1725,7 +1730,7 @@ open class Issue5144EmitDeclHandleBackedTests {
         return peBlob.ToArray()
     }
 
-    private func BuildSyntheticInstanceEventAndRefPropPe()[]uint8 {
+    private func BuildSyntheticInstanceEventAndRefPropPe() []uint8 {
         let mb = MetadataBuilder()
         mb.AddModule(
             0,
@@ -1775,11 +1780,13 @@ open class Issue5144EmitDeclHandleBackedTests {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let instEvSig = BlobBuilder()
-        BlobEncoder(instEvSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
-        )
+        BlobEncoder(instEvSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().Type(eventHandlerRef, isValueType: false)
+            )
         let instAbstractSpecial = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.SpecialName
         let firstEvMethod = MetadataTokens.MethodDefinitionHandle(mb.GetRowCount(TableIndex.MethodDef) + 1)
         let addPing = mb.AddMethodDefinition(
@@ -1851,7 +1858,7 @@ open class Issue5144EmitDeclHandleBackedTests {
         return peBlob.ToArray()
     }
 
-    private func BuildSyntheticRefReadOnlyInterfacePe()[]uint8 {
+    private func BuildSyntheticRefReadOnlyInterfacePe() []uint8 {
         let mb = MetadataBuilder()
         mb.AddModule(
             0,
@@ -1970,7 +1977,7 @@ open class Issue5144EmitDeclHandleBackedTests {
         return peBlob.ToArray()
     }
 
-    private func BuildSyntheticShadowWidgetPe()[]uint8 {
+    private func BuildSyntheticShadowWidgetPe() []uint8 {
         let mb = MetadataBuilder()
         mb.AddModule(
             0,
@@ -2094,13 +2101,13 @@ open class Issue5144EmitDeclHandleBackedTests {
         return program
     }
 
-    private func EmitPeBytes(program BoundProgram, resolver ReferenceResolver, assemblyName string)[]uint8 {
+    private func EmitPeBytes(program BoundProgram, resolver ReferenceResolver, assemblyName string) []uint8 {
         using let ms = MemoryStream()
         ReflectionMetadataEmitter.Emit(program, ms, references: resolver, assemblyName: assemblyName)
         return ms.ToArray()
     }
 
-    private func CompileMultiFilePe(trees[]SyntaxTree, mode MetadataModelMode)[]uint8 {
+    private func CompileMultiFilePe(trees []SyntaxTree, mode MetadataModelMode) []uint8 {
         using let overrideScope = MetadataModel.Override(mode)
         using let resolver = SampleReferences.CreateResolver()
         let compilation = Compilation(resolver, trees){IsLibrary = true}

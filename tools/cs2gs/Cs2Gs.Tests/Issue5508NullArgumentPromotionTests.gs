@@ -1820,13 +1820,14 @@ namespace Demo
         reference MetadataReference?,
         sources ...(Path string, Source string)
     ) CSharpCompilation {
-        let trees = sources.Select(
-            (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                source.Source,
-                CSharpParseOptions(LanguageVersion.Latest),
-                path: source.Path
+        let trees = sources
+            .Select(
+                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                    source.Source,
+                    CSharpParseOptions(LanguageVersion.Latest),
+                    path: source.Path
+                )
             )
-        )
             .ToArray()
         var references = CSharpProjectLoader.RuntimeReferences().ToList()
         if reference != nil {
@@ -1840,19 +1841,20 @@ namespace Demo
         )
     }
 
-    private func TranslateEnabled(sources ...(Path string, Source string))[]string -> TranslateEnabled(
+    private func TranslateEnabled(sources ...(Path string, Source string)) []string -> TranslateEnabled(
         roundTripOnlyReason: nil,
         sources
     )
 
-    private func TranslateEnabled(roundTripOnlyReason string?, sources ...(Path string, Source string))[]string {
-        let trees = sources.Select(
-            (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
-                source.Source,
-                CSharpParseOptions(LanguageVersion.Latest),
-                path: source.Path
+    private func TranslateEnabled(roundTripOnlyReason string?, sources ...(Path string, Source string)) []string {
+        let trees = sources
+            .Select(
+                (source(Path string, Source string)) -> CSharpSyntaxTree.ParseText(
+                    source.Source,
+                    CSharpParseOptions(LanguageVersion.Latest),
+                    path: source.Path
+                )
             )
-        )
             .ToArray()
         let compilation = CSharpCompilation.Create(
             "Snippet",
@@ -1866,9 +1868,8 @@ namespace Demo
             compilation.GetDiagnostics(),
             (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
         )
-        let documents = trees.Select(
-            (tree SyntaxTree) -> LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree))
-        )
+        let documents = trees
+            .Select((tree SyntaxTree) -> LoadedDocument(tree.FilePath, tree, compilation.GetSemanticModel(tree)))
             .ToArray()
         let printed = List[string]()
         for document in documents {

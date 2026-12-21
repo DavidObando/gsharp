@@ -29,7 +29,7 @@ open class Adr0213RegionEffectScannerTests {
     /// The table must keep at least one row for every rule of section 7.
     @Fact
     func Table_HasARowForEveryRule() {
-        let rules = Rows().Select((row[]object) -> cast[string](row[0])).Distinct().ToArray()
+        let rules = Rows().Select((row []object) -> cast[string](row[0])).Distinct().ToArray()
         for rule in[]string{"W1", "W2", "W3", "W4", "W5", "W7", "W8", "T"} {
             Assert.Contains(rule, rules)
         }

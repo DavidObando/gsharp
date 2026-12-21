@@ -65,7 +65,7 @@ internal class WellKnownReferences {
     private let tokenCache MetadataTokenCache?
     private let getSymbolEmitter(() -> MetadataSymbolEmitter?)?
     private var localSymbolEmitter MetadataSymbolEmitter?
-    private let hashCodeCombineOpenRefs[]MemberReferenceHandle? = [8]MemberReferenceHandle?
+    private let hashCodeCombineOpenRefs []MemberReferenceHandle? = [8]MemberReferenceHandle?
 
     // ADR-0051 Phase 6: cached MemberReferenceHandle for NotImplementedException..ctor().
     private var notImplementedExceptionCtorRef MemberReferenceHandle?
@@ -238,10 +238,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            nieTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                nieTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.notImplementedExceptionCtorRef!!
     }
 
@@ -265,10 +265,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            delegateTypeRef,
-            this.emitCtx.Metadata.GetOrAddString("Combine"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                delegateTypeRef,
+                this.emitCtx.Metadata.GetOrAddString("Combine"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
         return this.delegateCombineRef!!
     }
 
@@ -292,10 +292,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            delegateTypeRef,
-            this.emitCtx.Metadata.GetOrAddString("Remove"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                delegateTypeRef,
+                this.emitCtx.Metadata.GetOrAddString("Remove"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
         return this.delegateRemoveRef!!
     }
 
@@ -322,10 +322,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            interlockedTypeRef,
-            this.emitCtx.Metadata.GetOrAddString("CompareExchange"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                interlockedTypeRef,
+                this.emitCtx.Metadata.GetOrAddString("CompareExchange"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
         return this.interlockedCompareExchangeOpenRef!!
     }
 
@@ -465,10 +465,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.isReadOnlyAttributeCtorRef!!
     }
 
@@ -503,10 +503,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.paramArrayAttributeCtorRef!!
     }
 
@@ -534,10 +534,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.isByRefLikeAttributeCtorRef!!
     }
 
@@ -568,10 +568,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.isClosedTypeAttributeCtorRef!!
     }
 
@@ -591,19 +591,21 @@ internal class WellKnownReferences {
         }
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().String()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().String()
+            )
         this.compilerFeatureRequiredAttributeCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.compilerFeatureRequiredAttributeCtorRef!!
     }
 
@@ -644,10 +646,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.suspendingAttributeCtorRef!!
     }
 
@@ -678,10 +680,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.extensionAttributeCtorRef!!
     }
 
@@ -715,19 +717,21 @@ internal class WellKnownReferences {
         let attrTypeRef = this.getTypeReference(attrType)
         let systemTypeRef = this.getTypeReference(systemType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Type(systemTypeRef, isValueType: false)
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(systemTypeRef, isValueType: false)
+            )
         this.asyncStateMachineAttributeCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.asyncStateMachineAttributeCtorRef!!
     }
 
@@ -760,10 +764,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.debuggerStepThroughAttributeCtorRef!!
     }
 
@@ -796,10 +800,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.compilerGeneratedAttributeCtorRef!!
     }
 
@@ -832,10 +836,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.preserveBaseOverridesAttributeCtorRef!!
     }
 
@@ -868,10 +872,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.unsafeValueTypeAttributeCtorRef!!
     }
 
@@ -907,10 +911,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.fixedBufferAttributeCtorRef!!
     }
 
@@ -941,19 +945,17 @@ internal class WellKnownReferences {
         }
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Byte())
         this.nullableAttributeByteCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.nullableAttributeByteCtorRef!!
     }
 
@@ -981,19 +983,21 @@ internal class WellKnownReferences {
         }
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().Byte()
+            )
         this.nullableAttributeByteArrayCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.nullableAttributeByteArrayCtorRef!!
     }
 
@@ -1028,10 +1032,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.paramCollectionAttributeCtorRef!!
     }
 
@@ -1055,19 +1059,21 @@ internal class WellKnownReferences {
         }
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().SZArray().String()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().SZArray().String()
+            )
         this.tupleElementNamesAttributeCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.tupleElementNamesAttributeCtorRef!!
     }
 
@@ -1099,19 +1105,17 @@ internal class WellKnownReferences {
         }
         let attrTypeRef = this.getTypeReference(attrType)
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Byte()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().Byte())
         this.nullableContextAttributeByteCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            attrTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-        )
+                attrTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+            )
         return this.nullableContextAttributeByteCtorRef!!
     }
 
@@ -1142,10 +1146,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            obsoleteTypeRef,
-            this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            this.emitCtx.Metadata.GetOrAddBlob(obsoleteCtorSig)
-        )
+                obsoleteTypeRef,
+                this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                this.emitCtx.Metadata.GetOrAddBlob(obsoleteCtorSig)
+            )
         return this.obsoleteAttributeStringBoolCtorRef!!
     }
 
@@ -1178,10 +1182,10 @@ internal class WellKnownReferences {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                attrTypeRef,
-                this.emitCtx.Metadata.GetOrAddString(".ctor"),
-                this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
-            )
+                    attrTypeRef,
+                    this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                    this.emitCtx.Metadata.GetOrAddBlob(ctorSig)
+                )
         }
         return this.systemAttributeCtorRef!!
     }
@@ -1212,10 +1216,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: nreTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: nreTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.nullRefExceptionCtorRef
     }
 
@@ -1245,19 +1249,17 @@ internal class WellKnownReferences {
         }
         let nreTypeRef = this.getTypeReference(nreType)
         let sigBlob = BlobBuilder()
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
         this.nullRefExceptionMessageCtorRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: nreTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: nreTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.nullRefExceptionMessageCtorRef
     }
 
@@ -1284,8 +1286,8 @@ internal class WellKnownReferences {
         }
         let getValue = nullableClr.GetMethod("get_Value", Type.EmptyTypes) ??
             throw InvalidOperationException(
-            "System.Nullable<${underlyingValueType.FullName}>::get_Value() is not resolvable."
-        )
+                "System.Nullable<${underlyingValueType.FullName}>::get_Value() is not resolvable."
+            )
         return this.getMethodReference(getValue)
     }
 
@@ -1309,8 +1311,8 @@ internal class WellKnownReferences {
         }
         let getValueOrDefault = nullableClr.GetMethod("GetValueOrDefault", Type.EmptyTypes) ??
             throw InvalidOperationException(
-            "System.Nullable<${underlyingValueType.FullName}>::GetValueOrDefault() is not resolvable."
-        )
+                "System.Nullable<${underlyingValueType.FullName}>::GetValueOrDefault() is not resolvable."
+            )
         return this.getMethodReference(getValueOrDefault)
     }
 
@@ -1332,8 +1334,8 @@ internal class WellKnownReferences {
         }
         let getHasValue = nullableClr.GetMethod("get_HasValue", Type.EmptyTypes) ??
             throw InvalidOperationException(
-            "System.Nullable<${underlyingValueType.FullName}>::get_HasValue() is not resolvable."
-        )
+                "System.Nullable<${underlyingValueType.FullName}>::get_HasValue() is not resolvable."
+            )
         return this.getMethodReference(getHasValue)
     }
 
@@ -1364,8 +1366,8 @@ internal class WellKnownReferences {
             .CoreSystemType
             .GetMethod("GetTypeFromHandle", []Type{this.emitCtx.CoreRuntimeTypeHandleType}) ??
             throw InvalidOperationException(
-            "Type.GetTypeFromHandle(RuntimeTypeHandle) is not resolvable from the supplied references."
-        )
+                "Type.GetTypeFromHandle(RuntimeTypeHandle) is not resolvable from the supplied references."
+            )
         return this.getMethodReference(method)
     }
 
@@ -1381,8 +1383,8 @@ internal class WellKnownReferences {
             .CoreMethodBaseType
             .GetMethod("GetMethodFromHandle", []Type{this.emitCtx.CoreRuntimeMethodHandleType}) ??
             throw InvalidOperationException(
-            "MethodBase.GetMethodFromHandle(RuntimeMethodHandle) is not resolvable from the supplied references."
-        )
+                "MethodBase.GetMethodFromHandle(RuntimeMethodHandle) is not resolvable from the supplied references."
+            )
         return this.getMethodReference(method)
     }
 
@@ -1397,12 +1399,12 @@ internal class WellKnownReferences {
             .emitCtx
             .CoreMethodBaseType
             .GetMethod(
-            "GetMethodFromHandle",
-            []Type{this.emitCtx.CoreRuntimeMethodHandleType, this.emitCtx.CoreRuntimeTypeHandleType}
-        ) ??
+                "GetMethodFromHandle",
+                []Type{this.emitCtx.CoreRuntimeMethodHandleType, this.emitCtx.CoreRuntimeTypeHandleType}
+            ) ??
             throw InvalidOperationException(
-            "MethodBase.GetMethodFromHandle(RuntimeMethodHandle, RuntimeTypeHandle) is not resolvable from the supplied references."
-        )
+                "MethodBase.GetMethodFromHandle(RuntimeMethodHandle, RuntimeTypeHandle) is not resolvable from the supplied references."
+            )
         return this.getMethodReference(method)
     }
 
@@ -1414,15 +1416,15 @@ internal class WellKnownReferences {
             throw InvalidOperationException("System.Delegate is not resolvable from the supplied references.")
         let methodInfoType = this.emitCtx.CoreMethodBaseType.Assembly.GetType("System.Reflection.MethodInfo") ??
             throw InvalidOperationException(
-            "System.Reflection.MethodInfo is not resolvable from the supplied references."
-        )
+                "System.Reflection.MethodInfo is not resolvable from the supplied references."
+            )
         let method = delegateType.GetMethod(
             "CreateDelegate",
             []Type{this.emitCtx.CoreSystemType, this.emitCtx.CoreObjectType, methodInfoType}
         ) ??
             throw InvalidOperationException(
-            "Delegate.CreateDelegate(Type, object, MethodInfo) is not resolvable from the supplied references."
-        )
+                "Delegate.CreateDelegate(Type, object, MethodInfo) is not resolvable from the supplied references."
+            )
         return this.getMethodReference(method)
     }
 
@@ -1432,12 +1434,12 @@ internal class WellKnownReferences {
             .emitCtx
             .CoreArrayType
             .GetMethod(
-            "Copy",
-            []Type{this.emitCtx.CoreArrayType, this.emitCtx.CoreArrayType, this.emitCtx.CoreInt32Type}
-        ) ??
+                "Copy",
+                []Type{this.emitCtx.CoreArrayType, this.emitCtx.CoreArrayType, this.emitCtx.CoreInt32Type}
+            ) ??
             throw InvalidOperationException(
-            "Array.Copy(Array, Array, int) is not resolvable from the supplied references."
-        )
+                "Array.Copy(Array, Array, int) is not resolvable from the supplied references."
+            )
         return this.getMethodReference(method)
     }
 
@@ -1448,18 +1450,18 @@ internal class WellKnownReferences {
             .emitCtx
             .CoreArrayType
             .GetMethod(
-            "Copy",
-            []Type{
-                this.emitCtx.CoreArrayType,
-                this.emitCtx.CoreInt32Type,
-                this.emitCtx.CoreArrayType,
-                this.emitCtx.CoreInt32Type,
-                this.emitCtx.CoreInt32Type
-            }
-        ) ??
+                "Copy",
+                []Type{
+                    this.emitCtx.CoreArrayType,
+                    this.emitCtx.CoreInt32Type,
+                    this.emitCtx.CoreArrayType,
+                    this.emitCtx.CoreInt32Type,
+                    this.emitCtx.CoreInt32Type
+                }
+            ) ??
             throw InvalidOperationException(
-            "Array.Copy(Array, int, Array, int, int) is not resolvable from the supplied references."
-        )
+                "Array.Copy(Array, int, Array, int, int) is not resolvable from the supplied references."
+            )
         return this.getMethodReference(method)
     }
 
@@ -1481,10 +1483,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: stringTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString("Concat"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: stringTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString("Concat"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.stringConcatRef
     }
 
@@ -1506,10 +1508,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: stringTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString("Equals"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: stringTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString("Equals"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.stringEqualsRef
     }
 
@@ -1527,10 +1529,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: this.ObjectTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString("ToString"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: this.ObjectTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString("ToString"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.objectInstanceToStringRef
     }
 
@@ -1548,10 +1550,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: this.ObjectTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString("GetHashCode"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: this.ObjectTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString("GetHashCode"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.objectInstanceGetHashCodeRef
     }
 
@@ -1581,10 +1583,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: this.ObjectTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString("Equals"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: this.ObjectTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString("Equals"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.objectStaticEqualsRef
     }
 
@@ -1645,10 +1647,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            hashCodeRef,
-            this.emitCtx.Metadata.GetOrAddString("Combine"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                hashCodeRef,
+                this.emitCtx.Metadata.GetOrAddString("Combine"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
         this.hashCodeCombineOpenRefs[arity - 1] = openRef
         return openRef
     }
@@ -1663,19 +1665,21 @@ internal class WellKnownReferences {
         }
         let hashCodeRef = this.GetHashCodeTypeReference()
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true, genericParameterCount: 1).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (ps ParametersEncoder) -> ps.AddParameter().Type().GenericMethodTypeParameter(0)
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true, genericParameterCount: 1)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (ps ParametersEncoder) -> ps.AddParameter().Type().GenericMethodTypeParameter(0)
+            )
         this.hashCodeAddOpenRef = this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            hashCodeRef,
-            this.emitCtx.Metadata.GetOrAddString("Add"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                hashCodeRef,
+                this.emitCtx.Metadata.GetOrAddString("Add"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
         return this.hashCodeAddOpenRef
     }
 
@@ -1697,10 +1701,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            hashCodeRef,
-            this.emitCtx.Metadata.GetOrAddString("ToHashCode"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                hashCodeRef,
+                this.emitCtx.Metadata.GetOrAddString("ToHashCode"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
         return this.hashCodeToHashCodeRef
     }
 
@@ -1728,10 +1732,10 @@ internal class WellKnownReferences {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                this.GetStringBuilderTypeReference(),
-                this.emitCtx.Metadata.GetOrAddString(".ctor"),
-                this.emitCtx.Metadata.GetOrAddBlob(sig)
-            )
+                    this.GetStringBuilderTypeReference(),
+                    this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                    this.emitCtx.Metadata.GetOrAddBlob(sig)
+                )
         }
         return this.stringBuilderCtorRef
     }
@@ -1768,10 +1772,10 @@ internal class WellKnownReferences {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                this.GetStringBuilderTypeReference(),
-                this.emitCtx.Metadata.GetOrAddString("ToString"),
-                this.emitCtx.Metadata.GetOrAddBlob(sig)
-            )
+                    this.GetStringBuilderTypeReference(),
+                    this.emitCtx.Metadata.GetOrAddString("ToString"),
+                    this.emitCtx.Metadata.GetOrAddBlob(sig)
+                )
         }
         return this.stringBuilderToStringRef
     }
@@ -1796,10 +1800,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: this.ObjectTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString("Finalize"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: this.ObjectTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString("Finalize"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
         return this.objectFinalizeRef!!
     }
 
@@ -2039,10 +2043,10 @@ internal class WellKnownReferences {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: this.ObjectTypeRef,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: this.ObjectTypeRef,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Resolves a handle-backed `TypeRef` for [`special`](paramref) using
@@ -2104,13 +2108,13 @@ internal class WellKnownReferences {
         out handle MemberReferenceHandle
     ) bool -> this
         .TryResolveWellKnownMethodRef(
-        typeFullName,
-        methodName,
-        isStatic,
-        parameterCount,
-        default(ImmutableArray[string]),
-        out handle
-    )
+            typeFullName,
+            methodName,
+            isStatic,
+            parameterCount,
+            default(ImmutableArray[string]),
+            out handle
+        )
 
     /// Resolves a handle-backed `MemberRef` for a method or constructor on [`typeFullName`](paramref)
     /// with exact parameter-type key matching via (cref:MetadataTypeKeys.Of) (ADR-0209 PR 5).
@@ -2121,13 +2125,13 @@ internal class WellKnownReferences {
         parameterTypeKeys ImmutableArray[string],
         out handle MemberReferenceHandle
     ) bool -> this.TryResolveWellKnownMethodRef(
-        typeFullName,
-        methodName,
-        isStatic,
-        parameterTypeKeys.Length,
-        parameterTypeKeys,
-        out handle
-    )
+            typeFullName,
+            methodName,
+            isStatic,
+            parameterTypeKeys.Length,
+            parameterTypeKeys,
+            out handle
+        )
 
     private func TryResolveWellKnownMethodRef(
         typeFullName string,
@@ -2222,18 +2226,20 @@ internal class WellKnownReferences {
     private func AddStringBuilderAppend(encodeParameter(SignatureTypeEncoder) -> void) MemberReferenceHandle {
         let builderRef = this.GetStringBuilderTypeReference()
         let sig = BlobBuilder()
-        BlobEncoder(sig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Type().Type(builderRef, isValueType: false),
-            (ps ParametersEncoder) -> encodeParameter(ps.AddParameter().Type())
-        )
+        BlobEncoder(sig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().Type(builderRef, isValueType: false),
+                (ps ParametersEncoder) -> encodeParameter(ps.AddParameter().Type())
+            )
         return this
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            builderRef,
-            this.emitCtx.Metadata.GetOrAddString("Append"),
-            this.emitCtx.Metadata.GetOrAddBlob(sig)
-        )
+                builderRef,
+                this.emitCtx.Metadata.GetOrAddString("Append"),
+                this.emitCtx.Metadata.GetOrAddBlob(sig)
+            )
     }
 }

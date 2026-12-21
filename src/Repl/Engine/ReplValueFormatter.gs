@@ -114,12 +114,12 @@ shared class ReplValueFormatter {
         }
         return "[" + string.Join(", ", parts) +
             (
-            if truncated {
-                ", " + Elision
-            } else {
-                string.Empty
-            }
-        ) +
+                if truncated {
+                    ", " + Elision
+                } else {
+                    string.Empty
+                }
+            ) +
             "]"
     }
 

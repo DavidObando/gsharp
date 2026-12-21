@@ -547,7 +547,7 @@ namespace Admission5262 {
             }
         }
 
-        private func Roslyn(directory string, name string, source string, references[]string, executable bool) {
+        private func Roslyn(directory string, name string, source string, references []string, executable bool) {
             File.WriteAllText(Path.Combine(directory, name + ".cs"), source)
             let compilation = CSharpCompilation.Create(
                 name,
@@ -567,7 +567,7 @@ namespace Admission5262 {
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        private func Compile(directory string, text string, references[]string)(
+        private func Compile(directory string, text string, references []string)(
             Code int32,
             Output[]uint8,
             Error string
@@ -590,7 +590,7 @@ namespace Admission5262 {
             return Run(directory, arguments)
         }
 
-        private func Verify(directory string, target string, references[]string) {
+        private func Verify(directory string, target string, references []string) {
             let arguments = List[string]{
                 "tool",
                 "run",
@@ -622,7 +622,7 @@ namespace Admission5262 {
 
         internal func Check(source string, oracle string, consumer string, expected string) {
             WithDirectory(
-                func (directory string, references[]string) {
+                func (directory string, references []string) {
                     let contract = Path.Combine(directory, "Contract.dll")
                     let contractReferences = references.Concat([]string{contract}).ToArray()
                     Roslyn(
@@ -679,7 +679,8 @@ namespace Admission5262 {
                                     Assert.Equal(
                                         "Payload",
                                         reader.GetString(
-                                            reader.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(payload >> 2))
+                                            reader
+                                                .GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(payload >> 2))
                                                 .Name
                                         )
                                     )
@@ -726,7 +727,8 @@ namespace Admission5262 {
                         contractReferences.Concat([]string{Path.Combine(directory, "Library.ref.dll")}).ToArray(),
                         true
                     )
-                    let closure = contractReferences.Concat([]string{image, Path.Combine(directory, "Consumer.dll")})
+                    let closure = contractReferences
+                        .Concat([]string{image, Path.Combine(directory, "Consumer.dll")})
                         .ToArray()
                     Verify(directory, "Library.dll", closure)
                     Verify(directory, "Consumer.dll", closure)
@@ -738,9 +740,9 @@ namespace Admission5262 {
         private func Reject(source string, diagnostic string, span string) ->
         Reject(source, []string{diagnostic}, []string{span})
 
-        internal func Reject(source string, diagnostics[]string, spans[]string) {
+        internal func Reject(source string, diagnostics []string, spans []string) {
             WithDirectory(
-                func (directory string, references[]string) {
+                func (directory string, references []string) {
                     let compiled = Compile(directory, source, references)
                     let text = Encoding.UTF8.GetString(compiled.Output) + compiled.Error
                     Assert.Equal(1, compiled.Code)

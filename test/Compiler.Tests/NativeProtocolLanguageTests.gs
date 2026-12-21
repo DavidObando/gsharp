@@ -665,12 +665,12 @@ Console.WriteLine(holder != nil)
         let property = "public prop Value P? { get; set; }"
         let source = "public protocol P {}\npublic class Holder { " +
             (
-            if staticStorage {
-                "shared { " + property + " }"
-            } else {
-                property
-            }
-        ) +
+                if staticStorage {
+                    "shared { " + property + " }"
+                } else {
+                    property
+                }
+            ) +
             " }"
         let (code, output) = fixture.TryCompile(source, "AutoStorage", executable: false)
         Assert.NotEqual(0, code)
@@ -1010,8 +1010,8 @@ public CompilerFeatureRequiredAttribute MarkerType => null!;
             .PEHeaders
             .SectionHeaders
             .Single(
-            (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-        )
+                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+            )
         let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
         Assert.Equal(6, rowSize)
         let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
@@ -1313,20 +1313,20 @@ func Main() {
                 executable: true,
                 "/r:" +
                     (
-                    if reference {
-                        contractRef
-                    } else {
-                        contract
-                    }
-                ),
+                        if reference {
+                            contractRef
+                        } else {
+                            contract
+                        }
+                    ),
                 "/r:" +
                     (
-                    if reference {
-                        producerRef
-                    } else {
-                        producer
-                    }
-                )
+                        if reference {
+                            producerRef
+                        } else {
+                            producer
+                        }
+                    )
             )
             IlVerifier.Verify(caller, []string{contract, producer})
             Assert.Equal("17\nFalse\nABC\nabc\n", fixture.Run(caller))

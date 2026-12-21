@@ -298,9 +298,11 @@ Done:
             let tree = SyntaxTree.Parse(SourceText.From(source, "issue4989.gs"))
             let compilation = Compilation(tree)
             Assert.Empty(compilation.BoundProgram.Diagnostics.Where((d Diagnostic) -> d.IsError))
-            let call = Descendants(tree.Root).OfType[AccessorExpressionSyntax]().Last(
-                (a AccessorExpressionSyntax) -> a.RightPart is CallExpressionSyntax c && c.Identifier.Text == member
-            )
+            let call = Descendants(tree.Root)
+                .OfType[AccessorExpressionSyntax]()
+                .Last(
+                    (a AccessorExpressionSyntax) -> a.RightPart is CallExpressionSyntax c && c.Identifier.Text == member
+                )
             let bound = compilation.GetSemanticModel(tree).GetBoundNode(call)
             let instanceCall = Assert.IsType[BoundUserInstanceCallExpression](bound)
             var receiver = instanceCall.Receiver

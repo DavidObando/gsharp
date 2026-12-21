@@ -434,12 +434,12 @@ internal shared class SymbolDocumentationIdProvider {
         )
         let argumentCount = type.ParameterTypes.Length +
             (
-            if returnsVoid {
-                0
-            } else {
-                1
-            }
-        )
+                if returnsVoid {
+                    0
+                } else {
+                    1
+                }
+            )
         if argumentCount == 0 {
             return
         }

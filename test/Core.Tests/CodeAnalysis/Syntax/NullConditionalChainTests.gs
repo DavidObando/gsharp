@@ -194,7 +194,7 @@ func F()
             return (source, NullConditionalChain.ChainTop(initializer!!))
         }
 
-        private func HopsInSourceOrder(top SyntaxNode)[]ExpressionSyntax {
+        private func HopsInSourceOrder(top SyntaxNode) []ExpressionSyntax {
             let found = List[ExpressionSyntax]()
             let Walk = func (node SyntaxNode) {
                 if NullConditionalChain.IsNullConditionalHop(node) {
@@ -207,9 +207,8 @@ func F()
                 }
             }
             Walk(top)
-            return found.OrderBy(
-                (h ExpressionSyntax) -> NullConditionalChain.NullConditionalOperatorToken(h).Span.Start
-            )
+            return found
+                .OrderBy((h ExpressionSyntax) -> NullConditionalChain.NullConditionalOperatorToken(h).Span.Start)
                 .ToArray()
         }
 

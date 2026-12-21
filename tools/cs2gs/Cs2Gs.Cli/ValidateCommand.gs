@@ -32,7 +32,7 @@ internal shared class ValidateCommand {
     /// Parses the `validate` arguments and runs the shard.
     /// @param args The arguments following the verb.
     /// @returns 0 when every selected app is green, 1 on failures, 2 on usage errors.
-    internal async func RunAsync(args[]string) int32 {
+    internal async func RunAsync(args []string) int32 {
         var corpus string? = nil
         var migrated string? = nil
         var manifests string? = nil
@@ -328,7 +328,7 @@ internal shared class ValidateCommand {
             .LastOrDefault()
     }
 
-    private func Next(args[]string, ref index int32, flag string) string {
+    private func Next(args []string, ref index int32, flag string) string {
         if index + 1 >= args.Length {
             throw ArgumentException("option '$flag' requires a value.")
         }

@@ -109,10 +109,10 @@ namespace Microsoft.CodeAnalysis.Diagnostics {
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Where(
-            (r MetadataReference) -> Path.GetFileName(r.Display) is not(
-                "Microsoft.CodeAnalysis.dll" or "Microsoft.CodeAnalysis.CSharp.dll"
+                (r MetadataReference) -> Path.GetFileName(r.Display) is not(
+                    "Microsoft.CodeAnalysis.dll" or "Microsoft.CodeAnalysis.CSharp.dll"
+                )
             )
-        )
             .ToList()
         let contract = CSharpProjectLoader.LoadInMemory([](string, source string){("Contract.cs", stub)}, references)
         using let image = MemoryStream()
@@ -165,14 +165,14 @@ public class Probe {
             .Replace("using System.Collections.Immutable;", "using System;\nusing System.Collections.Immutable;")
             .Replace("RegisterSyntaxNodeAction(Analyze,", "RegisterSyntaxNodeAction(GetHandler(),")
             .Replace(
-            "private static void Analyze(SyntaxNodeAnalysisContext context)",
-            "private static int calls; private static Action<SyntaxNodeAnalysisContext> GetHandler() { calls++; return Analyze; }\n" +
-                "private static void Analyze(SyntaxNodeAnalysisContext context)"
-        )
+                "private static void Analyze(SyntaxNodeAnalysisContext context)",
+                "private static int calls; private static Action<SyntaxNodeAnalysisContext> GetHandler() { calls++; return Analyze; }\n" +
+                    "private static void Analyze(SyntaxNodeAnalysisContext context)"
+            )
             .Replace(
-            "if (context.Node is ConditionalAccessExpressionSyntax conditional)",
-            "if (calls == 1 && context.Node is ConditionalAccessExpressionSyntax conditional)"
-        )
+                "if (context.Node is ConditionalAccessExpressionSyntax conditional)",
+                "if (calls == 1 && context.Node is ConditionalAccessExpressionSyntax conditional)"
+            )
         let analyzer = CompileTranslatedAnalyzerFromSource(workDirectory.FullName, source, "HandlerFactoryAnalyzer")
         let diagnostics = RunGsAnalyzer(analyzer, `package sample
 class Leaf(Value string) { }
@@ -200,7 +200,7 @@ func Get(box Box?) Leaf? { return box?.Next?.Leaf }
     /// @param ids The expected diagnostic ids, one per marker.
     @Theory
     @MemberData("ParityCases")
-    func TranslatedAnalyzer_FiresOnNullConditionalAccess_NotOnOrdinaryAccess(gsSource string, ids[]string) {
+    func TranslatedAnalyzer_FiresOnNullConditionalAccess_NotOnOrdinaryAccess(gsSource string, ids []string) {
         let analyzerDll = CompileTranslatedAnalyzerFromSource(
             workDirectory.FullName,
             NullConditionalAnalyzerSource,
@@ -2495,7 +2495,7 @@ public sealed class ReviewRecursivePatternTernaryDesignatorAnalyzer : Diagnostic
                 let result = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
                 Assert.True(result.Success, (`Translated ` + "$assemblyName" + ` should compile:
 `) + string
-                        .Join(
+                            .Join(
                         "\n",
                         result
                             .Diagnostics
@@ -2565,7 +2565,7 @@ public sealed class ReviewRecursivePatternTernaryDesignatorAnalyzer : Diagnostic
             let emitResult = project.Compilation.Emit(peStream)
             Assert.True(emitResult.Success, (`Roslyn control analyzer ` + "$analyzerTypeName" + ` should compile:
 `) + string
-                    .Join(
+                        .Join(
                     "\n",
                     emitResult.Diagnostics.Where(
                         (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft

@@ -41,8 +41,10 @@ internal shared class DataEqualityMemberModel {
             let ancestor = hierarchy[level]
             if level > 0 &&
                 (
-                ancestor != nil && ancestor.IsData == true && !MetadataTypeSymbolQueries.IsImportedAggregate(ancestor)
-            ) {
+                    ancestor != nil && ancestor.IsData == true && !MetadataTypeSymbolQueries.IsImportedAggregate(
+                        ancestor
+                    )
+                ) {
                 if FindSealedIntermediaryOverride(hierarchy, level, ancestor) != nil {
                     return nil
                 }
@@ -145,9 +147,9 @@ internal shared class DataEqualityMemberModel {
         method.Parameters.Length == 1 &&
         method.Parameters[0].RefKind == RefKind.None &&
         TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-        constructedOwner?.SubstituteMemberType(method.Parameters[0].Type) ?? method.Parameters[0].Type,
-        dataBase
-    )
+            constructedOwner?.SubstituteMemberType(method.Parameters[0].Type) ?? method.Parameters[0].Type,
+            dataBase
+        )
 
     internal func GetImportedDataBase(ancestor StructSymbol)(Symbol TypeSymbol, Clr Type)? {
         if ancestor.ImportedBaseType is not{} importedBase || !MetadataTypeSymbolQueries.TryGetLegacyClrType(
@@ -155,12 +157,12 @@ internal shared class DataEqualityMemberModel {
             out var clrBase
         ) ||
             (
-            (
-                !ImportedAssemblySemantics.TryGetTypeSemantics(clrBase, out var semantics) &&
-                    !ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(clrBase, out semantics)
-            ) ||
-                !semantics.IsData
-        ) {
+                (
+                    !ImportedAssemblySemantics.TryGetTypeSemantics(clrBase, out var semantics) &&
+                        !ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(clrBase, out semantics)
+                ) ||
+                    !semantics.IsData
+            ) {
             return nil
         }
         return (importedBase, clrBase)
@@ -192,10 +194,10 @@ internal shared class DataEqualityMemberModel {
         if (
             !ImportedAssemblySemantics.TryGetTypeSemantics(metaDef, out var semantics) &&
                 !ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(
-                metaDef,
-                out semantics,
-                allowGenericDefinition: isConstructed
-            )
+                    metaDef,
+                    out semantics,
+                    allowGenericDefinition: isConstructed
+                )
         ) ||
             !semantics.IsData {
             return false

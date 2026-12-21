@@ -219,7 +219,9 @@ Console.WriteLine(RunAsync().GetAwaiter().GetResult())
 
             let openReferenceEquals = Assert.Single(
                 typeof(ValueTuple[_]).GetMethods(),
-                (m MethodInfo) -> m.Name == "Equals" && !m.IsStatic && m.GetParameters().Length == 1 &&
+                (m MethodInfo) -> m.Name == "Equals" &&
+                    !m.IsStatic &&
+                    m.GetParameters().Length == 1 &&
                     m.GetParameters()[0].ParameterType == typeof(object)
             )
             let hybridValueTuple = typeof(ValueTuple[_]).MakeGenericType(contextString)
@@ -617,7 +619,7 @@ for item in AsSequence(roundTrip) {
             return dllPath
         }
 
-        private func InvokeCompiler(args[]string)(ExitCode int32, Log string) {
+        private func InvokeCompiler(args []string)(ExitCode int32, Log string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out
@@ -638,7 +640,7 @@ for item in AsSequence(roundTrip) {
             tempDir string,
             source string,
             referencePath string? = nil,
-            extraArgs[]?string = nil
+            extraArgs []?string = nil
         ) string {
             let srcPath = Path.Combine(tempDir, "test.gs")
             let outPath = Path.Combine(tempDir, "test.dll")

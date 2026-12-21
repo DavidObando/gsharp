@@ -384,9 +384,9 @@ internal partial class MethodBodyEmitter {
             case decl is BoundVariableDeclaration {
                 if decl.ConstantValue != nil ||
                     (
-                    decl.Variable is GlobalVariableSymbol{IsConst: true} or
-                        LocalVariableSymbol{CanInlineConstantValue: true}
-                ) {
+                        decl.Variable is GlobalVariableSymbol{IsConst: true} or
+                            LocalVariableSymbol{CanInlineConstantValue: true}
+                    ) {
                     break // value inlined at read sites; initializer is a side-effect-free literal
 
                 }
@@ -606,10 +606,10 @@ internal partial class MethodBodyEmitter {
         let naturalDefinition = OpenDefinition(natural)
         return string.Equals(targetDefinition.FullName, naturalDefinition.FullName, StringComparison.Ordinal) &&
             string.Equals(
-            targetDefinition.Assembly.GetName().Name,
-            naturalDefinition.Assembly.GetName().Name,
-            StringComparison.Ordinal
-        )
+                targetDefinition.Assembly.GetName().Name,
+                naturalDefinition.Assembly.GetName().Name,
+                StringComparison.Ordinal
+            )
     }
 
     private func CollectLabels(statement BoundStatement, sink HashSet[BoundLabel]) {
@@ -957,10 +957,10 @@ internal partial class MethodBodyEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.outer.emitCtx.Metadata.GetOrAddString(memberName),
-            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.outer.emitCtx.Metadata.GetOrAddString(memberName),
+                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     private func ResolveHandleBackedDelegateCtorToken(delegateType TypeSymbol) EntityHandle {
@@ -982,10 +982,10 @@ internal partial class MethodBodyEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     private func ResolveHandleBackedDelegateInvokeToken(delegateType TypeSymbol) EntityHandle {
@@ -1066,10 +1066,10 @@ internal partial class MethodBodyEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.outer.emitCtx.Metadata.GetOrAddString(memberName),
-            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.outer.emitCtx.Metadata.GetOrAddString(memberName),
+                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     private func ResolveTupleCtorRef(tupleType TupleTypeSymbol, start int32, count int32) MemberReferenceHandle {
@@ -1097,10 +1097,10 @@ internal partial class MethodBodyEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.outer.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     private func ResolveTupleFieldRef(
@@ -1121,10 +1121,10 @@ internal partial class MethodBodyEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: parent,
-            name: this.outer.emitCtx.Metadata.GetOrAddString(fieldName),
-            signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: parent,
+                name: this.outer.emitCtx.Metadata.GetOrAddString(fieldName),
+                signature: this.outer.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     private func ResolveHandleBackedTupleTypeSpec(tupleType TupleTypeSymbol, start int32, count int32) EntityHandle {
@@ -1435,12 +1435,12 @@ internal partial class MethodBodyEmitter {
                     (a is SequenceTypeSymbol or AsyncSequenceTypeSymbol)
             ) &&
                 (
-                b is ImportedTypeSymbol or
-                    MetadataTypeSymbol or
-                    ConstructedMetadataTypeSymbol or
-                    SequenceTypeSymbol or
-                    AsyncSequenceTypeSymbol
-            ) &&
+                    b is ImportedTypeSymbol or
+                        MetadataTypeSymbol or
+                        ConstructedMetadataTypeSymbol or
+                        SequenceTypeSymbol or
+                        AsyncSequenceTypeSymbol
+                ) &&
                 Conversion.ClassifyNonStructural(annotatedA!!, annotatedB!!) is {Exists: true, IsImplicit: true} {
                 return true
             }

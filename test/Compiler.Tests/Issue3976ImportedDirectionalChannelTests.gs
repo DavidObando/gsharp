@@ -57,7 +57,7 @@ open class Issue3976ImportedDirectionalChannelTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func AnImportedDirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AnImportedDirectionalChannel_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3976_").FullName
         try {
             let libPath = Path.Combine(tempDir, "Lib.dll")
@@ -379,9 +379,8 @@ public static class Sink
 
     public static int Count(ChannelReader<int> reader) => reader.Count;
 }`
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

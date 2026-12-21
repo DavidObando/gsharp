@@ -73,11 +73,9 @@ class Adr0169Gsa0006ParityTests : IDisposable {
 
     private func RunTranslatedGsa0006(gsWithMarkers string?) int32 {
         let analyzerDll = CompileTranslatedGsa0006()
-        let gs = gsWithMarkers!!.Replace("[|", string.Empty, StringComparison.Ordinal).Replace(
-            "|]",
-            string.Empty,
-            StringComparison.Ordinal
-        )
+        let gs = gsWithMarkers!!
+            .Replace("[|", string.Empty, StringComparison.Ordinal)
+            .Replace("|]", string.Empty, StringComparison.Ordinal)
         let tree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree.Parse(SourceText.From(gs, "snippet.gs"))
         Assert.True(
             tree.Diagnostics.IsEmpty,

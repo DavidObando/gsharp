@@ -96,11 +96,11 @@ public func RectangularIndexControl4313(value [,]int32) int32 -> value[0, 0]`
                 .Read(method.GetMethodBody()!!.GetILAsByteArray()!!)
                 .Where((instruction IlInstruction) -> (instruction.MetadataToken != nil))
                 .Select(
-                (instruction IlInstruction) -> (
-                    instruction.OpCode,
-                    Method: method.Module.ResolveMethod(instruction.MetadataToken!!)
+                    (instruction IlInstruction) -> (
+                        instruction.OpCode,
+                        Method: method.Module.ResolveMethod(instruction.MetadataToken!!)
+                    )
                 )
-            )
                 .Where((call(OpCode OpCode, Method MethodBase)) -> call.Item2?.Name == expectedCalledMethod)
                 .ToArray()
             let call = Assert.Single(calls)
@@ -111,10 +111,10 @@ public func RectangularIndexControl4313(value [,]int32) int32 -> value[0, 0]`
         private func GetMethod(assembly Assembly, methodName string) MethodInfo -> assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MethodInfo] {
-                return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-            }
-        )
+                func (type Type) IEnumerable[MethodInfo] {
+                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                }
+            )
             .Single((method MethodInfo) -> method.Name == methodName)
 
         private func Compile() Assembly {

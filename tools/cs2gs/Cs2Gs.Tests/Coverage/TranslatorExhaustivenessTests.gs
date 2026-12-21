@@ -33,12 +33,12 @@ open class TranslatorExhaustivenessTests {
             .Entries
             .Where((e ConstructEntry) -> e.Status == ConstructStatus.UnsupportedByDesign)
             .ToDictionary(
-            func (e ConstructEntry) string {
-                return e.Kind
-            },
-            (e ConstructEntry) -> e.Rationale.ToString(),
-            StringComparer.Ordinal
-        )
+                func (e ConstructEntry) string {
+                    return e.Kind
+                },
+                (e ConstructEntry) -> e.Rationale.ToString(),
+                StringComparer.Ordinal
+            )
         let registryRows = UnsupportedByDesign.Snapshot().ToDictionary(
             func (p KeyValuePair[SyntaxKind, UnsupportedRationale]) string {
                 return p.Key.ToString()

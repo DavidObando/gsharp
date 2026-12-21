@@ -268,10 +268,8 @@ internal shared class GSharpProjectTransformer {
         }
     }
 
-    private func HasSdk(sdkList string?, sdk string) bool -> sdkList?.Split(
-        ';',
-        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-    )
+    private func HasSdk(sdkList string?, sdk string) bool -> sdkList
+        ?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Any((candidate string) -> string.Equals(candidate, sdk, StringComparison.OrdinalIgnoreCase)) == true
 
     private func RewriteProjectReferences(
@@ -332,7 +330,8 @@ internal shared class GSharpProjectTransformer {
                 }
                 continue
             }
-            include.Value = Path.GetRelativePath(destinationProjectDirectory, Path.GetFullPath(generatedProjectPath))
+            include.Value = Path
+                .GetRelativePath(destinationProjectDirectory, Path.GetFullPath(generatedProjectPath))
                 .Replace('\\', '/')
         }
         if suppressedProjectNames.Count > 0 {
@@ -418,22 +417,22 @@ internal shared class GSharpProjectTransformer {
                 )
                 let mapped = mappedExpressions.Contains(spec.Trim()) ||
                     TryRewriteDeclaredProjectPathSpec(
-                    spec,
-                    sourceProjectDirectory,
-                    destinationProjectDirectory,
-                    generatedProjectPaths,
-                    out _
-                ) ||
+                        spec,
+                        sourceProjectDirectory,
+                        destinationProjectDirectory,
+                        generatedProjectPaths,
+                        out _
+                    ) ||
                     TryMapProjectPathSpec(
-                    spec,
-                    sourceProjectDirectory,
-                    destinationProjectDirectory,
-                    generatedProjectPaths,
-                    sourceRoot: nil,
-                    destinationRoot: nil,
-                    repositoryRootExpressions: nil,
-                    out _
-                )
+                        spec,
+                        sourceProjectDirectory,
+                        destinationProjectDirectory,
+                        generatedProjectPaths,
+                        sourceRoot: nil,
+                        destinationRoot: nil,
+                        repositoryRootExpressions: nil,
+                        out _
+                    )
                 hasHandled |= expression || mapped
                 hasUnmappedLiteral |= !expression && !mapped
             }
@@ -617,7 +616,8 @@ internal shared class GSharpProjectTransformer {
             mapped = leading + prefix + "/" + generatedRelative + trailing
             return true
         }
-        let relative = Path.GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedProjectPath))
+        let relative = Path
+            .GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedProjectPath))
             .Replace('\\', '/')
         // $(MSBuildThisFileDirectory) already expands with a trailing
         // separator; $(MSBuildProjectDirectory) does not.
@@ -671,10 +671,15 @@ internal shared class GSharpProjectTransformer {
     }
 
     private func RewriteCSharpMetadata(document XDocument) {
-        for metadata in document.Descendants().Where(
-            (element XElement) -> element.Name.LocalName.Equals("LastGenOutput", StringComparison.OrdinalIgnoreCase) ||
-                element.Name.LocalName.Equals("DependentUpon", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for metadata in document
+            .Descendants()
+            .Where(
+                (element XElement) -> element
+                    .Name
+                    .LocalName
+                    .Equals("LastGenOutput", StringComparison.OrdinalIgnoreCase) ||
+                    element.Name.LocalName.Equals("DependentUpon", StringComparison.OrdinalIgnoreCase)
+            ) {
             metadata.Value = RewriteCSharpSpecs(metadata.Value)
         }
     }
@@ -792,10 +797,10 @@ internal shared class GSharpProjectTransformer {
             StringComparison.OrdinalIgnoreCase
         ) == true &&
             string.Equals(
-            AttributeNamed(reference, "PrivateAssets")?.Value?.Trim(),
-            "all",
-            StringComparison.OrdinalIgnoreCase
-        )
+                AttributeNamed(reference, "PrivateAssets")?.Value?.Trim(),
+                "all",
+                StringComparison.OrdinalIgnoreCase
+            )
     )
 
     // ADR-0169: retain analyzer project references while changing Roslyn's
@@ -813,12 +818,15 @@ internal shared class GSharpProjectTransformer {
         }
     }
 
-    private func ElementsNamed(document XDocument, localName string) IEnumerable[XElement] -> document.Descendants()
+    private func ElementsNamed(document XDocument, localName string) IEnumerable[XElement] -> document
+        .Descendants()
         .Where((element XElement) -> element.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase))
 
-    private func AttributeNamed(element XElement, localName string) XAttribute? -> element.Attributes().FirstOrDefault(
-        (attribute XAttribute) -> attribute.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase)
-    )
+    private func AttributeNamed(element XElement, localName string) XAttribute? -> element
+        .Attributes()
+        .FirstOrDefault(
+            (attribute XAttribute) -> attribute.Name.LocalName.Equals(localName, StringComparison.OrdinalIgnoreCase)
+        )
 
     private func RewriteCSharpSpecs(value string?) string -> CSharpSpecSuffix.Replace(value!!, ".gs")
 
@@ -835,24 +843,24 @@ internal shared class GSharpProjectTransformer {
             }
             if !element.HasElements &&
                 TryRewriteDeclaredProjectPath(
-                element.Value,
-                sourceProjectDirectory,
-                destinationProjectDirectory,
-                generatedProjectPaths,
-                out var propertyValue
-            ) {
+                    element.Value,
+                    sourceProjectDirectory,
+                    destinationProjectDirectory,
+                    generatedProjectPaths,
+                    out var propertyValue
+                ) {
                 element.Value = propertyValue!!
                 mappedExpressions.Add("$$(${element.Name.LocalName})")
             }
             let itemInclude XAttribute? = AttributeNamed(element, "Include")
             if itemInclude != nil &&
                 TryRewriteDeclaredProjectPath(
-                itemInclude.Value,
-                sourceProjectDirectory,
-                destinationProjectDirectory,
-                generatedProjectPaths,
-                out var itemValue
-            ) {
+                    itemInclude.Value,
+                    sourceProjectDirectory,
+                    destinationProjectDirectory,
+                    generatedProjectPaths,
+                    out var itemValue
+                ) {
                 itemInclude.Value = itemValue!!
                 mappedExpressions.Add("@(${element.Name.LocalName})")
             }
@@ -908,10 +916,9 @@ internal shared class GSharpProjectTransformer {
         if !generatedProjectPaths!!.TryGetValue(sourcePath, out var generatedPath) {
             return false
         }
-        let relative = Path.GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedPath)).Replace(
-            '\\',
-            '/'
-        )
+        let relative = Path
+            .GetRelativePath(destinationProjectDirectory!!, Path.GetFullPath(generatedPath))
+            .Replace('\\', '/')
         let start = value.IndexOf(trimmed, StringComparison.Ordinal)
         rewritten = value.Substring(0, start) + relative + value.Substring(start + trimmed.Length)
         return true
@@ -998,6 +1005,7 @@ internal shared class GSharpProjectTransformer {
         return leading + value + trailing
     }
 
-    private func NormalizeDirectorySeparators(path string?) string -> path!!.Replace('\\', Path.DirectorySeparatorChar)
+    private func NormalizeDirectorySeparators(path string?) string -> path!!
+        .Replace('\\', Path.DirectorySeparatorChar)
         .Replace('/', Path.DirectorySeparatorChar)
 }

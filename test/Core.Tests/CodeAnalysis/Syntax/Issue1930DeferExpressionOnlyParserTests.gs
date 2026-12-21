@@ -34,10 +34,10 @@ func cleanup() { }
             .Select((g GlobalStatementSyntax) -> g.Statement)
             .OfType[BlockStatementSyntax]()
             .SelectMany(
-            func (b BlockStatementSyntax) IEnumerable[StatementSyntax] {
-                return b.Statements
-            }
-        )
+                func (b BlockStatementSyntax) IEnumerable[StatementSyntax] {
+                    return b.Statements
+                }
+            )
             .OfType[DeferStatementSyntax]()
             .Single()
         Assert.Equal(SyntaxKind.DeferKeyword, deferStmt.DeferKeyword.Kind)
@@ -62,10 +62,10 @@ func cleanup() { }
             .Select((g GlobalStatementSyntax) -> g.Statement)
             .OfType[BlockStatementSyntax]()
             .SelectMany(
-            func (b BlockStatementSyntax) IEnumerable[StatementSyntax] {
-                return b.Statements
-            }
-        )
+                func (b BlockStatementSyntax) IEnumerable[StatementSyntax] {
+                    return b.Statements
+                }
+            )
             .OfType[DeferStatementSyntax]()
             .Single()
         Assert.IsType[BlockExpressionSyntax](deferStmt.Expression)

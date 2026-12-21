@@ -98,9 +98,9 @@ public var counter = 0`
         let program = assembly.GetTypes().Single((t Type) -> t.Name == "<Program>")
         let field FieldInfo? = program.GetField("counter", BindingFlags.Public | BindingFlags.Static)
         Assert.NotNull(field)
-        let data = field!!.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute"
-        )
+        let data = field!!
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("use newCounter", arg.Value)
     }

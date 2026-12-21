@@ -494,11 +494,11 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             .Diagnostics
             .Select((cd ClassifiedDiagnostic) -> cd.Diagnostic)
             .FirstOrDefault(
-            (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
-                "edited.gs",
-                StringComparison.Ordinal
+                (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
+                    "edited.gs",
+                    StringComparison.Ordinal
+                )
             )
-        )
         Assert.NotNull(trailingDiag1)
         let nonNullTrailing1 = trailingDiag1!!
         Assert.True(object.ReferenceEquals(r1.SyntaxTree.Text, nonNullTrailing1.Location.Text))
@@ -534,11 +534,11 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             .Diagnostics
             .Select((cd ClassifiedDiagnostic) -> cd.Diagnostic)
             .FirstOrDefault(
-            (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
-                "edited.gs",
-                StringComparison.Ordinal
+                (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
+                    "edited.gs",
+                    StringComparison.Ordinal
+                )
             )
-        )
         Assert.NotNull(trailingDiag)
         let nonNullTrailing = trailingDiag!!
         Assert.True(object.ReferenceEquals(r2.SyntaxTree.Text, nonNullTrailing.Location.Text))
@@ -742,7 +742,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(basePdbBefore, basePdbAfter)
     }
 
-    private func EmitPdbBytes(compilation Compilation)[]uint8 {
+    private func EmitPdbBytes(compilation Compilation) []uint8 {
         using let pe = MemoryStream()
         using let pdb = MemoryStream()
         let result = compilation.Emit(pe, pdb, refStream: nil, assemblyName: "PdbFork6442")
@@ -751,7 +751,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         return pdb.ToArray()
     }
 
-    private func DescribePortablePdb(pdbBytes[]uint8) string {
+    private func DescribePortablePdb(pdbBytes []uint8) string {
         let sb = StringBuilder()
         using let stream = MemoryStream(pdbBytes)
         using let provider = MetadataReaderProvider.FromPortablePdbStream(stream)
@@ -1047,13 +1047,11 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
 
         Assert.DoesNotContain(forkDiags, (d Diagnostic) -> d.Id == "GS0155")
         Assert.Equal(
-            freshDiags.Select(
-                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
-            )
+            freshDiags
+                .Select((d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}")
                 .ToArray(),
-            forkDiags.Select(
-                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
-            )
+            forkDiags
+                .Select((d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}")
                 .ToArray()
         )
     }
@@ -1108,7 +1106,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(freshPe, forkPe)
     }
 
-    private func EmitPeOnlyBytes(compilation Compilation, assemblyName string)[]uint8 {
+    private func EmitPeOnlyBytes(compilation Compilation, assemblyName string) []uint8 {
         using let pe = MemoryStream()
         let result = compilation.Emit(pe, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
         Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.ToString())))
@@ -1196,13 +1194,11 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
 
         Assert.DoesNotContain(succDiags, (d Diagnostic) -> d.Id == "GS0155")
         Assert.Equal(
-            freshDiags.Select(
-                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
-            )
+            freshDiags
+                .Select((d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}")
                 .ToArray(),
-            succDiags.Select(
-                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
-            )
+            succDiags
+                .Select((d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}")
                 .ToArray()
         )
     }

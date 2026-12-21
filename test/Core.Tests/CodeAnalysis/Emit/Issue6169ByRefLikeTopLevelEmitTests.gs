@@ -4177,10 +4177,9 @@ Console.WriteLine(head[0] + len)
     }
 
     shared {
-        private func EmitAndReadFieldNames(sources[]string) List[string] {
-            let trees = sources.Select(
-                (s string, idx int32) -> SyntaxTree.Parse(SourceText.From(s, "TopLevel${idx}.gs"))
-            )
+        private func EmitAndReadFieldNames(sources []string) List[string] {
+            let trees = sources
+                .Select((s string, idx int32) -> SyntaxTree.Parse(SourceText.From(s, "TopLevel${idx}.gs")))
                 .ToArray()
             using let peStream = MemoryStream()
             let compilation = Compilation(trees)

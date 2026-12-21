@@ -94,22 +94,22 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
     }
 
     shared {
-        private let SignedIntegralTypes[]TypeSymbol = []TypeSymbol{
+        private let SignedIntegralTypes []TypeSymbol = []TypeSymbol{
             TypeSymbol.Int8,
             TypeSymbol.Int16,
             TypeSymbol.Int32,
             TypeSymbol.Int64,
             TypeSymbol.NInt
         }
-        private let UnsignedIntegralTypes[]TypeSymbol = []TypeSymbol{
+        private let UnsignedIntegralTypes []TypeSymbol = []TypeSymbol{
             TypeSymbol.UInt8,
             TypeSymbol.UInt16,
             TypeSymbol.UInt32,
             TypeSymbol.UInt64,
             TypeSymbol.NUInt
         }
-        private let FloatingPointTypes[]TypeSymbol = []TypeSymbol{TypeSymbol.Float32, TypeSymbol.Float64}
-        private var supportedOperators[]BoundBinaryOperator = BuildSupportedOperators()
+        private let FloatingPointTypes []TypeSymbol = []TypeSymbol{TypeSymbol.Float32, TypeSymbol.Float64}
+        private var supportedOperators []BoundBinaryOperator = BuildSupportedOperators()
 
         /// Binds a syntax kind and a type symbol to the corresponding bound binary operator, or
         /// null if the syntax kind isn't a binary operator, or is not a supported binary operator.
@@ -137,11 +137,11 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 IsStringOrNullableString(leftType) &&
                 IsStringOrNullableString(rightType) &&
                 (
-                leftType.IsStatedNullable ||
-                    leftType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
-                    rightType.IsStatedNullable ||
-                    rightType.ReferenceNullability == ReferenceNullabilityKind.Platform
-            ) {
+                    leftType.IsStatedNullable ||
+                        leftType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        rightType.IsStatedNullable ||
+                        rightType.ReferenceNullability == ReferenceNullabilityKind.Platform
+                ) {
                 // ADR-0186 §6 / issue #4324: `string!` joins `string?` on this
                 // arm. The guard is "at least one operand is wrapped", because
                 // the homogeneous `string + string` case belongs to the
@@ -187,9 +187,9 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 IsStringOrNullableString(leftType) &&
                 IsStringOrNullableString(rightType) &&
                 (
-                leftType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
-                    rightType.ReferenceNullability == ReferenceNullabilityKind.Platform
-            ) {
+                    leftType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        rightType.ReferenceNullability == ReferenceNullabilityKind.Platform
+                ) {
                 let stringEqualityKind = if syntaxKind == SyntaxKind.EqualsEqualsToken {
                     BoundBinaryOperatorKind.Equals
                 } else {
@@ -349,9 +349,9 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 // A literal nil fallback preserves a nullable or platform reference's exact type (#4316, #5565).
                 if rightType == TypeSymbol.Null &&
                     (
-                    leftType.ReferenceNullability is ReferenceNullabilityKind.Nullable or
-                        ReferenceNullabilityKind.Platform
-                ) &&
+                        leftType.ReferenceNullability is ReferenceNullabilityKind.Nullable or
+                            ReferenceNullabilityKind.Platform
+                    ) &&
                     Conversion.IsReferenceLikeTarget(leftUnderlying) {
                     return BoundBinaryOperator(
                         syntaxKind,
@@ -744,7 +744,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             return false
         }
 
-        private func BuildSupportedOperators()[]BoundBinaryOperator {
+        private func BuildSupportedOperators() []BoundBinaryOperator {
             let list = List[BoundBinaryOperator]()
             // ADR-0044: every integral primitive supports the full arithmetic,
             // comparison, bitwise, and shift operator set, closed under its own

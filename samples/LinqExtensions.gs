@@ -36,10 +36,10 @@ var doubledEvens = list.Where(
     }
 )
     .Select(
-    func (x int32) int32 {
-        return x * 10
-    }
-)
+        func (x int32) int32 {
+            return x * 10
+        }
+    )
 for v in doubledEvens {
     Console.WriteLine(v)
 }

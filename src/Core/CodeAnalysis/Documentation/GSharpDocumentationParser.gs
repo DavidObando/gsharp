@@ -104,7 +104,7 @@ internal shared class GSharpDocumentationParser {
         )
     }
 
-    private func SplitIntoSections(lines[]string) List[Section] {
+    private func SplitIntoSections(lines []string) List[Section] {
         let sections = List[Section]()
         var currentTag string? = nil
         let currentBody = StringBuilder()
@@ -229,10 +229,8 @@ internal shared class GSharpDocumentationParser {
             }
             // Paragraph: collect lines until blank line or special structure.
             let paraBuilder = StringBuilder()
-            while i < lines.Length && !string.IsNullOrWhiteSpace(lines[i]) && !lines[i].TrimStart().StartsWith(
-                "```",
-                StringComparison.Ordinal
-            ) &&
+            while i < lines.Length && !string.IsNullOrWhiteSpace(lines[i]) &&
+                !lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal) &&
                 !IsListItem(lines[i]) {
                 if paraBuilder.Length > 0 {
                     paraBuilder.Append(' ')
@@ -275,7 +273,7 @@ internal shared class GSharpDocumentationParser {
         return false
     }
 
-    private func ParseList(lines[]string, ref i int32)(ListType string, Items ImmutableArray[DocListItem]) {
+    private func ParseList(lines []string, ref i int32)(ListType string, Items ImmutableArray[DocListItem]) {
         let items = ImmutableArray.CreateBuilder[DocListItem]()
         let first = lines[i].TrimStart()
         let isOrdered = char.IsDigit(first[0])

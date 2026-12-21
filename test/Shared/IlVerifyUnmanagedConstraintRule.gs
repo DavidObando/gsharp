@@ -432,9 +432,9 @@ internal class IlVerifyUnmanagedConstraintRule {
         }
 
         internal func TryPatchAssemblyBytes(
-            bytes[]uint8,
+            bytes []uint8,
             unmanagedTokens Dictionary[int32, EntityHandle],
-            out patched[]uint8
+            out patched []uint8
         ) bool {
             patched = cast[[]uint8](bytes.Clone())
             using let pe = PEReader(MemoryStream(bytes, writable: false))

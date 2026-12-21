@@ -219,7 +219,7 @@ func MyGetPid() int32;`
     }
 
     shared {
-        private func AttributeNames(md MetadataReader, method MethodDefinition)[]string -> method
+        private func AttributeNames(md MetadataReader, method MethodDefinition) []string -> method
             .GetCustomAttributes()
             .Select(md.GetCustomAttribute)
             .Select((attribute CustomAttribute) -> AttributeTypeName(md, attribute))

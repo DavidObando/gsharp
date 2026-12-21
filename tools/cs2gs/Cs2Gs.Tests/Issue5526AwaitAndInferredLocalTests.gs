@@ -265,9 +265,8 @@ public static class K {
                 "GsgenBackTranslate",
                 [](SyntaxTree){tree},
                 CSharpProjectLoader.RuntimeReferences(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             let model = compilation.GetSemanticModel(tree)
@@ -300,7 +299,8 @@ Printed:
             return printed
         }
 
-        private func Count(value string, substring string) int32 -> value.Split(substring, StringSplitOptions.None)
+        private func Count(value string, substring string) int32 -> value
+            .Split(substring, StringSplitOptions.None)
             .Length - 1
     }
 }

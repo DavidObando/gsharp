@@ -308,7 +308,7 @@ using Demo.Hosting;
 
 Console.WriteLine(Endpoint.Run());`
 
-        private func Translate(sources ...(FileName string, Source string))[]string {
+        private func Translate(sources ...(FileName string, Source string)) []string {
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(
                 project.BoundWithoutErrors,
@@ -318,11 +318,11 @@ Console.WriteLine(Endpoint.Run());`
             return project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    return GSharpPrinter.Print(translator.TranslateDocument(document, context))
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        return GSharpPrinter.Print(translator.TranslateDocument(document, context))
+                    }
+                )
                 .ToArray()
         }
 

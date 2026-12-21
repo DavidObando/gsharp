@@ -79,12 +79,12 @@ open class Adr0227SnippetEditTests {
         let at = LanguageServerTestHelpers.PositionOf(Source, "null")
         let action = CodeActionComputer
             .ComputeCodeActions(
-            uri,
-            content,
-            Range(at, at),
-            nil,
-            CodeActionClientOptions{SupportsDocumentChanges: true, SupportsSnippetEdits: true}
-        )
+                uri,
+                content,
+                Range(at, at),
+                nil,
+                CodeActionClientOptions{SupportsDocumentChanges: true, SupportsSnippetEdits: true}
+            )
             .Single((a CommandOrCodeAction) -> a.CodeAction.Title == "Use 'nil'")
             .CodeAction
         Assert.IsNotType[SnippetTextEdit](Assert.Single(Assert.Single(action.Edit!!.DocumentChanges!!).Edits))
@@ -336,12 +336,12 @@ open class Adr0227SnippetEditTests {
         let at = LanguageServerTestHelpers.PositionOf(Source, "null")
         let builtIn = CodeActionComputer
             .ComputeCodeActions(
-            DocumentUri.From("file:///a.gs")!!,
-            content,
-            Range(at, at),
-            nil,
-            CodeActionClientOptions{SupportsShowDocument: true}
-        )
+                DocumentUri.From("file:///a.gs")!!,
+                content,
+                Range(at, at),
+                nil,
+                CodeActionClientOptions{SupportsShowDocument: true}
+            )
             .Single((a CommandOrCodeAction) -> a.CodeAction.Title == "Use 'nil'")
             .CodeAction
         Assert.Null(builtIn.Command)

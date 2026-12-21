@@ -55,7 +55,7 @@ open class Issue5170GlobalCallNarrowingTests {
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("AcceptedCases")
-    func NarrowingNotInvalidatedByCall_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func NarrowingNotInvalidatedByCall_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_5170_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

@@ -174,11 +174,11 @@ internal shared class MetadataModelComparison {
                 continue
             }
             // ADR-0209 §7d D3: RuntimeAssembly.GetTypes order is unspecified for host-backed resolvers.
-            if resolver.IsHostBacked && expectedNames.Count == actual.Count && expectedNames.OrderBy(
-                (n string) -> n,
-                StringComparer.Ordinal
-            )
-                .SequenceEqual(actual.OrderBy((n string) -> n, StringComparer.Ordinal)) {
+            if resolver.IsHostBacked &&
+                expectedNames.Count == actual.Count &&
+                expectedNames
+                    .OrderBy((n string) -> n, StringComparer.Ordinal)
+                    .SequenceEqual(actual.OrderBy((n string) -> n, StringComparer.Ordinal)) {
                 continue
             }
             var at = 0
@@ -356,9 +356,9 @@ internal shared class MetadataModelComparison {
                         let actualAttributes = DescribeTypeAttributes(symbol)
                         if expectedAttributes != actualAttributes &&
                             !MetadataMemberComparison.SameAttributesWhereOracleCannotRead(
-                            expectedAttributes,
-                            actualAttributes
-                        ) {
+                                expectedAttributes,
+                                actualAttributes
+                            ) {
                             result.Add(
                                 ModelDisagreement(
                                     "Q16.type-attributes",
@@ -599,7 +599,7 @@ internal shared class MetadataModelComparison {
 
     private func ConstraintsOf(type Type) string -> ConstraintsOf(type.GetGenericArguments())
 
-    internal func ConstraintsOf(arguments[]Type) string {
+    internal func ConstraintsOf(arguments []Type) string {
         let parts = List[string]()
         for argument in arguments {
             try {

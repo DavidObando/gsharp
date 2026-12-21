@@ -137,9 +137,8 @@ internal class SlotPlanner {
         sink
     ).Visit(node)
 
-    func CollectFunctionLiterals() List[BoundFunctionLiteralExpression] -> this.CollectFunctionLiteralsAndGoStatements(
-        collectGoStatements: false
-    )
+    func CollectFunctionLiterals() List[BoundFunctionLiteralExpression] -> this
+        .CollectFunctionLiteralsAndGoStatements(collectGoStatements: false)
         .Lambdas
 
     func CollectFunctionLiteralsAndGoStatements(collectGoStatements bool = true)(
@@ -805,9 +804,9 @@ internal class SlotPlanner {
 
         private func IsSystemFuncOrActionName(fullName string?) bool -> fullName != nil &&
             (
-            fullName == "System.Action" || fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
-                fullName.StartsWith("System.Func`", StringComparison.Ordinal)
-        )
+                fullName == "System.Action" || fullName.StartsWith("System.Action`", StringComparison.Ordinal) ||
+                    fullName.StartsWith("System.Func`", StringComparison.Ordinal)
+            )
 
         private func IsSystemFuncOrAction(clrType Type) bool {
             let def = if clrType.IsGenericType {

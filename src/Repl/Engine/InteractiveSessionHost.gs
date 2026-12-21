@@ -45,7 +45,7 @@ class InteractiveSessionHost : IDisposable {
     /// @param peImage The emitted PE image.
     /// @param assemblyName The submission assembly's simple name (used for sibling resolution).
     /// @returns The loaded assembly plus the entry point's outcome.
-    func RunSubmission(peImage[]?uint8, assemblyName string) SubmissionRunResult {
+    func RunSubmission(peImage []?uint8, assemblyName string) SubmissionRunResult {
         if peImage == nil {
             throw ArgumentNullException("peImage")
         }

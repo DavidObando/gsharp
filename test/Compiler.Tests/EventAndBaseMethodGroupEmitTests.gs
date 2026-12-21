@@ -123,12 +123,12 @@ public class Parent<T> {
         }
         let source = "import System\n" +
             (
-            if imported {
-                "import Contracts\n"
-            } else {
-                sourceBase
-            }
-        ) +
+                if imported {
+                    "import Contracts\n"
+                } else {
+                    sourceBase
+                }
+            ) +
             `
 class Child : PARENT {
     override event Changed Action[string]? {
@@ -171,9 +171,8 @@ func Main() {
         } else {
             Array.Empty[string]()
         }
-        let options = []string{"/deterministic+", "/debug:none"}.Concat(
-            references.Select((path string) -> "/reference:" + path)
-        )
+        let options = []string{"/deterministic+", "/debug:none"}
+            .Concat(references.Select((path string) -> "/reference:" + path))
             .ToArray()
         let dll = fixture.Compile(program, "base-event-runtime", true, options)
         let image = File.ReadAllBytes(dll)
@@ -220,12 +219,12 @@ public class Parent<T> {
         }
         let source = "import System\nimport System.Threading.Tasks\n" +
             (
-            if imported {
-                "import LiftedContracts\n"
-            } else {
-                sourceBase
-            }
-        ) +
+                if imported {
+                    "import LiftedContracts\n"
+                } else {
+                    sourceBase
+                }
+            ) +
             `
 class Item {}
 class Child : PARENT {
@@ -293,9 +292,8 @@ func Main() {
         } else {
             Array.Empty[string]()
         }
-        let options = []string{"/deterministic+", "/debug:none"}.Concat(
-            references.Select((path string) -> "/reference:" + path)
-        )
+        let options = []string{"/deterministic+", "/debug:none"}
+            .Concat(references.Select((path string) -> "/reference:" + path))
             .ToArray()
         let dll = fixture.Compile(program, "lifted-base-events", true, options)
         let image = File.ReadAllBytes(dll)
@@ -322,15 +320,15 @@ func Main() {
                     IlInstructionReader
                         .Read(method.GetMethodBody()!!.GetILAsByteArray()!!)
                         .Where(
-                        (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
-                            instruction.OpCode == OpCodes.Callvirt
-                    )
+                            (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
+                                instruction.OpCode == OpCodes.Callvirt
+                        )
                         .Where(
-                        (instruction IlInstruction) -> method.Module.ResolveMethod(
-                            instruction.MetadataToken!!
-                        )!!.Name is "add_Changed" or
-                            "remove_Changed"
-                    )
+                            (instruction IlInstruction) -> method.Module.ResolveMethod(
+                                instruction.MetadataToken!!
+                            )!!.Name is "add_Changed" or
+                                "remove_Changed"
+                        )
                 )
                 Assert.Equal(OpCodes.Call, call.OpCode)
                 Assert.Equal(child.BaseType, method.Module.ResolveMethod(call.MetadataToken!!)!!.DeclaringType)
@@ -395,12 +393,14 @@ class Child : Parent[string] {
             let calls = IlInstructionReader
                 .Read(method.GetMethodBody()!!.GetILAsByteArray()!!)
                 .Where(
-                (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
-                    instruction.OpCode == OpCodes.Callvirt
-            )
+                    (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
+                        instruction.OpCode == OpCodes.Callvirt
+                )
                 .Where(
-                (instruction IlInstruction) -> method.Module.ResolveMethod(instruction.MetadataToken!!)!!.Name == name
-            )
+                    (instruction IlInstruction) -> method.Module.ResolveMethod(
+                        instruction.MetadataToken!!
+                    )!!.Name == name
+                )
                 .ToArray()
             let call = Assert.Single(calls)
             Assert.Equal(OpCodes.Call, call.OpCode)
@@ -409,7 +409,7 @@ class Child : Parent[string] {
         }
     }
 
-    private func RunBaseEventBytes(dll string)[]uint8 {
+    private func RunBaseEventBytes(dll string) []uint8 {
         let start = ProcessStartInfo("dotnet"){
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -426,7 +426,7 @@ class Child : Parent[string] {
         timeoutMilliseconds int32,
         out stdout Task,
         out stderr Task
-    )[]uint8 {
+    ) []uint8 {
         let output = ConcurrentQueue[uint8]()
         let error = ConcurrentQueue[uint8]()
         let failures = List[string]()
@@ -1322,7 +1322,7 @@ class Der : CMid {
         /// and runs it, runs [`csSource`](paramref) compiled by Roslyn, and
         /// asserts both print [`expected`](paramref). Shared with
         /// (cref:ProtectedReceiverAccessEmitTests).
-        internal func AssertMatchesCSharp(name string, source string, csSource string, expected[]string) {
+        internal func AssertMatchesCSharp(name string, source string, csSource string, expected []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_event_mg_").FullName
             try {
                 let gsLines = CompileVerifyAndRun(tempDir, name, source)
@@ -1334,7 +1334,7 @@ class Der : CMid {
             }
         }
 
-        private func CompileVerifyAndRun(tempDir string, name string, source string, libraries ...string)[]string {
+        private func CompileVerifyAndRun(tempDir string, name string, source string, libraries ...string) []string {
             let (exit, stdout, stderr) = Compile(tempDir, name, source, libraries)
             Assert.True(exit == 0, (`gsc failed:
 stdout:
@@ -1354,7 +1354,7 @@ stderr:
 
         /// Compiles the C# reference program in-process with Roslyn and runs it,
         /// so the expected output is what C# itself produces for the same shape.
-        private func RunCSharpProgram(tempDir string, name string, csSource string)[]string {
+        private func RunCSharpProgram(tempDir string, name string, csSource string) []string {
             let references = TrustedPlatformAssemblies().Select(
                 (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
             )
@@ -1395,7 +1395,7 @@ stderr:
             }
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

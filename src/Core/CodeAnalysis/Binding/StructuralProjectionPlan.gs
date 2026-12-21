@@ -239,10 +239,9 @@ internal shared class StructuralProjectionPlanner {
         if sourceMembers.Count == 0 {
             if source is StructSymbol sourceStruct &&
                 (
-                sourceStruct.Fields.Any((f FieldSymbol) -> !f.IsStatic && !f.IsConst) || sourceStruct.Properties.Any(
-                    (p PropertySymbol) -> !p.IsStatic && !p.IsIndexer
-                )
-            ) {
+                    sourceStruct.Fields.Any((f FieldSymbol) -> !f.IsStatic && !f.IsConst) ||
+                        sourceStruct.Properties.Any((p PropertySymbol) -> !p.IsStatic && !p.IsIndexer)
+                ) {
                 failure = "Source type '$source' does not provide any public readable instance members."
             }
             return false
@@ -445,11 +444,11 @@ internal shared class StructuralProjectionPlanner {
             for candidate in explicitConstructors {
                 if candidate.Function.Accessibility != Accessibility.Public ||
                     !ParametersCanBeSupplied(
-                    candidate.Parameters,
-                    target.GetConstructorParameterTypesForConstruction(candidate),
-                    sourceMembers,
-                    explicitNames
-                ) {
+                        candidate.Parameters,
+                        target.GetConstructorParameterTypesForConstruction(candidate),
+                        sourceMembers,
+                        explicitNames
+                    ) {
                     continue
                 }
                 if selected != nil {
@@ -526,8 +525,9 @@ internal shared class StructuralProjectionPlanner {
         // The aggregate supplies construction metadata, not the symbolic target identity.
         var dataType = if ImportedTypeSymbol.TryCreateSemanticAggregate(clrType, nil, out var aggregate) &&
             (
-            aggregate.UsesConstructorOwnedDataConstruction || aggregate is {IsClass: true, HasPrimaryConstructor: true}
-        ) {
+                aggregate.UsesConstructorOwnedDataConstruction ||
+                    aggregate is {IsClass: true, HasPrimaryConstructor: true}
+            ) {
             aggregate
         } else {
             default(StructSymbol?)
@@ -738,7 +738,7 @@ internal shared class StructuralProjectionPlanner {
     private func ParametersCanBeSupplied(
         target TypeSymbol,
         constructor ConstructorInfo,
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         sourceMembers Dictionary[string, StructuralProjectionSourceMember],
         explicitNames ISet[string]?
     ) bool {

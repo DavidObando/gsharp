@@ -90,11 +90,13 @@ class Issue4402ConcreteNullabilityMergeTests {
         Assert.True(resolver.TryResolveType("System.Threading.Tasks.TaskFactory`1", out var factoryDefinition))
         Assert.True(resolver.TryResolveType("System.String", out var stringType))
         let closedFactory = factoryDefinition.MakeGenericType(stringType)
-        let continueWhenAll = closedFactory.GetMethods().Single(
-            (method MethodInfo) -> method.Name == "ContinueWhenAll" && method.GetParameters() is [var tasks, _] &&
-                tasks.ParameterType.IsArray &&
-                tasks.ParameterType.GetElementType()?.FullName == "System.Threading.Tasks.Task"
-        )
+        let continueWhenAll = closedFactory
+            .GetMethods()
+            .Single(
+                (method MethodInfo) -> method.Name == "ContinueWhenAll" && method.GetParameters() is [var tasks, _] &&
+                    tasks.ParameterType.IsArray &&
+                    tasks.ParameterType.GetElementType()?.FullName == "System.Threading.Tasks.Task"
+            )
         let receiver = ImportedTypeSymbol.GetConstructed(
             closedFactory,
             factoryDefinition,
@@ -112,7 +114,7 @@ class Issue4402ConcreteNullabilityMergeTests {
             GenericArray = Array.Empty[T]()
         }
 
-        prop ConcreteArray[]KeyValuePair[string, object?] {
+        prop ConcreteArray []KeyValuePair[string, object?] {
             get;
         }
 
@@ -132,7 +134,7 @@ class Issue4402ConcreteNullabilityMergeTests {
             get;
         }
 
-        prop GenericArray[]T {
+        prop GenericArray []T {
             get;
         }
 
@@ -140,9 +142,9 @@ class Issue4402ConcreteNullabilityMergeTests {
             get;
         }
 
-        func Add(value T, tags[]KeyValuePair[string, object?]) { }
+        func Add(value T, tags []KeyValuePair[string, object?]) { }
 
-        func Mutate(ref tags[]KeyValuePair[string, object?]) { }
+        func Mutate(ref tags []KeyValuePair[string, object?]) { }
     }
 
     shared {
@@ -150,10 +152,10 @@ class Issue4402ConcreteNullabilityMergeTests {
             closedType Type,
             argument TypeSymbol
         ) ImportedTypeSymbol -> ImportedTypeSymbol.GetConstructed(
-            closedType,
-            typeof(Surface[_]),
-            ImmutableArray.Create(argument)
-        )
+                closedType,
+                typeof(Surface[_]),
+                ImmutableArray.Create(argument)
+            )
 
         private func RequiredMethod(type Type, name string) MethodInfo -> type.GetMethod(name) ??
             throw XunitException("$type.$name not found")

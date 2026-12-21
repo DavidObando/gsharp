@@ -28,7 +28,8 @@ internal class FixedArrayAbi {
     private let ownerMvid Guid
 
     internal init(owner Assembly) {
-        if owner.GetName().Name != NativeSliceTypes.AssemblyName || owner.GetName().Version != ExpectedOwnerVersion ||
+        if owner.GetName().Name != NativeSliceTypes.AssemblyName ||
+            owner.GetName().Version != ExpectedOwnerVersion ||
             !string.IsNullOrEmpty(owner.GetName().CultureName) ||
             (owner.GetName().GetPublicKeyToken()?.Length ?? 0) != 0 ||
             ReadMarker(owner, OwnerKey) != Revision {
@@ -204,8 +205,8 @@ internal class FixedArrayAbi {
         }
         let activeDecodeMemo = decodeMemo ??
             Dictionary[TypeSymbol, (Element TypeSymbol, Length int32, MaxSubtreeDepth int32)](
-            ReferenceEqualityComparer.Instance
-        )
+                ReferenceEqualityComparer.Instance
+            )
         decodeMemo = activeDecodeMemo
         activeDecodeMemo[constructed] = result
         return result
@@ -839,10 +840,11 @@ internal class FixedArrayAbi {
 
         private func SameElement(left TypeSymbol, right TypeSymbol) bool -> object.ReferenceEquals(left, right) ||
             (
-            SameElementRuntimeType(left, right) && NullableFlagsBuilder.BuildBounded(left, MaxNodes).SequenceEqual(
-                NullableFlagsBuilder.BuildBounded(right, MaxNodes)
+                SameElementRuntimeType(left, right) &&
+                    NullableFlagsBuilder
+                        .BuildBounded(left, MaxNodes)
+                        .SequenceEqual(NullableFlagsBuilder.BuildBounded(right, MaxNodes))
             )
-        )
 
         private func SameElementRuntimeType(left TypeSymbol, right TypeSymbol) bool {
             if object.ReferenceEquals(left, right) {
@@ -974,7 +976,7 @@ internal class FixedArrayAbi {
             )
         }
 
-        private func RequireDefinition(owner Assembly, name string, arity int32, names[]string) Type {
+        private func RequireDefinition(owner Assembly, name string, arity int32, names []string) Type {
             let definition = owner.GetType(Namespace + name)
             if definition == nil ||
                 definition.Assembly != owner ||
@@ -1009,10 +1011,12 @@ internal class FixedArrayAbi {
                 ) ||
                     constraints.Length == 1 &&
                     constraints[0].FullName != "System.ValueType" ||
-                    parameters[index].GetCustomAttributesData().Any(
-                    (attribute CustomAttributeData) ->
-                    attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
-                ) {
+                    parameters[index]
+                        .GetCustomAttributesData()
+                        .Any(
+                            (attribute CustomAttributeData) ->
+                            attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsUnmanagedAttribute"
+                        ) {
                     throw InvalidDataException("incompatible fixed-array constraint types " + name)
                 }
             }
@@ -1028,12 +1032,12 @@ internal class FixedArrayAbi {
                     !fields[index].IsPublic ||
                     fields[index].IsInitOnly ||
                     fields[index].FieldType != parameters[
-                    if arity == 1 {
-                        0
-                    } else {
-                        index + 1
-                    }
-                ] {
+                        if arity == 1 {
+                            0
+                        } else {
+                            index + 1
+                        }
+                    ] {
                     throw InvalidDataException("incompatible fixed-array field layout " + name)
                 }
             }

@@ -319,7 +319,7 @@ name=Sample
         // A curated mix of types that must resolve (top-level, generic, BCL, a
         // forwarded System type) plus a name that must not, exercised against both
         // the cold and warm paths.
-        private let CuratedNames[]string = []string{
+        private let CuratedNames []string = []string{
             "GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver",
             "System.String",
             "System.Console",
@@ -330,7 +330,7 @@ name=Sample
             "Definitely.Not.A.Real.Type"
         }
 
-        private func CoreReferenceSet()[]string {
+        private func CoreReferenceSet() []string {
             let corePath = typeof(ReferenceResolver).Assembly.Location
             Assert.False(string.IsNullOrEmpty(corePath))
             return []string{corePath}

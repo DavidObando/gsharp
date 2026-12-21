@@ -21,7 +21,7 @@ class Issue4065MethodGroupValueDiagnosticTests {
         _ string,
         source string,
         methodGroupKind string,
-        expectedNames[]string
+        expectedNames []string
     ) {
         let diagnostics = Errors(source)
         Assert.Equal(expectedNames.Length, diagnostics.Length)
@@ -215,9 +215,9 @@ func Test() object {
             source string,
             methodGroupKind string,
             expectedNames ...string
-        )[]object -> []object{name, source, methodGroupKind, expectedNames}
+        ) []object -> []object{name, source, methodGroupKind, expectedNames}
 
-        private func Errors(source string)[]Diagnostic {
+        private func Errors(source string) []Diagnostic {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
             return compilation
                 .GlobalScope

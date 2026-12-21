@@ -182,8 +182,8 @@ internal partial class ExpressionBinder {
                 }
                 if segments.Count > 0 &&
                     accessor.LeftPart is ObjectCreationExpressionSyntax{
-                    Target: CallExpressionSyntax nestedObjectCall
-                } nestedObjectCreation {
+                        Target: CallExpressionSyntax nestedObjectCall
+                    } nestedObjectCreation {
                     terminalCall = nestedObjectCall
                     terminalObjectCreation = nestedObjectCreation
                     trailingAccess = accessor.RightPart
@@ -191,8 +191,8 @@ internal partial class ExpressionBinder {
                 }
                 if segments.Count > 0 &&
                     accessor.LeftPart is CollectionInitializerExpressionSyntax{
-                    Target: CallExpressionSyntax nestedCollectionCall
-                } nestedCollection {
+                        Target: CallExpressionSyntax nestedCollectionCall
+                    } nestedCollection {
                     terminalCall = nestedCollectionCall
                     terminalCollectionInitializer = nestedCollection
                     trailingAccess = accessor.RightPart
@@ -294,22 +294,22 @@ internal partial class ExpressionBinder {
             var boundArguments = default(ImmutableArray[BoundExpression])
             handled = TryBindClrNonConstructorCall(clrType, terminalCall, openGenericDef, symbolicArgs, out result) ||
                 TryBindClrConstructorFromType(
-                clrType,
-                terminalCall,
-                out result,
-                out noApplicableOverload,
-                out boundArguments,
-                openGenericDef,
-                symbolicArgs
-            ) ||
+                    clrType,
+                    terminalCall,
+                    out result,
+                    out noApplicableOverload,
+                    out boundArguments,
+                    openGenericDef,
+                    symbolicArgs
+                ) ||
                 FinishClrConstructorBindingFailure(
-                terminalCall,
-                typeSimpleName,
-                noApplicableOverload,
-                boundArguments,
-                &result,
-                constructedTarget
-            )
+                    terminalCall,
+                    typeSimpleName,
+                    noApplicableOverload,
+                    boundArguments,
+                    &result,
+                    constructedTarget
+                )
             // Issue #3821: the shared failure helper only commits to the
             // no-applicable-overload diagnostic when the call carries an explicit
             // type-argument list (issue #2633 fixed this cascade for the GENERIC
@@ -469,11 +469,11 @@ internal partial class ExpressionBinder {
             }
             if terminalLiteral.TypeArgumentList is {} terminalTypeArguments &&
                 TryFindQualifiedClrTypeExpectedArity(
-                namespacePrefix,
-                typeSimpleName,
-                terminalTypeArguments.Arguments.Count,
-                out var expectedArity
-            ) {
+                    namespacePrefix,
+                    typeSimpleName,
+                    terminalTypeArguments.Arguments.Count,
+                    out var expectedArity
+                ) {
                 let error = RejectStructLiteralInvalidTypeArguments(
                     syntax,
                     terminalLiteral,
@@ -674,13 +674,13 @@ internal partial class ExpressionBinder {
                 receiverSyntax is GenericNameExpressionSyntax
         ) &&
             !TryResolveConstructedGenericTypeReceiver(
-            receiverSyntax,
-            out structure,
-            out interface_,
-            out _,
-            out _,
-            sourceType
-        ) {
+                receiverSyntax,
+                out structure,
+                out interface_,
+                out _,
+                out _,
+                sourceType
+            ) {
             return if remainder is AccessorExpressionSyntax failedAccessor {
                 BindFailedReceiverAccessRecovery(remainder, failedAccessor.RightPart)
             } else {
@@ -1011,13 +1011,13 @@ internal partial class ExpressionBinder {
                 for arity in $scope.GetNestedClrGenericArities(current, typeSimpleName) {
                     if arity != excludedArity &&
                         TryResolveNestedClrTypeForCall(
-                        current,
-                        typeSimpleName,
-                        arity,
-                        honorStaticMemberHiding,
-                        out var candidate,
-                        out var candidateDeclaring
-                    ) {
+                            current,
+                            typeSimpleName,
+                            arity,
+                            honorStaticMemberHiding,
+                            out var candidate,
+                            out var candidateDeclaring
+                        ) {
                         let enclosingArity = if candidateDeclaring.IsGenericType {
                             candidateDeclaring.GetGenericArguments().Length
                         } else {

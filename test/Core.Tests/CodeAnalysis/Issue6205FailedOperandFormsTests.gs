@@ -208,8 +208,8 @@ func G[T](t T, flag bool) {
                     .DescendantNodes()
                     .OfType[CallExpressionSyntax]()
                     .FirstOrDefault(
-                    (call CallExpressionSyntax) -> call.Identifier.Text == "Use" && call.Arguments.Count == 1
-                )
+                        (call CallExpressionSyntax) -> call.Identifier.Text == "Use" && call.Arguments.Count == 1
+                    )
                 if validCall != nil {
                     Assert.Equal("Use", Assert.IsType[FunctionSymbol](model.GetSymbolInfo(validCall).Symbol).Name)
                     Assert.Same(TypeSymbol.Int32, model.GetTypeInfo(validCall).Type)
@@ -248,17 +248,17 @@ func F(c C, flag bool) {
             return (compilation.GetSemanticModel(tree), tree, compilation)
         }
 
-        private func Render(source string, compilation Compilation)[]string -> compilation
+        private func Render(source string, compilation Compilation) []string -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-            (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
-                ": " +
-                d.Message
-        )
+                (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                    ": " +
+                    d.Message
+            )
             .ToArray()
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

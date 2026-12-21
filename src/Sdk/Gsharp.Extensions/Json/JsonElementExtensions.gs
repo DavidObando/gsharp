@@ -104,7 +104,7 @@ func (element JsonElement) GetDateTimeOffsetOrNil(name string) DateTimeOffset? {
 ///
 /// @param name the case-sensitive property name to read.
 /// @returns the decoded byte slice, or `nil` when the property is unavailable or invalid.
-func (element JsonElement) GetBytesFromBase64OrNil(name string)[]?uint8 {
+func (element JsonElement) GetBytesFromBase64OrNil(name string) []?uint8 {
     if element.ValueKind != JsonValueKind.Object {
         return nil
     }

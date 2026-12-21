@@ -172,9 +172,9 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                     reportedDiagnostics.Add((existing.Location, existing.Message))
                 } else if existing.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id &&
                     existing.Properties.TryGetValue(
-                    RequiredMembersMetadata.DiagnosticIdentityProperty,
-                    out var identity
-                ) &&
+                        RequiredMembersMetadata.DiagnosticIdentityProperty,
+                        out var identity
+                    ) &&
                     identity != nil {
                     reportedRequiredMembers.Add((existing.Location, identity))
                 }
@@ -194,9 +194,9 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             for diagnostic in input {
                 if diagnostic.Id == DiagnosticDescriptors.RequiredMemberNotInitialized.Id &&
                     diagnostic.Properties.TryGetValue(
-                    RequiredMembersMetadata.DiagnosticIdentityProperty,
-                    out var identity
-                ) &&
+                        RequiredMembersMetadata.DiagnosticIdentityProperty,
+                        out var identity
+                    ) &&
                     identity != nil &&
                     !seen.Add((diagnostic.Location, identity)) {
                     continue
@@ -317,11 +317,11 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         }
         if unwrap.AccessProperty is {} accessProperty &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-            accessProperty,
-            checkGetter: true,
-            checkSetter: false,
-            out var propUnsupported
-        ) {
+                accessProperty,
+                checkGetter: true,
+                checkSetter: false,
+                out var propUnsupported
+            ) {
             ReportOnce(location, propUnsupported)
         }
         if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
@@ -367,11 +367,11 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             (element BoundPattern) -> element is not BoundSlicePattern && element.InputReadCount > 0
         ) &&
             CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-            indexerProperty,
-            checkGetter: true,
-            checkSetter: false,
-            out var indexerUnsupported
-        ) {
+                indexerProperty,
+                checkGetter: true,
+                checkSetter: false,
+                out var indexerUnsupported
+            ) {
             ReportOnce(location, indexerUnsupported)
         }
         base.VisitListPattern(node)
@@ -461,11 +461,11 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
             case instanceCall is BoundImportedInstanceCallExpression {
                 if instanceCall.AssociatedProperty is {} associatedProp &&
                     CompilerFeatureRequiredMetadata.TryGetUnsupportedPropertyFeature(
-                    associatedProp,
-                    checkGetter: true,
-                    checkSetter: false,
-                    out var propUnsupported
-                ) {
+                        associatedProp,
+                        checkGetter: true,
+                        checkSetter: false,
+                        out var propUnsupported
+                    ) {
                     ReportOnce(location, propUnsupported)
                 } else if CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
                     instanceCall.Method,
@@ -773,16 +773,16 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
                     ReportOnce(part.HoleSyntax?.Location ?? value.Syntax?.Location ?? location, metaToStringUnsupported)
                 } else if MetadataTypeSymbolQueries.TryGetLegacyClrType(value.Type, out var byRefClr) &&
                     byRefClr.GetMethod(
-                    "ToString",
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
-                    nil,
-                    Type.EmptyTypes,
-                    nil
-                ) is {} toString &&
+                        "ToString",
+                        BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
+                        nil,
+                        Type.EmptyTypes,
+                        nil
+                    ) is {} toString &&
                     CompilerFeatureRequiredMetadata.TryGetUnsupportedMethodFeature(
-                    toString,
-                    out var toStringUnsupported
-                ) {
+                        toString,
+                        out var toStringUnsupported
+                    ) {
                     ReportOnce(part.HoleSyntax?.Location ?? value.Syntax?.Location ?? location, toStringUnsupported)
                 }
             }

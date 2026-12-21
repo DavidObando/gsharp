@@ -135,7 +135,8 @@ func Count(values IEnumerable[int32]?) int32 {
             (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                 Array.Empty[string]()
         )
-            .Where(File.Exists).Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .Where(File.Exists)
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
         let compilation = CSharpCompilation.Create(
             LibraryAssemblyName,
             []Microsoft
@@ -151,7 +152,7 @@ func Count(values IEnumerable[int32]?) int32 {
         return path
     }
 
-    private func CompileGSharp(source string, library string)[]string {
+    private func CompileGSharp(source string, library string) []string {
         let references = HostRuntime.Assemblies().Append(library).ToArray()
         using let resolver = ReferenceResolver.WithReferences(references)
         resolver.CurrentAssemblyName = ConsumerAssemblyName
@@ -161,10 +162,12 @@ func Count(values IEnumerable[int32]?) int32 {
         return compilation
             .SyntaxTrees
             .SelectMany(
-            func (tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[GSharp.Core.CodeAnalysis.Diagnostic] {
-                return tree.Diagnostics
-            }
-        )
+                func (tree GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) IEnumerable[
+                    GSharp.Core.CodeAnalysis.Diagnostic
+                ] {
+                    return tree.Diagnostics
+                }
+            )
             .Concat(compilation.GlobalScope.Diagnostics)
             .Concat(compilation.BoundProgram.Diagnostics)
             .Select((diagnostic GSharp.Core.CodeAnalysis.Diagnostic) -> diagnostic.Message)

@@ -1533,7 +1533,8 @@ public async func Main() int32 {
                 if attr.Constructor.Kind == HandleKind.MemberReference {
                     parent = reader.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor)).Parent
                 } else if attr.Constructor.Kind == HandleKind.MethodDefinition {
-                    parent = reader.GetMethodDefinition(cast[MethodDefinitionHandle](attr.Constructor))
+                    parent = reader
+                        .GetMethodDefinition(cast[MethodDefinitionHandle](attr.Constructor))
                         .GetDeclaringType()
                 }
                 if parent.Kind == HandleKind.TypeReference {
@@ -1661,7 +1662,7 @@ public async func Main() int32 {
             return "dotnet"
         }
 
-        private func LocateNet11ReferencePaths()[]string {
+        private func LocateNet11ReferencePaths() []string {
             let roots = List[string]()
             if Environment.GetEnvironmentVariable("DOTNET_ROOT") is {} envRoot && !string.IsNullOrWhiteSpace(envRoot) {
                 roots.Add(envRoot)

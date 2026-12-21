@@ -67,9 +67,9 @@ partial class CSharpToGSharpTranslator {
                 operatorMethod.MethodKind == MethodKind.Conversion
             let materializedResult = this.state.MaterializedConversionResults.ContainsKey(bridged) ||
                 (
-                original != nil &&
-                    this.state.MaterializedConversionResults.ContainsKey(UnwrapTranslatedValue(original)!!)
-            )
+                    original != nil &&
+                        this.state.MaterializedConversionResults.ContainsKey(UnwrapTranslatedValue(original)!!)
+                )
             // A nullable converted value, not the pre-conversion operand, is asserted here.
             let nullableConversionResult = (
                 materializedResult &&
@@ -162,14 +162,14 @@ partial class CSharpToGSharpTranslator {
             )
             let expanded = parameter.IsParams &&
                 (
-                this.IsExpandedParamsArgument(value, parameter) ||
-                    (
-                    resolvedSlotType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
-                        resolvedSlotType,
-                        parameterType
-                    )
+                    this.IsExpandedParamsArgument(value, parameter) ||
+                        (
+                            resolvedSlotType != nil && !SymbolEqualityComparer.IncludeNullability.Equals(
+                                resolvedSlotType,
+                                parameterType
+                            )
+                        )
                 )
-            )
             let declaredSlotType = if expanded {
                 GetParamsElementType(parameter.OriginalDefinition)
             } else {
@@ -195,24 +195,24 @@ partial class CSharpToGSharpTranslator {
             }
             if !nullableConversionResult &&
                 (
-                this.context.IsFlowNonNull(value) || ObliviousNullabilityAnalyzer.NullGuardDominatingRead(
-                    value,
-                    this.context.SemanticModel,
-                    includeConditionalValueTests: true
-                ) != nil ||
-                    this.GSharpExpressionIsStaticallyNonNull(value, original) || this.IsLazyInitGuardedFieldUse(
-                    value
-                ) ||
-                    this.IsNullGuardNarrowedFieldUse(value) ||
-                    !(
-                    this.NullableReferenceValueMayBeNull(
+                    this.context.IsFlowNonNull(value) || ObliviousNullabilityAnalyzer.NullGuardDominatingRead(
                         value,
-                        respectDeclaredAnnotations: true,
-                        respectDeclaredCallResults: true
+                        this.context.SemanticModel,
+                        includeConditionalValueTests: true
+                    ) != nil ||
+                        this.GSharpExpressionIsStaticallyNonNull(value, original) || this.IsLazyInitGuardedFieldUse(
+                        value
                     ) ||
-                        this.IsNullablePromotedValue(value)
-                )
-            ) {
+                        this.IsNullGuardNarrowedFieldUse(value) ||
+                        !(
+                            this.NullableReferenceValueMayBeNull(
+                                value,
+                                respectDeclaredAnnotations: true,
+                                respectDeclaredCallResults: true
+                            ) ||
+                                this.IsNullablePromotedValue(value)
+                        )
+                ) {
                 return
             }
             let target = parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)
@@ -379,10 +379,10 @@ partial class CSharpToGSharpTranslator {
                     SyntaxKind.CollectionInitializerExpression
                 ) ||
                     (
-                    initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression) && initializer.Parent.IsKind(
-                        SyntaxKind.CollectionInitializerExpression
-                    )
-                ) {
+                        initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression) && initializer.Parent.IsKind(
+                            SyntaxKind.CollectionInitializerExpression
+                        )
+                    ) {
                     {
                         let complex = initializer.IsKind(SyntaxKind.ComplexElementInitializerExpression)
                         let element ExpressionSyntax? = if complex {
@@ -430,15 +430,15 @@ partial class CSharpToGSharpTranslator {
                     return (
                         this.context.GetSymbolInfo(assignment.Left).Symbol ??
                             (
-                            if assignment.Left is ElementAccessExpressionSyntax elementAccess {
-                                this.context.GetRawCSharpExpressionType(
-                                    elementAccess.Expression,
-                                    RawRoslynTypeReason.CSharpConversionClassification
-                                ) as IArrayTypeSymbol
-                            } else {
-                                default(IArrayTypeSymbol?)
-                            }
-                        ),
+                                if assignment.Left is ElementAccessExpressionSyntax elementAccess {
+                                    this.context.GetRawCSharpExpressionType(
+                                        elementAccess.Expression,
+                                        RawRoslynTypeReason.CSharpConversionClassification
+                                    ) as IArrayTypeSymbol
+                                } else {
+                                    default(IArrayTypeSymbol?)
+                                }
+                            ),
                         nil
                     )
                 }
@@ -509,13 +509,13 @@ partial class CSharpToGSharpTranslator {
                         if parameterIsAssignmentTarget ||
                             (parameterIsFinalStore && finalValue!!.Parent is AssignmentExpressionSyntax) ||
                             (
-                            !parameterIsFinalStore && parameterStores.Any(
-                                (node SyntaxNode) -> SymbolEqualityComparer.Default.Equals(
-                                    this.ResolveStoreAtNode(node, value).Store,
-                                    parameter
+                                !parameterIsFinalStore && parameterStores.Any(
+                                    (node SyntaxNode) -> SymbolEqualityComparer.Default.Equals(
+                                        this.ResolveStoreAtNode(node, value).Store,
+                                        parameter
+                                    )
                                 )
-                            )
-                        ) {
+                            ) {
                             slotType = TranslationContext.GetRawCSharpParameterType(
                                 parameter,
                                 RawRoslynTypeReason.CSharpConversionClassification
@@ -537,14 +537,14 @@ partial class CSharpToGSharpTranslator {
                                 !this.TryGetExpandedParamsElementTarget(argument, parameter, out _, out _)
                         ) ||
                             (
-                            knownSlotType != nil && SymbolEqualityComparer.Default.Equals(
-                                knownSlotType,
-                                TranslationContext.GetRawCSharpParameterType(
-                                    parameter,
-                                    RawRoslynTypeReason.CSharpConversionClassification
+                                knownSlotType != nil && SymbolEqualityComparer.Default.Equals(
+                                    knownSlotType,
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter,
+                                        RawRoslynTypeReason.CSharpConversionClassification
+                                    )
                                 )
                             )
-                        )
                         let expandedParams = parameter.IsParams && !directArgument
                         let classified = ClassifyParameterSlot(
                             parameter,
@@ -554,12 +554,12 @@ partial class CSharpToGSharpTranslator {
                             out resultDependsOnSlot
                         ) ??
                             this.ClassifyTupleStoreSlot(
-                            value,
-                            parameter,
-                            out slotType,
-                            out resultDependsOnSlot,
-                            parameterArgument: true
-                        )
+                                value,
+                                parameter,
+                                out slotType,
+                                out resultDependsOnSlot,
+                                parameterArgument: true
+                            )
                         if classified != nil {
                             return classified
                         }
@@ -569,13 +569,13 @@ partial class CSharpToGSharpTranslator {
                         ) is INamedTypeSymbol openEnumerable &&
                             openEnumerable.TypeArguments.Length == 1 &&
                             openEnumerable
-                            .OriginalDefinition
-                            .ToDisplayString() == "System.Collections.Generic.IEnumerable<T>" &&
+                                .OriginalDefinition
+                                .ToDisplayString() == "System.Collections.Generic.IEnumerable<T>" &&
                             openEnumerable.TypeArguments[0] is ITypeParameterSymbol enumerableTp &&
                             TranslationContext.GetRawCSharpParameterType(
-                            parameter,
-                            RawRoslynTypeReason.CSharpConversionClassification
-                        ) is INamedTypeSymbol closedEnumerable &&
+                                parameter,
+                                RawRoslynTypeReason.CSharpConversionClassification
+                            ) is INamedTypeSymbol closedEnumerable &&
                             closedEnumerable.TypeArguments.Length == 1 &&
                             SymbolEqualityComparer.Default.Equals(knownSlotType, closedEnumerable.TypeArguments[0]) {
                             slotType = GetBridgedSlotType(value, knownSlotType)
@@ -652,12 +652,12 @@ partial class CSharpToGSharpTranslator {
                 case returning is IMethodSymbol when returning.MethodKind != MethodKind.AnonymousFunction &&
                     returning.MethodKind != MethodKind.DelegateInvoke &&
                     GetEffectiveReturnType(
-                    TranslationContext.GetRawCSharpReturnType(
-                        returning,
-                        RawRoslynTypeReason.CSharpConversionClassification
-                    ),
-                    returning.IsAsync
-                ) is ITypeParameterSymbol {
+                        TranslationContext.GetRawCSharpReturnType(
+                            returning,
+                            RawRoslynTypeReason.CSharpConversionClassification
+                        ),
+                        returning.IsAsync
+                    ) is ITypeParameterSymbol {
                     // A method's result declared as a type parameter (`return
                     // maybe;` in `T M<T>(...)`, or the `T` of an async Task<T>).
                     slotType = GetEffectiveReturnType(
@@ -706,12 +706,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         return DelegateResultSlot(delegateInvoke, lambda.IsAsync, value, out slotType) ??
                             this.ClassifyTupleStoreSlot(
-                            value,
-                            delegateInvoke,
-                            out slotType,
-                            out resultDependsOnSlot,
-                            isAsync: lambda.IsAsync
-                        )
+                                value,
+                                delegateInvoke,
+                                out slotType,
+                                out resultDependsOnSlot,
+                                isAsync: lambda.IsAsync
+                            )
                     }
                 }
                 default {
@@ -765,10 +765,10 @@ partial class CSharpToGSharpTranslator {
             }
             let asyncLambda = isAsync ||
                 (
-                node!!.Parent is AnonymousFunctionExpressionSyntax function && function.AsyncKeyword.IsKind(
-                    SyntaxKind.AsyncKeyword
+                    node!!.Parent is AnonymousFunctionExpressionSyntax function && function.AsyncKeyword.IsKind(
+                        SyntaxKind.AsyncKeyword
+                    )
                 )
-            )
             let declared ITypeSymbol? = GetTupleSlot(
                 GetStoreType(targetSymbol?.OriginalDefinition, asyncLambda),
                 tupleIndices
@@ -806,9 +806,9 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.CSharpConversionClassification
             ) as IArrayTypeSymbol ??
                 this.context.GetRawCSharpExpressionType(
-                outermost.Parent,
-                RawRoslynTypeReason.CSharpConversionClassification
-            ) as IArrayTypeSymbol
+                    outermost.Parent,
+                    RawRoslynTypeReason.CSharpConversionClassification
+                ) as IArrayTypeSymbol
         }
 
         private func GetIteratorStoreSlot(value ExpressionSyntax?, iterator IMethodSymbol) ITypeSymbol? {
@@ -850,7 +850,7 @@ partial class CSharpToGSharpTranslator {
             private const MaxValueTextLength int32 = 160
 
             private const Ellipsis string = "..."
-            private let LineBreakCharacters[]char = []char{'\r', '\n'}
+            private let LineBreakCharacters []char = []char{'\r', '\n'}
 
             /// Classifies a parameter slot. Uses no visitor state, so a test can call
             /// it directly for a shape no self-contained translation reaches.
@@ -996,10 +996,10 @@ partial class CSharpToGSharpTranslator {
                         }
                         case assignment is AssignmentExpressionSyntax when assignment.Right == node &&
                             (
-                            assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
-                                SyntaxKind.CoalesceAssignmentExpression
-                            )
-                        ) {
+                                assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                                    SyntaxKind.CoalesceAssignmentExpression
+                                )
+                            ) {
                             if stopAtAssignment {
                                 return node
                             }
@@ -1127,25 +1127,27 @@ partial class CSharpToGSharpTranslator {
                         typeParameter
                     ) ||
                         functionPointer
-                        .Signature
-                        .Parameters
-                        .Any(
-                        (parameter IParameterSymbol) -> MentionsTypeParameter(
-                            TranslationContext.GetRawCSharpParameterType(
-                                parameter,
-                                RawRoslynTypeReason.CSharpConversionClassification
-                            ),
-                            typeParameter
-                        )
-                    )
+                            .Signature
+                            .Parameters
+                            .Any(
+                                (parameter IParameterSymbol) -> MentionsTypeParameter(
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter,
+                                        RawRoslynTypeReason.CSharpConversionClassification
+                                    ),
+                                    typeParameter
+                                )
+                            )
                 }
                 // A nested type carries its containing types' type parameters
                 // (`Box<T>.Result`).
                 return type is INamedTypeSymbol named &&
                     (
-                    named.TypeArguments.Any((argument ITypeSymbol) -> MentionsTypeParameter(argument, typeParameter)) ||
-                        MentionsTypeParameter(named.ContainingType, typeParameter)
-                )
+                        named.TypeArguments.Any(
+                            (argument ITypeSymbol) -> MentionsTypeParameter(argument, typeParameter)
+                        ) ||
+                            MentionsTypeParameter(named.ContainingType, typeParameter)
+                    )
             }
         }
     }
@@ -1173,11 +1175,11 @@ partial class CSharpToGSharpTranslator {
             out slotType ITypeSymbol?,
             out resultDependsOnSlot bool
         ) string? -> DeclarationVisitor.ClassifyParameterSlot(
-            parameter,
-            value,
-            expandedParams,
-            out slotType,
-            out resultDependsOnSlot
-        )
+                parameter,
+                value,
+                expandedParams,
+                out slotType,
+                out resultDependsOnSlot
+            )
     }
 }

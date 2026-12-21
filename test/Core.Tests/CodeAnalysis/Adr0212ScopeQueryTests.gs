@@ -738,9 +738,9 @@ func Branches(x object, maybe object?) int32 {
         )
         let beforeComp = Compilation(beforeTree)
         let beforeAlias = Assert.IsType[TypeAliasSymbol](
-            beforeComp.GetSemanticModel(beforeTree).GetDeclaredSymbol(
-                beforeTree.Root.Members.OfType[TypeAliasDeclarationSyntax]().Single()
-            )
+            beforeComp
+                .GetSemanticModel(beforeTree)
+                .GetDeclaredSymbol(beforeTree.Root.Members.OfType[TypeAliasDeclarationSyntax]().Single())
         )
         let afterTree = SyntaxTree.Parse(
             SourceText.From("package P\ntype Meters = int32\nfunc F() int32 { return 2 }\n", "repoint.gs")

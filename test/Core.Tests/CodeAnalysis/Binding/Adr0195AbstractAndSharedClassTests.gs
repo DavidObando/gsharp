@@ -44,10 +44,10 @@ class Outer {
             .Members
             .OfType[StructDeclarationSyntax]()
             .ToDictionary(
-            func (d StructDeclarationSyntax) string {
-                return d.Identifier.Text
-            }
-        )
+                func (d StructDeclarationSyntax) string {
+                    return d.Identifier.Text
+                }
+            )
         Assert.True(declarations["Walker"].IsAbstract)
         Assert.False(declarations["Walker"].IsShared)
         Assert.True(declarations["Helpers"].IsShared)
@@ -63,10 +63,10 @@ class Outer {
             .NestedTypes
             .OfType[StructDeclarationSyntax]()
             .ToDictionary(
-            func (d StructDeclarationSyntax) string {
-                return d.Identifier.Text
-            }
-        )
+                func (d StructDeclarationSyntax) string {
+                    return d.Identifier.Text
+                }
+            )
         Assert.True(nested["Inner"].IsShared)
         Assert.True(nested["Base"].IsAbstract)
     }

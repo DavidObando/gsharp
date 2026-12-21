@@ -72,8 +72,8 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
         let native = assembly
             .GetTypes()
             .SelectMany(
-            (type Type) -> type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-        )
+                (type Type) -> type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            )
             .Where((method MethodInfo) -> (method.Attributes & MethodAttributes.PinvokeImpl) != 0)
             .ToArray()
         Assert.Equal(14, native.Length)
@@ -130,8 +130,8 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
         let imported = assembly
             .GetTypes()
             .SelectMany(
-            (type Type) -> type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-        )
+                (type Type) -> type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            )
             .Single((method MethodInfo) -> method.Name == "Imported")
         let guidParts = Assert.Single(imported.GetParameters()).ParameterType.GetElementType()!!
         Assert.True(guidParts.IsLayoutSequential)
@@ -181,12 +181,12 @@ unsafe func GenericPointer(value *GenericParts[uint32]) *GenericParts[uint32];`.
                     "func Rejected" + index.ToString() +
                         "(" +
                         (
-                        if position == "value" {
-                            ""
-                        } else {
-                            position + " "
-                        }
-                    ) +
+                            if position == "value" {
+                                ""
+                            } else {
+                                position + " "
+                            }
+                        ) +
                         "value " +
                         type +
                         ");"

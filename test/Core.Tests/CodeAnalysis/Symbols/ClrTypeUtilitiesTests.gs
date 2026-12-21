@@ -450,12 +450,12 @@ open class ClrTypeUtilitiesTests {
             // not supplied via /r:.
             let paths = trusted
                 .Where(
-                (p string) -> !string.Equals(
-                    Path.GetFileNameWithoutExtension(p),
-                    "System.Text.RegularExpressions",
-                    StringComparison.OrdinalIgnoreCase
+                    (p string) -> !string.Equals(
+                        Path.GetFileNameWithoutExtension(p),
+                        "System.Text.RegularExpressions",
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
                 .Append(typeof(ClrTypeUtilitiesTests).Assembly.Location)
                 .Where((p string) -> !string.IsNullOrEmpty(p))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -516,7 +516,7 @@ internal class TypeBuilderMethodFixture[T] {
 
     func AcceptList(value List[T]) { }
 
-    func AcceptArray(value[]T) { }
+    func AcceptArray(value []T) { }
 
     func AcceptFunc(value() -> T) { }
 

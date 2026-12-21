@@ -98,7 +98,7 @@ open class Issue4000SymbolicTupleAtImportedGenericMethodTests {
     func ASymbolicTupleAtAnImportedGenericMethod_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4000_").FullName
         try {
@@ -309,9 +309,8 @@ Console.WriteLine(bad[int32](1))`, "GS0155"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

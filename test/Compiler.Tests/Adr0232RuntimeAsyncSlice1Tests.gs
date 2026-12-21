@@ -1067,7 +1067,8 @@ public async func Work(x int32) int32 {
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         shared {
             internal let Instance SignatureNames = SignatureNames()
@@ -1079,9 +1080,8 @@ public async func Work(x int32) int32 {
 
         func CompileNet11CSharpLibrary(assemblyName string, source string) string {
             let outputPath = Path.Combine(this.Root, assemblyName + ".dll")
-            let refs = LocateNet11ReferencePaths().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let refs = LocateNet11ReferencePaths()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
             let compilation = CSharpCompilation.Create(
                 assemblyName,
@@ -1394,7 +1394,7 @@ public async func Work(x int32) int32 {
             return "dotnet"
         }
 
-        private func LocateNet11ReferencePaths()[]string {
+        private func LocateNet11ReferencePaths() []string {
             let candidates = List[string]()
             let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
             if !string.IsNullOrEmpty(dotnetRoot) {
@@ -1415,10 +1415,9 @@ public async func Work(x int32) int32 {
                 if !Directory.Exists(packRoot) {
                     continue
                 }
-                for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for dir in Directory
+                    .GetDirectories(packRoot, "11.*")
+                    .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                     let refDir = Path.Combine(dir, "ref", "net11.0")
                     if Directory.Exists(refDir) {
                         return Directory.GetFiles(refDir, "*.dll")
@@ -1452,10 +1451,9 @@ public async func Work(x int32) int32 {
                 if !Directory.Exists(packRoot) {
                     continue
                 }
-                for dir in Directory.GetDirectories(packRoot, "10.*").OrderByDescending(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for dir in Directory
+                    .GetDirectories(packRoot, "10.*")
+                    .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                     let refDir = Path.Combine(dir, "ref", "net10.0")
                     if Directory.Exists(refDir) {
                         return Directory.GetFiles(refDir, "*.dll")

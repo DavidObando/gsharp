@@ -106,18 +106,18 @@ class SequenceTypeSymbol : TypeSymbol {
                 }
                 case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 &&
                     MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                    constructed.Definition,
-                    "System.Collections.Generic.IEnumerable`1"
-                ) {
+                        constructed.Definition,
+                        "System.Collections.Generic.IEnumerable`1"
+                    ) {
                     openDefinition = typeof(IEnumerable[_])
                     elementType = constructed.TypeArguments[0]
                     return true
                 }
                 case constructed is ConstructedMetadataTypeSymbol when constructed.TypeArguments.Length == 1 &&
                     MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                    constructed.Definition,
-                    "System.Collections.Generic.IAsyncEnumerable`1"
-                ) {
+                        constructed.Definition,
+                        "System.Collections.Generic.IAsyncEnumerable`1"
+                    ) {
                     openDefinition = typeof(IAsyncEnumerable[_])
                     elementType = constructed.TypeArguments[0]
                     return true
@@ -170,8 +170,8 @@ class SequenceTypeSymbol : TypeSymbol {
         private func IsEnumerableInterfaceDefinition(type Type?) bool -> type != nil &&
             MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclAssembly(type.Assembly) &&
             (
-            type.FullName == "System.Collections.Generic.IEnumerable`1" ||
-                type.FullName == "System.Collections.Generic.IAsyncEnumerable`1"
-        )
+                type.FullName == "System.Collections.Generic.IEnumerable`1" ||
+                    type.FullName == "System.Collections.Generic.IAsyncEnumerable`1"
+            )
     }
 }

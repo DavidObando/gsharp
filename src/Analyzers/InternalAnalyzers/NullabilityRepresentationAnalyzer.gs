@@ -241,10 +241,10 @@ class NullabilityRepresentationAnalyzer : GSharpDiagnosticAnalyzer {
                 if current is StructSymbol s &&
                     s.ContainingNamespace == SymbolsNamespace &&
                     (
-                    s.Name == "NullableTypeSymbol" ||
-                        s.Name == "PlatformTypeSymbol" ||
-                        s.Name == "NullabilityAnnotatedTypeSymbol"
-                ) {
+                        s.Name == "NullableTypeSymbol" ||
+                            s.Name == "PlatformTypeSymbol" ||
+                            s.Name == "NullabilityAnnotatedTypeSymbol"
+                    ) {
                     return true
                 }
                 current = current.ContainingType

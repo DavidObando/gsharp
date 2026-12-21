@@ -2375,11 +2375,9 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             }
         )
         let cfrSig = BlobBuilder()
-        BlobEncoder(cfrSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(cfrSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
 
         let _ = mb.AddTypeDefinition(
             default(TypeAttributes),
@@ -2577,11 +2575,9 @@ public data class DerivedReuse(X int32, Extra string) : ImportedRec(X, Extra) {}
             mb.GetOrAddString("CompilerFeatureRequiredAttribute")
         )
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
         let cfrCtor = mb.AddMemberReference(
             cast[EntityHandle](cfrRef),
             mb.GetOrAddString(".ctor"),

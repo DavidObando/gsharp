@@ -174,12 +174,12 @@ internal shared class ConditionalReturnNarrowing {
         }
         let count = 1 +
             (
-            if delegateParameterTypes.IsDefault {
-                0
-            } else {
-                delegateParameterTypes.Length
-            }
-        )
+                if delegateParameterTypes.IsDefault {
+                    0
+                } else {
+                    delegateParameterTypes.Length
+                }
+            )
         let builder = ImmutableArray.CreateBuilder[TypeSymbol](count)
         builder.Add(receiverType)
         if !delegateParameterTypes.IsDefaultOrEmpty {

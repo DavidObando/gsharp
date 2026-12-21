@@ -160,14 +160,14 @@ internal shared class ProtectedReceiverDiagnostics {
                 // checked at all (GS0472 / GS0379), before the receiver rule.
                 if declaring == nil ||
                     (
-                    AccessibilityChecker.IsAccessible(accessibility, declaring, function) &&
-                        !AccessibilityChecker.ViolatesProtectedReceiverRule(
-                        accessibility,
-                        declaring,
-                        node.Type,
-                        function
-                    )
-                ) {
+                        AccessibilityChecker.IsAccessible(accessibility, declaring, function) &&
+                            !AccessibilityChecker.ViolatesProtectedReceiverRule(
+                                accessibility,
+                                declaring,
+                                node.Type,
+                                function
+                            )
+                    ) {
                     continue
                 }
                 let location = if member.Syntax is PropertyPatternFieldSyntax fieldSyntax {
@@ -218,12 +218,12 @@ internal shared class ProtectedReceiverDiagnostics {
         protected override func VisitMethodGroupExpression(node BoundMethodGroupExpression) {
             let method FunctionSymbol? = node.Function ??
                 (
-                if node.Candidates.Length == 1 {
-                    node.Candidates[0]
-                } else {
-                    default(FunctionSymbol?)
-                }
-            )
+                    if node.Candidates.Length == 1 {
+                        node.Candidates[0]
+                    } else {
+                        default(FunctionSymbol?)
+                    }
+                )
             if node.Receiver != nil &&
                 method != nil &&
                 !method.IsStatic &&

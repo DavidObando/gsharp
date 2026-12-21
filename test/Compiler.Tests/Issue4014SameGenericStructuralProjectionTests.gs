@@ -271,7 +271,7 @@ Console.WriteLine(Probes.TakeStringList(xs))`
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("LegitimateCases")
-    func ALegitimateNeighbour_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ALegitimateNeighbour_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4014_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -509,9 +509,8 @@ public class Box<T>
 
     public int Tag { get; set; }
 }`
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

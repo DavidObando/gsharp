@@ -261,12 +261,12 @@ class ReportModel {
                 .Where((s StageResult) -> s.Stage != nil)
                 .GroupBy((s StageResult) -> s.Stage, StringComparer.Ordinal)
                 .ToDictionary(
-                func (g IGrouping[string, StageResult]) string {
-                    return g.Key
-                },
-                (g IGrouping[string, StageResult]) -> g.First(),
-                StringComparer.Ordinal
-            )
+                    func (g IGrouping[string, StageResult]) string {
+                        return g.Key
+                    },
+                    (g IGrouping[string, StageResult]) -> g.First(),
+                    StringComparer.Ordinal
+                )
             let stages = List[StageResult]()
             for stageName in stageOrder {
                 if byName.TryGetValue(stageName, out var stage) {
@@ -285,10 +285,10 @@ class ReportModel {
             // (such as `--translate-only` or `--stop-after`) is unverified, not green.
             let unverified = app.Unverified ||
                 (
-                app.Succeeded && stages.Any(
-                    (s StageResult) -> string.Equals(s.Status, "skipped", StringComparison.Ordinal)
+                    app.Succeeded && stages.Any(
+                        (s StageResult) -> string.Equals(s.Status, "skipped", StringComparison.Ordinal)
+                    )
                 )
-            )
             return AppReport{
                 AppId: app.AppId,
                 Succeeded: app.Succeeded,
@@ -296,37 +296,36 @@ class ReportModel {
                 FailureCategory: app.FailureCategory,
                 Stages: stages,
                 Artifacts: (app.Artifacts ?? List[string]()).OrderBy((a string) -> a, StringComparer.Ordinal).ToList(),
-                Fingerprints: (app.Fingerprints ?? List[string]()).OrderBy((f string) -> f, StringComparer.Ordinal)
+                Fingerprints: (app.Fingerprints ?? List[string]())
+                    .OrderBy((f string) -> f, StringComparer.Ordinal)
                     .ToList()
             }
         }
 
         private func GroupGaps(artifacts List[(AppId string, Artifact TriageArtifact)]) List[GapReport] {
             let gaps = List[GapReport]()
-            for group in artifacts.GroupBy(
-                (a(AppId string, Artifact TriageArtifact)) -> a.Artifact.Fingerprint,
-                StringComparer.Ordinal
-            )
+            for group in artifacts
+                .GroupBy((a(AppId string, Artifact TriageArtifact)) -> a.Artifact.Fingerprint, StringComparer.Ordinal)
                 .OrderBy(
-                (g IGrouping[string, (AppId string, Artifact TriageArtifact)]) -> g.Key,
-                StringComparer.Ordinal
-            ) {
+                    (g IGrouping[string, (AppId string, Artifact TriageArtifact)]) -> g.Key,
+                    StringComparer.Ordinal
+                ) {
                 // Choose a deterministic representative: the lowest app id, then artifact.
                 let ordered = group
                     .OrderBy((a(AppId string, Artifact TriageArtifact)) -> a.AppId, StringComparer.Ordinal)
                     .ThenBy(
-                    (a(AppId string, Artifact TriageArtifact)) -> a.Artifact.CorpusAppId,
-                    StringComparer.Ordinal
-                )
+                        (a(AppId string, Artifact TriageArtifact)) -> a.Artifact.CorpusAppId,
+                        StringComparer.Ordinal
+                    )
                     .ToList()
                 let head = ordered[0].Artifact
                 let occurrences = ordered
                     .Select(
-                    (a(AppId string, Artifact TriageArtifact)) -> GapOccurrence{
-                        AppId: a.AppId,
-                        SourceLocation: a.Artifact.SourceLocation
-                    }
-                )
+                        (a(AppId string, Artifact TriageArtifact)) -> GapOccurrence{
+                            AppId: a.AppId,
+                            SourceLocation: a.Artifact.SourceLocation
+                        }
+                    )
                     .OrderBy((o GapOccurrence) -> o.AppId, StringComparer.Ordinal)
                     .ToList()
                 gaps.Add(

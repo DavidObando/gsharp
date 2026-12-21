@@ -114,11 +114,11 @@ Translated G#:
             let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
             let holder = library.GetType("Repro.Holder") ??
                 throw InvalidOperationException(
-                "Repro.Holder is missing from the emitted assembly: " + string.Join(
-                    ", ",
-                    library.GetTypes().Select((t Type) -> t.FullName)
+                    "Repro.Holder is missing from the emitted assembly: " + string.Join(
+                        ", ",
+                        library.GetTypes().Select((t Type) -> t.FullName)
+                    )
                 )
-            )
             // Metadata direction: the emitted members genuinely return by ref,
             // on the PropertyDef row AND on the getter MethodDef.
             for name in[]string{"Property", "Item"} {

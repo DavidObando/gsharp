@@ -331,8 +331,10 @@ namespace Demo.Other
                         let unexpected = verify
                             .Errors
                             .Where(
-                            (e IlVerifyError) -> !(e.Code is "UnmanagedPointer" or "StackUnexpected" or "StackByRef")
-                        )
+                                (e IlVerifyError) -> !(
+                                    e.Code is "UnmanagedPointer" or "StackUnexpected" or "StackByRef"
+                                )
+                            )
                             .ToList()
                         Assert.True(
                             unexpected.Count == 0,

@@ -300,10 +300,10 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             let ownerUnwrapped = Unwrap(effectiveOwner)
             if ownerUnwrapped != nil &&
                 IsForbiddenProjectionTableProperty(
-                ownerUnwrapped.ContainingNamespace,
-                ownerUnwrapped.Name,
-                memberName
-            ) {
+                    ownerUnwrapped.ContainingNamespace,
+                    ownerUnwrapped.Name,
+                    memberName
+                ) {
                 ReportProjectionTable(context, node, ownerUnwrapped.Name, memberName, isWrite)
             }
         }
@@ -637,11 +637,11 @@ class EffectiveTypeFunnelAnalyzer : GSharpDiagnosticAnalyzer {
             let ns string? = symbol?.ContainingNamespace
             return ns != nil &&
                 (
-                ns == TranslatorNamespacePrefix || ns.StartsWith(
-                    TranslatorNamespacePrefix + ".",
-                    StringComparison.Ordinal
+                    ns == TranslatorNamespacePrefix || ns.StartsWith(
+                        TranslatorNamespacePrefix + ".",
+                        StringComparison.Ordinal
+                    )
                 )
-            )
         }
 
         private func IsFunnelMember(member Symbol) bool {

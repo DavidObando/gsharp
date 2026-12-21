@@ -402,12 +402,12 @@ public static class Probe {
             let paths = Directory
                 .EnumerateFiles(referenceDirectory!!, "*.dll")
                 .Select(
-                (path string) -> if Path.GetFileName(path) == "netstandard.dll" {
-                    reference
-                } else {
-                    path
-                }
-            )
+                    (path string) -> if Path.GetFileName(path) == "netstandard.dll" {
+                        reference
+                    } else {
+                        path
+                    }
+                )
                 .ToArray()
             Assert.NotEmpty(paths)
             using let resolver = ReferenceResolver.WithReferences(paths)
@@ -536,9 +536,9 @@ public static class Probe {
         let path = asm.Location
         Assert.False(string.IsNullOrEmpty(path))
         // Any top-level internal type the assembly actually declares.
-        let internalType Type? = asm.GetTypes().FirstOrDefault(
-            (t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil
-        )
+        let internalType Type? = asm
+            .GetTypes()
+            .FirstOrDefault((t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil)
         Assert.NotNull(internalType)
         let resolver = ReferenceResolver.WithReferences([]string{path})
         // CurrentAssemblyName is unset, so no InternalsVisibleTo friendship is
@@ -561,9 +561,9 @@ public static class Probe {
         let asm = typeof(DiagnosticSource).Assembly
         let path = asm.Location
         Assert.False(string.IsNullOrEmpty(path))
-        let internalType Type? = asm.GetTypes().FirstOrDefault(
-            (t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil
-        )
+        let internalType Type? = asm
+            .GetTypes()
+            .FirstOrDefault((t Type) -> t.IsNotPublic && !t.IsNested && t.FullName != nil)
         Assert.NotNull(internalType)
         let resolver = ReferenceResolver.WithReferences([]string{path})
         // Gated (user-facing) path: internal type is unreachable by name.
@@ -677,9 +677,8 @@ public static class Probe {
     func MapClrTypeToReferences_Projects_NonPublicNestedInfrastructureType() {
         let section Type? = typeof(PEBuilder).GetNestedType("Section", BindingFlags.Public | BindingFlags.NonPublic)
         Assert.NotNull(section)
-        let paths = []string{typeof(object).Assembly.Location, typeof(PEBuilder).Assembly.Location}.Where(
-            (path string) -> !string.IsNullOrEmpty(path)
-        )
+        let paths = []string{typeof(object).Assembly.Location, typeof(PEBuilder).Assembly.Location}
+            .Where((path string) -> !string.IsNullOrEmpty(path))
             .Distinct(StringComparer.OrdinalIgnoreCase)
         let resolver = ReferenceResolver.WithReferences(paths)
         Assert.False(resolver.TryResolveType(section!!.FullName!!, out _))
@@ -1120,13 +1119,13 @@ public static class Probe {
     }
 
     private class TruncatingStream : Stream {
-        private let payload[]uint8
+        private let payload []uint8
         private let initialLength int64
         private let subsequentLength int64
         private var lengthQueries int32
         private var position int64
 
-        init(payload[]uint8, reportedLength int64, subsequentLength int64 = -1) {
+        init(payload []uint8, reportedLength int64, subsequentLength int64 = -1) {
             this.payload = payload
             this.initialLength = reportedLength
             this.subsequentLength = if subsequentLength >= 0 {
@@ -1160,7 +1159,7 @@ public static class Probe {
 
         override func Flush() { }
 
-        override func Read(buffer[]uint8, offset int32, count int32) int32 {
+        override func Read(buffer []uint8, offset int32, count int32) int32 {
             let remaining = int64(payload.Length) - position
             if remaining <= 0 {
                 return 0
@@ -1175,7 +1174,7 @@ public static class Probe {
 
         override func SetLength(value int64) -> throw NotSupportedException()
 
-        override func Write(buffer[]uint8, offset int32, count int32) -> throw NotSupportedException()
+        override func Write(buffer []uint8, offset int32, count int32) -> throw NotSupportedException()
     }
 
     @MethodImpl(MethodImplOptions.NoInlining)
@@ -1217,7 +1216,7 @@ public static class Probe {
             return path
         }
 
-        private func CreateNativePeImage()[]uint8 {
+        private func CreateNativePeImage() []uint8 {
             let image = [512]uint8
             image[0] = uint8('M')
             image[1] = uint8('Z')

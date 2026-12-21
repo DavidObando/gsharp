@@ -77,10 +77,10 @@ public sealed class ReportBox
             let sites = context
                 .Diagnostics
                 .Where(
-                (
-                    site TranslationDiagnostic
-                ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-            )
+                    (
+                        site TranslationDiagnostic
+                    ) -> site.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                )
                 .ToArray()
             Assert.DoesNotContain(
                 context.Diagnostics,

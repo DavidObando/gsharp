@@ -240,11 +240,12 @@ internal shared class ObliviousScope {
                 if annotation.Arguments is {Count: > 0} arguments {
                     arguments[0].Location
                 } else {
-                    Invariant.Required(
-                        annotation.OpenParenthesisToken,
-                        "an argument list has an open parenthesis",
-                        expression: "annotation.OpenParenthesisToken"
-                    )
+                    Invariant
+                        .Required(
+                            annotation.OpenParenthesisToken,
+                            "an argument list has an open parenthesis",
+                            expression: "annotation.OpenParenthesisToken"
+                        )
                         .Location
                 },
                 name,

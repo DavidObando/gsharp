@@ -1672,9 +1672,11 @@ func f(` + parameters + ") " + returnType + " -> " + body + `
             let diagnostics = compilation.Emit(peStream).Diagnostics
             return string.Join(
                 ";",
-                diagnostics.OrderBy((d Diagnostic) -> d.Location.Span.Start).Select(
-                    (d Diagnostic) -> d.Id + ":" + source.Substring(d.Location.Span.Start, d.Location.Span.Length)
-                )
+                diagnostics
+                    .OrderBy((d Diagnostic) -> d.Location.Span.Start)
+                    .Select(
+                        (d Diagnostic) -> d.Id + ":" + source.Substring(d.Location.Span.Start, d.Location.Span.Length)
+                    )
             )
         }
 

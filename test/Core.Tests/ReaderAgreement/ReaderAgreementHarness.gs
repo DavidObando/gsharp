@@ -126,7 +126,7 @@ internal class ReaderAgreementHarness {
     }
 
     private func SafeGetExportedTypes(assembly Assembly) sequence[Type] {
-        var types[]Type
+        var types []Type
         try {
             types = assembly.GetExportedTypes()
         } catch (exception ReflectionTypeLoadException) {
@@ -163,7 +163,7 @@ internal class ReaderAgreementHarness {
     }
 
     private func SafeGetMembers(type Type) sequence[MemberInfo] {
-        var members[]MemberInfo
+        var members []MemberInfo
         try {
             members = type.GetMembers(PublicMembers)
         } catch (Exception) {
@@ -182,7 +182,7 @@ internal class ReaderAgreementHarness {
     }
 
     private func SafeGetMethods(type Type) sequence[MethodInfo] {
-        var methods[]MethodInfo
+        var methods []MethodInfo
         try {
             methods = type.GetMethods(PublicMembers)
         } catch (Exception) {
@@ -310,8 +310,8 @@ internal class ReaderAgreementHarness {
 
     private func CompareParameters(
         context ClosingContext,
-        openParameters[]ParameterInfo,
-        closedParameters[]ParameterInfo,
+        openParameters []ParameterInfo,
+        closedParameters []ParameterInfo,
         openMethod MethodBase
     ) {
         for var i = 0; i < openParameters.Length && i < closedParameters.Length; i++ {
@@ -450,9 +450,14 @@ internal class ReaderAgreementHarness {
                     context.OpenMember.ToString() ?? context.OpenMember.Name,
                     positionName,
                     context.Argument.Name,
-                    shapes.Select(
-                        (s(Reader string, Shape string, Display string)) -> ReaderResult(s.Reader, s.Shape, s.Display)
-                    )
+                    shapes
+                        .Select(
+                            (s(Reader string, Shape string, Display string)) -> ReaderResult(
+                                s.Reader,
+                                s.Shape,
+                                s.Display
+                            )
+                        )
                         .ToImmutableArray(),
                     openType,
                     Tags(
@@ -638,9 +643,9 @@ internal class ReaderAgreementHarness {
                     .GroupBy((r ReaderResult) -> r.Shape, StringComparer.Ordinal)
                     .OrderByDescending((g IGrouping[string, ReaderResult]) -> g.Count())
                     .ThenBy(
-                    (g IGrouping[string, ReaderResult]) -> g.Min((r ReaderResult) -> r.Reader),
-                    StringComparer.Ordinal
-                )
+                        (g IGrouping[string, ReaderResult]) -> g.Min((r ReaderResult) -> r.Reader),
+                        StringComparer.Ordinal
+                    )
                     .First()
                     .Key
                 return this
@@ -892,7 +897,7 @@ internal class ReaderAgreementHarness {
         /// generic constraints in `MakeGenericType`, so the harness does. The
         /// in-scope type parameter is unconstrained, so it only closes a slot that
         /// carries no constraint at all.
-        private func SatisfiesConstraints(parameters[]Type, argument ArgumentSpec) bool {
+        private func SatisfiesConstraints(parameters []Type, argument ArgumentSpec) bool {
             let Substitute = func (type Type, argument Type) Type {
                 if type.IsGenericParameter {
                     return argument
@@ -913,9 +918,11 @@ internal class ReaderAgreementHarness {
                     }
                 }
                 if type.IsGenericType && type.ContainsGenericParameters {
-                    return type.GetGenericTypeDefinition().MakeGenericType(
-                        type.GetGenericArguments().Select((a Type) -> Substitute(a, argument)).ToArray()
-                    )
+                    return type
+                        .GetGenericTypeDefinition()
+                        .MakeGenericType(
+                            type.GetGenericArguments().Select((a Type) -> Substitute(a, argument)).ToArray()
+                        )
                 }
                 return type
             }
@@ -991,14 +998,14 @@ internal class ReaderAgreementHarness {
             let IsConcreteArrayOrValueTuple = func (type Type) bool {
                 return !type.ContainsGenericParameters &&
                     (
-                    type.IsArray ||
-                        (
-                        type.IsGenericType && GenericDefinitionName(type).StartsWith(
-                            "System.ValueTuple`",
-                            StringComparison.Ordinal
-                        )
+                        type.IsArray ||
+                            (
+                                type.IsGenericType && GenericDefinitionName(type).StartsWith(
+                                    "System.ValueTuple`",
+                                    StringComparison.Ordinal
+                                )
+                            )
                     )
-                )
             }
             let AllWithin = func (differing List[string], nodes List[string]) bool {
                 return differing.Count > 0 && nodes.Count > 0 && differing.All(
@@ -1126,7 +1133,8 @@ internal class ReaderAgreementHarness {
         /// @param disagreements The disagreements to report.
         /// @param limit The maximum number of examples per group.
         internal func Report(output ITestOutputHelper, disagreements IEnumerable[Disagreement], limit int32 = 5) {
-            for group in disagreements.GroupBy((d Disagreement) -> d.Signature, StringComparer.Ordinal)
+            for group in disagreements
+                .GroupBy((d Disagreement) -> d.Signature, StringComparer.Ordinal)
                 .OrderByDescending((g IGrouping[string, Disagreement]) -> g.Count()) {
                 output.WriteLine("== ${group.Key}: ${group.Count()} ==")
                 for example in group.Take(limit) {

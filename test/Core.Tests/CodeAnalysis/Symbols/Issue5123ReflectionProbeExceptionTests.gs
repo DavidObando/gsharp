@@ -87,7 +87,7 @@ open class Issue5123ReflectionProbeExceptionTests {
     @Fact
     func SafeGetInterfaces_TypeBuilderInstantiation_ReturnsEmptyWithoutThrowing() {
         let instantiation = BuildTypeBuilderInstantiation()
-        var interfaces[]Type = []Type{typeof(object)}
+        var interfaces []Type = []Type{typeof(object)}
         let thrown = CountFirstChanceExceptions(
             func () {
                 interfaces = ClrTypeUtilities.SafeGetInterfaces(instantiation)

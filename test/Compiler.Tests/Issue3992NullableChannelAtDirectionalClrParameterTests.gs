@@ -73,7 +73,7 @@ open class Issue3992NullableChannelAtDirectionalClrParameterTests {
     func ANullableChannelAtADirectionalClrParameter_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3992_").FullName
         try {
@@ -370,9 +370,8 @@ Console.WriteLine(bad("x"))`, "OnlyWriter"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "OvlLib",

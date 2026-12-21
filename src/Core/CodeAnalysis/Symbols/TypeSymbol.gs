@@ -1050,7 +1050,7 @@ open partial class TypeSymbol : Symbol {
                 if clr.IsArray {
                     return true
                 }
-                var arguments[]Type
+                var arguments []Type
                 try {
                     if !clr.IsGenericType || clr.IsGenericTypeDefinition {
                         return false
@@ -1354,10 +1354,10 @@ open partial class TypeSymbol : Symbol {
                 if (
                     !object.ReferenceEquals(leftDefinition, rightDefinition) &&
                         !(
-                        leftDefinition.ClrType != nil &&
-                            rightDefinition.ClrType != nil &&
-                            TypeIdentityComparer.Instance.Equals(leftDefinition.ClrType, rightDefinition.ClrType)
-                    )
+                            leftDefinition.ClrType != nil &&
+                                rightDefinition.ClrType != nil &&
+                                TypeIdentityComparer.Instance.Equals(leftDefinition.ClrType, rightDefinition.ClrType)
+                        )
                 ) ||
                     leftArguments.Length != rightArguments.Length {
                     return false
@@ -1415,10 +1415,10 @@ open partial class TypeSymbol : Symbol {
                 if symbol is ConstructedMetadataTypeSymbol con &&
                     con.TypeArguments.Length == 1 &&
                     con
-                    .Definition
-                    .Module
-                    .Set
-                    .IsWellKnown(con.Definition.Module, con.Definition.Handle, SpecialType.Nullable) {
+                        .Definition
+                        .Module
+                        .Set
+                        .IsWellKnown(con.Definition.Module, con.Definition.Handle, SpecialType.Nullable) {
                     underlying = con.TypeArguments[0]
                     return true
                 }
@@ -1531,14 +1531,13 @@ open partial class TypeSymbol : Symbol {
                 return MetadataTypeSymbolQueries.AreSameDefinition(leftCon.Definition, rightCon.Definition) &&
                     leftCon.TypeArguments.Length == rightCon.TypeArguments.Length &&
                     leftCon
-                    .TypeArguments
-                    .Zip(rightCon.TypeArguments)
-                    .All(
-                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
-                        pair.First,
-                        pair.Second
-                    )
-                )
+                        .TypeArguments
+                        .Zip(rightCon.TypeArguments)
+                        .All(
+                            (
+                                pair(First TypeSymbol, Second TypeSymbol)
+                            ) -> AreRuntimeEquivalentIgnoringReferenceNullability(pair.First, pair.Second)
+                        )
             }
             if left is MetadataArrayTypeSymbol leftMetaArr && right is MetadataArrayTypeSymbol rightMetaArr {
                 return leftMetaArr.IsVector == rightMetaArr.IsVector &&
@@ -1566,14 +1565,13 @@ open partial class TypeSymbol : Symbol {
                     rightMetaFp.ReturnType
                 ) &&
                     leftMetaFp
-                    .ParameterTypes
-                    .Zip(rightMetaFp.ParameterTypes)
-                    .All(
-                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
-                        pair.First,
-                        pair.Second
-                    )
-                )
+                        .ParameterTypes
+                        .Zip(rightMetaFp.ParameterTypes)
+                        .All(
+                            (
+                                pair(First TypeSymbol, Second TypeSymbol)
+                            ) -> AreRuntimeEquivalentIgnoringReferenceNullability(pair.First, pair.Second)
+                        )
             }
             if left is ImportedTypeSymbol{OpenDefinition: not nil} leftImported &&
                 !leftImported.TypeArguments.IsDefaultOrEmpty &&
@@ -1582,14 +1580,13 @@ open partial class TypeSymbol : Symbol {
                 return ClrTypeUtilities.AreSame(leftImported.OpenDefinition, rightImported.OpenDefinition) &&
                     leftImported.TypeArguments.Length == rightImported.TypeArguments.Length &&
                     leftImported
-                    .TypeArguments
-                    .Zip(rightImported.TypeArguments)
-                    .All(
-                    (pair(First TypeSymbol, Second TypeSymbol)) -> AreRuntimeEquivalentIgnoringReferenceNullability(
-                        pair.First,
-                        pair.Second
-                    )
-                )
+                        .TypeArguments
+                        .Zip(rightImported.TypeArguments)
+                        .All(
+                            (
+                                pair(First TypeSymbol, Second TypeSymbol)
+                            ) -> AreRuntimeEquivalentIgnoringReferenceNullability(pair.First, pair.Second)
+                        )
             }
             // Issue #6395: `List[string]` binds to the closed metadata type, which has
             // no symbolic type arguments, and `List[string?]` binds to a symbolic
@@ -1625,11 +1622,11 @@ open partial class TypeSymbol : Symbol {
                 left.ClrType != nil &&
                 right.ClrType != nil &&
                 (
-                ManagedReferenceTypes.IsDefinition(left.ClrType, out _) || NativeSliceTypes.IsDefinition(
-                    left.ClrType,
-                    out _
-                )
-            ) &&
+                    ManagedReferenceTypes.IsDefinition(left.ClrType, out _) || NativeSliceTypes.IsDefinition(
+                        left.ClrType,
+                        out _
+                    )
+                ) &&
                 !RequiresSymbolicProjection(left) &&
                 !RequiresSymbolicProjection(right) {
                 return ClrTypeUtilities.AreSame(left.ClrType, right.ClrType)
@@ -1663,11 +1660,11 @@ open partial class TypeSymbol : Symbol {
             if leftParts.Length > 0 || rightParts.Length > 0 {
                 if leftParts.Length != rightParts.Length ||
                     (
-                    left.ClrType != nil && right.ClrType != nil && !ClrTypeUtilities.AreSame(
-                        left.ClrType,
-                        right.ClrType
-                    )
-                ) {
+                        left.ClrType != nil && right.ClrType != nil && !ClrTypeUtilities.AreSame(
+                            left.ClrType,
+                            right.ClrType
+                        )
+                    ) {
                     return false
                 }
                 for var i = 0; i < leftParts.Length; i++ {
@@ -1760,9 +1757,12 @@ open partial class TypeSymbol : Symbol {
         private func MatchClosedClrTuple(elements ImmutableArray[TypeSymbol], start int32, clr Type) bool {
             if !clr.IsConstructedGenericType ||
                 !(
-                clr.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
-                    false
-            ) {
+                    clr
+                        .GetGenericTypeDefinition()
+                        .FullName
+                        ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ??
+                        false
+                ) {
                 return false
             }
             let arguments = clr.GetGenericArguments()
@@ -1781,7 +1781,7 @@ open partial class TypeSymbol : Symbol {
             return MatchClosedClrTuple(elements, start + 7, arguments[7])
         }
 
-        private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr[]Type) bool {
+        private func MatchClosedClrArguments(symbolic ImmutableArray[TypeSymbol], clr []Type) bool {
             if symbolic.Length != clr.Length {
                 return false
             }

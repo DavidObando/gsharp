@@ -87,7 +87,7 @@ open class Issue4026ExplicitTypeArgumentSoundnessTests {
     func AGenericCallOverASameCompilationElement_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4026_").FullName
         try {
@@ -403,9 +403,8 @@ Console.WriteLine(Probes.CountAnyMap[string, ImportedBase](entries))`, "GS0159"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

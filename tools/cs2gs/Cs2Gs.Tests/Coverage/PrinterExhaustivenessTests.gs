@@ -71,7 +71,7 @@ open class PrinterExhaustivenessTests {
 
     @Fact
     func UnsealedConcreteNodeDetection_FlagsAnOpenConcreteSubclass() {
-        let types[]Type = []Type{
+        let types []Type = []Type{
             typeof(MigratedAbstractNode),
             typeof(MigratedConcreteNode),
             typeof(MigratedOpenConcreteNode)

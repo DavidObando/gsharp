@@ -485,7 +485,7 @@ shared class ClrTypeUtilities {
     }
 
     /// Reads (cref:Type.GetGenericParameterConstraints), returning an empty array when a constraint assembly is unreferenced (#6425).
-    internal func SafeGetGenericParameterConstraints(type Type?)[]Type {
+    internal func SafeGetGenericParameterConstraints(type Type?) []Type {
         if type == nil || !type.IsGenericParameter {
             return Array.Empty[Type]()
         }
@@ -555,7 +555,7 @@ shared class ClrTypeUtilities {
     /// @param definition The generic type definition to close.
     /// @param arguments The type arguments to close it over.
     /// @returns `true` when the closure is certain to be rejected.
-    internal func MakeGenericTypeIsRejectedAcrossContexts(definition Type?, arguments[]Type) bool {
+    internal func MakeGenericTypeIsRejectedAcrossContexts(definition Type?, arguments []Type) bool {
         if !IsMetadataLoadContextMember(definition) {
             return false
         }
@@ -685,7 +685,7 @@ shared class ClrTypeUtilities {
     /// @param type The type to enumerate.
     /// @param flags The binding flags controlling visibility.
     /// @returns The properties whose signatures load cleanly.
-    func SafeGetProperties(type Type, flags BindingFlags)[]PropertyInfo -> SafeEnumerate[PropertyInfo](
+    func SafeGetProperties(type Type, flags BindingFlags) []PropertyInfo -> SafeEnumerate[PropertyInfo](
         type,
         flags,
         (t Type, f BindingFlags) -> t.GetProperties(f)
@@ -696,7 +696,7 @@ shared class ClrTypeUtilities {
         type Type,
         flags BindingFlags,
         eligible(PropertyInfo) -> bool
-    )[]PropertyInfo {
+    ) []PropertyInfo {
         let properties = List[PropertyInfo]()
         let names = HashSet[string](StringComparer.Ordinal)
         var current Type? = type
@@ -716,7 +716,7 @@ shared class ClrTypeUtilities {
     }
 
     /// Retains the nearest eligible field or property for each data-member name.
-    internal func SafeGetNearestDataMembers(type Type, flags BindingFlags, eligible(MemberInfo) -> bool)[]MemberInfo {
+    internal func SafeGetNearestDataMembers(type Type, flags BindingFlags, eligible(MemberInfo) -> bool) []MemberInfo {
         let members = List[MemberInfo]()
         let hiddenNames = HashSet[string](StringComparer.Ordinal)
         var current Type? = type
@@ -749,7 +749,7 @@ shared class ClrTypeUtilities {
     /// @param type The type to enumerate.
     /// @param flags The binding flags controlling visibility.
     /// @returns The fields whose signatures load cleanly.
-    func SafeGetFields(type Type, flags BindingFlags)[]FieldInfo -> SafeEnumerate[FieldInfo](
+    func SafeGetFields(type Type, flags BindingFlags) []FieldInfo -> SafeEnumerate[FieldInfo](
         type,
         flags,
         (t Type, f BindingFlags) -> t.GetFields(f)
@@ -760,7 +760,7 @@ shared class ClrTypeUtilities {
     /// @param type The type to enumerate.
     /// @param flags The binding flags controlling visibility.
     /// @returns The events whose signatures load cleanly.
-    func SafeGetEvents(type Type, flags BindingFlags)[]EventInfo -> SafeEnumerate[EventInfo](
+    func SafeGetEvents(type Type, flags BindingFlags) []EventInfo -> SafeEnumerate[EventInfo](
         type,
         flags,
         (t Type, f BindingFlags) -> t.GetEvents(f)
@@ -772,7 +772,7 @@ shared class ClrTypeUtilities {
     /// @param type The type to enumerate.
     /// @param flags The binding flags controlling visibility.
     /// @returns The constructors whose signatures load cleanly.
-    func SafeGetConstructors(type Type, flags BindingFlags)[]ConstructorInfo -> SafeEnumerate[ConstructorInfo](
+    func SafeGetConstructors(type Type, flags BindingFlags) []ConstructorInfo -> SafeEnumerate[ConstructorInfo](
         type,
         flags,
         (t Type, f BindingFlags) -> t.GetConstructors(f)
@@ -784,7 +784,7 @@ shared class ClrTypeUtilities {
     /// @param type The type to enumerate.
     /// @param flags The binding flags controlling visibility.
     /// @returns The methods whose signatures load cleanly.
-    func SafeGetMethods(type Type, flags BindingFlags)[]MethodInfo -> SafeEnumerate[MethodInfo](
+    func SafeGetMethods(type Type, flags BindingFlags) []MethodInfo -> SafeEnumerate[MethodInfo](
         type,
         flags,
         (t Type, f BindingFlags) -> t.GetMethods(f)
@@ -1154,7 +1154,7 @@ shared class ClrTypeUtilities {
     /// @param type The type to enumerate.
     /// @param flags The binding flags controlling visibility.
     /// @returns The methods whose signatures load cleanly.
-    func SafeGetMethodsIncludingInterfaces(type Type?, flags BindingFlags)[]MethodInfo {
+    func SafeGetMethodsIncludingInterfaces(type Type?, flags BindingFlags) []MethodInfo {
         // Issue #4932: a nil type has no methods, as in the C#; do not assert it.
         if type == nil {
             return Array.Empty[MethodInfo]()
@@ -1274,7 +1274,7 @@ shared class ClrTypeUtilities {
         return result
     }
 
-    internal func SafeGetInterfaces(type Type?)[]Type {
+    internal func SafeGetInterfaces(type Type?) []Type {
         if type == nil {
             return Array.Empty[Type]()
         }
@@ -1294,7 +1294,7 @@ shared class ClrTypeUtilities {
                     if current == nil || !visited.Add(current) {
                         return
                     }
-                    var direct[]Type
+                    var direct []Type
                     try {
                         direct = if IsTypeBuilderInstantiation(current) {
                             Array.Empty[Type]()
@@ -1348,19 +1348,21 @@ shared class ClrTypeUtilities {
             return type
         }
         if type.IsByRef {
-            return Invariant.Required(
-                RemapHostCoreTypeToContext(type.GetElementType(), contextObject),
-                "a by-ref CLR type has an element type",
-                expression: "RemapHostCoreTypeToContext(type.GetElementType(), contextObject)"
-            )
+            return Invariant
+                .Required(
+                    RemapHostCoreTypeToContext(type.GetElementType(), contextObject),
+                    "a by-ref CLR type has an element type",
+                    expression: "RemapHostCoreTypeToContext(type.GetElementType(), contextObject)"
+                )
                 .MakeByRefType()
         }
         if type.IsPointer {
-            return Invariant.Required(
-                RemapHostCoreTypeToContext(type.GetElementType(), contextObject),
-                "a pointer CLR type has an element type",
-                expression: "RemapHostCoreTypeToContext(type.GetElementType(), contextObject)"
-            )
+            return Invariant
+                .Required(
+                    RemapHostCoreTypeToContext(type.GetElementType(), contextObject),
+                    "a pointer CLR type has an element type",
+                    expression: "RemapHostCoreTypeToContext(type.GetElementType(), contextObject)"
+                )
                 .MakePointerType()
         }
         if type.IsArray {
@@ -1511,7 +1513,7 @@ shared class ClrTypeUtilities {
         return MapConstructedGenericMethod(constructedDeclaringType, methodDefinition)
     }
 
-    private func SubstituteGenericTypeArguments(type Type, openTypeArguments[]Type, typeArguments[]Type) Type {
+    private func SubstituteGenericTypeArguments(type Type, openTypeArguments []Type, typeArguments []Type) Type {
         if type.IsGenericParameter {
             let position = Array.IndexOf(openTypeArguments, type)
             return if position >= 0 {
@@ -1560,9 +1562,9 @@ shared class ClrTypeUtilities {
     private func FindOpenGenericMethod(
         openType Type,
         name string,
-        parameterTypes[]Type,
-        openTypeArguments[]Type,
-        typeArguments[]Type
+        parameterTypes []Type,
+        openTypeArguments []Type,
+        typeArguments []Type
     ) MethodInfo? {
         let matches = List[MethodInfo](2)
         for method in openType.GetMethods() {
@@ -1599,8 +1601,8 @@ shared class ClrTypeUtilities {
     private func MatchesConstructedParameterType(
         $open Type?,
         constructed Type?,
-        openTypeArguments[]Type,
-        typeArguments[]Type
+        openTypeArguments []Type,
+        typeArguments []Type
     ) bool {
         if $open == nil || constructed == nil {
             return $open == nil && constructed == nil
@@ -1615,21 +1617,21 @@ shared class ClrTypeUtilities {
             return $open.IsByRef &&
                 constructed.IsByRef &&
                 MatchesConstructedParameterType(
-                $open.GetElementType(),
-                constructed.GetElementType(),
-                openTypeArguments,
-                typeArguments
-            )
+                    $open.GetElementType(),
+                    constructed.GetElementType(),
+                    openTypeArguments,
+                    typeArguments
+                )
         }
         if $open.IsPointer || constructed.IsPointer {
             return $open.IsPointer &&
                 constructed.IsPointer &&
                 MatchesConstructedParameterType(
-                $open.GetElementType(),
-                constructed.GetElementType(),
-                openTypeArguments,
-                typeArguments
-            )
+                    $open.GetElementType(),
+                    constructed.GetElementType(),
+                    openTypeArguments,
+                    typeArguments
+                )
         }
         if $open.IsArray || constructed.IsArray {
             return $open.IsArray &&
@@ -1637,11 +1639,11 @@ shared class ClrTypeUtilities {
                 $open.IsSZArray == constructed.IsSZArray &&
                 $open.GetArrayRank() == constructed.GetArrayRank() &&
                 MatchesConstructedParameterType(
-                $open.GetElementType(),
-                constructed.GetElementType(),
-                openTypeArguments,
-                typeArguments
-            )
+                    $open.GetElementType(),
+                    constructed.GetElementType(),
+                    openTypeArguments,
+                    typeArguments
+                )
         }
         if $open.IsConstructedGenericType || constructed.IsConstructedGenericType {
             if !$open.IsConstructedGenericType ||
@@ -1857,7 +1859,7 @@ shared class ClrTypeUtilities {
         }
     }
 
-    private func SafeGetFunctionPointerCallingConventions(type Type)[]Type {
+    private func SafeGetFunctionPointerCallingConventions(type Type) []Type {
         try {
             return type.GetFunctionPointerCallingConventions()
         } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
@@ -1902,9 +1904,9 @@ shared class ClrTypeUtilities {
             if selfMethod != nil &&
                 otherMethod != nil &&
                 (
-                IsMethodGenericParameterOf(selfDeclaringMethod, selfMethod) ||
-                    IsMethodGenericParameterOf(otherDeclaringMethod, otherMethod)
-            ) {
+                    IsMethodGenericParameterOf(selfDeclaringMethod, selfMethod) ||
+                        IsMethodGenericParameterOf(otherDeclaringMethod, otherMethod)
+                ) {
                 return IsMethodGenericParameterOf(selfDeclaringMethod, selfMethod) &&
                     IsMethodGenericParameterOf(otherDeclaringMethod, otherMethod)
             }
@@ -2012,7 +2014,7 @@ shared class ClrTypeUtilities {
         type Type?,
         flags BindingFlags,
         getAll(Type, BindingFlags) -> []TMember
-    )[]TMember {
+    ) []TMember {
         if type == nil {
             return Array.Empty[TMember]()
         }
@@ -2033,7 +2035,7 @@ shared class ClrTypeUtilities {
                 if IsTypeBuilderInstantiation(type) {
                     return Array.Empty[TMember]()
                 }
-                var all[]TMember
+                var all []TMember
                 try {
                     all = getAll(type, keyFlags)
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -2046,7 +2048,7 @@ shared class ClrTypeUtilities {
                     let partial = List[TMember]()
                     let moreDerived = List[TMember]()
                     for var current Type? = type; current != nil; current = SafeGetBaseType(current) {
-                        var declared[]TMember
+                        var declared []TMember
                         try {
                             declared = getAll(current, keyFlags | BindingFlags.DeclaredOnly)
                         } catch (inner Exception) when IsMetadataLoadFailure(inner) {
@@ -2105,7 +2107,7 @@ shared class ClrTypeUtilities {
         type Type?,
         flags BindingFlags,
         getDeclared(Type, BindingFlags) -> []TMember
-    )[]TMember {
+    ) []TMember {
         if type == nil || IsTypeBuilderInstantiation(type) {
             return Array.Empty[TMember]()
         }
@@ -2114,7 +2116,7 @@ shared class ClrTypeUtilities {
         if bucket.TryGetValue(keyFlags, out var cached) {
             return cached
         }
-        var declared[]TMember
+        var declared []TMember
         try {
             declared = getDeclared(type, keyFlags)
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -2134,27 +2136,31 @@ shared class ClrTypeUtilities {
     /// Returns declared methods on [`type`](paramref) whose signatures could not
     /// be loaded (e.g. due to an unreferenced dependency assembly) so hierarchy
     /// walks can preserve C# hiding semantics (#6425).
-    internal func GetUnavailableDeclaredMethods(type Type?, flags BindingFlags)[]MethodInfo -> GetUnavailableDeclared[
+    internal func GetUnavailableDeclaredMethods(type Type?, flags BindingFlags) []MethodInfo -> GetUnavailableDeclared[
         MethodInfo
     ](type, flags, (t Type, f BindingFlags) -> t.GetMethods(f))
 
     internal func GetUnavailableDeclaredProperties(
         type Type?,
         flags BindingFlags
-    )[]PropertyInfo -> GetUnavailableDeclared[PropertyInfo](type, flags, (t Type, f BindingFlags) -> t.GetProperties(f))
+    ) []PropertyInfo -> GetUnavailableDeclared[PropertyInfo](
+        type,
+        flags,
+        (t Type, f BindingFlags) -> t.GetProperties(f)
+    )
 
-    internal func GetUnavailableDeclaredFields(type Type?, flags BindingFlags)[]FieldInfo -> GetUnavailableDeclared[
+    internal func GetUnavailableDeclaredFields(type Type?, flags BindingFlags) []FieldInfo -> GetUnavailableDeclared[
         FieldInfo
     ](type, flags, (t Type, f BindingFlags) -> t.GetFields(f))
 
-    internal func GetUnavailableDeclaredEvents(type Type?, flags BindingFlags)[]EventInfo -> GetUnavailableDeclared[
+    internal func GetUnavailableDeclaredEvents(type Type?, flags BindingFlags) []EventInfo -> GetUnavailableDeclared[
         EventInfo
     ](type, flags, (t Type, f BindingFlags) -> t.GetEvents(f))
 
     internal func GetUnavailableDeclaredConstructors(
         type Type?,
         flags BindingFlags
-    )[]ConstructorInfo -> GetUnavailableDeclared[ConstructorInfo](
+    ) []ConstructorInfo -> GetUnavailableDeclared[ConstructorInfo](
         type,
         flags,
         (t Type, f BindingFlags) -> t.GetConstructors(f)
@@ -2444,7 +2450,7 @@ func (type Type?) GetMethodSafe(name string?) MethodInfo? {
 /// @exception AmbiguousMatchException More than one method matches the supplied signature.
 /// @exception ArgumentNullException [`types`](paramref) contains a `null` element.
 @ExtensionOwner(typeof(ClrTypeUtilities))
-func (type Type?) GetMethodSafe(name string?, types[]?Type) MethodInfo? {
+func (type Type?) GetMethodSafe(name string?, types []?Type) MethodInfo? {
     if type == nil || name == nil || types == nil {
         return nil
     }

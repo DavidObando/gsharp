@@ -245,9 +245,8 @@ public class Ext
                 "Cs2Gs.ObliviousAssemblyInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Append(libReference).ToImmutableArray(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    consumerNullability
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(consumerNullability)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(
@@ -270,9 +269,8 @@ public class Ext
                 "Cs2Gs.EnabledInMemory",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences(),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(

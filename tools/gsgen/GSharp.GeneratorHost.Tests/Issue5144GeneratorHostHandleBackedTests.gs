@@ -22,7 +22,7 @@ import Xunit
 /// enum recognition, and copy-constructor detection work on handle-backed metadata symbols
 /// whose `ClrType` is `nil`.
 open class Issue5144GeneratorHostHandleBackedTests {
-    private let ForbiddenPatterns[]Regex = []Regex{
+    private let ForbiddenPatterns []Regex = []Regex{
         Regex("\\.ClrType\\b"),
         Regex("\\bFromClrType\\b"),
         Regex("\\bClrTypeUtilities\\b"),
@@ -169,7 +169,7 @@ open class Issue5144GeneratorHostHandleBackedTests {
         return symbol!!
     }
 
-    private func CompileFixtureAssembly(csharpSource string)[]uint8 {
+    private func CompileFixtureAssembly(csharpSource string) []uint8 {
         let compilation = CSharpCompilation.Create(
             "Issue5144Fixture",
             []SyntaxTree{CSharpSyntaxTree.ParseText(csharpSource)},

@@ -40,8 +40,8 @@ class Issue4802RecursiveHelperActivationTests {
                     typeof(CSharpToGSharpTranslator).Assembly.Location +
                     " SHA256=" +
                     Convert.ToHexString(
-                    SHA256.HashData(File.ReadAllBytes(typeof(CSharpToGSharpTranslator).Assembly.Location))
-                )
+                        SHA256.HashData(File.ReadAllBytes(typeof(CSharpToGSharpTranslator).Assembly.Location))
+                    )
             )
             let source = File.ReadAllText(
                 Path.Combine(AppContext.BaseDirectory, "Fixtures", "Issue4802", "Activation.cs.txt")
@@ -142,7 +142,7 @@ class Issue4802RecursiveHelperActivationTests {
         Directory.CreateDirectory(destination)
         try {
             File.WriteAllText(Path.Combine(directory, "command.log"), "fixture evidence")
-            let product[]uint8 = []uint8{0, 1, 255, 42}
+            let product []uint8 = []uint8{0, 1, 255, 42}
             File.WriteAllBytes(Path.Combine(directory, "native", "Native.pdb"), product)
             File.WriteAllText(Path.Combine(evidence, "existing.marker"), "root artifact")
             File.WriteAllText(Path.Combine(destination, "existing.log"), "previous artifact")

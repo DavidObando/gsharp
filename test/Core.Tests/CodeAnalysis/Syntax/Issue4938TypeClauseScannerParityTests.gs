@@ -110,12 +110,17 @@ open class Issue4938TypeClauseScannerParityTests {
         let properties = typeof(TypeClauseSyntax)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(
-            (property PropertyInfo) -> property.GetIndexParameters().Length == 0 &&
-                (
-                property.PropertyType == typeof(SyntaxToken) ||
-                    (property.PropertyType == typeof(bool) && property.Name.StartsWith("Is", StringComparison.Ordinal))
+                (property PropertyInfo) -> property.GetIndexParameters().Length == 0 &&
+                    (
+                        property.PropertyType == typeof(SyntaxToken) ||
+                            (
+                                property.PropertyType == typeof(bool) && property.Name.StartsWith(
+                                    "Is",
+                                    StringComparison.Ordinal
+                                )
+                            )
+                    )
             )
-        )
             .ToArray()
         Assert.NotEmpty(properties)
         Assert.Contains(properties, (property PropertyInfo) -> property.Name == "UnmanagedKeyword")
@@ -244,7 +249,7 @@ open class Issue4938TypeClauseScannerParityTests {
     shared {
         /// One spelling per production of `ParseTypeClauseCore`, including
         /// the nested and suffixed shapes that historically drifted.
-        private let Forms[]string = []string{
+        private let Forms []string = []string{
             "int32",
             "int32?",
             "System.Collections.Generic.List[int32]",

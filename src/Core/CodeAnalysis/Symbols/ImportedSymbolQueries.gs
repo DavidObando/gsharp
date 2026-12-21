@@ -292,10 +292,10 @@ shared class ImportedSymbolQueries {
                 leftMvid == rightMvid &&
                 leftInfo.MetadataToken == rightInfo.MetadataToken &&
                 string.Equals(
-                leftInfo.DeclaringType?.MetadataFullName,
-                rightInfo.DeclaringType?.MetadataFullName,
-                StringComparison.Ordinal
-            )
+                    leftInfo.DeclaringType?.MetadataFullName,
+                    rightInfo.DeclaringType?.MetadataFullName,
+                    StringComparison.Ordinal
+                )
         }
         return false
     }
@@ -821,10 +821,12 @@ shared class ImportedSymbolQueries {
             return false
         }
         try {
-            return method.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.ExtensionAttribute"
-            )
+            return method
+                .GetCustomAttributesData()
+                .Any(
+                    (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.ExtensionAttribute"
+                )
         } catch (Exception) {
             return false
         }
@@ -970,7 +972,7 @@ shared class ImportedSymbolQueries {
 
     private func FormatNestedLegacyClrCSharpGeneric(
         definition Type,
-        typeArguments[]Type,
+        typeArguments []Type,
         spellArgument(Type) -> string
     ) string {
         let chain = List[Type]()

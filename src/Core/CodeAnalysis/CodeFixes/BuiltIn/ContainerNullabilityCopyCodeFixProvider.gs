@@ -943,10 +943,10 @@ internal class ContainerNullabilityCopyCodeFixProvider : GSharpCodeFixProvider {
             prefix = "${parentText}."
         } else if !string.IsNullOrEmpty(declaringPackage) &&
             (
-            !string.Equals(declaringPackage, currentPackage, StringComparison.Ordinal) || shadowedNames.Contains(
-                rawName
-            )
-        ) {
+                !string.Equals(declaringPackage, currentPackage, StringComparison.Ordinal) || shadowedNames.Contains(
+                    rawName
+                )
+            ) {
             if !TryEscapeQualifiedNamespace(declaringPackage, out var escapedPkg) {
                 return false
             }

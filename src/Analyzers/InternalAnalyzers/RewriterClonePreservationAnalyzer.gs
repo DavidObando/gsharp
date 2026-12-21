@@ -141,14 +141,14 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
                 .Concat(nodeType.GetConstructors())
                 .OfType[FunctionSymbol]()
                 .Where(
-                (candidate FunctionSymbol) -> candidate.Name == ".ctor" ||
-                    (
-                    candidate.IsStatic && candidate.Name != ".ctor" && SymbolEqualityComparer.Default.Equals(
-                        candidate.Type,
-                        nodeType
-                    )
+                    (candidate FunctionSymbol) -> candidate.Name == ".ctor" ||
+                        (
+                            candidate.IsStatic && candidate.Name != ".ctor" && SymbolEqualityComparer.Default.Equals(
+                                candidate.Type,
+                                nodeType
+                            )
+                        )
                 )
-            )
                 .ToList()
             let dependent = HashSet[string](StringComparer.Ordinal)
             if forms.Count == 0 {
@@ -346,7 +346,8 @@ class RewriterClonePreservationAnalyzer : GSharpDiagnosticAnalyzer {
                     break
                 }
             }
-            if index < 0 || model.GetSymbolInfo(invocation, cancellationToken).Symbol is not FunctionSymbol target ||
+            if index < 0 ||
+                model.GetSymbolInfo(invocation, cancellationToken).Symbol is not FunctionSymbol target ||
                 index >= target.Parameters.Length {
                 return
             }

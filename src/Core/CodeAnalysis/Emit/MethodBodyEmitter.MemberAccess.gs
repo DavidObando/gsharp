@@ -514,7 +514,8 @@ internal partial class MethodBodyEmitter {
             // the write. The field is re-read through the address afterwards to
             // leave the assigned value as the expression result.
             let addressReceiver BoundExpression? = if fas.ReceiverExpression is BoundDereferenceExpression drefRecv &&
-                !BoundNodeForm.DeclaringType(fas).IsClass && TypeSymbol.IsUnmanagedPointer(drefRecv.Operand.Type) {
+                !BoundNodeForm.DeclaringType(fas).IsClass &&
+                TypeSymbol.IsUnmanagedPointer(drefRecv.Operand.Type) {
                 drefRecv.Operand
             } else {
                 default(BoundExpression?)
@@ -560,14 +561,14 @@ internal partial class MethodBodyEmitter {
                 exprDeclaringStruct
             ) &&
                 this
-                .outer
-                .userTokens
-                .TryResolveStructLetFieldCtorToken(
-                fieldContainer ?? exprDeclaringStruct,
-                fas.Field,
-                out var exprLetCtorHandle,
-                out var exprLetMarkerCount
-            ) {
+                    .outer
+                    .userTokens
+                    .TryResolveStructLetFieldCtorToken(
+                        fieldContainer ?? exprDeclaringStruct,
+                        fas.Field,
+                        out var exprLetCtorHandle,
+                        out var exprLetMarkerCount
+                    ) {
                 for var marker = 0; marker < exprLetMarkerCount; marker++ {
                     this.il.LoadConstantI4(0)
                 }
@@ -644,14 +645,14 @@ internal partial class MethodBodyEmitter {
         if fas.Field.IsReadOnly && !object.ReferenceEquals(fieldReceiver, this.structThisParameter) &&
             !MetadataTypeSymbolQueries.IsImportedAggregate(declaringStruct) &&
             this
-            .outer
-            .userTokens
-            .TryResolveStructLetFieldCtorToken(
-            fieldContainer ?? (fieldReceiver.Type as StructSymbol) ?? declaringStruct,
-            fas.Field,
-            out var letFieldCtorHandle,
-            out var letFieldMarkerCount
-        ) {
+                .outer
+                .userTokens
+                .TryResolveStructLetFieldCtorToken(
+                    fieldContainer ?? (fieldReceiver.Type as StructSymbol) ?? declaringStruct,
+                    fas.Field,
+                    out var letFieldCtorHandle,
+                    out var letFieldMarkerCount
+                ) {
             if !this.TryLoadVariableAddress(fieldReceiver) {
                 throw InvalidOperationException(
                     "Cannot take the address of variable '${fieldReceiver.Name}' for field assignment."
@@ -768,9 +769,9 @@ internal partial class MethodBodyEmitter {
                 getterHandle = handles.Getter!!
             } else if access.StructType is StructSymbol importedGetterContainer &&
                 (
-                MetadataTypeSymbolQueries.IsImportedAggregate(importedGetterContainer) ||
-                    access.Property.ImportedMember != nil
-            ) {
+                    MetadataTypeSymbolQueries.IsImportedAggregate(importedGetterContainer) ||
+                        access.Property.ImportedMember != nil
+                ) {
                 // Issue #2291: a property on an IMPORTED type (e.g. a C# record's
                 // auto-property) has no planned PropertyAccessorHandles entry —
                 // resolve its getter MethodRef directly off the imported CLR type.
@@ -946,13 +947,13 @@ internal partial class MethodBodyEmitter {
                 wantSetter: false
             ) ??
                 ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                constrainedProperty,
-                wantSetter: false,
-                nonPublic: true
-            ) ??
+                    constrainedProperty,
+                    wantSetter: false,
+                    nonPublic: true
+                ) ??
                 throw InvalidOperationException(
-                "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public getter."
-            )
+                    "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public getter."
+                )
             let constrainedReceiver = Invariant.Required(
                 access.Receiver,
                 "a constrained property access has a receiver",
@@ -983,9 +984,9 @@ internal partial class MethodBodyEmitter {
         if receiver != nil {
             let isReadOnlyAccess = access.Member is FieldInfo ||
                 (
-                access.Member is PropertyInfo{GetMethod: {} readGetter} &&
-                    this.outer.emitCtx.IsReadOnlyMethod(readGetter)
-            )
+                    access.Member is PropertyInfo{GetMethod: {} readGetter} &&
+                        this.outer.emitCtx.IsReadOnlyMethod(readGetter)
+                )
             this.EmitInstanceReceiver(receiver, isReadOnlyCall: isReadOnlyAccess)
         }
         // Issue #454: use IsValueTypeSymbol — same predicate that
@@ -1016,13 +1017,13 @@ internal partial class MethodBodyEmitter {
                 // then fall back to the non-public getter for inherited members.
                 let getter = ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(property, wantSetter: false) ??
                     ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                    property,
-                    wantSetter: false,
-                    nonPublic: true
-                ) ??
+                        property,
+                        wantSetter: false,
+                        nonPublic: true
+                    ) ??
                     throw InvalidOperationException(
-                    "Property '${property.DeclaringType?.FullName}.${property.Name}' has no accessible getter."
-                )
+                        "Property '${property.DeclaringType?.FullName}.${property.Name}' has no accessible getter."
+                    )
                 // Issue #671: when the receiver is a symbolic constructed
                 // generic (e.g. List[MyGs] with a user-defined type arg),
                 // route the getter through the receiver-aware overload so
@@ -1053,14 +1054,15 @@ internal partial class MethodBodyEmitter {
                         .outer
                         .memberRefs
                         .GetMethodEntityHandle(
-                        getter,
-                        Invariant.Required(
-                            receiver,
-                            "an instance property access has a receiver",
-                            expression: "receiver"
+                            getter,
+                            Invariant
+                                .Required(
+                                    receiver,
+                                    "an instance property access has a receiver",
+                                    expression: "receiver"
+                                )
+                                .Type
                         )
-                            .Type
-                    )
                 }
                 this.il.OpCode(
                     if isStatic || receiverIsValueType {
@@ -1089,14 +1091,19 @@ internal partial class MethodBodyEmitter {
                 // (the stack already holds the substituted `!!0`).
                 if !isStatic &&
                     this
-                    .outer
-                    .userTokens
-                    .TryGetSymbolicSubstitutedPropertyReturn(
-                    Invariant.Required(receiver, "an instance property access has a receiver", expression: "receiver")
-                        .Type,
-                    property,
-                    out _
-                ) {
+                        .outer
+                        .userTokens
+                        .TryGetSymbolicSubstitutedPropertyReturn(
+                            Invariant
+                                .Required(
+                                    receiver,
+                                    "an instance property access has a receiver",
+                                    expression: "receiver"
+                                )
+                                .Type,
+                            property,
+                            out _
+                        ) {
                     this.EmitNarrowingCastIfNeeded(access.EffectiveDeclaredType, access.NarrowedType)
                     break
                 }
@@ -1152,8 +1159,8 @@ internal partial class MethodBodyEmitter {
                 wantSetter: true
             ) ??
                 throw InvalidOperationException(
-                "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public setter."
-            )
+                    "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public setter."
+                )
             this.EmitConstrainedTypeParameterReceiver(
                 Invariant.Required(
                     assn.Receiver,
@@ -1185,13 +1192,13 @@ internal partial class MethodBodyEmitter {
                 // sample IL is unchanged).
                 let setter = ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(property, wantSetter: true) ??
                     ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                    property,
-                    wantSetter: true,
-                    nonPublic: true
-                ) ??
+                        property,
+                        wantSetter: true,
+                        nonPublic: true
+                    ) ??
                     throw InvalidOperationException(
-                    "Property '${property.DeclaringType?.FullName}.${property.Name}' has no public setter."
-                )
+                        "Property '${property.DeclaringType?.FullName}.${property.Name}' has no public setter."
+                    )
                 this.il.OpCode(
                     if isStatic || receiverIsValueType {
                         ILOpCode.Call
@@ -1250,13 +1257,13 @@ internal partial class MethodBodyEmitter {
                 wantSetter: false
             ) ??
                 ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                idx.Indexer,
-                wantSetter: false,
-                nonPublic: true
-            ) ??
+                    idx.Indexer,
+                    wantSetter: false,
+                    nonPublic: true
+                ) ??
                 throw InvalidOperationException(
-                "Indexer on '${idx.Indexer.DeclaringType?.FullName}' has no public getter."
-            )
+                    "Indexer on '${idx.Indexer.DeclaringType?.FullName}' has no public getter."
+                )
             let boxed = this.TryEmitBoxedTypeParameterReceiver(idx.Target, idx.ConstrainedInterfaceType)
             if !boxed {
                 this.EmitConstrainedTypeParameterReceiver(idx.Target)
@@ -1286,10 +1293,10 @@ internal partial class MethodBodyEmitter {
         // friend assembly's `internal` indexer accessor is callable here.
         let getter = ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(idx.Indexer, wantSetter: false) ??
             ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-            idx.Indexer,
-            wantSetter: false,
-            nonPublic: true
-        ) ??
+                idx.Indexer,
+                wantSetter: false,
+                nonPublic: true
+            ) ??
             throw InvalidOperationException("Indexer on '${idx.Indexer.DeclaringType?.FullName}' has no getter.")
         this.il.OpCode(this.InstanceAccessorOpCode(idx.Target))
         // Issue #671: route through the receiver-aware overload so the indexer
@@ -1361,13 +1368,13 @@ internal partial class MethodBodyEmitter {
                 wantSetter: false
             ) ??
                 ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                ixa.Indexer,
-                wantSetter: false,
-                nonPublic: true
-            ) ??
+                    ixa.Indexer,
+                    wantSetter: false,
+                    nonPublic: true
+                ) ??
                 throw InvalidOperationException(
-                "Indexer on '${ixa.Indexer.DeclaringType?.FullName}' has no setter or getter."
-            )
+                    "Indexer on '${ixa.Indexer.DeclaringType?.FullName}' has no setter or getter."
+                )
             let receiver = ixa.TargetExpression ?? BoundVariableExpression(nil, BoundNodeForm.VariableTarget(ixa))
             let tmp = this.indexAssignmentValueSlots[ixa]
             // store: <receiver-addr> <index...> get_Item(ref T) <value> dup stloc tmp stobj/stind
@@ -2145,23 +2152,23 @@ internal partial class MethodBodyEmitter {
     shared {
         private func GetEffectiveFieldType(access BoundFieldAccessExpression) TypeSymbol -> access.SubstitutedType ??
             (
-            if access.StructType is StructSymbol owner {
-                owner.SubstituteMemberType(access.Field.Type)!!
-            } else {
-                access.Field.Type
-            }
-        )
+                if access.StructType is StructSymbol owner {
+                    owner.SubstituteMemberType(access.Field.Type)!!
+                } else {
+                    access.Field.Type
+                }
+            )
 
         private func GetEffectivePropertyType(
             access BoundPropertyAccessExpression
         ) TypeSymbol -> access.SubstitutedType ??
             (
-            if access.StructType is StructSymbol owner {
-                owner.SubstituteMemberType(access.Property.Type)!!
-            } else {
-                access.Property.Type
-            }
-        )
+                if access.StructType is StructSymbol owner {
+                    owner.SubstituteMemberType(access.Property.Type)!!
+                } else {
+                    access.Property.Type
+                }
+            )
 
         // Issue #1254: when an inherited property is accessed through a (non-generic)
         // derived receiver but the property is declared on a generic base type, the

@@ -415,17 +415,17 @@ shared class CSharpProjectLoader {
                 .CurrentSolution
                 .Projects
                 .FirstOrDefault(
-                (p Project) -> !string.IsNullOrEmpty(p.FilePath) && string.Equals(
-                    Path.GetFullPath(p.FilePath!!),
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase
+                    (p Project) -> !string.IsNullOrEmpty(p.FilePath) && string.Equals(
+                        Path.GetFullPath(p.FilePath!!),
+                        fullPath,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
             if existing == nil {
                 try {
-                    await workspace.OpenProjectAsync(fullPath, cancellationToken: cancellationToken).ConfigureAwait(
-                        false
-                    )
+                    await workspace
+                        .OpenProjectAsync(fullPath, cancellationToken: cancellationToken)
+                        .ConfigureAwait(false)
                 } catch (ex Exception) when ex is not OperationCanceledException { }
             }
         }
@@ -434,12 +434,12 @@ shared class CSharpProjectLoader {
                 .CurrentSolution
                 .Projects
                 .FirstOrDefault(
-                (p Project) -> !string.IsNullOrEmpty(p.FilePath) && string.Equals(
-                    Path.GetFullPath(p.FilePath!!),
-                    fullPath,
-                    StringComparison.OrdinalIgnoreCase
+                    (p Project) -> !string.IsNullOrEmpty(p.FilePath) && string.Equals(
+                        Path.GetFullPath(p.FilePath!!),
+                        fullPath,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
             if project == nil {
                 result[fullPath] = Array.Empty[string]()
                 continue
@@ -476,9 +476,14 @@ shared class CSharpProjectLoader {
             throw ArgumentNullException("sources")
         }
         let parseOptions = CSharpParseOptions(LanguageVersion.Latest)
-        let trees = sources.Select(
-            (s(FileName string, Source string)) -> CSharpSyntaxTree.ParseText(s.Source, parseOptions, path: s.FileName)
-        )
+        let trees = sources
+            .Select(
+                (s(FileName string, Source string)) -> CSharpSyntaxTree.ParseText(
+                    s.Source,
+                    parseOptions,
+                    path: s.FileName
+                )
+            )
             .ToImmutableArray()
         let resolvedReferences = references ?? RuntimeReferences()
         let compilation = CSharpCompilation.Create(
@@ -897,10 +902,9 @@ shared class CSharpProjectLoader {
                     rawImport.Contains("@(", StringComparison.Ordinal) {
                     continue
                 }
-                let normalizedImport = rawImport.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                    '/',
-                    Path.DirectorySeparatorChar
-                )
+                let normalizedImport = rawImport
+                    .Replace('\\', Path.DirectorySeparatorChar)
+                    .Replace('/', Path.DirectorySeparatorChar)
                 let importPath = Path.GetFullPath(Path.Combine(currentFileDir, normalizedImport))
                 if !File.Exists(importPath) || !visitedFiles.Add(importPath) {
                     continue
@@ -931,12 +935,12 @@ shared class CSharpProjectLoader {
                     if branch.Name.LocalName.Equals("When", StringComparison.OrdinalIgnoreCase) {
                         if !matchedBranch &&
                             EvaluateMsbuildCondition(
-                            branch.Attribute(XName?("Condition")!!)?.Value,
-                            properties,
-                            currentFileDir,
-                            customItems,
-                            rootProjectDir
-                        ) {
+                                branch.Attribute(XName?("Condition")!!)?.Value,
+                                properties,
+                                currentFileDir,
+                                customItems,
+                                rootProjectDir
+                            ) {
                             matchedBranch = true
                             EvaluateXmlProjectContainer(
                                 branch,
@@ -1018,14 +1022,14 @@ shared class CSharpProjectLoader {
                         }
                         let refOutput = item.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value ??
                             item
-                            .Elements()
-                            .FirstOrDefault(
-                            (e XElement) -> e
-                                .Name
-                                .LocalName
-                                .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
-                        )
-                            ?.Value
+                                .Elements()
+                                .FirstOrDefault(
+                                    (e XElement) -> e
+                                        .Name
+                                        .LocalName
+                                        .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
+                                )
+                                ?.Value
                         if string.Equals(refOutput?.Trim(), "false", StringComparison.OrdinalIgnoreCase) {
                             continue
                         }
@@ -1089,10 +1093,10 @@ shared class CSharpProjectLoader {
                                         StringComparison.OrdinalIgnoreCase
                                     ) ||
                                         MatchesProjectReferenceSpec(
-                                        ResolveProjectReferencePath(existing, rootProjectDir),
-                                        trimmed,
-                                        rootProjectDir
-                                    )
+                                            ResolveProjectReferencePath(existing, rootProjectDir),
+                                            trimmed,
+                                            rootProjectDir
+                                        )
                                 )
                             }
                         }
@@ -1224,7 +1228,7 @@ shared class CSharpProjectLoader {
         return results
     }
 
-    private func ExpandWildcardSegments(currentDir string, segments[]string, index int, results List[string]) {
+    private func ExpandWildcardSegments(currentDir string, segments []string, index int, results List[string]) {
         if !Directory.Exists(currentDir) || index >= segments.Length {
             return
         }
@@ -1301,7 +1305,7 @@ shared class CSharpProjectLoader {
         }
     }
 
-    private func MatchPathSegments(pathSegs[]string, pIdx int, patSegs[]string, patIdx int) bool {
+    private func MatchPathSegments(pathSegs []string, pIdx int, patSegs []string, patIdx int) bool {
         if patIdx == patSegs.Length {
             return pIdx == pathSegs.Length
         }
@@ -1582,13 +1586,13 @@ shared class CSharpProjectLoader {
         let left = ParseConditionOperand(tokens, ref index, baseDir)
         if index < tokens.Count &&
             (
-            tokens[index].Item1 == "==" ||
-                tokens[index].Item1 == "!=" ||
-                tokens[index].Item1 == "<" ||
-                tokens[index].Item1 == "<=" ||
-                tokens[index].Item1 == ">" ||
-                tokens[index].Item1 == ">="
-        ) {
+                tokens[index].Item1 == "==" ||
+                    tokens[index].Item1 == "!=" ||
+                    tokens[index].Item1 == "<" ||
+                    tokens[index].Item1 == "<=" ||
+                    tokens[index].Item1 == ">" ||
+                    tokens[index].Item1 == ">="
+            ) {
             let op = tokens[index].Item1
             index += 1
             let right = ParseConditionOperand(tokens, ref index, baseDir)
@@ -1676,10 +1680,9 @@ shared class CSharpProjectLoader {
                 pathArg.Contains("@(", StringComparison.Ordinal) {
                 return "false"
             }
-            let normalized = pathArg.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                '/',
-                Path.DirectorySeparatorChar
-            )
+            let normalized = pathArg
+                .Replace('\\', Path.DirectorySeparatorChar)
+                .Replace('/', Path.DirectorySeparatorChar)
             let resolved = if string.IsNullOrEmpty(baseDir) {
                 Path.GetFullPath(normalized)
             } else {
@@ -1722,9 +1725,9 @@ shared class CSharpProjectLoader {
         }
         try {
             let document = XDocument.Load(projectPath)
-            for element in document.Descendants().Where(
-                (e XElement) -> e.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase)
-            ) {
+            for element in document
+                .Descendants()
+                .Where((e XElement) -> e.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase)) {
                 if !EvaluateSimpleMsbuildCondition(element.Attribute(XName?("Condition")!!)?.Value, configuration) {
                     continue
                 }
@@ -1733,10 +1736,9 @@ shared class CSharpProjectLoader {
                     rawPath.Contains("@(", StringComparison.Ordinal) {
                     continue
                 }
-                let normalized = rawPath.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                    '/',
-                    Path.DirectorySeparatorChar
-                )
+                let normalized = rawPath
+                    .Replace('\\', Path.DirectorySeparatorChar)
+                    .Replace('/', Path.DirectorySeparatorChar)
                 paths.Add(Path.GetFullPath(Path.Combine(projectDir, normalized)))
             }
         } catch (ex Exception) when ex is IOException || ex is XmlException || ex is UnauthorizedAccessException {
@@ -1954,14 +1956,12 @@ shared class CSharpProjectLoader {
         return Directory
             .EnumerateFiles(projectDirectory, "*.resx", SearchOption.AllDirectories)
             .Where(
-            (path string) -> {
-                let normalized = path.Replace('\\', '/')
-                return !normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) && !normalized.StartsWith(
-                    binPrefix,
-                    StringComparison.OrdinalIgnoreCase
-                )
-            }
-        )
+                (path string) -> {
+                    let normalized = path.Replace('\\', '/')
+                    return !normalized.StartsWith(objPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        !normalized.StartsWith(binPrefix, StringComparison.OrdinalIgnoreCase)
+                }
+            )
             .OrderBy((path string) -> path, StringComparer.OrdinalIgnoreCase)
             .ToImmutableArray()
     }
@@ -2016,11 +2016,11 @@ shared class CSharpProjectLoader {
         }
         if !includeAutoGenerated ||
             (
-            includedAutoGeneratedPaths != nil && !includedAutoGeneratedPaths.Contains(
-                Path.GetFullPath(filePath),
-                StringComparer.OrdinalIgnoreCase
-            )
-        ) {
+                includedAutoGeneratedPaths != nil && !includedAutoGeneratedPaths.Contains(
+                    Path.GetFullPath(filePath),
+                    StringComparer.OrdinalIgnoreCase
+                )
+            ) {
             return true
         }
         return false

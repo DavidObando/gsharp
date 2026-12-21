@@ -328,9 +328,8 @@ xs.Add(nil)`: 3}
             return compilation.GlobalScope.Diagnostics.AddRange(compilation.BoundProgram.Diagnostics)
         }
 
-        private func Errors(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] -> diagnostics.Where(
-            (diagnostic Diagnostic) -> diagnostic.IsError
-        )
+        private func Errors(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] -> diagnostics
+            .Where((diagnostic Diagnostic) -> diagnostic.IsError)
             .ToImmutableArray()
     }
 }

@@ -328,7 +328,7 @@ func ObjectNIntDefault(x object = nint(0)) {}`
             }
         }
 
-        private func EmitGSharp(source string, outputPath string, assemblyName string, references[]string) {
+        private func EmitGSharp(source string, outputPath string, assemblyName string, references []string) {
             using let resolver = ReferenceResolver.WithReferences(references)
             let compilation = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(source))){IsLibrary = true}
             let referenceDirectory = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(outputPath)!!, "ref"))
@@ -346,9 +346,8 @@ func ObjectNIntDefault(x object = nint(0)) {}`
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             if reference != nil {
                 references = references.Append(MetadataReference.CreateFromFile(reference))
             }

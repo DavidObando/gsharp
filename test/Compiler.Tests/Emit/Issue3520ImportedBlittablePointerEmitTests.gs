@@ -141,9 +141,8 @@ unsafe func ReadGeneric(value *GenericPair[string]) int32 -> 0`
             )
             Directory.CreateDirectory(Directory)
             FixturePath = Path.Combine(Directory, "Issue3520.Library.dll")
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "Issue3520.Library",
@@ -176,7 +175,7 @@ unsafe func ReadGeneric(value *GenericPair[string]) int32 -> 0`
     }
 
     shared {
-        private let UnsafeIlVerifyIgnored[]string = []string{
+        private let UnsafeIlVerifyIgnored []string = []string{
             "UnmanagedPointer",
             "StackUnexpected",
             "StackByRef",

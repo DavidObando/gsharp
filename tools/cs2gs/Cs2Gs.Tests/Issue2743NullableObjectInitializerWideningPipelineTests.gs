@@ -95,11 +95,12 @@ True
         let appResult = Assert.Single(result.Apps)
         let emitted = string.Join(
             Environment.NewLine,
-            Directory.GetFiles(
-                Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
-                "*.gs",
-                SearchOption.AllDirectories
-            )
+            Directory
+                .GetFiles(
+                    Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.Id)),
+                    "*.gs",
+                    SearchOption.AllDirectories
+                )
                 .Select(File.ReadAllText)
         )
         Assert.DoesNotContain("config.Value!!", emitted, StringComparison.Ordinal)

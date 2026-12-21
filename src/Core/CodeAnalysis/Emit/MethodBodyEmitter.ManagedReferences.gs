@@ -53,12 +53,12 @@ internal partial class MethodBodyEmitter {
         var fieldMethodToken EntityHandle
         if MethodBodyHandleQueries.ContainsHandleBackedMetadataSymbol(node.Type) &&
             MethodBodyHandleQueries.TryFindMetadataMethod(
-            node.Type,
-            "Field",
-            paramCount: -1,
-            requirePublicInstance: false,
-            out var mdFieldMethod
-        ) {
+                node.Type,
+                "Field",
+                paramCount: -1,
+                requirePublicInstance: false,
+                out var mdFieldMethod
+            ) {
             fieldMethodToken = this.GetMetadataTokenResolverFor(node.Type).ResolveMethodToken(mdFieldMethod, node.Type)
         } else {
             let keyClr = MetadataTypeSymbolQueries.GetRequiredReflectionType(

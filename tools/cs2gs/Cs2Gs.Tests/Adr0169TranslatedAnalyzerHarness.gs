@@ -70,7 +70,7 @@ public static class DiagnosticDescriptors
         let emitResult = project.Compilation.Emit(peStream)
         Assert.True(emitResult.Success, (`Roslyn control analyzer ` + "$analyzerTypeName" + ` should compile:
 `) + string
-                .Join(
+                    .Join(
                 "\n",
                 emitResult.Diagnostics.Where(
                     (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
@@ -159,7 +159,7 @@ public static class DiagnosticDescriptors
             let result = compilation.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
             Assert.True(result.Success, (`Translated ` + "$assemblyName" + ` should compile:
 `) + string
-                    .Join(
+                        .Join(
                     "\n",
                     result
                         .Diagnostics

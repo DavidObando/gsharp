@@ -333,9 +333,9 @@ internal partial class MethodBodyEmitter {
         // on a value-type or type-parameter receiver require constrained. + callvirt (ECMA-335 III.2.1).
         let requiresConstrained = receiverTypeSymbol.StripTopLevelPlatform() is TypeParameterSymbol ||
             (
-            receiverIsValueType &&
-                (methodDecl?.IsInterface == true || (method.IsVirtual && methodDecl?.IsValueTypeSafe() != true))
-        )
+                receiverIsValueType &&
+                    (methodDecl?.IsInterface == true || (method.IsVirtual && methodDecl?.IsValueTypeSafe() != true))
+            )
         if requiresConstrained {
             this.il.LoadLocalAddress(receiverSlot)
             this.il.OpCode(ILOpCode.Constrained)
@@ -482,7 +482,7 @@ internal partial class MethodBodyEmitter {
         }
 
         private func MatchesPublicKeyToken(
-            token[]uint8,
+            token []uint8,
             b0 uint8,
             b1 uint8,
             b2 uint8,

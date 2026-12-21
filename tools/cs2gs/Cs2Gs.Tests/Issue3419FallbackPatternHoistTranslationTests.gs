@@ -375,16 +375,16 @@ Console.WriteLine(C.Conditional(node))
 Console.WriteLine(C.Conditional(Node()))
 Console.WriteLine(C.Negated("open"))
 Console.WriteLine(C.Negated(1))`, string.Join(
-                Environment.NewLine,
-                "open!",
-                "none",
-                "open!",
-                "none",
-                "open!",
-                "none",
-                "open!",
-                "none"
-            ))
+                    Environment.NewLine,
+                    "open!",
+                    "none",
+                    "open!",
+                    "none",
+                    "open!",
+                    "none",
+                    "open!",
+                    "none"
+                ))
     }
 
     @Fact

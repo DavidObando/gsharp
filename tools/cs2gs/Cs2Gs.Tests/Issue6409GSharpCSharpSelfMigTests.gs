@@ -101,10 +101,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Unsafe.As[[]object?](messageArguments)",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "Unsafe.As[[]object?](messageArguments)",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -197,10 +197,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Task[HoverResult?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "Task[HoverResult?]",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -231,10 +231,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "KeyValuePair[string, object?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "KeyValuePair[string, object?]",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
@@ -363,12 +363,12 @@ public static class P
             ) -> {
                 Assert
                     .True(
-                    printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) || printed.Contains(
-                        "IEnumerable[System.Type?]",
-                        StringComparison.Ordinal
-                    ),
-                    "expected IEnumerable[Type?] in:\n" + printed
-                )
+                        printed.Contains("IEnumerable[Type?]", StringComparison.Ordinal) || printed.Contains(
+                            "IEnumerable[System.Type?]",
+                            StringComparison.Ordinal
+                        ),
+                        "expected IEnumerable[Type?] in:\n" + printed
+                    )
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 

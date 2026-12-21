@@ -65,11 +65,11 @@ internal class BlittableDetector {
     func IsUnmanagedCallbackValue(type TypeSymbol?) bool {
         return type != nil &&
             IsBlittableImpl(
-            type,
-            HashSet[TypeSymbol](ReferenceEqualityComparer.Instance),
-            unmanaged: false,
-            callback: true
-        )
+                type,
+                HashSet[TypeSymbol](ReferenceEqualityComparer.Instance),
+                unmanaged: false,
+                callback: true
+            )
     }
 
     internal func GetUnmanagedCallbackPositionError(
@@ -202,9 +202,9 @@ internal class BlittableDetector {
             }
             if openValClr.IsGenericTypeDefinition &&
                 (
-                openImported.TypeArguments.IsDefaultOrEmpty ||
-                    openImported.TypeArguments.Length != openValClr.GetGenericArguments().Length
-            ) {
+                    openImported.TypeArguments.IsDefaultOrEmpty ||
+                        openImported.TypeArguments.Length != openValClr.GetGenericArguments().Length
+                ) {
                 return false
             }
             return IsImportedValueType(openImported, openValClr, visiting, unmanaged: true)
@@ -362,12 +362,12 @@ internal class BlittableDetector {
                 type.IsByRef ||
                 type.IsGenericParameter ||
                 (
-                !unmanaged &&
-                    (
-                    type.ContainsGenericParameters ||
-                        (symbol is ImportedTypeSymbol imported && imported.HasTypeParameterArgument)
-                )
-            ) {
+                    !unmanaged &&
+                        (
+                            type.ContainsGenericParameters ||
+                                (symbol is ImportedTypeSymbol imported && imported.HasTypeParameterArgument)
+                        )
+                ) {
                 return false
             }
             if !unmanaged && !type.IsLayoutSequential && !type.IsExplicitLayout {
@@ -443,10 +443,10 @@ internal class BlittableDetector {
             }
             return type is StructSymbol{IsClass: false} ||
                 (
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) &&
-                    legacyClr is {IsValueType: true, IsPrimitive: false, IsEnum: false} &&
-                    type != TypeSymbol.Decimal
-            )
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var legacyClr) &&
+                        legacyClr is {IsValueType: true, IsPrimitive: false, IsEnum: false} &&
+                        type != TypeSymbol.Decimal
+                )
         }
 
         /// ADR-0122 §4 / issue #1034. Returns `true` when [`type`](paramref)
@@ -466,9 +466,12 @@ internal class BlittableDetector {
                 (type is MetadataTypeSymbol metaType && metaType.Kinds.IsValueType) ||
                 (type is ConstructedMetadataTypeSymbol constructed && constructed.Definition.Kinds.IsValueType) ||
                 (
-                type is not StructSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(type, out var pointeeClr) &&
-                    pointeeClr.IsValueType
-            )
+                    type is not StructSymbol && MetadataTypeSymbolQueries.TryGetLegacyClrType(
+                        type,
+                        out var pointeeClr
+                    ) &&
+                        pointeeClr.IsValueType
+                )
             if !isValueStruct {
                 return false
             }

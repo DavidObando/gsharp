@@ -303,7 +303,7 @@ class Worker : Parent {
     }
 
     shared {
-        private func BindErrors(source string, references ReferenceResolver? = nil)[]Diagnostic {
+        private func BindErrors(source string, references ReferenceResolver? = nil) []Diagnostic {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(references, tree)
             let program = Binder.BindProgram(compilation.GlobalScope, compilation.References)

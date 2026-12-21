@@ -43,11 +43,11 @@ open class Adr0223HermeticReferenceTests {
         let packAssemblies = resolver
             .Assemblies
             .Where(
-            (a Assembly) -> ReferenceResolver.TryGetAssemblyPath(a, out var path) && path.StartsWith(
-                packPrefix,
-                StringComparison.Ordinal
+                (a Assembly) -> ReferenceResolver.TryGetAssemblyPath(a, out var path) && path.StartsWith(
+                    packPrefix,
+                    StringComparison.Ordinal
+                )
             )
-        )
             .ToList()
         Assert.NotEmpty(packAssemblies)
         Assert.Contains(packAssemblies, (a Assembly) -> a.GetName().Name == "System.Runtime")

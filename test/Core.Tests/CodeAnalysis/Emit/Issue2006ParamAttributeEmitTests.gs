@@ -117,7 +117,8 @@ data struct Item(Maybe string?, Pair (Name string, Count int32)) {
         let names = (
             cast[ReadOnlyCollection[CustomAttributeTypedArgument]](Assert.Single(tupleNames.ConstructorArguments).Value)
         )
-            .Select((argument CustomAttributeTypedArgument) -> cast[string](argument.Value)).ToArray()
+            .Select((argument CustomAttributeTypedArgument) -> cast[string](argument.Value))
+            .ToArray()
         Assert.Equal([]string{"Name", "Count"}, names)
     }
 

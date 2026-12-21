@@ -181,9 +181,9 @@ internal shared class ByRefStorageMatching {
                 parameterStruct.Definition ?? parameterStruct
             ) &&
                 AreSameRuntimeElementSequence(
-                Conversion.GetEffectiveStructTypeArguments(storageStruct),
-                Conversion.GetEffectiveStructTypeArguments(parameterStruct)
-            )
+                    Conversion.GetEffectiveStructTypeArguments(storageStruct),
+                    Conversion.GetEffectiveStructTypeArguments(parameterStruct)
+                )
         }
         if bareStorage is InterfaceSymbol storageInterface && bareParameter is InterfaceSymbol parameterInterface {
             return object.ReferenceEquals(
@@ -191,9 +191,9 @@ internal shared class ByRefStorageMatching {
                 parameterInterface.Definition ?? parameterInterface
             ) &&
                 AreSameRuntimeElementSequence(
-                Conversion.GetEffectiveInterfaceTypeArguments(storageInterface),
-                Conversion.GetEffectiveInterfaceTypeArguments(parameterInterface)
-            )
+                    Conversion.GetEffectiveInterfaceTypeArguments(storageInterface),
+                    Conversion.GetEffectiveInterfaceTypeArguments(parameterInterface)
+                )
         }
         if bareStorage is DelegateTypeSymbol storageDelegate && bareParameter is DelegateTypeSymbol parameterDelegate {
             return object.ReferenceEquals(
@@ -239,10 +239,10 @@ internal shared class ByRefStorageMatching {
             out var storageSeqElement
         ) &&
             SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
-            bareParameter,
-            out var parameterSeqDef,
-            out var parameterSeqElement
-        ) {
+                bareParameter,
+                out var parameterSeqDef,
+                out var parameterSeqElement
+            ) {
             return ClrTypeUtilities.AreSame(storageSeqDef, parameterSeqDef) &&
                 IsSameRuntimeType(storageSeqElement, parameterSeqElement)
         }
@@ -253,11 +253,11 @@ internal shared class ByRefStorageMatching {
             out var storageChanConstructed
         ) &&
             ChannelTypeSymbol.TryGetChannelShape(
-            bareParameter,
-            out var parameterChanElement,
-            out var parameterChanDirection,
-            out var parameterChanConstructed
-        ) {
+                bareParameter,
+                out var parameterChanElement,
+                out var parameterChanDirection,
+                out var parameterChanConstructed
+            ) {
             return storageChanDirection == parameterChanDirection &&
                 storageChanConstructed == parameterChanConstructed &&
                 IsSameRuntimeType(storageChanElement, parameterChanElement)
@@ -410,11 +410,11 @@ internal shared class ByRefStorageMatching {
             if openDef.FullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true &&
                 typeSymbol is TupleTypeSymbol tuple &&
                 ReconstructReferenceTupleFromFlattenedElements(
-                clrType,
-                tuple.ElementTypes,
-                0,
-                preserveNominalArray
-            ) is {} reconstructed {
+                    clrType,
+                    tuple.ElementTypes,
+                    0,
+                    preserveNominalArray
+                ) is {} reconstructed {
                 return reconstructed
             }
             if openDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true &&

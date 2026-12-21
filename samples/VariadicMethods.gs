@@ -26,7 +26,7 @@ class Joiner {
 
 class Sequences {
     shared {
-        func Of[T](values ...T)[]T {
+        func Of[T](values ...T) []T {
             return values
         }
     }
@@ -45,7 +45,7 @@ interface IAdder {
 class Calc : IAdder { }
 
 class Tags {
-    var Values[]string
+    var Values []string
     init(vs ...string) {
         Values = vs
     }

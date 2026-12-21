@@ -85,9 +85,9 @@ func Run() {
             )
         }
         Assert.Equal(
-            assemblies[1].GetType("Imported.Source")!!.GetProperty("Property")!!.GetRequiredCustomModifiers().Select(
-                (t Type) -> t.FullName
-            ),
+            assemblies[1].GetType("Imported.Source")!!.GetProperty("Property")!!
+                .GetRequiredCustomModifiers()
+                .Select((t Type) -> t.FullName),
             source.GetProperty("Property")!!.GetRequiredCustomModifiers().Select((t Type) -> t.FullName)
         )
         let driver = CompileCSharp(`public static class Driver {
@@ -427,7 +427,8 @@ public class Box[T] {
 }`, directory, "Parity", Array.Empty[string](), reference)
         Assert.True(result.ExitCode == 0, result.Diagnostics)
         for assemblyPath in[]string{result.Path, reference} {
-            let paths = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(Path.PathSeparator)
+            let paths = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Append(assemblyPath)
             using let metadata = MetadataLoadContext(PathAssemblyResolver(paths))
             let assembly = metadata.LoadFromAssemblyPath(assemblyPath)
@@ -567,14 +568,14 @@ namespace Imported {
             references ...string
         ) CSharpCompilation -> CSharpCompilation
             .Create(
-            name,
-            []SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.CSharp13))},
-            (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
-                .Split(Path.PathSeparator)
-                .Concat(references)
-                .Select((p string) -> MetadataReference.CreateFromFile(p)),
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-        )
+                name,
+                []SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.CSharp13))},
+                (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                    .Split(Path.PathSeparator)
+                    .Concat(references)
+                    .Select((p string) -> MetadataReference.CreateFromFile(p)),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
 
         private func CompileCSharp(source string, directory string, name string, references ...string) string {
             let path = Path.Combine(directory, name + ".dll")
@@ -594,18 +595,18 @@ namespace Imported {
             Diagnostics string,
             Path string
         ) -> Issue4220ReadOnlyRefInteropTests.CompileResult(
-            source,
-            directory,
-            name,
-            references,
-            referenceOutputPath: nil
-        )
+                source,
+                directory,
+                name,
+                references,
+                referenceOutputPath: nil
+            )
 
         private func CompileResult(
             source string,
             directory string,
             name string,
-            references[]string,
+            references []string,
             referenceOutputPath string?
         )(ExitCode int32, Diagnostics string, Path string) {
             let sourcePath = Path.Combine(directory, name + ".gs")
@@ -620,12 +621,12 @@ namespace Imported {
                 let code = Program.Main(
                     []string{"/target:library", "/targetframework:net10.0", "/out:" + path, sourcePath}
                         .Concat(
-                        if referenceOutputPath == nil {
-                            Array.Empty[string]()
-                        } else {
-                            []string{"/refout:" + referenceOutputPath}
-                        }
-                    )
+                            if referenceOutputPath == nil {
+                                Array.Empty[string]()
+                            } else {
+                                []string{"/refout:" + referenceOutputPath}
+                            }
+                        )
                         .Concat(references.Select((r string) -> ("/reference:" + r)))
                         .ToArray()
                 )

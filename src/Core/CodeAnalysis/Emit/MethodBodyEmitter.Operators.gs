@@ -1857,12 +1857,9 @@ internal partial class MethodBodyEmitter {
                 )
             ) ||
                 (
-                ManagedReferenceTypes.IsDefinition(method.DeclaringType, out _) && ManagedReferenceTypes.TryGetElement(
-                    owner,
-                    out _,
-                    out _
-                )
-            ) {
+                    ManagedReferenceTypes.IsDefinition(method.DeclaringType, out _) &&
+                        ManagedReferenceTypes.TryGetElement(owner, out _, out _)
+                ) {
                 this.outer.memberRefs.GetMethodEntityHandle(method, owner)
             } else {
                 this.outer.memberRefs.GetMethodReference(method)
@@ -1924,8 +1921,9 @@ internal partial class MethodBodyEmitter {
 
         private func IsStringOrNullableStringEmit(type TypeSymbol) bool -> type == TypeSymbol.String ||
             (
-            type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying == TypeSymbol.String
-        ) ||
+                type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                    nullableUnderlying == TypeSymbol.String
+            ) ||
             (type.TryGetPlatformUnderlying(out var platformUnderlying) && platformUnderlying == TypeSymbol.String)
 
         /// Issue #831 / #2300: matches `T? == nil` / `T? != nil` AND bare

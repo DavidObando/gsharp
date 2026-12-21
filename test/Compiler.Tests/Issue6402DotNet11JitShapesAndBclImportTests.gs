@@ -776,7 +776,7 @@ public func Main() int32 {
             return "dotnet"
         }
 
-        private func LocateNet11ReferencePaths()[]string {
+        private func LocateNet11ReferencePaths() []string {
             let candidates = List[string]()
             let dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT")
             if !string.IsNullOrEmpty(dotnetRoot) {
@@ -798,10 +798,9 @@ public func Main() int32 {
                 if !Directory.Exists(packRoot) {
                     continue
                 }
-                for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                    (d string) -> d,
-                    StringComparer.Ordinal
-                ) {
+                for dir in Directory
+                    .GetDirectories(packRoot, "11.*")
+                    .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                     let refDir = Path.Combine(dir, "ref", "net11.0")
                     if Directory.Exists(refDir) {
                         return Directory.GetFiles(refDir, "*.dll")

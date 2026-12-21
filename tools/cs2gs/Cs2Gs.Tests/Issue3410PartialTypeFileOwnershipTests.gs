@@ -19,7 +19,7 @@ import Xunit
 open class Issue3410PartialTypeFileOwnershipTests {
     @Fact
     func StatementBinderParts_KeepMembersInDeclaringFiles_AndBindDeterministically() {
-        let files[](FileName string, Source string) = [](FileName string, Source string){("StatementBinder.Blocks.cs", `namespace Demo;
+        let files [](FileName string, Source string) = [](FileName string, Source string){("StatementBinder.Blocks.cs", `namespace Demo;
 
 internal sealed partial class StatementBinder
 {
@@ -62,11 +62,11 @@ internal sealed partial class StatementBinder
         let first = Translate(files)
         let second = Translate(files)
         Assert.Equal(first, second)
-        let blocks = first.Single(
-            (file(FileName string, Printed string)) -> file.FileName == "StatementBinder.Blocks.gs"
-        )
+        let blocks = first
+            .Single((file(FileName string, Printed string)) -> file.FileName == "StatementBinder.Blocks.gs")
             .Printed
-        let jumps = first.Single((file(FileName string, Printed string)) -> file.FileName == "StatementBinder.Jumps.gs")
+        let jumps = first
+            .Single((file(FileName string, Printed string)) -> file.FileName == "StatementBinder.Jumps.gs")
             .Printed
         Assert.Contains("partial class StatementBinder", blocks, StringComparison.Ordinal)
         Assert.Contains("shared {", blocks, StringComparison.Ordinal)

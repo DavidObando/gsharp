@@ -325,7 +325,7 @@ class Issue4631SdkPinTests : IDisposable {
             BindingFlags.NonPublic | BindingFlags.Static
         )
         Assert.NotNull(parse)
-        let parameters[]object? = []object? {args.ToArray(), false}
+        let parameters []object? = []object? {args.ToArray(), false}
         let result object? = parse!!.Invoke(nil, parameters)
         Assert.Null(result)
     }
@@ -662,11 +662,8 @@ class Issue4631SdkPinTests : IDisposable {
         File.WriteAllText(
             Path.Combine(itemDirectory, "Template.vstemplate"),
             "<VSTemplate xmlns=\"http://schemas.microsoft.com/developer/vstemplate/2005\" Type=\"Item\"><TemplateContent><ProjectItem>Item.gsproj</ProjectItem><ProjectItem>global.json</ProjectItem></TemplateContent></VSTemplate>"
-                .Replace("<ProjectItem>", "<ProjectItem>\n    ", StringComparison.Ordinal).Replace(
-                "</ProjectItem>",
-                "\n  </ProjectItem>",
-                StringComparison.Ordinal
-            )
+                .Replace("<ProjectItem>", "<ProjectItem>\n    ", StringComparison.Ordinal)
+                .Replace("</ProjectItem>", "\n  </ProjectItem>", StringComparison.Ordinal)
         )
         File.WriteAllText(Path.Combine(itemDirectory, "Item.gsproj"), templateXml)
         File.WriteAllText(Path.Combine(itemDirectory, "global.json"), templateGlobalJson)

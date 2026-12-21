@@ -374,9 +374,9 @@ shared class BaseCallForwarderRewriter {
                 .OverloadResolution
                 .OverloadResolver
                 .SeedFixedOwnerTypeParameters(
-                (method.ContainingType as InterfaceSymbol) ?? targetInterface,
-                substitution
-            )
+                    (method.ContainingType as InterfaceSymbol) ?? targetInterface,
+                    substitution
+                )
             let typeParameters = CloneMethodTypeParameters(method.TypeParameters, substitution)
             let Substitute = func (type TypeSymbol) TypeSymbol {
                 return if substitution.Count == 0 {

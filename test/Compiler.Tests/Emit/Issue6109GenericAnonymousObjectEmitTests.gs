@@ -20,7 +20,7 @@ import Xunit
 /// local functions or nested generic enclosing scopes must reify their synthesized
 /// backing types over those type parameters so emitted metadata is valid and verifiable.
 open class Issue6109GenericAnonymousObjectEmitTests {
-    private data struct AnonTypeInfo(Name string, Params[]string)
+    private data struct AnonTypeInfo(Name string, Params []string)
 
     @Fact
     func GenericLocal_AnonymousObject_ExactRepro_AndInstantiations() {
@@ -251,8 +251,10 @@ func Main() {}
                     let gpNames = typeDef
                         .GetGenericParameters()
                         .Select(
-                        (gpHandle GenericParameterHandle) -> reader.GetString(reader.GetGenericParameter(gpHandle).Name)
-                    )
+                            (gpHandle GenericParameterHandle) -> reader.GetString(
+                                reader.GetGenericParameter(gpHandle).Name
+                            )
+                        )
                         .ToArray()
                     result.Add(AnonTypeInfo(name, gpNames))
                 }

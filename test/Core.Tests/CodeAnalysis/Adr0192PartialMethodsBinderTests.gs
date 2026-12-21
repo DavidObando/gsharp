@@ -1526,7 +1526,7 @@ partial class A {
     ` + "$part" + `
 }
 `), "A2.gs"))
-        let Shape = func (ds IReadOnlyList[Diagnostic])[]string {
+        let Shape = func (ds IReadOnlyList[Diagnostic]) []string {
             return ds
                 .Where((d Diagnostic) -> d.IsError)
                 .Select((d Diagnostic) -> (d.Id + "|" + d.Message))
@@ -1731,7 +1731,7 @@ data struct Url(Owner string) {
         // ─────────────────────────────────────────────────────────────────────────
         // Helpers
         // ─────────────────────────────────────────────────────────────────────────
-        private func NonEmptyLines(output string)[]string -> output
+        private func NonEmptyLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
@@ -1746,13 +1746,13 @@ data struct Url(Owner string) {
             return Compilation(tree){IsLibrary = true}.Emit(peStream).Diagnostics.ToArray()
         }
 
-        private func EmitDiagnostics(trees[]SyntaxTree) IReadOnlyList[Diagnostic] {
+        private func EmitDiagnostics(trees []SyntaxTree) IReadOnlyList[Diagnostic] {
             using let peStream = MemoryStream()
             return Compilation(trees){IsLibrary = true}.Emit(peStream).Diagnostics.ToArray()
         }
 
         /// Emits [`trees`](paramref) and returns the produced XML documentation file's text.
-        private func EmitDocXml(trees[]SyntaxTree, assemblyName string) string {
+        private func EmitDocXml(trees []SyntaxTree, assemblyName string) string {
             let compilation = Compilation(trees){IsLibrary = true}
             using let peStream = MemoryStream()
             using let docStream = MemoryStream()
@@ -1762,7 +1762,7 @@ data struct Url(Owner string) {
         }
 
         /// Emits [`source`](paramref) and returns the method names on [`typeName`](paramref)'s TypeDef.
-        private func EmittedMethodNames(source string, typeName string)[]string {
+        private func EmittedMethodNames(source string, typeName string) []string {
             using let peStream = MemoryStream()
             let result = Compilation(SyntaxTree.Parse(SourceText.From(source, "Test.gs"))){IsLibrary = true}.Emit(
                 peStream
@@ -1784,8 +1784,8 @@ data struct Url(Owner string) {
             return typeDef
                 .GetMethods()
                 .Select(
-                (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name)
-            )
+                    (handle MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(handle).Name)
+                )
                 .ToArray()
         }
 
@@ -1821,7 +1821,7 @@ data struct Url(Owner string) {
             contextName string
         ) string -> CompileLoadInvokeCaptureStdout([]SyntaxTree{SyntaxTree.Parse(SourceText.From(source))}, contextName)
 
-        private func CompileLoadInvokeCaptureStdout(trees[]SyntaxTree, contextName string) string {
+        private func CompileLoadInvokeCaptureStdout(trees []SyntaxTree, contextName string) string {
             using let peStream = MemoryStream()
             let compilation = Compilation(trees)
             let result = compilation.Emit(peStream)

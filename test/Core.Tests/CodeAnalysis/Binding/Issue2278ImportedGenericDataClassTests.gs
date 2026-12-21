@@ -140,10 +140,9 @@ func Main() {
         let result = consumer.Emit(peStream, pdbStream: nil, refStream: nil, assemblyName: "Geometry.Runner")
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         let output = LoadInvokeCaptureStdout(peStream, libraryPath, "Issue2278-Runner")
-        let lines = output.ReplaceLineEndings(Environment.NewLine).Split(
-            Environment.NewLine,
-            StringSplitOptions.RemoveEmptyEntries
-        )
+        let lines = output
+            .ReplaceLineEndings(Environment.NewLine)
+            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
         Assert.Equal([]string{"1", "99", "1", "hi", "1", "bye"}, lines)
     }
 

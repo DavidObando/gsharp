@@ -353,7 +353,10 @@ class Issue1483DualMapFixture : IDictionary[int32, int32], IReadOnlyDictionary[s
         throw NotImplementedException()
     }
 
-    private func (ICollection[KeyValuePair[int32, int32]]) CopyTo(array[]KeyValuePair[int32, int32], arrayIndex int32) {
+    private func (ICollection[KeyValuePair[int32, int32]]) CopyTo(
+        array []KeyValuePair[int32, int32],
+        arrayIndex int32
+    ) {
         throw NotImplementedException()
     }
 

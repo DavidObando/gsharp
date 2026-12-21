@@ -146,7 +146,7 @@ Console.WriteLine(box.Value)`)
     }
 
     shared {
-        private func Errors(source string)[]Diagnostic -> EmittedOracle
+        private func Errors(source string) []Diagnostic -> EmittedOracle
             .Evaluate(source)
             .Diagnostics
             .Where((diagnostic Diagnostic) -> diagnostic.IsError)

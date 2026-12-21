@@ -28,7 +28,7 @@ internal shared class CaptureTestOracleCommand {
     /// Parses the arguments and captures the oracles.
     /// @param args The arguments following the verb.
     /// @returns 0 when every oracle was captured, 1 when any failed or on usage errors.
-    internal func Run(args[]string) int32 {
+    internal func Run(args []string) int32 {
         try {
             return RunCore(args)
         } catch (ex ArgumentException) {
@@ -38,7 +38,7 @@ internal shared class CaptureTestOracleCommand {
         }
     }
 
-    private func RunCore(args[]string) int32 {
+    private func RunCore(args []string) int32 {
         var corpus string? = nil
         var outDir string? = nil
         var config = "Release"
@@ -101,11 +101,11 @@ internal shared class CaptureTestOracleCommand {
         let testApps IReadOnlyList[CorpusApp] = apps
             .Where((app CorpusApp) -> appIds.Count == 0 || appIds.Contains(app.Id, StringComparer.Ordinal))
             .Where(
-            (app CorpusApp) -> TestParityStage.IsMirroredTestProject(
-                EvaluatedIsTestProject(manifests, app.Id),
-                app.ProjectPath
+                (app CorpusApp) -> TestParityStage.IsMirroredTestProject(
+                    EvaluatedIsTestProject(manifests, app.Id),
+                    app.ProjectPath
+                )
             )
-        )
             .OrderBy((app CorpusApp) -> app.Id, StringComparer.Ordinal)
             .ToList()
         if testApps.Count == 0 && appIds.Count == 0 {
@@ -158,12 +158,12 @@ internal shared class CaptureTestOracleCommand {
             if built.ExitCode != 0 || built.TimedOut {
                 return "the C# build failed (exit " + built.ExitCode.ToString(CultureInfo.InvariantCulture) +
                     (
-                    if built.TimedOut {
-                        ", timed out"
-                    } else {
-                        string.Empty
-                    }
-                ) +
+                        if built.TimedOut {
+                            ", timed out"
+                        } else {
+                            string.Empty
+                        }
+                    ) +
                     "):\n" +
                     Tail(built.Output)
             }
@@ -188,12 +188,12 @@ internal shared class CaptureTestOracleCommand {
         if listed.ExitCode != 0 || listed.TimedOut {
             return "`dotnet test --list-tests` failed (exit " + listed.ExitCode.ToString(CultureInfo.InvariantCulture) +
                 (
-                if listed.TimedOut {
-                    ", timed out"
-                } else {
-                    string.Empty
-                }
-            ) +
+                    if listed.TimedOut {
+                        ", timed out"
+                    } else {
+                        string.Empty
+                    }
+                ) +
                 "):\n" +
                 Tail(listed.Output)
         }
@@ -232,7 +232,7 @@ internal shared class CaptureTestOracleCommand {
         }
     }
 
-    private func Next(args[]string, ref index int32, flag string) string {
+    private func Next(args []string, ref index int32, flag string) string {
         if index + 1 >= args.Length {
             throw ArgumentException("option '$flag' requires a value.")
         }

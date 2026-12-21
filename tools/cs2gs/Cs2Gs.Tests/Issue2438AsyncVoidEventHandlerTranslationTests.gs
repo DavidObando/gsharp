@@ -439,10 +439,9 @@ namespace Demo
     }
 }`)
         let stdout = CompileAndRun(printed, "AudibleClient().Fire()")
-        let lines = stdout.Trim().Split(
-            Environment.NewLine,
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-        )
+        let lines = stdout
+            .Trim()
+            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         // `Fire` returns (and prints "fire-returned") BEFORE the awaited
         // continuation inside the handler completes (proves the handler call
         // itself is synchronous/void, matching real async-void dispatch).

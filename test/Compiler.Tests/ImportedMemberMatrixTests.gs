@@ -3220,7 +3220,7 @@ stderr:
             target string,
             references IReadOnlyCollection[string],
             srcPath string
-        )[]string {
+        ) []string {
             let args = List[string]{
                 "/out:" + outPath,
                 "/target:" + target,
@@ -3234,7 +3234,7 @@ stderr:
             return args.ToArray()
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Diagnostics string) {
+        private func RunCompiler(args []string)(ExitCode int32, Diagnostics string) {
             using let stdout = StringWriter()
             using let stderr = StringWriter()
             let previousOut = Console.Out
@@ -3266,7 +3266,7 @@ stderr:
             return dll
         }
 
-        private func CompileCsLibraryBytes(source string, assemblyName string)[]uint8 {
+        private func CompileCsLibraryBytes(source string, assemblyName string) []uint8 {
             let parseOptions = CSharpParseOptions(LanguageVersion.Latest)
             let tree = CSharpSyntaxTree.ParseText(source, parseOptions)
             let compilation = CSharpCompilation.Create(
@@ -3296,7 +3296,7 @@ stderr:
 
         private func TrustedPlatformAssemblies() IReadOnlyList[string] -> CachedTrustedPlatformAssemblies.Value
 
-        private func BuildTrustedPlatformAssemblies()[]string {
+        private func BuildTrustedPlatformAssemblies() []string {
             let tpa string? = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
             if string.IsNullOrEmpty(tpa) {
                 return Array.Empty[string]()

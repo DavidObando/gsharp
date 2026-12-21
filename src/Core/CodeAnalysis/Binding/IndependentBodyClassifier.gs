@@ -94,25 +94,25 @@ internal class IndependentBodyClassifier {
             case ReturnStatementSyntax ret {
                 return !ret.IsRefReturn &&
                     (
-                    if ret.Expression is {} expression {
-                        ExpressionType(expression, locals) == returnType
-                    } else {
-                        returnType == TypeSymbol.Void
-                    }
-                )
+                        if ret.Expression is {} expression {
+                            ExpressionType(expression, locals) == returnType
+                        } else {
+                            returnType == TypeSymbol.Void
+                        }
+                    )
             }
             case IfStatementSyntax conditional {
                 return conditional.Initializer == nil &&
                     ExpressionType(conditional.Condition, locals) == TypeSymbol.Bool &&
                     VisitStatement(conditional.ThenStatement, Dictionary[string, TypeSymbol](locals), returnType) &&
                     (
-                    conditional.ElseClause == nil ||
-                        VisitStatement(
-                        conditional.ElseClause.ElseStatement,
-                        Dictionary[string, TypeSymbol](locals),
-                        returnType
+                        conditional.ElseClause == nil ||
+                            VisitStatement(
+                                conditional.ElseClause.ElseStatement,
+                                Dictionary[string, TypeSymbol](locals),
+                                returnType
+                            )
                     )
-                )
             }
             case WhileStatementSyntax loop {
                 return ExpressionType(loop.Condition, locals) == TypeSymbol.Bool &&
@@ -231,11 +231,9 @@ internal class IndependentBodyClassifier {
                 }
                 if currentFunction?.StaticOwnerType is StructSymbol ownerType &&
                     (
-                    !ownerType.TypeParameters.IsDefaultOrEmpty || !StructSymbol.CollectEnclosingTypeParameters(
-                        ownerType
-                    )
-                        .IsDefaultOrEmpty
-                ) {
+                        !ownerType.TypeParameters.IsDefaultOrEmpty ||
+                            !StructSymbol.CollectEnclosingTypeParameters(ownerType).IsDefaultOrEmpty
+                    ) {
                     return nil
                 }
                 let name = owner.IdentifierToken.ValueText

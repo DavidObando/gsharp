@@ -151,7 +151,7 @@ stderr:
             }
         }
 
-        private func ReadMethodIl(assemblyPath string, methodName string)[]uint8 {
+        private func ReadMethodIl(assemblyPath string, methodName string) []uint8 {
             using let stream = File.OpenRead(assemblyPath)
             using let peReader = PEReader(stream)
             let metadata = peReader.GetMetadataReader()

@@ -69,12 +69,12 @@ internal class MetadataMethodInType {
         methodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         context CompilationImportContext? = nil
     ) MetadataMethodSignature -> MetadataTypeSubstitution.SubstituteMethodSignature(
-        set,
-        Method,
-        DeclaringTypeArguments,
-        methodTypeArguments,
-        context
-    )
+            set,
+            Method,
+            DeclaringTypeArguments,
+            methodTypeArguments,
+            context
+        )
 }
 
 /// Handle-backed equivalent of `System.Reflection.InterfaceMapping` (ADR-0209 Q5, Q11).
@@ -1030,12 +1030,12 @@ internal shared class MetadataOverrideSlots {
             MetadataAssignability.IsReferenceTypeForVariance(set, baseReturnCore, effectiveContext) &&
             MetadataAssignability.IsReferenceTypeForVariance(set, derivedReturnCore, effectiveContext) &&
             MetadataAssignability.IsAssignableTo(
-            set,
-            derivedReturnCore,
-            baseReturnCore,
-            effectiveContext,
-            allowNullableLift: false
-        ) {
+                set,
+                derivedReturnCore,
+                baseReturnCore,
+                effectiveContext,
+                allowNullableLift: false
+            ) {
             if checkCustomModifiers &&
                 !SameCovariantReturnModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, effectiveContext) {
                 return MetadataOverrideVerificationResult.Fail(
@@ -1308,16 +1308,17 @@ internal shared class MetadataOverrideSlots {
                         )
                         if SignaturesMatchExact(set, slotSig, candSig, slotContext) &&
                             (
-                            slotArity == 0 || VerifyGenericOverrideConstraints(
-                                set,
-                                interfaceType,
-                                slot,
-                                currentType,
-                                candidate,
-                                canonicalArgs,
-                                slotContext
-                            ).Succeeded
-                        ) {
+                                slotArity == 0 ||
+                                    VerifyGenericOverrideConstraints(
+                                        set,
+                                        interfaceType,
+                                        slot,
+                                        currentType,
+                                        candidate,
+                                        canonicalArgs,
+                                        slotContext
+                                    ).Succeeded
+                            ) {
                             resolvedBody = candidate
                             break
                         }
@@ -2093,12 +2094,12 @@ internal shared class MetadataOverrideSlots {
             // A base reference-class bound (e.g. `where T : Stream`) already proves reference type, so derived `where T : class` is not stricter.
             let baseProvesReference = (baseAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
                 (
-                i < canonicalArgs.Length && MetadataAssignability.IsReferenceTypeForVariance(
-                    set,
-                    canonicalArgs[i],
-                    context
+                    i < canonicalArgs.Length && MetadataAssignability.IsReferenceTypeForVariance(
+                        set,
+                        canonicalArgs[i],
+                        context
+                    )
                 )
-            )
             let baseGpHandle = FindMethodGenericParameterHandle(baseMethod, i)
             let derivedGpHandle = FindMethodGenericParameterHandle(derivedMethod, i)
             let baseProvesNotNull = MethodParameterProvesNotNull(
@@ -2325,11 +2326,12 @@ internal shared class MetadataOverrideSlots {
             if idx < rawConstraints.Length {
                 let bound = MetadataModifiers.Strip(rawConstraints[idx])
                 if MetadataTypeSubstitution.TryGetSpecialType(set, bound) != SpecialType.ValueType {
-                    let rowState = MetadataNullability.ApplyPosition(
-                        set,
-                        TypeSymbol.Object,
-                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
-                    )
+                    let rowState = MetadataNullability
+                        .ApplyPosition(
+                            set,
+                            TypeSymbol.Object,
+                            MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                        )
                         .State
                     // For dependent type-parameter bounds (`where U : T`), skip explicitly nullable bounds (`where U : T?`),
                     // and otherwise follow the referenced parameter's own constraint evidence (cycle-guarded).
@@ -2345,15 +2347,15 @@ internal shared class MetadataOverrideSlots {
                                 let seen = visitedOrdinals ?? HashSet[int32](){ordinal}
                                 if seen.Add(depOrdinal) &&
                                     MethodParameterProvesNotNull(
-                                    set,
-                                    method,
-                                    FindMethodGenericParameterHandle(method, depOrdinal),
-                                    depOrdinal,
-                                    methodParams.Attributes[depOrdinal],
-                                    methodParams.Constraints[depOrdinal],
-                                    context,
-                                    seen
-                                ) {
+                                        set,
+                                        method,
+                                        FindMethodGenericParameterHandle(method, depOrdinal),
+                                        depOrdinal,
+                                        methodParams.Attributes[depOrdinal],
+                                        methodParams.Constraints[depOrdinal],
+                                        context,
+                                        seen
+                                    ) {
                                     return true
                                 }
                             }
@@ -2669,13 +2671,17 @@ internal shared class MetadataOverrideSlots {
         if baseNode.Children.Length == 1 &&
             derivedNode.Children.Length == 1 &&
             (
-            (TryGetVectorElementType(a, out _) && TryGetVectorElementType(b, out _)) ||
-                (a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb && rra.Rank == rrb.Rank) ||
-                (
-                MetadataAssignability.TryGetValueNullableUnderlying(set, a, out _) &&
-                    MetadataAssignability.TryGetValueNullableUnderlying(set, b, out _)
-            )
-        ) {
+                (TryGetVectorElementType(a, out _) && TryGetVectorElementType(b, out _)) ||
+                    (
+                        a is RectangularArrayTypeSymbol rra &&
+                            b is RectangularArrayTypeSymbol rrb &&
+                            rra.Rank == rrb.Rank
+                    ) ||
+                    (
+                        MetadataAssignability.TryGetValueNullableUnderlying(set, a, out _) &&
+                            MetadataAssignability.TryGetValueNullableUnderlying(set, b, out _)
+                    )
+            ) {
             return AnnotatedConstraintSatisfies(
                 set,
                 baseNode.Children[0],
@@ -2929,11 +2935,12 @@ internal shared class MetadataOverrideSlots {
                     bound,
                     context
                 ) {
-                    let state = MetadataNullability.ApplyPosition(
-                        set,
-                        TypeSymbol.Object,
-                        MetadataNullability.ReadFlags(module, constraintHandle, holders)
-                    )
+                    let state = MetadataNullability
+                        .ApplyPosition(
+                            set,
+                            TypeSymbol.Object,
+                            MetadataNullability.ReadFlags(module, constraintHandle, holders)
+                        )
                         .State
                     if state == ClrNullabilityState.Oblivious {
                         return true

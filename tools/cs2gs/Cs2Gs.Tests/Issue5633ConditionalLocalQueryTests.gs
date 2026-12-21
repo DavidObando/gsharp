@@ -597,13 +597,15 @@ public static class P {
         let local = Assert.IsAssignableFrom[ILocalSymbol](document.SemanticModel.GetDeclaredSymbol(declaration))
         Assert.Equal(
             writesRoot,
-            root.DescendantNodes().Any(
-                (node SyntaxNode) -> CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(
-                    node,
-                    local,
-                    document.SemanticModel
+            root
+                .DescendantNodes()
+                .Any(
+                    (node SyntaxNode) -> CSharpToGSharpTranslator.SyntaxNodeWritesSymbol(
+                        node,
+                        local,
+                        document.SemanticModel
+                    )
                 )
-            )
         )
         let printed = this.TranslateWithinBound(source, enabled: true, measureWork: true)
         Assert.Contains("${if writesRoot { "var" } else { "let" }} root", printed)
@@ -758,12 +760,12 @@ namespace Demo
             "static Node Chain(Node${if enabled && widened { "?" } else { "" }} p, bool flag) {\n" +
             body.ToString() +
             (
-            if deconstruct {
-                "var (end, code) = x24; return end;"
-            } else {
-                "var result = First(x24); return result;"
-            }
-        ) +
+                if deconstruct {
+                    "var (end, code) = x24; return end;"
+                } else {
+                    "var result = First(x24); return result;"
+                }
+            ) +
             "\n} } }"
         let printed = this.TranslateWithinBound(source, enabled)
         Assert.Contains("var x24 = if flag { x23 } else { x23 }\n", printed)
@@ -929,10 +931,9 @@ namespace Demo
         TranslationTestValidation.AssertBinds(printed)
         LocalFunctionHoistTranslationTests.CompileAndRun(printed, "System.Console.WriteLine(P.Run(\"value\"))", "True")
         let supported = this.TranslateWithinBound(
-            source.Replace("Run<T>(T replacement)", "Run<T>(T replacement) where T : class").Replace(
-                "var pair = (replacement, 0);",
-                "(T?, int) pair = (replacement, 0);"
-            ),
+            source
+                .Replace("Run<T>(T replacement)", "Run<T>(T replacement) where T : class")
+                .Replace("var pair = (replacement, 0);", "(T?, int) pair = (replacement, 0);"),
             enabled: true
         )
         Assert.Contains("let (captured, _) = pair", supported)
@@ -1073,7 +1074,8 @@ namespace Demo
         Assert.DoesNotContain("T?", printed, StringComparison.Ordinal)
         TranslationTestValidation.AssertBinds(printed)
         let supported = this.TranslateWithinBound(
-            source.Replace("Loop<T>(T replacement, bool again)", "Loop<T>(T replacement, bool again) where T : class")
+            source
+                .Replace("Loop<T>(T replacement, bool again)", "Loop<T>(T replacement, bool again) where T : class")
                 .Replace("Jump<T>(T replacement, bool again)", "Jump<T>(T replacement, bool again) where T : class"),
             enabled: true
         )
@@ -1115,12 +1117,12 @@ namespace Demo
                 .Compilation
                 .Options
                 .WithNullableContextOptions(
-                if enabled {
-                    NullableContextOptions.Enable
-                } else {
-                    NullableContextOptions.Disable
-                }
-            )
+                    if enabled {
+                        NullableContextOptions.Enable
+                    } else {
+                        NullableContextOptions.Disable
+                    }
+                )
         )
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),

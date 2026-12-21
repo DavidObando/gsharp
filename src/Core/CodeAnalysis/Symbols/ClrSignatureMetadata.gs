@@ -187,7 +187,7 @@ internal shared class ClrSignatureMetadata {
                 declares = true
                 return true
             }
-            var inherited[]Type
+            var inherited []Type
             try {
                 inherited = iface.GetInterfaces()
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is NotSupportedException {
@@ -468,7 +468,7 @@ internal shared class ClrSignatureMetadata {
         }
     }
 
-    private func CollectMethodImplCandidateTypes(declaringType Type)[]Type {
+    private func CollectMethodImplCandidateTypes(declaringType Type) []Type {
         let candidates = List[Type]()
         let AddUnique = func (type Type) {
             for existing in candidates {
@@ -507,7 +507,7 @@ internal shared class ClrSignatureMetadata {
         handle EntityHandle,
         declaringType Type,
         typeMatcher SignatureMatcher,
-        candidateTypes[]Type
+        candidateTypes []Type
     ) MethodInfo? {
         const flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
         BindingFlags.DeclaredOnly
@@ -572,7 +572,7 @@ internal shared class ClrSignatureMetadata {
                         } else {
                             0
                         }
-                        var openParams[]ParameterInfo
+                        var openParams []ParameterInfo
                         try {
                             openParams = openCandidate.GetParameters()
                         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -626,7 +626,7 @@ internal shared class ClrSignatureMetadata {
         } else {
             0
         }
-        var methodParams[]ParameterInfo
+        var methodParams []ParameterInfo
         try {
             methodParams = method.GetParameters()
         } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -675,7 +675,7 @@ internal shared class ClrSignatureMetadata {
                 if candidateArity != methodArity {
                     continue
                 }
-                var candidateParams[]ParameterInfo
+                var candidateParams []ParameterInfo
                 try {
                     candidateParams = candidate.GetParameters()
                 } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
@@ -1091,7 +1091,7 @@ internal shared class ClrSignatureMetadata {
         reader MetadataReader,
         handle EntityHandle,
         matcher SignatureMatcher,
-        candidates[]Type
+        candidates []Type
     ) Type? {
         let predicate = switch handle.Kind {
             case HandleKind.TypeSpecification:
@@ -1111,7 +1111,7 @@ internal shared class ClrSignatureMetadata {
         }
     }
 
-    private func Match(reader MetadataReader, handle EntityHandle, matcher SignatureMatcher, candidates[]Type) Type {
+    private func Match(reader MetadataReader, handle EntityHandle, matcher SignatureMatcher, candidates []Type) Type {
         let predicate = switch handle.Kind {
             case HandleKind.TypeSpecification:
             reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle)).DecodeSignature(matcher, default(object))
@@ -1347,8 +1347,8 @@ internal shared class ClrSignatureMetadata {
     private class SignatureMatcher : ISignatureTypeProvider[Func[Type, bool], object] {
         private let origin Assembly
         private let coreAssembly Assembly?
-        private let typeArguments[]Type
-        private let methodArguments[]Type
+        private let typeArguments []Type
+        private let methodArguments []Type
         private let requireExactModifiers bool
         private let modified System
             .Collections
@@ -1395,8 +1395,8 @@ internal shared class ClrSignatureMetadata {
                 if object.ReferenceEquals(actual, actual.UnderlyingSystemType) {
                     return true
                 }
-                return actual.GetRequiredCustomModifiers().Length == 0 && actual.GetOptionalCustomModifiers()
-                    .Length == 0
+                return actual.GetRequiredCustomModifiers().Length == 0 &&
+                    actual.GetOptionalCustomModifiers().Length == 0
             }
             modified[result] = (core, ImmutableArray[Func[Type, bool]].Empty, ImmutableArray[Func[Type, bool]].Empty)
             return result
@@ -1583,7 +1583,7 @@ internal shared class ClrSignatureMetadata {
             return result
         }
 
-        private func ModifiersMatch(expected ImmutableArray[Func[Type, bool]], actual[]Type) bool {
+        private func ModifiersMatch(expected ImmutableArray[Func[Type, bool]], actual []Type) bool {
             if expected.Length != actual.Length {
                 return false
             }
@@ -1639,9 +1639,9 @@ internal shared class ClrSignatureMetadata {
                 case SignatureCallingConvention.Unmanaged:
                 actual.IsUnmanagedFunctionPointer &&
                     (
-                    actual.GetFunctionPointerCallingConventions().Length == 0 ||
-                        HasCallConvModifier(actual.GetFunctionPointerReturnType())
-                )
+                        actual.GetFunctionPointerCallingConventions().Length == 0 ||
+                            HasCallConvModifier(actual.GetFunctionPointerReturnType())
+                    )
                 default: false
             }
         }

@@ -1016,22 +1016,22 @@ class StructSymbol : TypeSymbol {
     /// Gets whether ordinary data construction needs a compiler-owned public constructor.
     internal prop HasSynthesizedDataConstructor bool -> UsesConstructorOwnedDataConstruction &&
         (
-        HasDeclaredPrimaryConstructor || !EffectiveExplicitConstructors.Any(
-            (constructor ConstructorSymbol) -> !constructor.IsSynthesizedFromPrimaryConstructor &&
-                constructor.Parameters.IsEmpty
+            HasDeclaredPrimaryConstructor || !EffectiveExplicitConstructors.Any(
+                (constructor ConstructorSymbol) -> !constructor.IsSynthesizedFromPrimaryConstructor &&
+                    constructor.Parameters.IsEmpty
+            )
         )
-    )
 
     /// Gets whether existing G# metadata assigns brace inputs to a primary constructor.
     internal prop HasDataConstructionPrimary bool -> UsesConstructorOwnedDataConstruction &&
         (
-        if !MetadataTypeSymbolQueries.TryGetLegacyClrType(this, out var legacyClr) {
-            HasDeclaredPrimaryConstructor
-        } else {
-            ImportedAssemblySemantics.TryGetTypeSemantics(legacyClr, out var semantics) &&
-                !semantics.PrimaryConstructorParameterNames.IsDefaultOrEmpty
-        }
-    )
+            if !MetadataTypeSymbolQueries.TryGetLegacyClrType(this, out var legacyClr) {
+                HasDeclaredPrimaryConstructor
+            } else {
+                ImportedAssemblySemantics.TryGetTypeSemantics(legacyClr, out var semantics) &&
+                    !semantics.PrimaryConstructorParameterNames.IsDefaultOrEmpty
+            }
+        )
 
     /// Finds the storage selected by existing primary-member metadata.
     internal func GetDataConstructionPrimaryField(type Type, index int32) FieldInfo? ->
@@ -1327,20 +1327,21 @@ class StructSymbol : TypeSymbol {
             !IsClass &&
             !IsInline &&
             (
-            if IsData {
-                NeedsValueStructZeroHelper
-            } else {
-                !InstanceFieldInitializers.IsEmpty &&
-                    (
-                    IsGenericDefinition || HasPrimaryConstructor || !CollectEnclosingTypeParameters(
-                        this
-                    ).IsDefaultOrEmpty ||
-                        InstanceFieldInitializers.Keys.Any(
-                        (member FieldSymbol) -> member.Accessibility != Accessibility.Public || member.IsReadOnly
-                    )
-                )
-            }
-        )
+                if IsData {
+                    NeedsValueStructZeroHelper
+                } else {
+                    !InstanceFieldInitializers.IsEmpty &&
+                        (
+                            IsGenericDefinition ||
+                                HasPrimaryConstructor ||
+                                !CollectEnclosingTypeParameters(this).IsDefaultOrEmpty ||
+                                InstanceFieldInitializers.Keys.Any(
+                                    (member FieldSymbol) -> member.Accessibility != Accessibility.Public ||
+                                        member.IsReadOnly
+                                )
+                        )
+                }
+            )
     }
 
     /// Gets a value indicating whether a zero-initialization (`IsZeroInitialization`)
@@ -1359,20 +1360,20 @@ class StructSymbol : TypeSymbol {
             !IsClass &&
             !IsInline &&
             (
-            if IsData {
-                NeedsValueStructZeroHelper
-            } else {
-                !InstanceFieldInitializers.IsEmpty &&
-                    (
-                    IsGenericDefinition || HasPrimaryConstructor || !CollectEnclosingTypeParameters(
-                        this
-                    ).IsDefaultOrEmpty ||
-                        InstanceFieldInitializers.Keys.Any(
-                        (member FieldSymbol) -> member.Accessibility != Accessibility.Public
-                    )
-                )
-            }
-        )
+                if IsData {
+                    NeedsValueStructZeroHelper
+                } else {
+                    !InstanceFieldInitializers.IsEmpty &&
+                        (
+                            IsGenericDefinition ||
+                                HasPrimaryConstructor ||
+                                !CollectEnclosingTypeParameters(this).IsDefaultOrEmpty ||
+                                InstanceFieldInitializers.Keys.Any(
+                                    (member FieldSymbol) -> member.Accessibility != Accessibility.Public
+                                )
+                        )
+                }
+            )
     }
 
     /// Gets the hidden literal initializer's marker count when an authored
@@ -1387,13 +1388,13 @@ class StructSymbol : TypeSymbol {
         (
             if NeedsSynthesizedValueStructDefaultCtor &&
                 (
-                NeedsValueStructZeroHelper ||
-                    (
-                    !HasPrimaryConstructor && ExplicitConstructors.Any(
-                        (constructor ConstructorSymbol) -> constructor.Parameters.IsEmpty
-                    )
-                )
-            ) {
+                    NeedsValueStructZeroHelper ||
+                        (
+                            !HasPrimaryConstructor && ExplicitConstructors.Any(
+                                (constructor ConstructorSymbol) -> constructor.Parameters.IsEmpty
+                            )
+                        )
+                ) {
                 Math.Max(
                     PrimaryConstructorParameters.Length,
                     if ExplicitConstructors.IsDefaultOrEmpty {
@@ -1460,9 +1461,8 @@ class StructSymbol : TypeSymbol {
     /// ```xmldoc
     /// <inheritdoc />
     /// ```
-    override func GetConstructors() ImmutableArray[FunctionSymbol] -> EffectiveExplicitConstructors.Select(
-        (constructor ConstructorSymbol) -> constructor.Function
-    )
+    override func GetConstructors() ImmutableArray[FunctionSymbol] -> EffectiveExplicitConstructors
+        .Select((constructor ConstructorSymbol) -> constructor.Function)
         .ToImmutableArray()
 
     /// Sets (cref:ImportedBaseType) after binding (issue #296). Intended to be called exactly once by the
@@ -2314,12 +2314,12 @@ class StructSymbol : TypeSymbol {
                         !abstractMethod.IsAsync &&
                         !abstractMethod.IsSuspending &&
                         (
-                        if subst != nil {
-                            SubstituteTypeForConstruction(abstractMethod.Type, subst)
-                        } else {
-                            abstractMethod.Type
-                        }
-                    ) == synthesizedPrintMembers.Type &&
+                            if subst != nil {
+                                SubstituteTypeForConstruction(abstractMethod.Type, subst)
+                            } else {
+                                abstractMethod.Type
+                            }
+                        ) == synthesizedPrintMembers.Type &&
                         AbstractMethodSatisfiedBy(abstractMethod, subst, synthesizedPrintMembers, candidateSubst) {
                         implemented = true
                         break

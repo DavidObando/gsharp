@@ -119,9 +119,9 @@ internal class SuspensionPointCollector : BoundTreeWalker {
         if goDepth == 0 &&
             lockDepth == 0 &&
             (
-            ChannelRuntimeBinder.IsScopeExit(node) || ChannelRuntimeBinder.IsSelectWait(node) ||
-                ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(node)
-        ) {
+                ChannelRuntimeBinder.IsScopeExit(node) || ChannelRuntimeBinder.IsSelectWait(node) ||
+                    ChannelRuntimeBinder.IsAsyncLetCancelIfUnread(node)
+            ) {
             this.facts.HasDirectPoint = true
         }
         base.VisitImportedInstanceCallExpression(node)

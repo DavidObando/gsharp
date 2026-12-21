@@ -2085,7 +2085,7 @@ open class Issue5144BindingAuxHandleBackedTests {
             return (stream.ToArray(), disagreements)
         }
 
-        private func SerializePe(mb MetadataBuilder)[]uint8 {
+        private func SerializePe(mb MetadataBuilder) []uint8 {
             let peBuilder = ManagedPEBuilder(
                 PEHeaderBuilder.CreateLibraryHeader(),
                 MetadataRootBuilder(mb),
@@ -2133,7 +2133,7 @@ open class Issue5144BindingAuxHandleBackedTests {
             return (mb, runtimeRef, objRef)
         }
 
-        private func BuildNativeProtoDelegateImage(assemblyName string)[]uint8 {
+        private func BuildNativeProtoDelegateImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let multicastRef = mb.AddTypeReference(
                 runtimeRef,
@@ -2146,11 +2146,13 @@ open class Issue5144BindingAuxHandleBackedTests {
                 mb.GetOrAddString("CompilerFeatureRequiredAttribute")
             )
             let cfrCtorSig = BlobBuilder()
-            BlobEncoder(cfrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().String()
-            )
+            BlobEncoder(cfrCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().String()
+                )
             let cfrCtor = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(cfrCtorSig))
 
             // 1. IMarkedProto carrying [CompilerFeatureRequired("GSharp.NativeProtocols.CoreV1")]
@@ -2170,11 +2172,13 @@ open class Issue5144BindingAuxHandleBackedTests {
 
             // 2. NonGenericCallback : MulticastDelegate { void Invoke(IMarkedProto p) }
             let markedInvokeSig = BlobBuilder()
-            BlobEncoder(markedInvokeSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Type(markedProto, isValueType: false)
-            )
+            BlobEncoder(markedInvokeSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Type(markedProto, isValueType: false)
+                )
             let mMarkedInvoke = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
                 MethodImplAttributes.Runtime,
@@ -2194,11 +2198,13 @@ open class Issue5144BindingAuxHandleBackedTests {
 
             // 3. PlainCallback : MulticastDelegate { void Invoke(int x) }
             let plainInvokeSig = BlobBuilder()
-            BlobEncoder(plainInvokeSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-            )
+            BlobEncoder(plainInvokeSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+                )
             let mPlainInvoke = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual,
                 MethodImplAttributes.Runtime,
@@ -2219,7 +2225,7 @@ open class Issue5144BindingAuxHandleBackedTests {
             return SerializePe(mb)
         }
 
-        private func BuildUnsignedFrameworkSpoofImage(assemblyName string)[]uint8 {
+        private func BuildUnsignedFrameworkSpoofImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, objRef) = InitBuilder(assemblyName)
             let valueTypeRef = mb.AddTypeReference(
                 runtimeRef,
@@ -2293,7 +2299,7 @@ open class Issue5144BindingAuxHandleBackedTests {
             return SerializePe(mb)
         }
 
-        private func BuildThirdPartyTypesImage(assemblyName string)[]uint8 {
+        private func BuildThirdPartyTypesImage(assemblyName string) []uint8 {
             let (mb, runtimeRef, _) = InitBuilder(assemblyName)
             let valueTypeRef = mb.AddTypeReference(
                 runtimeRef,

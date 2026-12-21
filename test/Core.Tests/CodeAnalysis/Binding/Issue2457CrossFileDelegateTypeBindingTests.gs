@@ -111,9 +111,9 @@ internal delegate GetResult() ConfigurationTokenResult;`
 interface ICancellation {}
 internal data class ConfigurationTokenResult(Value string) {}`
 
-        private func AssertNoErrors(sources[]string) -> Assert.DoesNotContain(Errors(sources), (_ Diagnostic) -> true)
+        private func AssertNoErrors(sources []string) -> Assert.DoesNotContain(Errors(sources), (_ Diagnostic) -> true)
 
-        private func Errors(sources[]string) IEnumerable[Diagnostic] {
+        private func Errors(sources []string) IEnumerable[Diagnostic] {
             let trees = sources.Select((source string) -> SyntaxTree.Parse(SourceText.From(source))).ToArray()
             let compilation = Compilation(trees){IsLibrary = true}
             return compilation

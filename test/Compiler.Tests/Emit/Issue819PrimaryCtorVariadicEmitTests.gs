@@ -160,9 +160,9 @@ public data class Names(prefix string, items ...string)`)
             Assert.Equal("System.String[]", tagsField!!.FieldType.FullName)
             // data class Names(prefix string, items ...string)
             let namesType = asm.GetTypes().Single((t Type) -> t.Name == "Names")
-            let namesCtor = namesType.GetConstructors(flags).Single(
-                (c ConstructorInfo) -> c.GetParameters().Length == 2
-            )
+            let namesCtor = namesType
+                .GetConstructors(flags)
+                .Single((c ConstructorInfo) -> c.GetParameters().Length == 2)
             let namesParams = namesCtor.GetParameters()
             Assert.False(
                 HasParamArray(namesParams[0]),
@@ -175,7 +175,7 @@ public data class Names(prefix string, items ...string)`)
             Assert.Equal("System.String[]", namesParams[1].ParameterType.FullName)
             // Sanity: invoke the synthesised ctor with the C#-style expanded array.
             let instance = tagsCtor.Invoke([]object? {"p", []string{"a", "b", "c"}})
-            let observed[]?string = cast[[]string](tagsField!!.GetValue(instance)!!)
+            let observed []?string = cast[[]string](tagsField!!.GetValue(instance)!!)
             Assert.Equal([]string{"a", "b", "c"}, observed)
         } finally {
             try {
@@ -220,9 +220,9 @@ public class Tags(name string, tags ...string) { }`, csSiblingSource: sibling, c
     }
 
     shared {
-        private func HasParamArray(p ParameterInfo) bool -> p.GetCustomAttributesData().Any(
-            (a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute"
-        )
+        private func HasParamArray(p ParameterInfo) bool -> p
+            .GetCustomAttributesData()
+            .Any((a CustomAttributeData) -> a.AttributeType.FullName == "System.ParamArrayAttribute")
 
         private func CompileLibrary(gsSrc string, gsDll string) {
             using let compileOut = StringWriter()

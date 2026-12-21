@@ -2089,7 +2089,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return realBinder.Diagnostics.ToImmutableArray()
         }
 
-        private func EmitGSharpLibraryImage(assemblyName string, source string)[]uint8 {
+        private func EmitGSharpLibraryImage(assemblyName string, source string) []uint8 {
             using let resolver = ReferenceResolver.Default()
             let tree = SyntaxTree.Parse(SourceText.From(source, assemblyName + ".gs"))
             using let compilation = Compilation(resolver, ownsReferences: false, tree)
@@ -2145,7 +2145,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return (stream.ToArray(), disagreements)
         }
 
-        private func BuildNestedByteEnumAndBadAttrImage(assemblyName string)[]uint8 {
+        private func BuildNestedByteEnumAndBadAttrImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2217,11 +2217,13 @@ open class Issue5144DeclarationBinderHandleBackedTests {
 
             let whenParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("when"), 1)
             let badCtorSig = BlobBuilder()
-            BlobEncoder(badCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (ret ReturnTypeEncoder) -> ret.Void(),
-                (parms ParametersEncoder) -> parms.AddParameter().Type().Type(dateTimeRef, isValueType: true)
-            )
+            BlobEncoder(badCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (ret ReturnTypeEncoder) -> ret.Void(),
+                    (parms ParametersEncoder) -> parms.AddParameter().Type().Type(dateTimeRef, isValueType: true)
+                )
             let badCtor = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
                 MethodAttributes.RTSpecialName,
@@ -2250,7 +2252,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildRefSafety11InterfaceImage(assemblyName string)[]uint8 {
+        private func BuildRefSafety11InterfaceImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2290,11 +2292,13 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 mb.GetOrAddString("RefSafetyRulesAttribute")
             )
             let intCtorSig = BlobBuilder()
-            BlobEncoder(intCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-            )
+            BlobEncoder(intCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+                )
             let refSafetyCtor = mb.AddMemberReference(
                 refSafetyRef,
                 mb.GetOrAddString(".ctor"),
@@ -2309,11 +2313,13 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             // IParamContract: int32 Touch(ref int32 x)
             let touchParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("x"), 1)
             let touchSig = BlobBuilder()
-            BlobEncoder(touchSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Type().Int32(),
-                (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
-            )
+            BlobEncoder(touchSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Type().Int32(),
+                    (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
+                )
             let touchMethod = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Abstract |
                 MethodAttributes.Virtual | MethodAttributes.NewSlot,
@@ -2369,11 +2375,13 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             // IStaticUnscopedContract: static abstract int32 Make(ref int32 x)
             let makeParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("x"), 1)
             let makeSig = BlobBuilder()
-            BlobEncoder(makeSig).MethodSignature(isInstanceMethod: false).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Type().Int32(),
-                (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
-            )
+            BlobEncoder(makeSig)
+                .MethodSignature(isInstanceMethod: false)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Type().Int32(),
+                    (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Int32()
+                )
             let makeMethod = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig |
                 MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
@@ -2402,7 +2410,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildSpoofedUnscopedRefInterfaceImage(assemblyName string)[]uint8 {
+        private func BuildSpoofedUnscopedRefInterfaceImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2501,7 +2509,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildStaticVirtualDefaultImplImage(assemblyName string)[]uint8 {
+        private func BuildStaticVirtualDefaultImplImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2583,7 +2591,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildOverloadedCompilerFeatureAttrImage(assemblyName string)[]uint8 {
+        private func BuildOverloadedCompilerFeatureAttrImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2623,20 +2631,24 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 mb.GetOrAddString("CompilerFeatureRequiredAttribute")
             )
             let strCtorSig = BlobBuilder()
-            BlobEncoder(strCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().String()
-            )
+            BlobEncoder(strCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().String()
+                )
             let strCtorSigHandle = mb.GetOrAddBlob(strCtorSig)
             let cfrCtorRef = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), strCtorSigHandle)
 
             let intCtorSig = BlobBuilder()
-            BlobEncoder(intCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
-            )
+            BlobEncoder(intCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+                )
 
             // Overload 1 (declared FIRST): .ctor(string s) with [CompilerFeatureRequired("UnsupportedStringFeature")].
             let sParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("s"), 1)
@@ -2685,7 +2697,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildNestedVisibilityHierarchyImage(assemblyName string)[]uint8 {
+        private func BuildNestedVisibilityHierarchyImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2777,7 +2789,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildOptionalBadParamAttrImage(assemblyName string)[]uint8 {
+        private func BuildOptionalBadParamAttrImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2862,7 +2874,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildInPosNamedFeatureAttrImage(assemblyName string)[]uint8 {
+        private func BuildInPosNamedFeatureAttrImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -2902,11 +2914,13 @@ open class Issue5144DeclarationBinderHandleBackedTests {
                 mb.GetOrAddString("CompilerFeatureRequiredAttribute")
             )
             let strCtorSig = BlobBuilder()
-            BlobEncoder(strCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().String()
-            )
+            BlobEncoder(strCtorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().String()
+                )
             let cfrCtorRef = mb.AddMemberReference(cfrRef, mb.GetOrAddString(".ctor"), mb.GetOrAddBlob(strCtorSig))
 
             let firstParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("first"), 1)
@@ -2953,7 +2967,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildNullableVsObjectAttrImage(assemblyName string)[]uint8 {
+        private func BuildNullableVsObjectAttrImage(assemblyName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,
@@ -3017,11 +3031,13 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             // .ctor(object obj)
             let objParam = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("obj"), 1)
             let objSig = BlobBuilder()
-            BlobEncoder(objSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (p ParametersEncoder) -> p.AddParameter().Type().Object()
-            )
+            BlobEncoder(objSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Object()
+                )
             let _ = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
                 MethodAttributes.RTSpecialName,
@@ -3051,7 +3067,7 @@ open class Issue5144DeclarationBinderHandleBackedTests {
             return peBlob.ToArray()
         }
 
-        private func BuildSimpleClassImage(assemblyName string, ns string, typeName string)[]uint8 {
+        private func BuildSimpleClassImage(assemblyName string, ns string, typeName string) []uint8 {
             let mb = MetadataBuilder()
             let _ = mb.AddModule(
                 0,

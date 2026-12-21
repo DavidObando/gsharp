@@ -33,11 +33,11 @@ import System.Xml
 /// (unknown MSBuild properties) and explicitly name `.cs` files are
 /// reported as warnings rather than guessed at.
 internal shared class RepositoryVerbatimSources {
-    private data class ItemOperation(Remove bool, Conditional bool, Matches[]Regex, Excludes[]Regex) : IEquatable[
+    private data class ItemOperation(Remove bool, Conditional bool, Matches []Regex, Excludes []Regex) : IEquatable[
         ItemOperation
     ] { }
 
-    private let ProjectExtensions[]string = []string{".csproj", ".gsproj", ".props", ".targets"}
+    private let ProjectExtensions []string = []string{".csproj", ".gsproj", ".props", ".targets"}
     private let DotnetRunInvocationRegex Regex = Regex(
         "dotnet(?:\"\\s*,\\s*\"|'\\s*,\\s*'|\\s+)run\\b[^\\r\\n;\\]]*",
         RegexOptions.CultureInvariant
@@ -511,9 +511,9 @@ internal shared class RepositoryVerbatimSources {
             let normalizedInvocation = QuotedPathSlashRegex.Replace(match_.Value.Replace('\\', '/'), "/")
             if ContainsBoundaryPath(normalizedInvocation, normalizedCsPath) ||
                 (
-                scriptRelative != nil && scriptRelative.Contains('/', StringComparison.Ordinal) &&
-                    ContainsBoundaryPath(normalizedInvocation, scriptRelative)
-            ) {
+                    scriptRelative != nil && scriptRelative.Contains('/', StringComparison.Ordinal) &&
+                        ContainsBoundaryPath(normalizedInvocation, scriptRelative)
+                ) {
                 return true
             }
         }
@@ -607,9 +607,9 @@ internal shared class RepositoryVerbatimSources {
 
     private func ImportedFileNames(document XDocument) HashSet[string] {
         let names = HashSet[string](StringComparer.OrdinalIgnoreCase)
-        for import_ in document.Descendants().Where(
-            (e XElement) -> e.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for import_ in document
+            .Descendants()
+            .Where((e XElement) -> e.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase)) {
             let project string? = import_.Attribute(XName?("Project")!!)?.Value
             if !string.IsNullOrWhiteSpace(project) {
                 names.Add(project.Replace('\\', '/').Split('/').Last().Trim())
@@ -633,10 +633,12 @@ internal shared class RepositoryVerbatimSources {
         return closure
     }
 
-    private func IsConditionalOrDynamic(item XElement) bool -> item.AncestorsAndSelf().Any(
-        (e XElement) -> e.Attribute(XName?("Condition")!!) != nil ||
-            e.Name.LocalName.Equals("Target", StringComparison.OrdinalIgnoreCase)
-    )
+    private func IsConditionalOrDynamic(item XElement) bool -> item
+        .AncestorsAndSelf()
+        .Any(
+            (e XElement) -> e.Attribute(XName?("Condition")!!) != nil ||
+                e.Name.LocalName.Equals("Target", StringComparison.OrdinalIgnoreCase)
+        )
 
     private func DirectoryOf(relativePath string) string {
         let separator = relativePath.LastIndexOf('/')

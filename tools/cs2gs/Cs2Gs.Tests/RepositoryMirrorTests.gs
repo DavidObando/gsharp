@@ -216,9 +216,8 @@ class RepositoryMirrorTests {
                 "$$(GsharpRepoRoot)/src/Repl/Repl.gsproj",
                 "$$(GsharpRepoRoot)/src/LanguageServer/LanguageServer.gsproj"
             },
-            []string{"GsharpCore", "GsharpCompiler", "GsharpRepl", "GsharpLanguageServer"}.Select(
-                (name string) -> mirrored.Descendants(name).Single().Attribute(XName?("Include")!!)?.Value
-            )
+            []string{"GsharpCore", "GsharpCompiler", "GsharpRepl", "GsharpLanguageServer"}
+                .Select((name string) -> mirrored.Descendants(name).Single().Attribute(XName?("Include")!!)?.Value)
                 .ToArray()
         )
         Assert.Equal(

@@ -147,7 +147,10 @@ func semanticWitnesses() {
     let secondCopy = adapt[Counter](independentSource)
     firstCopy.Increment()
     Console.WriteLine(
-        "semantic adapt-independent " + firstCopy.Read().ToString() + " " + secondCopy.Read().ToString() +
+        "semantic adapt-independent " +
+            firstCopy.Read().ToString() +
+            " " +
+            secondCopy.Read().ToString() +
             " " +
             independentSource.Value.ToString()
     )

@@ -24,10 +24,10 @@ class Adr0193NullabilityRepresentationMembersTests {
             .Assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MemberInfo] {
-                return type.GetMembers(All)
-            }
-        )
+                func (type Type) IEnumerable[MemberInfo] {
+                    return type.GetMembers(All)
+                }
+            )
             .Where((member MemberInfo) -> member.IsDefined(typeof(NullabilityRepresentationAttribute), inherit: false))
             .ToArray()
         for member in members {
@@ -49,7 +49,7 @@ class Adr0193NullabilityRepresentationMembersTests {
     }
 
     shared {
-        private let Expected[]string = []string{
+        private let Expected []string = []string{
             "NullabilityImportRule.ClassifyArgument(TypeSymbol)",
             "NullableFlagsBuilder.Append(TypeSymbol, Builder, Boolean)",
             "NullableFlagsBuilder.MergeDeclarationNullability(TypeSymbol, Type, ImmutableArray`1)",

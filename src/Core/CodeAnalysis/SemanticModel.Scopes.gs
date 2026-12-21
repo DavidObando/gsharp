@@ -170,9 +170,9 @@ partial class SemanticModel {
         let candidates = ScopedLocalCandidates(position, name)
         // The innermost, then the latest, declaration of a name shadows the others.
         let winners = List[ScopedLocal]()
-        for candidate in candidates.OrderByDescending((c ScopedLocal) -> c.Depth).ThenByDescending(
-            (c ScopedLocal) -> c.Start
-        ) {
+        for candidate in candidates
+            .OrderByDescending((c ScopedLocal) -> c.Depth)
+            .ThenByDescending((c ScopedLocal) -> c.Start) {
             if seen.Add(candidate.Local.Name) {
                 winners.Add(candidate)
             }
@@ -227,7 +227,8 @@ partial class SemanticModel {
         let visible = List[ScopedLocal]()
         let claimed = HashSet[string](StringComparer.Ordinal)
         let shadowedByVariable = HashSet[string](StringComparer.Ordinal)
-        for candidate in ScopedLocalCandidates(position, nil).OrderByDescending((c ScopedLocal) -> c.Depth)
+        for candidate in ScopedLocalCandidates(position, nil)
+            .OrderByDescending((c ScopedLocal) -> c.Depth)
             .ThenByDescending((c ScopedLocal) -> c.Start) {
             if claimed.Add(candidate.Local.Name) && candidate.Local is VariableSymbol {
                 shadowedByVariable.Add(candidate.Local.Name)
@@ -467,12 +468,13 @@ partial class SemanticModel {
             if includeInstance {
                 // Only the kinds the binder seeds before the statics; a method does not shadow a variable.
                 // The nearest accessible match wins.
-                member = TypeMemberModel.EnumerateMembers(type, MemberQuery.Instance(InstanceSeededKinds()))
+                member = TypeMemberModel
+                    .EnumerateMembers(type, MemberQuery.Instance(InstanceSeededKinds()))
                     .FirstOrDefault(
-                    (m Symbol) -> string.Equals(m.Name, name, StringComparison.Ordinal) &&
-                        IsInstanceMember(m) &&
-                        IsReceiverlessMember(m, type)
-                )
+                        (m Symbol) -> string.Equals(m.Name, name, StringComparison.Ordinal) &&
+                            IsInstanceMember(m) &&
+                            IsReceiverlessMember(m, type)
+                    )
             }
             if member == nil {
                 member = TypeMemberModel.LookupMember(type, name, query)
@@ -483,9 +485,9 @@ partial class SemanticModel {
             // An explicit interface implementation is not callable by its bare name: the callable
             // sibling of the same name is.
             if member == nil {
-                member = TypeMemberModel.GetMethods(type, name, query).FirstOrDefault(
-                    (m FunctionSymbol) -> IsReceiverlessMember(m, type)
-                )
+                member = TypeMemberModel
+                    .GetMethods(type, name, query)
+                    .FirstOrDefault((m FunctionSymbol) -> IsReceiverlessMember(m, type))
             }
             // An interface's own private and static members are outside the member model.
             if member == nil && type is InterfaceSymbol declaringInterface {
@@ -497,9 +499,9 @@ partial class SemanticModel {
             // wins over a member the hierarchy has further up.
             if FindConstant(hierarchy, name, type) is {} constant &&
                 (
-                member == nil ||
-                    (!IsInstanceMember(member) && DepthOf(constant, hierarchy) <= DepthOf(member, hierarchy))
-            ) {
+                    member == nil ||
+                        (!IsInstanceMember(member) && DepthOf(constant, hierarchy) <= DepthOf(member, hierarchy))
+                ) {
                 member = constant
             }
             if member != nil && seen.Add(member.Name) {
@@ -531,7 +533,8 @@ partial class SemanticModel {
         // the depth order.
         let winners = HashSet[Symbol](ReferenceEqualityComparer.Instance)
         let claimed = HashSet[string](StringComparer.Ordinal)
-        for candidate in candidates.OrderBy((c(Depth int32, Member Symbol)) -> InstanceRank(c.Member, includeInstance))
+        for candidate in candidates
+            .OrderBy((c(Depth int32, Member Symbol)) -> InstanceRank(c.Member, includeInstance))
             .ThenBy((c(Depth int32, Member Symbol)) -> c.Depth) {
             if !seen.Contains(candidate.Member.Name) && claimed.Add(candidate.Member.Name) {
                 winners.Add(candidate.Member)
@@ -615,11 +618,11 @@ partial class SemanticModel {
             let owner = member.ContainingType
             return owner == nil || object.ReferenceEquals(owner, current) ||
                 (
-                current is StructSymbol{Definition: not nil} definition && object.ReferenceEquals(
-                    owner,
-                    definition.Definition
+                    current is StructSymbol{Definition: not nil} definition && object.ReferenceEquals(
+                        owner,
+                        definition.Definition
+                    )
                 )
-            )
         }
         return true
     }
@@ -880,8 +883,8 @@ partial class SemanticModel {
             var owner SyntaxNode? = clause.Parent
             while owner != nil &&
                 owner is not(
-                IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
-            ) {
+                    IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
+                ) {
                 owner = owner.Parent
             }
             if owner is IfLetStatementSyntax ifLet {
@@ -927,13 +930,13 @@ partial class SemanticModel {
             var owner SyntaxNode? = parameter.Parent
             while owner != nil &&
                 owner is not(
-                FunctionDeclarationSyntax or
-                    ConstructorDeclarationSyntax or
-                    LambdaExpressionSyntax or
-                    FunctionLiteralExpressionSyntax or
-                    PropertyDeclarationSyntax or
-                    DeinitDeclarationSyntax
-            ) {
+                    FunctionDeclarationSyntax or
+                        ConstructorDeclarationSyntax or
+                        LambdaExpressionSyntax or
+                        FunctionLiteralExpressionSyntax or
+                        PropertyDeclarationSyntax or
+                        DeinitDeclarationSyntax
+                ) {
                 owner = owner.Parent
             }
             if owner != nil {
@@ -1031,8 +1034,8 @@ partial class SemanticModel {
         var owner SyntaxNode? = clause.Parent
         while owner != nil &&
             owner is not(
-            IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
-        ) {
+                IfLetStatementSyntax or IfLetExpressionSyntax or WhileLetStatementSyntax or GuardLetStatementSyntax
+            ) {
             owner = owner.Parent
         }
         return owner is GuardLetStatementSyntax guardLet &&
@@ -1550,7 +1553,7 @@ partial class SemanticModel {
         }
 
         private func RecordParameterTypeClauses(
-            syntaxParameters[]ParameterSyntax,
+            syntaxParameters []ParameterSyntax,
             parameters ImmutableArray[ParameterSymbol],
             record(SyntaxToken, TypeSymbol) -> void
         ) {

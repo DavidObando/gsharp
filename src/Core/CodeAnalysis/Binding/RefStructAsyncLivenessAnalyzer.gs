@@ -297,10 +297,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         private func Record(variable VariableSymbol?) {
             if variable is LocalVariableSymbol local &&
                 (
-                RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(local) ||
-                    (!collectByRefLikeLocals && (local.Type is ByRefTypeSymbol || local.IsManagedPointerSlot)) ||
-                    (collectByRefLikeLocals && TypeSymbol.IsByRefLike(local.Type))
-            ) {
+                    RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(local) ||
+                        (!collectByRefLikeLocals && (local.Type is ByRefTypeSymbol || local.IsManagedPointerSlot)) ||
+                        (collectByRefLikeLocals && TypeSymbol.IsByRefLike(local.Type))
+                ) {
                 Locals.Add(local)
             } else if collectByRefLikeLocals &&
                 variable is GlobalVariableSymbol global &&
@@ -454,11 +454,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     BoundAssignmentExpression
             ) &&
                 !(
-                node is BoundBinaryExpression bin &&
-                    bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
-                    BoundBinaryOperatorKind.LogicalOr or
-                    BoundBinaryOperatorKind.NullCoalesce
-            ) &&
+                    node is BoundBinaryExpression bin &&
+                        bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
+                ) &&
                 !RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(node) {
                 MergeExceptionalOverwrites(definitelyOverwritten)
             }
@@ -471,7 +471,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 if node.Variable.Type is ByRefTypeSymbol || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
                     node.Variable
                 ) {
-                    let resolved = RefStructAsyncLivenessAnalyzer.PointsToExpressionUpdater(prePts, interesting)
+                    let resolved = RefStructAsyncLivenessAnalyzer
+                        .PointsToExpressionUpdater(prePts, interesting)
                         .ResolveAssignmentTargets(node.Variable, initializer)
                     RefStructAsyncLivenessAnalyzer.SetPointsTo(node.Variable, resolved, pointsTo, exceptionalUnion: nil)
                 }
@@ -485,7 +486,8 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             let prePts = RefStructAsyncLivenessAnalyzer.ClonePointsTo(pointsTo)
             VisitExpression(node.Expression)
             if node.Variable.Type is ByRefTypeSymbol {
-                let resolved = RefStructAsyncLivenessAnalyzer.PointsToExpressionUpdater(prePts, interesting)
+                let resolved = RefStructAsyncLivenessAnalyzer
+                    .PointsToExpressionUpdater(prePts, interesting)
                     .ResolveAssignmentTargets(node.Variable, node.Expression)
                 RefStructAsyncLivenessAnalyzer.SetPointsTo(node.Variable, resolved, pointsTo, exceptionalUnion: nil)
             }
@@ -745,12 +747,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     }
                     let discrGotos = Dictionary[BoundLabel, Dictionary[VariableSymbol, HashSet[VariableSymbol]]]()
                     if allowNormalStart {
-                        RefStructAsyncLivenessAnalyzer.PointsToExpressionUpdater(
-                            RefStructAsyncLivenessAnalyzer.ClonePointsTo(entryPointsTo),
-                            interesting,
-                            exceptionalUnion: nil,
-                            discrGotos
-                        )
+                        RefStructAsyncLivenessAnalyzer
+                            .PointsToExpressionUpdater(
+                                RefStructAsyncLivenessAnalyzer.ClonePointsTo(entryPointsTo),
+                                interesting,
+                                exceptionalUnion: nil,
+                                discrGotos
+                            )
                             .VisitExpression(switchStmt.Discriminant)
                     }
                     let summary = RefStructAsyncLivenessAnalyzer.ComputeSwitchPointsToSummary(
@@ -1665,10 +1668,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         if ControlFlowGraph.CanCreate(flattened) {
                             let (_, _, prefixExit, _, prefixHasNormalExit, _) = RefStructAsyncLivenessAnalyzer
                                 .ComputeGraphPointsTo(
-                                ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                                entryPointsTo,
-                                interesting
-                            )
+                                    ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                                    entryPointsTo,
+                                    interesting
+                                )
                             let tailCrossings = HashSet[VariableSymbol]()
                             if prefixHasNormalExit {
                                 CollectAwaitCrossings(block.Expression, prefixExit, tailCrossings)
@@ -2313,10 +2316,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     }
                     if lastStmt != nil &&
                         (
-                        ControlFlowGraph.StatementDefinitelyReturns(lastStmt) || ControlFlowGraph.HasNeverValue(
-                            lastStmt
-                        )
-                    ) {
+                            ControlFlowGraph.StatementDefinitelyReturns(lastStmt) || ControlFlowGraph.HasNeverValue(
+                                lastStmt
+                            )
+                        ) {
                         continue
                     }
                 }
@@ -2352,10 +2355,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     let preEntryPointsTo = RefStructAsyncLivenessAnalyzer.ClonePointsTo(pointsTo)
                     let (_, _, prefixExit, _, prefixHasNormalExit, _) = RefStructAsyncLivenessAnalyzer
                         .ComputeGraphPointsTo(
-                        ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                        pointsTo,
-                        interesting
-                    )
+                            ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                            pointsTo,
+                            interesting
+                        )
                     let prevAwait = ContainsAwait
                     ContainsAwait = false
                     let localBlockGotos = Dictionary[BoundLabel, HashSet[VariableSymbol]]()
@@ -3182,12 +3185,12 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 case clrProp is BoundClrPropertyAccessExpression {
                     if clrProp.Receiver != nil &&
                         (
-                        (
-                            clrProp.Member is System.Reflection.FieldInfo &&
-                                !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(clrProp.Receiver.Type)
-                        ) ||
-                            RefCapabilities.IsRefReturningAccess(clrProp)
-                    ) {
+                            (
+                                clrProp.Member is System.Reflection.FieldInfo &&
+                                    !RefStructAsyncLivenessAnalyzer.IsReferenceOwnerType(clrProp.Receiver.Type)
+                            ) ||
+                                RefCapabilities.IsRefReturningAccess(clrProp)
+                        ) {
                         Visit(clrProp.Receiver)
                     }
                 }
@@ -3239,8 +3242,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             if node.Initializer != nil &&
                 (
-                node.Variable.Type is ByRefTypeSymbol || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(node.Variable)
-            ) {
+                    node.Variable.Type is ByRefTypeSymbol || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
+                        node.Variable
+                    )
+                ) {
                 Found = true
             }
             base.VisitVariableDeclaration(node)
@@ -3331,20 +3336,20 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             base.VisitExpression(node)
             if exceptionalUnion != nil &&
                 !(
-                node is BoundBlockExpression or
-                    BoundConditionalExpression or
-                    BoundConditionalAddressExpression or
-                    BoundSwitchExpression or
-                    BoundIsExpression or
-                    BoundNullConditionalAccessExpression or
-                    BoundAssignmentExpression
-            ) &&
+                    node is BoundBlockExpression or
+                        BoundConditionalExpression or
+                        BoundConditionalAddressExpression or
+                        BoundSwitchExpression or
+                        BoundIsExpression or
+                        BoundNullConditionalAccessExpression or
+                        BoundAssignmentExpression
+                ) &&
                 !(
-                node is BoundBinaryExpression bin &&
-                    bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
-                    BoundBinaryOperatorKind.LogicalOr or
-                    BoundBinaryOperatorKind.NullCoalesce
-            ) &&
+                    node is BoundBinaryExpression bin &&
+                        bin.Op.Kind is BoundBinaryOperatorKind.LogicalAnd or
+                        BoundBinaryOperatorKind.LogicalOr or
+                        BoundBinaryOperatorKind.NullCoalesce
+                ) &&
                 !RefStructAsyncLivenessAnalyzer.ExpressionCannotThrow(node) {
                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, state)
             }
@@ -3370,10 +3375,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     let resolved = HashSet[VariableSymbol]()
                     if interesting.Contains(ve.Variable) &&
                         (
-                        TypeSymbol.IsByRefLike(ve.Variable.Type) || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
-                            ve.Variable
-                        )
-                    ) {
+                            TypeSymbol.IsByRefLike(ve.Variable.Type) || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
+                                ve.Variable
+                            )
+                        ) {
                         resolved.Add(ve.Variable)
                     }
                     if state.TryGetValue(ve.Variable, out var transitive) {
@@ -3441,11 +3446,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                                 prefixGotoExits
                             ) = RefStructAsyncLivenessAnalyzer
                                 .ComputeGraphPointsTo(
-                                ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                                state,
-                                interesting,
-                                outReturnUnion: returnUnion
-                            )
+                                    ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                                    state,
+                                    interesting,
+                                    outReturnUnion: returnUnion
+                                )
                             if exceptionalUnion != nil {
                                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, prefixExceptional)
                             }
@@ -3729,11 +3734,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                                 prefixGotoExits
                             ) = RefStructAsyncLivenessAnalyzer
                                 .ComputeGraphPointsTo(
-                                ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                                state,
-                                interesting,
-                                outReturnUnion: returnUnion
-                            )
+                                    ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                                    state,
+                                    interesting,
+                                    outReturnUnion: returnUnion
+                                )
                             if exceptionalUnion != nil {
                                 RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, prefixExceptional)
                             }
@@ -3767,10 +3772,10 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             for referenced in collector.Targets {
                 if interesting.Contains(referenced) &&
                     (
-                    TypeSymbol.IsByRefLike(referenced.Type) || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
-                        referenced
-                    )
-                ) {
+                        TypeSymbol.IsByRefLike(referenced.Type) || RefStructAsyncLivenessAnalyzer.IsNativeRefAlias(
+                            referenced
+                        )
+                    ) {
                     resolved.Add(referenced)
                 }
                 if state.TryGetValue(referenced, out var transitive) {
@@ -3893,11 +3898,11 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         prefixGotoExits
                     ) = RefStructAsyncLivenessAnalyzer
                         .ComputeGraphPointsTo(
-                        ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
-                        state,
-                        interesting,
-                        outReturnUnion: returnUnion
-                    )
+                            ControlFlowGraph.CreateWithCompoundGotoReachability(flattened),
+                            state,
+                            interesting,
+                            outReturnUnion: returnUnion
+                        )
                     if exceptionalUnion != nil {
                         RefStructAsyncLivenessAnalyzer.UnionPointsToInto(exceptionalUnion, prefixExceptional)
                     }
@@ -4455,19 +4460,19 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     if (
                         leftIsNull &&
                             (
-                            binary.Right.Type.IsStatedNullable ||
-                                binary.Right.Type is PointerTypeSymbol ||
-                                IsReferenceOwnerType(binary.Right.Type)
-                        )
+                                binary.Right.Type.IsStatedNullable ||
+                                    binary.Right.Type is PointerTypeSymbol ||
+                                    IsReferenceOwnerType(binary.Right.Type)
+                            )
                     ) ||
                         (
-                        rightIsNull &&
-                            (
-                            binary.Left.Type.IsStatedNullable ||
-                                binary.Left.Type is PointerTypeSymbol ||
-                                IsReferenceOwnerType(binary.Left.Type)
-                        )
-                    ) {
+                            rightIsNull &&
+                                (
+                                    binary.Left.Type.IsStatedNullable ||
+                                        binary.Left.Type is PointerTypeSymbol ||
+                                        IsReferenceOwnerType(binary.Left.Type)
+                                )
+                        ) {
                         return true
                     }
                 }
@@ -5162,9 +5167,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
 
     private class SwitchPointsToSummary {
         init(
-            armHeaderStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]],
-            armGuardEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]],
-            armEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]],
+            armHeaderStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]],
+            armGuardEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]],
+            armEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]],
             armLabelEntries Dictionary[BoundLabel, Dictionary[VariableSymbol, HashSet[VariableSymbol]]],
             afterSwitch Dictionary[VariableSymbol, HashSet[VariableSymbol]],
             hasNormalExit bool,
@@ -5183,13 +5188,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
             ReturnUnion = returnUnion
         }
 
-        prop ArmHeaderStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
+        prop ArmHeaderStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
             get;
         }
-        prop ArmGuardEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
+        prop ArmGuardEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
             get;
         }
-        prop ArmEntryStates[]Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
+        prop ArmEntryStates []Dictionary[VariableSymbol, HashSet[VariableSymbol]] {
             get;
         }
         prop ArmLabelEntries Dictionary[BoundLabel, Dictionary[VariableSymbol, HashSet[VariableSymbol]]] {
@@ -5793,12 +5798,12 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         let hasEntryLabels = entryLabelPointsTo != nil && entryLabelPointsTo.Count > 0
         if interesting.Count == 0 ||
             (
-            allowStartEntry &&
-                !hasEntry &&
-                !hasEntryLabels &&
-                !GraphMayMutatePointers(graph) &&
-                !GraphHasCompoundStatements(graph)
-        ) {
+                allowStartEntry &&
+                    !hasEntry &&
+                    !hasEntryLabels &&
+                    !GraphMayMutatePointers(graph) &&
+                    !GraphHasCompoundStatements(graph)
+            ) {
             let (fastExit, fastNormal, fastGotos) = CollectEndExits(graph, nil, nil, nil)
             return (nil, nil, fastExit, Dictionary[VariableSymbol, HashSet[VariableSymbol]](), fastNormal, fastGotos)
         }

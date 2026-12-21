@@ -39,9 +39,9 @@ partial class CSharpToGSharpTranslator {
             if local.RefKind != RefKind.None ||
                 !IsImplicitlyTypedLocal(local) ||
                 TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is not IArrayTypeSymbol arrayType ||
+                    local,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not IArrayTypeSymbol arrayType ||
                 arrayType.Rank != 1 ||
                 !arrayType.ElementType.IsReferenceType ||
                 arrayType.ElementType.TypeKind == TypeKind.Error ||
@@ -287,8 +287,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 let returnType ITypeSymbol? = if enclosing.IsAsync &&
                     IsGenericTaskLike(
-                    TranslationContext.GetRawCSharpReturnType(enclosing, RawRoslynTypeReason.PrePassAnalysis)
-                ) {
+                        TranslationContext.GetRawCSharpReturnType(enclosing, RawRoslynTypeReason.PrePassAnalysis)
+                    ) {
                     (
                         TranslationContext.GetRawCSharpReturnType(
                             enclosing,
@@ -354,13 +354,13 @@ partial class CSharpToGSharpTranslator {
         private func GetEnumerateOnlyNullableElementArrayTargetType(local ILocalSymbol?) ITypeSymbol? {
             if local == nil || !this.IsEnumerateOnlyNullableElementArrayLocal(local) ||
                 TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is not IArrayTypeSymbol enumerateArray ||
+                    local,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not IArrayTypeSymbol enumerateArray ||
                 this
-                .context
-                .Compilation
-                .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is not{} ienumerableDef {
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") is not{} ienumerableDef {
                 return nil
             }
             let nullableElement = NullabilityImportAdapter.WithDeclaredNullable(enumerateArray.ElementType)
@@ -374,9 +374,9 @@ partial class CSharpToGSharpTranslator {
             if local.RefKind != RefKind.None ||
                 IsImplicitlyTypedLocal(local) ||
                 TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is not IArrayTypeSymbol arrayType ||
+                    local,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not IArrayTypeSymbol arrayType ||
                 arrayType.Rank != 1 ||
                 !arrayType.ElementType.IsReferenceType ||
                 arrayType.ElementType.TypeKind == TypeKind.Error ||
@@ -486,10 +486,10 @@ partial class CSharpToGSharpTranslator {
             ) &&
                 this.ObliviousValuePositions(rhs)?.Nullable.Contains("0") != true &&
                 !(
-                unwrapped is ArrayCreationExpressionSyntax or
-                    ImplicitArrayCreationExpressionSyntax or
-                    CollectionExpressionSyntax
-            ) {
+                    unwrapped is ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax or
+                        CollectionExpressionSyntax
+                ) {
                 sawNonNullElementArrayRhs = true
             }
             return true
@@ -577,10 +577,10 @@ partial class CSharpToGSharpTranslator {
             // still need bridging so G# does not pick `string.Format(string, object?)`.
             if sameElement &&
                 (
-                unwrapped is ArrayCreationExpressionSyntax or
-                    ImplicitArrayCreationExpressionSyntax or
-                    CollectionExpressionSyntax
-            ) {
+                    unwrapped is ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax or
+                        CollectionExpressionSyntax
+                ) {
                 return false
             }
             if sameElement &&
@@ -1003,10 +1003,11 @@ partial class CSharpToGSharpTranslator {
             method IMethodSymbol,
             sourceElement ITypeSymbol
         ) bool {
-            if this.SinkNullablePositions(
-                invocation,
-                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-            )
+            if this
+                .SinkNullablePositions(
+                    invocation,
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                )
                 .Contains("0") {
                 return true
             }
@@ -1017,9 +1018,9 @@ partial class CSharpToGSharpTranslator {
             if current.Parent is ConditionalExpressionSyntax conditional &&
                 (conditional.WhenTrue == current || conditional.WhenFalse == current) &&
                 this.context.GetRawCSharpExpressionType(
-                conditional,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is IArrayTypeSymbol condArray &&
+                    conditional,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is IArrayTypeSymbol condArray &&
                 condArray.Rank == 1 &&
                 SymbolEqualityComparer.Default.Equals(condArray.ElementType, sourceElement) &&
                 NullabilityImportAdapter.IsElementDeclaredNullable(condArray) {
@@ -1029,9 +1030,9 @@ partial class CSharpToGSharpTranslator {
                 arm.Expression == current &&
                 arm.Parent is SwitchExpressionSyntax switchExpr &&
                 this.context.GetRawCSharpExpressionType(
-                switchExpr,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is IArrayTypeSymbol switchArray &&
+                    switchExpr,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is IArrayTypeSymbol switchArray &&
                 switchArray.Rank == 1 &&
                 SymbolEqualityComparer.Default.Equals(switchArray.ElementType, sourceElement) &&
                 NullabilityImportAdapter.IsElementDeclaredNullable(switchArray) {
@@ -1058,9 +1059,13 @@ partial class CSharpToGSharpTranslator {
             let unwrapped = UnwrapParenthesesAndSuppressions(expression)
             if unwrapped == nil ||
                 (
-                unwrapped is LiteralExpressionSyntax lit &&
-                    (lit.IsKind(SyntaxKind.NullLiteralExpression) || lit.IsKind(SyntaxKind.DefaultLiteralExpression))
-            ) {
+                    unwrapped is LiteralExpressionSyntax lit &&
+                        (
+                            lit.IsKind(SyntaxKind.NullLiteralExpression) || lit.IsKind(
+                                SyntaxKind.DefaultLiteralExpression
+                            )
+                        )
+                ) {
                 return false
             }
             let immutableArrayDef = this
@@ -1073,9 +1078,9 @@ partial class CSharpToGSharpTranslator {
             if translated is InvocationExpression translatedInv &&
                 this.context.SemanticModel.GetOperation(unwrapped) is IInvocationOperation invOp &&
                 TranslationContext.GetRawCSharpReturnType(
-                invOp.TargetMethod.OriginalDefinition,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol openRet &&
+                    invOp.TargetMethod.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol openRet &&
                 SymbolEqualityComparer.Default.Equals(openRet.OriginalDefinition, immutableArrayDef) &&
                 openRet.TypeArguments.Length == 1 &&
                 openRet.TypeArguments[0] is ITypeParameterSymbol retTp {
@@ -1142,29 +1147,29 @@ partial class CSharpToGSharpTranslator {
             }
             let targetElementIsNullable = NullabilityImportAdapter.IsDeclaredNullable(targetElement) ||
                 (
-                targetSymbol != nil && this.TryResolveTargetSlotPositionPrefix(
-                    expression,
-                    targetSymbol,
-                    targetNamed,
-                    out var slotPrefix
-                ) &&
-                    this.ObliviousContainerPositions(targetSymbol)?.Contains(JoinPosition(slotPrefix, "0")) == true
-            ) ||
+                    targetSymbol != nil && this.TryResolveTargetSlotPositionPrefix(
+                        expression,
+                        targetSymbol,
+                        targetNamed,
+                        out var slotPrefix
+                    ) &&
+                        this.ObliviousContainerPositions(targetSymbol)?.Contains(JoinPosition(slotPrefix, "0")) == true
+                ) ||
                 (
-                expression.Parent is ArgumentSyntax arg &&
-                    arg.Parent?.Parent is ExpressionSyntax call &&
-                    targetSymbol is IParameterSymbol param &&
-                    this
-                    .CallSlotPositions(
-                    call,
-                    TranslationContext.GetRawCSharpParameterType(
-                        param.OriginalDefinition,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
+                    expression.Parent is ArgumentSyntax arg &&
+                        arg.Parent?.Parent is ExpressionSyntax call &&
+                        targetSymbol is IParameterSymbol param &&
+                        this
+                            .CallSlotPositions(
+                                call,
+                                TranslationContext.GetRawCSharpParameterType(
+                                    param.OriginalDefinition,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
+                            )
+                            ?.Nullable
+                            .Contains("0") == true
                 )
-                    ?.Nullable
-                    .Contains("0") == true
-            )
             if !targetElementIsNullable {
                 return false
             }
@@ -1199,9 +1204,9 @@ partial class CSharpToGSharpTranslator {
                 !this.state.EmittedLocalTypeClauses.Contains(local) &&
                 !this.IsLocalReassigned(local) &&
                 local
-                .DeclaringSyntaxReferences
-                .FirstOrDefault()
-                ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initValue}} {
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initValue}} {
                 current = Unparenthesize(initValue)
             }
             if current is not InvocationExpressionSyntax toImmutableInv ||
@@ -1336,10 +1341,10 @@ partial class CSharpToGSharpTranslator {
                 targetType == nil ||
                 this.TargetContractIsFrozenInMetadata(targetParameter) ||
                 this
-                .context
-                .SemanticModel
-                .GetNullableContext(argument.SpanStart)
-                .HasFlag(NullableContext.AnnotationsEnabled) {
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(argument.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) {
                 return false
             }
             let unwrapped = Unparenthesize(argument.Expression)
@@ -1413,9 +1418,12 @@ partial class CSharpToGSharpTranslator {
                 if userConvOp == nil &&
                     unwrapped is InvocationExpressionSyntax emptyInv &&
                     this
-                    .context
-                    .GetSymbolInfo(emptyInv)
-                    .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} &&
+                        .context
+                        .GetSymbolInfo(emptyInv)
+                        .Symbol is IMethodSymbol{
+                        Name: "Empty",
+                        ContainingType: {SpecialType: SpecialType.System_Array}
+                    } &&
                     this.SourceAndTargetShareElementType(effectiveSourceType, targetType) {
                     return false
                 }
@@ -1476,11 +1484,11 @@ partial class CSharpToGSharpTranslator {
                 targetNamed.TypeArguments[0].TypeKind != TypeKind.Error &&
                 this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true &&
                 !(
-                userConvOp == nil && this.SourceAndTargetShareElementType(effectiveSourceType, targetType) &&
-                    unwrapped is CollectionExpressionSyntax or
-                    ArrayCreationExpressionSyntax or
-                    ImplicitArrayCreationExpressionSyntax
-            ) {
+                    userConvOp == nil && this.SourceAndTargetShareElementType(effectiveSourceType, targetType) &&
+                        unwrapped is CollectionExpressionSyntax or
+                        ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax
+                ) {
                 let widenedTargetNamed = targetNamed.OriginalDefinition.Construct(
                     NullabilityImportAdapter.WithDeclaredNullable(targetNamed.TypeArguments[0])
                 )
@@ -1551,16 +1559,16 @@ partial class CSharpToGSharpTranslator {
             ) ||
                 !this.IsObliviousCompilation() ||
                 this
-                .context
-                .SemanticModel
-                .GetNullableContext(argument.SpanStart)
-                .HasFlag(NullableContext.AnnotationsEnabled) ||
+                    .context
+                    .SemanticModel
+                    .GetNullableContext(argument.SpanStart)
+                    .HasFlag(NullableContext.AnnotationsEnabled) ||
                 targetType is not INamedTypeSymbol{IsReferenceType: true, IsGenericType: true} targetNamed ||
                 ContainsTypeParameter(targetNamed) ||
                 CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
-                targetNamed,
-                this.context.Compilation
-            ) {
+                    targetNamed,
+                    this.context.Compilation
+                ) {
                 return false
             }
             let unwrapped = Unparenthesize(argument.Expression)
@@ -1598,11 +1606,11 @@ partial class CSharpToGSharpTranslator {
                 argType
             if effectiveSourceType is not INamedTypeSymbol{IsReferenceType: true} sourceNamed ||
                 !this.TryProjectNamedTypeToTargetDefinition(
-                sourceNamed,
-                targetNamed,
-                out var projected,
-                out var openProjected
-            ) ||
+                    sourceNamed,
+                    targetNamed,
+                    out var projected,
+                    out var openProjected
+                ) ||
                 projected == nil ||
                 projected.TypeArguments.Length != targetNamed.TypeArguments.Length {
                 return false
@@ -1754,10 +1762,10 @@ partial class CSharpToGSharpTranslator {
             let isObjectElement = sourceArray.ElementType.SpecialType == SpecialType.System_Object
             if isObjectElement &&
                 (
-                unwrapped is ArrayCreationExpressionSyntax or
-                    ImplicitArrayCreationExpressionSyntax or
-                    CollectionExpressionSyntax
-            ) {
+                    unwrapped is ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax or
+                        CollectionExpressionSyntax
+                ) {
                 return false
             }
             if isObjectElement &&
@@ -1807,9 +1815,9 @@ partial class CSharpToGSharpTranslator {
             bridged = nil
             if targetParameter == nil || this.IsWithinExpressionTreeLambda(argument) ||
                 TranslationContext.GetRawCSharpParameterType(
-                targetParameter.OriginalDefinition,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is not INamedTypeSymbol openNamed ||
+                    targetParameter.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not INamedTypeSymbol openNamed ||
                 openNamed.TypeArguments.Length != 1 ||
                 openNamed.OriginalDefinition.ToDisplayString() != "System.Collections.Generic.IEnumerable<T>" ||
                 openNamed.TypeArguments[0] is not ITypeParameterSymbol tp ||
@@ -1940,8 +1948,8 @@ partial class CSharpToGSharpTranslator {
                         )
                         case unary is UnaryPatternSyntax when unary.IsKind(SyntaxKind.NotPattern) &&
                             unary.Pattern is ConstantPatternSyntax inner: IsNullOrDefaultLiteral(
-                            Unparenthesize(inner.Expression)
-                        )
+                                Unparenthesize(inner.Expression)
+                            )
                         default: false
                     }
                 }
@@ -1999,9 +2007,9 @@ partial class CSharpToGSharpTranslator {
                         openArray.ElementType is ITypeParameterSymbol elemTp &&
                         SymbolEqualityComparer.Default.Equals(elemTp, tp) &&
                         (
-                        NullabilityImportAdapter.IsElementDeclaredNullable(openArray) ||
-                            NullabilityImportAdapter.IsDeclaredNullable(elemTp)
-                    ) &&
+                            NullabilityImportAdapter.IsElementDeclaredNullable(openArray) ||
+                                NullabilityImportAdapter.IsDeclaredNullable(elemTp)
+                        ) &&
                         CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(elemTp) {
                         return false
                     }

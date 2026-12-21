@@ -141,14 +141,14 @@ class ManagedReferenceSemanticExhaustivenessTests {
             BindingFlags.Instance | BindingFlags.Public
         ) != nil ||
             (
-            type.Name is "BoundDefaultExpression" or
-                "BoundArrayCreationExpression" or
-                "BoundMapLiteralExpression" or
-                "BoundStructLiteralExpression" or
-                "BoundTupleLiteralExpression" or
-                "BoundFunctionLiteralExpression" or
-                "BoundManagedReferenceExpression"
-        )
+                type.Name is "BoundDefaultExpression" or
+                    "BoundArrayCreationExpression" or
+                    "BoundMapLiteralExpression" or
+                    "BoundStructLiteralExpression" or
+                    "BoundTupleLiteralExpression" or
+                    "BoundFunctionLiteralExpression" or
+                    "BoundManagedReferenceExpression"
+            )
 
         private func Missing(required IEnumerable[string], present IEnumerable[string]) List[string] {
             let found = present.ToHashSet(StringComparer.Ordinal)

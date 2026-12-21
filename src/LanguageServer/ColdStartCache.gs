@@ -64,7 +64,7 @@ internal shared class ColdStartCache {
 
     private const DescriptorSuffix string = ".gsproj.lscache"
     private const DisableEnvVar string = "GSHARP_DISABLE_COLD_START_CACHE"
-    private let CommentBlock[]string = []string{
+    private let CommentBlock []string = []string{
         "# GSharp language-service cold-start cache (ADR-0107).",
         "# Caches the resolved reference set and reference-metadata type-name index",
         "# so the G# language server can resume a project — and resolve imported types",
@@ -590,7 +590,7 @@ internal shared class ColdStartCache {
         return (found, result, malformed)
     }
 
-    private func Sha256Hex(bytes[]uint8) string {
+    private func Sha256Hex(bytes []uint8) string {
         let hash = SHA256.HashData(bytes)
         let sb = StringBuilder(hash.Length * 2)
         for b in hash {

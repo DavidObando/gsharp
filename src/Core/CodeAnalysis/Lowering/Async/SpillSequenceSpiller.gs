@@ -92,12 +92,12 @@ shared class SpillSequenceSpiller {
             }
             if blockExpressionDepth > 0 &&
                 (
-                node.Kind is BoundNodeKind.GotoStatement or
-                    BoundNodeKind.ConditionalGotoStatement or
-                    BoundNodeKind.ReturnStatement or
-                    BoundNodeKind.ThrowStatement or
-                    BoundNodeKind.YieldStatement
-            ) {
+                    node.Kind is BoundNodeKind.GotoStatement or
+                        BoundNodeKind.ConditionalGotoStatement or
+                        BoundNodeKind.ReturnStatement or
+                        BoundNodeKind.ThrowStatement or
+                        BoundNodeKind.YieldStatement
+                ) {
                 Found = true
             }
             base.VisitStatement(node)
@@ -2589,9 +2589,9 @@ shared class SpillSequenceSpiller {
                             matchedCaseType
                         ) ||
                             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                            matchedCaseType,
-                            cp.Value.Type
-                        ) {
+                                matchedCaseType,
+                                cp.Value.Type
+                            ) {
                             TypeSymbol.Object
                         } else {
                             matchedCaseType
@@ -2908,10 +2908,10 @@ shared class SpillSequenceSpiller {
                         wantSetter: false
                     ) ??
                         ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
-                        indexerProperty,
-                        wantSetter: false,
-                        nonPublic: true
-                    ) ??
+                            indexerProperty,
+                            wantSetter: false,
+                            nonPublic: true
+                        ) ??
                         throw InvalidOperationException("Indexable list pattern indexer has no public getter.")
                     if itemGetter.ReturnType.IsByRef {
                         BoundDereferenceExpression(
@@ -3879,7 +3879,7 @@ shared class SpillSequenceSpiller {
             let initializers = ImmutableArray.CreateBuilder[BoundFieldInitializer](structLiteral.Initializers.Length)
             for var i = 0; i < structLiteral.Initializers.Length; i++ {
                 let original = structLiteral.Initializers[i]
-                initializers.Add(original with{Value = spilledValues[i]})
+                initializers.Add(original with { Value = spilledValues[i] })
             }
             let value = structLiteral.Rebuild(
                 nil,
@@ -4220,45 +4220,48 @@ shared class SpillSequenceSpiller {
 
         private func HasAwait(statement BoundStatement) bool -> AsyncBoundTreeQueries.HasAwait(statement, awaitMemo) ||
             (
-            includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
-                statement,
-                yieldInBlockMemo
-            )
-        ) ||
+                includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
+                    statement,
+                    yieldInBlockMemo
+                )
+            ) ||
             (
-            includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
-                statement,
-                controlFlowInBlockMemo
+                includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
+                    statement,
+                    controlFlowInBlockMemo
+                )
             )
-        )
 
         private func HasAwait(expression BoundExpression) bool -> AsyncBoundTreeQueries.HasAwait(
             expression,
             awaitMemo
         ) ||
             (
-            includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
-                expression,
-                yieldInBlockMemo
-            )
-        ) ||
+                includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
+                    expression,
+                    yieldInBlockMemo
+                )
+            ) ||
             (
-            includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
-                expression,
-                controlFlowInBlockMemo
+                includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
+                    expression,
+                    controlFlowInBlockMemo
+                )
             )
-        )
 
         private func HasAwait(pattern BoundPattern) bool -> AsyncBoundTreeQueries.HasAwait(pattern, awaitMemo) ||
             (
-            includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(pattern, yieldInBlockMemo)
-        ) ||
+                includeYieldInBlockExpressions && SpillSequenceSpiller.HasYieldInBlockExpression(
+                    pattern,
+                    yieldInBlockMemo
+                )
+            ) ||
             (
-            includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
-                pattern,
-                controlFlowInBlockMemo
+                includeControlFlowInBlockExpressions && SpillSequenceSpiller.HasControlFlowInBlockExpression(
+                    pattern,
+                    controlFlowInBlockMemo
+                )
             )
-        )
 
         shared {
             private func MarkTypePatternBinding(
@@ -4323,12 +4326,12 @@ shared class SpillSequenceSpiller {
                     let structOwner = (field.DeclaringType as StructSymbol) ?? (receiverType as StructSymbol)
                     let interfaceOwner = (field.DeclaringType as InterfaceSymbol) ??
                         (
-                        if structOwner == nil {
-                            receiverType as InterfaceSymbol
-                        } else {
-                            default(InterfaceSymbol?)
-                        }
-                    )
+                            if structOwner == nil {
+                                receiverType as InterfaceSymbol
+                            } else {
+                                default(InterfaceSymbol?)
+                            }
+                        )
                     return BoundPropertyAccessExpression(
                         field.Syntax,
                         receiver,
@@ -4542,8 +4545,9 @@ shared class SpillSequenceSpiller {
             addressOf.FixedBufferSyntax != nil && addressOf.FixedBufferEscapeSyntax == nil
         ) ||
             (
-            addressOf.Operand is BoundDereferenceExpression deref && ContainsUnmarkedFixedBufferAddressOf(deref.Operand)
-        )
+                addressOf.Operand is BoundDereferenceExpression deref &&
+                    ContainsUnmarkedFixedBufferAddressOf(deref.Operand)
+            )
         case conversion is BoundConversionExpression: ContainsUnmarkedFixedBufferAddressOf(conversion.Expression)
         case binary is BoundBinaryExpression: ContainsUnmarkedFixedBufferAddressOf(binary.Left) ||
             ContainsUnmarkedFixedBufferAddressOf(binary.Right)

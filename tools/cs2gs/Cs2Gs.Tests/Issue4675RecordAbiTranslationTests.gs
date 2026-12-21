@@ -178,10 +178,9 @@ namespace PositionalProperty {
             assemblyName: "PrintMembersMutationTranslated"
         )
         Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics))
-        let actual object? = Assembly.Load(translatedImage.ToArray()).GetType(
-            "PrintMembersMutation.Probe",
-            throwOnError: true
-        )!!.GetMethod("Run")!!.Invoke(nil, nil)
+        let actual object? = Assembly
+            .Load(translatedImage.ToArray())
+            .GetType("PrintMembersMutation.Probe", throwOnError: true)!!.GetMethod("Run")!!.Invoke(nil, nil)
         Assert.Equal(expected, actual)
         Assert.Equal("Value = 1|Value = 2|2;Value = 1|Value = 2|2", actual)
     }
@@ -463,13 +462,13 @@ namespace PositionalProperty {
         let actualRight object? = Activator.CreateInstance(translatedChild!!, []object? {42})
         baselineGenericBase.GetProperty("BaseValue")!!.SetValue(expectedRight, 2)
         translatedGenericBase.GetProperty("BaseValue")!!.SetValue(actualRight, 2)
-        let expectedEquality object? = typeof(IEquatable[_]).MakeGenericType(baselineGenericBase).GetMethod(
-            "Equals"
-        )!!.Invoke(expectedLeft, []object? {expectedRight})
+        let expectedEquality object? = typeof(IEquatable[_])
+            .MakeGenericType(baselineGenericBase)
+            .GetMethod("Equals")!!.Invoke(expectedLeft, []object? {expectedRight})
         Assert.Equal(false, expectedEquality)
-        let actualEquality object? = typeof(IEquatable[_]).MakeGenericType(translatedGenericBase).GetMethod(
-            "Equals"
-        )!!.Invoke(actualLeft, []object? {actualRight})
+        let actualEquality object? = typeof(IEquatable[_])
+            .MakeGenericType(translatedGenericBase)
+            .GetMethod("Equals")!!.Invoke(actualLeft, []object? {actualRight})
         Assert.Equal(expectedEquality, actualEquality)
     }
 
@@ -520,9 +519,10 @@ public sealed class Child : Parent
             "original",
             Assert
                 .Single(
-                baselineBase!!.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic),
-                (ctor ConstructorInfo) -> ctor.GetParameters() is [{ParameterType: var type}] && type == baselineBase
-            )
+                    baselineBase!!.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic),
+                    (ctor ConstructorInfo) -> ctor.GetParameters() is [{ParameterType: var type}] &&
+                        type == baselineBase
+                )
                 .GetParameters()[0]
                 .Name
         )
@@ -530,9 +530,10 @@ public sealed class Child : Parent
             "original",
             Assert
                 .Single(
-                migratedBase!!.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic),
-                (ctor ConstructorInfo) -> ctor.GetParameters() is [{ParameterType: var type}] && type == migratedBase
-            )
+                    migratedBase!!.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic),
+                    (ctor ConstructorInfo) -> ctor.GetParameters() is [{ParameterType: var type}] &&
+                        type == migratedBase
+                )
                 .GetParameters()[0]
                 .Name
         )
@@ -555,26 +556,26 @@ public sealed class Child : Parent
             )
         }
         for name in[]string{"Equals", "GetHashCode", "ToString"} {
-            let expected = baselineLeaf!!.GetMethods(
-                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-            )
+            let expected = baselineLeaf!!
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Single(
-                (method MethodInfo) -> method.Name == name &&
-                    (
-                    name != "Equals" || method.GetParameters().Length == 1 &&
-                        method.GetParameters()[0].ParameterType == typeof(object)
+                    (method MethodInfo) -> method.Name == name &&
+                        (
+                            name != "Equals" ||
+                                method.GetParameters().Length == 1 &&
+                                method.GetParameters()[0].ParameterType == typeof(object)
+                        )
                 )
-            )
-            let actual = migratedLeaf!!.GetMethods(
-                BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-            )
+            let actual = migratedLeaf!!
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Single(
-                (method MethodInfo) -> method.Name == name &&
-                    (
-                    name != "Equals" || method.GetParameters().Length == 1 &&
-                        method.GetParameters()[0].ParameterType == typeof(object)
+                    (method MethodInfo) -> method.Name == name &&
+                        (
+                            name != "Equals" ||
+                                method.GetParameters().Length == 1 &&
+                                method.GetParameters()[0].ParameterType == typeof(object)
+                        )
                 )
-            )
             Assert.Equal(expected.IsFinal, actual.IsFinal)
         }
         // ADR-0199 item 4: a body-only record keeps G#'s own Deconstruct once the
@@ -783,10 +784,9 @@ public record Item(System.Func<IKey, bool> Callback) {
         Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
         using let baselineImage = MemoryStream()
         Assert.True(project.Compilation.Emit(baselineImage).Success)
-        let expected object? = Assembly.Load(baselineImage.ToArray()).GetType(
-            "Corpus.Issue4675.Item",
-            throwOnError: true
-        )!!.GetMethod("Run")!!.Invoke(nil, nil)
+        let expected object? = Assembly
+            .Load(baselineImage.ToArray())
+            .GetType("Corpus.Issue4675.Item", throwOnError: true)!!.GetMethod("Run")!!.Invoke(nil, nil)
         Assert.NotNull(expected)
         let document = Assert.Single(project.Documents)
         let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
@@ -835,11 +835,11 @@ public record Item(System.Func<IKey, bool> Callback) {
         let translated = project
             .Documents
             .Select(
-            (document LoadedDocument) -> {
-                let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                return GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-            }
-        )
+                (document LoadedDocument) -> {
+                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                    return GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+                }
+            )
             .ToArray()
         Assert.Equal(
             0,
@@ -871,7 +871,7 @@ public record Item(System.Func<IKey, bool> Callback) {
     @Fact
     func TranslatedCoreRecordAbi_MatchesCSharpSourceApi() {
         let repoRoot = TestFixtureSource.Root
-        let paths[]string = []string{
+        let paths []string = []string{
             "src/Core/CodeAnalysis/OptionalValue.cs",
             "src/Core/CodeAnalysis/SymbolInfo.cs",
             "src/Core/CodeAnalysis/TypeInfo.cs",
@@ -879,9 +879,8 @@ public record Item(System.Func<IKey, bool> Callback) {
             "src/Core/CodeAnalysis/Documentation/DocInline.cs",
             "src/Core/CodeAnalysis/Documentation/DocumentationComment.cs"
         }
-        let sources = paths.Select(
-            (path string) -> (Path: path, Source: File.ReadAllText(Path.Combine(repoRoot, path)))
-        )
+        let sources = paths
+            .Select((path string) -> (Path: path, Source: File.ReadAllText(Path.Combine(repoRoot, path))))
             .ToArray()
         let references = CSharpProjectLoader
             .RuntimeReferences()
@@ -899,11 +898,11 @@ public record Item(System.Func<IKey, bool> Callback) {
         let translatedSources = project
             .Documents
             .Select(
-            (document LoadedDocument) -> {
-                let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                return GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-            }
-        )
+                (document LoadedDocument) -> {
+                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                    return GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
+                }
+            )
             .ToArray()
         TranslationTestValidation.AssertBinds(translatedSources)
         using let csharpImage = MemoryStream()
@@ -1032,7 +1031,7 @@ public record Item(System.Func<IKey, bool> Callback) {
         ) -> VerifyExplicitPositionalProperty([](string, source string){("Item.cs", source)}, name, expected)
 
         private func VerifyExplicitPositionalProperty(
-            sources[](Name string, Source string),
+            sources [](Name string, Source string),
             name string,
             expected int32
         ) {
@@ -1063,28 +1062,32 @@ public record Item(System.Func<IKey, bool> Callback) {
                 let sourcePaths = project
                     .Documents
                     .Select(
-                    (document LoadedDocument, index int32) -> {
-                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                        let translated = GSharpPrinter.Print(
-                            CSharpToGSharpTranslator().TranslateDocument(document, context)
-                        )
-                        let sourcePath = Path.Combine(root, "Translated" + index.ToString() + ".gs")
-                        File.WriteAllText(
-                            sourcePath,
-                            translated +
-                                (
-                                if index == 0 {
-                                    `
+                        (document LoadedDocument, index int32) -> {
+                            let context = TranslationContext(
+                                project.Compilation,
+                                document.SemanticModel,
+                                document.FilePath
+                            )
+                            let translated = GSharpPrinter.Print(
+                                CSharpToGSharpTranslator().TranslateDocument(document, context)
+                            )
+                            let sourcePath = Path.Combine(root, "Translated" + index.ToString() + ".gs")
+                            File.WriteAllText(
+                                sourcePath,
+                                translated +
+                                    (
+                                        if index == 0 {
+                                            `
 func Main() { System.Console.WriteLine(Item.Run()) }
 `
-                                } else {
-                                    ""
-                                }
+                                        } else {
+                                            ""
+                                        }
+                                    )
                             )
-                        )
-                        return sourcePath
-                    }
-                )
+                            return sourcePath
+                        }
+                    )
                     .ToArray()
                 let dll = Path.Combine(root, "Translated.dll")
                 let compiler = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Compiler", "gsc.dll"))
@@ -1098,7 +1101,8 @@ func Main() { System.Console.WriteLine(Item.Run()) }
                         "/reference:" + baselinePath,
                         "/out:" + dll
                     }
-                        .Concat(sourcePaths).ToArray()
+                        .Concat(sourcePaths)
+                        .ToArray()
                 )
                 Assert.True(compile.ExitCode == 0, compile.Output)
                 Assert.True(File.Exists(dll), compile.Output)
@@ -1117,12 +1121,12 @@ func Main() { System.Console.WriteLine(Item.Run()) }
                     baselinePath
                 }
                     .Concat(
-                    Directory.EnumerateFiles(runtime!!, "*.dll").SelectMany(
-                        func (path string) IEnumerable[string] {
-                            return []string{"-r", path}
-                        }
+                        Directory.EnumerateFiles(runtime!!, "*.dll").SelectMany(
+                            func (path string) IEnumerable[string] {
+                                return []string{"-r", path}
+                            }
+                        )
                     )
-                )
                     .ToArray()
                 let verified = ProcessRunner.Run("dotnet", verifierArguments, repo)
                 Assert.True(verified.ExitCode == 0, verified.Output)
@@ -1256,9 +1260,9 @@ namespace Corpus.Issue4675
             let left = constructor.Invoke([]object? {42})
             let equal = constructor.Invoke([]object? {42})
             let different = constructor.Invoke([]object? {43})
-            let interfaceEquals MethodInfo? = typeof(IEquatable[_]).MakeGenericType(translatedType!!).GetMethod(
-                "Equals"
-            )
+            let interfaceEquals MethodInfo? = typeof(IEquatable[_])
+                .MakeGenericType(translatedType!!)
+                .GetMethod("Equals")
             Assert.Equal(true, interfaceEquals!!.Invoke(left, []object? {equal}))
             Assert.Equal(false, interfaceEquals!!.Invoke(left, []object? {different}))
         }
@@ -1268,11 +1272,13 @@ namespace Corpus.Issue4675
             constructor.Attributes,
             string.Join(
                 ";",
-                constructor.GetParameters().Select(
-                    (
-                        parameter ParameterInfo
-                    ) -> "${parameter.Name}:${parameter.ParameterType.FullName}:${parameter.Attributes}"
-                )
+                constructor
+                    .GetParameters()
+                    .Select(
+                        (
+                            parameter ParameterInfo
+                        ) -> "${parameter.Name}:${parameter.ParameterType.FullName}:${parameter.Attributes}"
+                    )
             )
         )
 

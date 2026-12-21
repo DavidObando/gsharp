@@ -3426,10 +3426,10 @@ func (c Closed) Put(i int32) string {
         let removable = result
             .Diagnostics
             .Where(
-            (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155" && !reported.Any(
-                (r Diagnostic) -> Key(r) == Key(d.Diagnostic)
+                (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0155" && !reported.Any(
+                    (r Diagnostic) -> Key(r) == Key(d.Diagnostic)
+                )
             )
-        )
             .ToList()
         Assert.Equal(2, removable.Count)
         Assert.All(removable, (d ClassifiedDiagnostic) -> Assert.Equal("later-overload", d.Reason))
@@ -3840,7 +3840,8 @@ let Abs = func (i int32) string {
 }
 let PI = ""
 `
-        let complete = Diagnose(source.Replace("/*CUT*/", string.Empty)).Where((d Diagnostic) -> d.Id == "GS0155")
+        let complete = Diagnose(source.Replace("/*CUT*/", string.Empty))
+            .Where((d Diagnostic) -> d.Id == "GS0155")
             .ToList()
         Assert.Equal(11, complete.Count)
         let keep = BindKeep(source)
@@ -6122,7 +6123,7 @@ async func Main() {
     shared {
         // Binds [`prefix`](paramref) as text that ends at the cut, with nothing after it, and checks that
         // each final diagnostic stays reported in every completion.
-        private func BindNothing(prefix string, completions[]string) PrefixBindResult {
+        private func BindNothing(prefix string, completions []string) PrefixBindResult {
             let tree = SyntaxTree.Parse(SourceText.From(prefix, "prefix.gs"))
             let result = Compilation(tree).BindPrefix(
                 tree,

@@ -52,7 +52,7 @@ open class Issue4601TransitiveClrInterfaceImplEmitTests {
     func ReListedInterface_DispatchesToTheDerivedMember(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// Shapes that already dispatched correctly keep doing so.
@@ -61,7 +61,7 @@ open class Issue4601TransitiveClrInterfaceImplEmitTests {
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("GreenNeighbours")
-    func AGreenNeighbour_KeepsItsDispatch(name string, source string, expectedLines[]string) -> CompileVerifyAndRun(
+    func AGreenNeighbour_KeepsItsDispatch(name string, source string, expectedLines []string) -> CompileVerifyAndRun(
         name,
         source,
         expectedLines
@@ -78,7 +78,7 @@ open class Issue4601TransitiveClrInterfaceImplEmitTests {
         name string,
         source string,
         typeName string,
-        expectedRows[]string
+        expectedRows []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4601_rows_").FullName
         try {
@@ -208,7 +208,8 @@ Console.WriteLine(Two.Probe.V(C()))`, appPath, "/target:exe", "/reference:" + on
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
     }
 
     shared {
@@ -534,9 +535,8 @@ class W2 : IF2[Shape] {
                             case HandleKind.TypeReference: reader.GetString(
                                 reader.GetTypeReference(TypeReferenceHandle(iface)).Name
                             )
-                            case HandleKind.TypeSpecification: reader.GetTypeSpecification(
-                                TypeSpecificationHandle(iface)
-                            )
+                            case HandleKind.TypeSpecification: reader
+                                .GetTypeSpecification(TypeSpecificationHandle(iface))
                                 .DecodeSignature(provider, nil)
                             default: iface.Kind.ToString()
                         }
@@ -547,7 +547,7 @@ class W2 : IF2[Shape] {
             throw InvalidOperationException("type '$typeName' not found in $assemblyPath")
         }
 
-        private func CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+        private func CompileVerifyAndRun(name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4601_").FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -574,9 +574,8 @@ class W2 : IF2[Shape] {
         private func CompileCSharpLibrary(tempDir string) string -> CompileCSharpLibrary(tempDir, "Clib", LibrarySource)
 
         private func CompileCSharpLibrary(tempDir string, assemblyName string, source string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 assemblyName,

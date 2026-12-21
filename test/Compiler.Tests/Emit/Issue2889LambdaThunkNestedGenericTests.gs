@@ -480,7 +480,8 @@ public static class Runner
             try {
                 let libraryAssembly = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
                 loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == libraryAssembly
-                    .GetName().Name {
+                    .GetName()
+                    .Name {
                     libraryAssembly
                 } else {
                     default(Assembly?)
@@ -607,21 +608,21 @@ stderr:
                 let lambdaMethods = assembly
                     .GetTypes()
                     .SelectMany(
-                    func (type Type) IEnumerable[(Type Type, Method MethodInfo)] {
-                        return type
-                            .GetMethods(
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
-                        )
-                            .Where(
-                            (method MethodInfo) -> method.Name.Contains("<lambda", StringComparison.Ordinal) ||
-                                (
-                                type.FullName?.Contains("<closure", StringComparison.Ordinal) == true &&
-                                    method.Name == "Invoke"
-                            )
-                        )
-                            .Select((method MethodInfo) -> (Type: type, Method: method))
-                    }
-                )
+                        func (type Type) IEnumerable[(Type Type, Method MethodInfo)] {
+                            return type
+                                .GetMethods(
+                                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+                                )
+                                .Where(
+                                    (method MethodInfo) -> method.Name.Contains("<lambda", StringComparison.Ordinal) ||
+                                        (
+                                            type.FullName?.Contains("<closure", StringComparison.Ordinal) == true &&
+                                                method.Name == "Invoke"
+                                        )
+                                )
+                                .Select((method MethodInfo) -> (Type: type, Method: method))
+                        }
+                    )
                     .ToArray()
                 Assert.NotEmpty(lambdaMethods)
                 if expectClosure {
@@ -640,9 +641,12 @@ stderr:
                         (candidate(Type Type, Method MethodInfo)) -> candidate.Item2.ReturnType.ToString() +
                             "(" +
                             string.Join(
-                            ",",
-                            candidate.Item2.GetParameters().Select((parameter ParameterInfo) -> parameter.ParameterType)
-                        ) +
+                                ",",
+                                candidate
+                                    .Item2
+                                    .GetParameters()
+                                    .Select((parameter ParameterInfo) -> parameter.ParameterType)
+                            ) +
                             ")"
                     )
                 )
@@ -657,13 +661,13 @@ stderr:
             }
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             let result = RunCompiler(args)
             Assert.True(result.ExitCode == 0, (`gsc failed:
 ` + "${result.Diagnostics}"))
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Diagnostics string) {
+        private func RunCompiler(args []string)(ExitCode int32, Diagnostics string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let previousOut = Console.Out

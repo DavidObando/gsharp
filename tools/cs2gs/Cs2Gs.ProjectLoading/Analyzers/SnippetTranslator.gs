@@ -221,17 +221,17 @@ shared class SnippetTranslator {
                         StringComparison.Ordinal
                     ) &&
                         (
-                        (
-                            reported.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
-                                reported.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
-                        ) ||
                             (
-                            existing.DiagnosticId == reported.DiagnosticId && object.Equals(
-                                existing.Location,
-                                reported.Location
-                            )
+                                reported.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId &&
+                                    reported.DiagnosticId != CSharpToGSharpTranslator.ImportedNonNullBridgeDiagnosticId
+                            ) ||
+                                (
+                                    existing.DiagnosticId == reported.DiagnosticId && object.Equals(
+                                        existing.Location,
+                                        reported.Location
+                                    )
+                                )
                         )
-                    )
                 ) {
                     diagnostics.Add(reported)
                 }
@@ -336,12 +336,12 @@ shared class SnippetTranslator {
             }
             if index < 0 &&
                 TryNullForgivingTolerantOccurrence(
-                searchable,
-                marked.Text,
-                ordinal,
-                out var toleratedIndex,
-                out var toleratedLength
-            ) {
+                    searchable,
+                    marked.Text,
+                    ordinal,
+                    out var toleratedIndex,
+                    out var toleratedLength
+                ) {
                 index = toleratedIndex
                 length = toleratedLength
             }
@@ -517,10 +517,10 @@ shared class SnippetTranslator {
         var ordinal = 0
         for var i = renaming.Source.IndexOf(marked.Text, StringComparison.Ordinal); i >= 0 &&
             i < marked.Start; i = renaming.Source.IndexOf(
-            marked.Text,
-            i + marked.Text.Length,
-            StringComparison.Ordinal
-        ) {
+                marked.Text,
+                i + marked.Text.Length,
+                StringComparison.Ordinal
+            ) {
             if BelongsToUnit(document, renaming.OriginalOffset(i), packages, unitIndex) {
                 ordinal++
             }
@@ -560,11 +560,11 @@ shared class SnippetTranslator {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
             .FirstOrDefault(
-            (
-                expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
-            ) -> expression.SpanStart == marked.Start &&
-                expression.Span.Length == marked.Text.Length
-        )
+                (
+                    expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+                ) -> expression.SpanStart == marked.Start &&
+                    expression.Span.Length == marked.Text.Length
+            )
         if markedExpression == nil {
             return -1
         }
@@ -574,23 +574,25 @@ shared class SnippetTranslator {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax]()
             .Where(
-            (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> expression.SpanStart < marked.Start
-        )
+                (
+                    expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
+                ) -> expression.SpanStart < marked.Start
+            )
             .Where(
-            (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> BelongsToUnit(
-                document,
-                expression.SpanStart,
-                packages,
-                unitIndex
+                (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> BelongsToUnit(
+                    document,
+                    expression.SpanStart,
+                    packages,
+                    unitIndex
+                )
             )
-        )
             .Count(
-            (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> string.Equals(
-                ExpressionTokenKey(document, expression),
-                markedTokens,
-                StringComparison.Ordinal
+                (expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax) -> string.Equals(
+                    ExpressionTokenKey(document, expression),
+                    markedTokens,
+                    StringComparison.Ordinal
+                )
             )
-        )
     }
 
     private func ExpressionTokenKey(document LoadedDocument, expression Microsoft.CodeAnalysis.SyntaxNode) string {
@@ -769,11 +771,11 @@ shared class SnippetTranslator {
             .DescendantNodesAndSelf()
             .OfType[GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax]()
             .Select(
-            (expression GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax) -> (
-                expression.Span.Start,
-                expression.Span.Length
+                (expression GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax) -> (
+                    expression.Span.Start,
+                    expression.Span.Length
+                )
             )
-        )
             .ToHashSet()
         var seen = 0
         for var match = Regex.Match(printed, pattern.ToString()); match.Success; match = match.NextMatch() {

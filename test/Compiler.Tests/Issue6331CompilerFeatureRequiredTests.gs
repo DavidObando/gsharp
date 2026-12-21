@@ -431,21 +431,21 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
         let unrelated = "let value = 1"
         let beforeText = "package P\nfunc Use() { " +
             (
-            if removeConstruction {
-                construction
-            } else {
-                unrelated
-            }
-        ) +
+                if removeConstruction {
+                    construction
+                } else {
+                    unrelated
+                }
+            ) +
             " }"
         let afterText = "package P\nfunc Use() { " +
             (
-            if removeConstruction {
-                unrelated
-            } else {
-                construction
-            }
-        ) +
+                if removeConstruction {
+                    unrelated
+                } else {
+                    construction
+                }
+            ) +
             " }"
         let before = SyntaxTree.Parse(SourceText.From(beforeText, "body.gs"))
         let after = SyntaxTree.Parse(SourceText.From(afterText, "body.gs"))
@@ -1383,8 +1383,8 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetHeapMetadataOffset(
                 HeapIndex.String
             ) +
@@ -1409,8 +1409,8 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
                 TableIndex.MethodDef
             ) +
@@ -1442,8 +1442,8 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
             let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(
@@ -1479,8 +1479,8 @@ namespace FeatureLib6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
             let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(

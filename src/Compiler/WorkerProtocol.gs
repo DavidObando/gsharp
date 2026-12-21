@@ -401,7 +401,7 @@ internal shared class WorkerProtocol {
         }
     }
 
-    private func EncodeNullTerminatedUtf8(path string)[]uint8 {
+    private func EncodeNullTerminatedUtf8(path string) []uint8 {
         let count = Encoding.UTF8.GetByteCount(path)
         let bytes = [count + 1]uint8
         let _ = Encoding.UTF8.GetBytes(path, 0, path.Length, bytes, 0)
@@ -477,7 +477,7 @@ internal shared class WorkerProtocol {
         }
     }
 
-    internal func ReadFrame(reader BinaryReader)[]uint8 {
+    internal func ReadFrame(reader BinaryReader) []uint8 {
         let length = reader.ReadInt32()
         if length < 0 || length > MaxFrameBytes {
             throw InvalidDataException("Worker frame exceeds the protocol limit.")
@@ -489,7 +489,7 @@ internal shared class WorkerProtocol {
         return bytes
     }
 
-    internal func WriteFrame(writer BinaryWriter, payload[]uint8) {
+    internal func WriteFrame(writer BinaryWriter, payload []uint8) {
         if payload.Length > MaxFrameBytes {
             throw InvalidDataException("Worker frame exceeds the protocol limit.")
         }
@@ -502,7 +502,7 @@ internal shared class WorkerProtocol {
         writer BinaryWriter,
         identity string,
         directory string,
-        arguments[]string,
+        arguments []string,
         environment Dictionary[string, string],
         workerGrant int32,
         diagnosticFence string

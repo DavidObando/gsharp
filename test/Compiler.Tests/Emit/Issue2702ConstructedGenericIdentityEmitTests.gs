@@ -98,7 +98,7 @@ func Wrong() {
     }
 
     shared {
-        private let ExactFingerprintPrefixes[]string = []string{"0a1d04691fa4", "1ea76fca833c", "1e6c6a1a86da"}
+        private let ExactFingerprintPrefixes []string = []string{"0a1d04691fa4", "1ea76fca833c", "1e6c6a1a86da"}
 
         private func CompileVerifyAndRun(source string, fingerprintContext string) string {
             let directory = Directory.CreateTempSubdirectory("gs_issue2702_").FullName

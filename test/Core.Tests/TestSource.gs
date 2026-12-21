@@ -258,10 +258,9 @@ internal shared class TestSource {
     }
 
     // Repository-relative paths may be written with either separator.
-    private func NormalizeRelative(relative string) string -> relative.Replace('\\', '/').Replace(
-        '/',
-        Path.DirectorySeparatorChar
-    )
+    private func NormalizeRelative(relative string) string -> relative
+        .Replace('\\', '/')
+        .Replace('/', Path.DirectorySeparatorChar)
 
     private func HasSolution(directory string) bool -> RepositoryRootMarker.IsRoot(directory)
 

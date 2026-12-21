@@ -36,15 +36,15 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Item string?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "Item string?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "return ns!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "return ns!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, nativeExpected: "nil", analyzerApiMode: true)
     }
 
@@ -122,17 +122,17 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Item Node?",
-                    printed
-                )
+                        "Item Node?",
+                        printed
+                    )
                 Assert.Contains(
-                    "item!!.ToString()",
-                    printed
-                )
+                        "item!!.ToString()",
+                        printed
+                    )
                 Assert.Contains(
-                    "entry.Item!!.ToString()",
-                    printed
-                )
+                        "entry.Item!!.ToString()",
+                        printed
+                    )
             })
     }
 
@@ -188,15 +188,15 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "item!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "item!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "return item.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "return item.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -235,20 +235,20 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.DoesNotContain(
-                    "item!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "item!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "tagged!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "tagged!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "optional!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "optional!!.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -278,10 +278,10 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "explicitItem!!.ToString()",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "explicitItem!!.ToString()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             })
     }
 
@@ -309,7 +309,7 @@ public static class Host {
     }
 
     shared {
-        private func AssertRejected(printed string, expected[]string) {
+        private func AssertRejected(printed string, expected []string) {
             let directory = Path.Combine(AppContext.BaseDirectory, "issue-5597", Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(directory)
             try {

@@ -162,14 +162,14 @@ class PropertySymbol : Symbol {
     /// Gets a value indicating whether this property declares an abstract accessor slot.
     prop IsAbstract bool -> MetadataIsAbstract ??
         (
-        Declaration?.AbstractModifier != nil ||
-            (
-            IsVirtual &&
-                !IsOverride &&
-                !IsAutoProperty &&
-                ((HasGetter && GetterBodySyntax == nil) || (HasSetter && SetterBodySyntax == nil))
+            Declaration?.AbstractModifier != nil ||
+                (
+                    IsVirtual &&
+                        !IsOverride &&
+                        !IsAutoProperty &&
+                        ((HasGetter && GetterBodySyntax == nil) || (HasSetter && SetterBodySyntax == nil))
+                )
         )
-    )
 
     /// Gets the setter parameter name (defaults to "value").
     prop SetterParameterName string {

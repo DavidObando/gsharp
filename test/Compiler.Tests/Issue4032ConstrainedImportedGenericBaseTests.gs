@@ -117,7 +117,7 @@ open class Issue4032ConstrainedImportedGenericBaseTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("DependentBoundControls")
-    func ASatisfiedDependentBound_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ASatisfiedDependentBound_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4041_ok_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -188,7 +188,7 @@ open class Issue4032ConstrainedImportedGenericBaseTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("SatisfyingShapes")
-    func ASatisfyingGenericTypeClause_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ASatisfyingGenericTypeClause_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4032_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -659,9 +659,8 @@ Console.WriteLine("compiled")`, []string{"compiled"}}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib2",

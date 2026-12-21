@@ -106,7 +106,7 @@ internal shared class MetadataOverrideAndPatternComparison {
         if declared.IsEmpty {
             return
         }
-        var clrMethods[]MethodInfo
+        var clrMethods []MethodInfo
         try {
             clrMethods = ClrTypeUtilities.SafeGetMethods(clrType, AllInstanceFlags)
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
@@ -275,7 +275,7 @@ internal shared class MetadataOverrideAndPatternComparison {
         // Async method builders for void, Task, Task<int>, ValueTask, ValueTask<int>, IAsyncEnumerable<int>.
         CompareAsyncMethodBuilderPair(resolver, set, "bcl:void", TypeSymbol.Void, voidClr, result)
 
-        let nonGenericProbes[]string = []string{
+        let nonGenericProbes []string = []string{
             "System.Threading.Tasks.Task",
             "System.Threading.Tasks.ValueTask",
             "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler",
@@ -290,7 +290,7 @@ internal shared class MetadataOverrideAndPatternComparison {
             }
         }
 
-        let singleArgProbes[]string = []string{
+        let singleArgProbes []string = []string{
             "System.Collections.Generic.List`1",
             "System.Span`1",
             "System.ReadOnlySpan`1",
@@ -301,11 +301,11 @@ internal shared class MetadataOverrideAndPatternComparison {
         for fullName in singleArgProbes {
             if set.TryResolveName(fullName) is {} resolved && set.GetTypeSymbol(resolved) is {} defSym &&
                 MetadataTypeSubstitution.TryConstruct(
-                set,
-                defSym,
-                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
-                out var sym
-            ) &&
+                    set,
+                    defSym,
+                    ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32),
+                    out var sym
+                ) &&
                 sym != nil &&
                 resolver.TryResolveType(fullName, false, out var openClr) && openClr != nil {
                 try {
@@ -323,11 +323,11 @@ internal shared class MetadataOverrideAndPatternComparison {
             dictResolved
         ) is {} dictDef &&
             MetadataTypeSubstitution.TryConstruct(
-            set,
-            dictDef,
-            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32),
-            out var dictSym
-        ) &&
+                set,
+                dictDef,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32),
+                out var dictSym
+            ) &&
             dictSym != nil &&
             resolver.TryResolveType("System.Collections.Generic.Dictionary`2", false, out var openDictClr) &&
             openDictClr != nil {
@@ -429,13 +429,15 @@ internal shared class MetadataOverrideAndPatternComparison {
         var expectedMoveNext MethodInfo? = nil
         try {
             var asyncEnumerableIface Type? = nil
-            if clrType.IsGenericType && !clrType.IsGenericTypeDefinition && clrType.GetGenericTypeDefinition()
-                .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
+            if clrType.IsGenericType &&
+                !clrType.IsGenericTypeDefinition &&
+                clrType.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
                 asyncEnumerableIface = clrType
             } else {
                 for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                    if iface.IsGenericType && !iface.IsGenericTypeDefinition && iface.GetGenericTypeDefinition()
-                        .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
+                    if iface.IsGenericType &&
+                        !iface.IsGenericTypeDefinition &&
+                        iface.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
                         asyncEnumerableIface = iface
                         break
                     }
@@ -662,7 +664,7 @@ internal shared class MetadataOverrideAndPatternComparison {
             if !byToken.TryGetValue(MetadataTokens.GetToken(method.Handle), out var clrMethod) {
                 continue
             }
-            var clrParams[]ParameterInfo
+            var clrParams []ParameterInfo
             try {
                 clrParams = clrMethod.GetParameters()
             } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {

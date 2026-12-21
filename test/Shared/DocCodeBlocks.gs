@@ -135,7 +135,7 @@ internal shared class DocCodeBlocks {
     /// Comments and line-leading/trailing whitespace outside literals are
     /// ignored, while multiline string literals stay intact with their internal
     /// newlines and indentation preserved verbatim.
-    func CodeLines(text string)[]string {
+    func CodeLines(text string) []string {
         let normalized = text.ReplaceLineEndings("\n")
         let tokens = SyntaxTree.ParseTokens(normalized)
         let lines = List[string]()

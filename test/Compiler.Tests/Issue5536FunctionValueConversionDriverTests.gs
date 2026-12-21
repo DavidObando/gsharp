@@ -603,11 +603,11 @@ class Program {
             oracle
                 .Append("        Console.Write(")
                 .Append(
-                OracleShape(shape).Replace(
-                    "|",
-                    "() => { if (flag) { if (flag) { return \"s\"; } return \"s\"; } return \"s\"; }"
+                    OracleShape(shape).Replace(
+                        "|",
+                        "() => { if (flag) { if (flag) { return \"s\"; } return \"s\"; } return \"s\"; }"
+                    )
                 )
-            )
                 .Append(");\n")
         }
         // Issue #5578: the fourth form returns a target-typed conditional whose branch calls the next level.
@@ -628,15 +628,15 @@ class Program {
         source
             .Append("    Console.Write(")
             .Append(
-            NestConditionalReturnLiterals("Calls.M(|, 1)", 24, "() -> { return ", " }", leafValue: "Pick(\"s\")")
-        )
+                NestConditionalReturnLiterals("Calls.M(|, 1)", 24, "() -> { return ", " }", leafValue: "Pick(\"s\")")
+            )
             .Append(")\n")
         oracle.Append("        T Pick<T>(T x) => x;\n")
         oracle
             .Append("        Console.Write(")
             .Append(
-            NestConditionalReturnLiterals("Calls.M(|, 1)", 2, "() => { return ", "; }", leafValue: "Pick(\"s\")")
-        )
+                NestConditionalReturnLiterals("Calls.M(|, 1)", 2, "() => { return ", "; }", leafValue: "Pick(\"s\")")
+            )
             .Append(");\n")
         // Review of PR #5803: sibling rebinding isolates the literal cache at the rebind boundary while keeping
         // nested return retries cached within the rebound subtree.
@@ -645,8 +645,8 @@ class Program {
         source
             .Append("        Console.Write(Calls.Pick(")
             .Append(
-            NestConditionalReturnLiterals("Calls.M(|, 1)", 24, "() -> { return ", " }", leafValue: "s ?? \"x\"")
-        )
+                NestConditionalReturnLiterals("Calls.M(|, 1)", 24, "() -> { return ", " }", leafValue: "s ?? \"x\"")
+            )
             .Append(", {\n            s = nil\n            \"b\"\n        }))\n")
         source.Append("    }\n")
         oracle.Append("        Console.Write(\"O\");\n")
@@ -1376,8 +1376,11 @@ class Program {
                     .Append(name)
                     .Append("() {\n    ")
                     .Append(
-                    InferredResultShapes[index].Replace("|", body.Replace("|", "s").Replace("#", "Console.Write(\"\")"))
-                )
+                        InferredResultShapes[index].Replace(
+                            "|",
+                            body.Replace("|", "s").Replace("#", "Console.Write(\"\")")
+                        )
+                    )
                     .Append("\n}\n")
                 oracle
                     .Append("    static void ")
@@ -1474,19 +1477,20 @@ class Program {
     @Fact
     func InferredResult_OfANarrowedMember_ReadsTheDeclaredValue() {
         using let fixture = CSharpFixture(Contract, assemblyName: "FunctionContract", deterministic: true)
-        let source = MemberResultSource("let f = () -> {", "Animal()", "holder = Holder(Cat())").Replace(
-            "    Console.Write(r)\n",
-            "    Console.Write(Declared().Name())\n    Console.Write(Kept().Name())\n    Console.Write(r.Name())\n"
-        )
+        let source = MemberResultSource("let f = () -> {", "Animal()", "holder = Holder(Cat())")
             .Replace(
-            "func Main() {",
-            "func Declared() Animal {\n" +
-                MemberResultBody("Animal()", "holder = Holder(Cat())") +
-                "\n}\n" +
-                "func Kept() Animal {\n    let f = () -> {\n" +
-                MemberResultBody("Animal()", "Console.Write(\"\")") +
-                "\n    }\n    return f()\n}\nfunc Main() {"
-        )
+                "    Console.Write(r)\n",
+                "    Console.Write(Declared().Name())\n    Console.Write(Kept().Name())\n    Console.Write(r.Name())\n"
+            )
+            .Replace(
+                "func Main() {",
+                "func Declared() Animal {\n" +
+                    MemberResultBody("Animal()", "holder = Holder(Cat())") +
+                    "\n}\n" +
+                    "func Kept() Animal {\n    let f = () -> {\n" +
+                    MemberResultBody("Animal()", "Console.Write(\"\")") +
+                    "\n    }\n    return f()\n}\nfunc Main() {"
+            )
         let oracleBody = "{ var holder = new Holder(new Dog()); var n = 0; if (holder.Pet is Dog) { L: if (n > 0) { " +
             "return holder.Pet; } n++; # goto L; } return new Animal(); }"
         let oracle = "using System;\nclass Animal { public virtual string Name() => \"animal\"; }\n" +
@@ -1580,14 +1584,14 @@ func Main() {
             "Console.Write(f() == nil)\n    Console.Write(Declared() == nil)\n    Console.Write(Kept())"
         )
             .Replace(
-            "func Main() {",
-            "func Declared() int32? {\n" +
-                OptionalMemberBody("default(int32?)", "box = Box(nil)") +
-                "\n}\n" +
-                "func Kept() int32? {\n    let f = () -> {\n" +
-                OptionalMemberBody("0", "n = n + 0") +
-                "\n    }\n    return f()\n}\nfunc Main() {"
-        )
+                "func Main() {",
+                "func Declared() int32? {\n" +
+                    OptionalMemberBody("default(int32?)", "box = Box(nil)") +
+                    "\n}\n" +
+                    "func Kept() int32? {\n    let f = () -> {\n" +
+                    OptionalMemberBody("0", "n = n + 0") +
+                    "\n    }\n    return f()\n}\nfunc Main() {"
+            )
         let oracleBody = "{ var box = new Box(1); var n = 0; if (box.Value != null) { L: if (n > 0) { return box.Value; } " +
             "n++; # goto L; } return ~; }"
         let oracle = "using System;\nclass Box { public readonly int? Value; public Box(int? value) { Value = value; } }\n" +
@@ -1616,11 +1620,12 @@ func Main() {
             let unmarked = form.Replace("@", "")
             RejectMarked(
                 fixture,
-                BranchValuePrelude + "func Main() {\n" + BranchValueBody.Replace(
-                    "|",
-                    "let t = " + unmarked + "\n            let r string = @t"
-                )
-                    .Replace("#", "s = nil") + "\n}\n",
+                BranchValuePrelude +
+                    "func Main() {\n" +
+                    BranchValueBody
+                        .Replace("|", "let t = " + unmarked + "\n            let r string = @t")
+                        .Replace("#", "s = nil") +
+                    "\n}\n",
                 "t"
             )
             let literal = InferredResultBody.Replace("|", unmarked).Replace("#", "s = nil")
@@ -1634,18 +1639,16 @@ func Main() {
             [](Code string, Line int32, Column int32){("GS0155", 16, 20), ("GS0636", 20, 14)},
             RejectConsumerErrors(
                 fixture,
-                BranchValuePrelude + BranchValueJumpIntoBranch.Replace("@s", "s").Replace(
-                    "Console.Write(t == nil)",
-                    "let r string = t\n    Console.Write(r)"
-                )
+                BranchValuePrelude +
+                    BranchValueJumpIntoBranch
+                        .Replace("@s", "s")
+                        .Replace("Console.Write(t == nil)", "let r string = t\n    Console.Write(r)")
             )
         )
         RejectConsumer(
             fixture,
-            MemberResultSource("let f = () -> {", "Dog()", "holder = Holder(Cat())").Replace(
-                "return holder.Pet",
-                "return n > 1 ? Dog() : holder.Pet"
-            )
+            MemberResultSource("let f = () -> {", "Dog()", "holder = Holder(Cat())")
+                .Replace("return holder.Pet", "return n > 1 ? Dog() : holder.Pet")
                 .Replace("let r = f()", "let r Dog = f()"),
             "GS0156",
             line: 31,
@@ -1681,7 +1684,7 @@ func Main() {
     @Fact
     func BranchValue_ThatKeepsOrDoesNotNeedTheNarrowing_Runs() {
         using let fixture = CSharpFixture(Contract, assemblyName: "FunctionContract", deterministic: true)
-        let cases[](Form string, Oracle string, BeforeGoto string, Use string, OracleUse string) = [](
+        let cases [](Form string, Oracle string, BeforeGoto string, Use string, OracleUse string) = [](
             Form string,
             Oracle string,
             BeforeGoto string,
@@ -1761,9 +1764,10 @@ func Main() {
                 .Append(name)
                 .Append("() {\n")
                 .Append(
-                BranchValueBody.Replace("|", "let t" + Declare(form) + "\n            Console.Write(" + use + ")")
-                    .Replace("#", beforeGoto)
-            )
+                    BranchValueBody
+                        .Replace("|", "let t" + Declare(form) + "\n            Console.Write(" + use + ")")
+                        .Replace("#", beforeGoto)
+                )
                 .Append("\n}\n")
             oracle
                 .Append("    static void ")
@@ -1812,10 +1816,9 @@ func Main() {
         } {
             RejectMarked(
                 fixture,
-                NoConversionPrelude + "func Main() {\n" + BranchValueBody.Replace("|", statement).Replace(
-                    "#",
-                    "s = nil"
-                ) +
+                NoConversionPrelude +
+                    "func Main() {\n" +
+                    BranchValueBody.Replace("|", statement).Replace("#", "s = nil") +
                     "\n}\n",
                 markedValue
             )
@@ -1839,7 +1842,7 @@ func Main() {
     @Fact
     func NoConversionValue_ThatKeepsOrDoesNotNeedTheNarrowing_Runs() {
         using let fixture = CSharpFixture(Contract, assemblyName: "FunctionContract", deterministic: true)
-        let cases[](Statement string, Oracle string, BeforeGoto string) = [](
+        let cases [](Statement string, Oracle string, BeforeGoto string) = [](
             Statement string,
             Oracle string,
             BeforeGoto string
@@ -2008,7 +2011,7 @@ namespace FunctionControl {
     }
 }
 `, assemblyName: "FunctionContract", deterministic: true)
-        let cases[](Statement string, Oracle string, Expected string) = [](
+        let cases [](Statement string, Oracle string, Expected string) = [](
             Statement string,
             Oracle string,
             Expected string
@@ -2379,7 +2382,8 @@ class Program {
             fixture,
             NoConversionPrelude +
                 "func FT(x (string, int32)) int32 -> x.Item1.Length\nfunc Main() {\n" +
-                BranchValueBody.Replace("|", statement).Replace("#", "s = nil") + "\n}\n",
+                BranchValueBody.Replace("|", statement).Replace("#", "s = nil") +
+                "\n}\n",
             value
         )
     }
@@ -2478,11 +2482,10 @@ class Program {
         Check(fixture, source, oracle, "TrueTrueTruecatTrue")
         RejectConsumer(
             fixture,
-            "import FunctionControl\n" + MemberResultSource("let f = () -> {", "Dog()", "holder = Holder(Cat())")
-                .Replace("return holder.Pet", "return Calls.IdentityDefault(holder.Pet)").Replace(
-                "let r = f()",
-                "let r Dog = f()"
-            ),
+            "import FunctionControl\n" +
+                MemberResultSource("let f = () -> {", "Dog()", "holder = Holder(Cat())")
+                    .Replace("return holder.Pet", "return Calls.IdentityDefault(holder.Pet)")
+                    .Replace("let r = f()", "let r Dog = f()"),
             "GS0156",
             line: 32,
             column: 17,
@@ -2558,17 +2561,17 @@ class Program {
         }
         return 1
     }`
-        let Errors = func (shape string, statement string)[]string {
+        let Errors = func (shape string, statement string) []string {
             return RejectConsumerErrors(
                 fixture,
                 "import System\nimport FunctionControl\nfunc Main() {\n    let flag = true\n    Console.Write(" +
                     shape.Replace("|", literal.Replace("#", statement)) + ")\n}\n"
             )
                 .Select(
-                (error(Code string, Line int32, Column int32)) -> error.Code + " (" + error.Line.ToString() +
-                    "," +
-                    error.Column.ToString() + ")"
-            )
+                    (error(Code string, Line int32, Column int32)) -> error.Code + " (" + error.Line.ToString() +
+                        "," +
+                        error.Column.ToString() + ")"
+                )
                 .ToArray()
         }
         for shape in[]string{"Calls.M(|, \"x\")", "Calls.In(|, \"x\")", "C(|, \"x\").Kind", "InCtor(|, \"x\").Kind"} {
@@ -3730,8 +3733,8 @@ class Program {
                     .Append(": if s")
                     .Append(i)
                     .Append(
-                    " == nil { return {\n            m = nil\n            if !flag { goto Forward }\n            flag ? {\n                b = nil\n                \"s"
-                )
+                        " == nil { return {\n            m = nil\n            if !flag { goto Forward }\n            flag ? {\n                b = nil\n                \"s"
+                    )
                     .Append(i)
                     .Append("\"\n            } : \"t\"\n        } }\n")
             }
@@ -3807,7 +3810,7 @@ class Program {
     }
 
     // Compiles a consumer that must fail, with no output, and gives its errors (code and start) in report order.
-    private func RejectConsumerErrors(fixture CSharpFixture, source string)[](Code string, Line int32, Column int32) {
+    private func RejectConsumerErrors(fixture CSharpFixture, source string) [](Code string, Line int32, Column int32) {
         for path in OutputPaths(fixture) {
             File.Delete(path)
         }
@@ -3818,16 +3821,16 @@ class Program {
         }
         return Regex
             .Matches(
-            Encoding.UTF8.GetString(result.Bytes) + result.Error,
-            `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`
-        )
-            .Select(
-            (match Match) -> (
-                match.Groups[5].Value,
-                int32.Parse(match.Groups[1].Value),
-                int32.Parse(match.Groups[2].Value)
+                Encoding.UTF8.GetString(result.Bytes) + result.Error,
+                `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`
             )
-        )
+            .Select(
+                (match Match) -> (
+                    match.Groups[5].Value,
+                    int32.Parse(match.Groups[1].Value),
+                    int32.Parse(match.Groups[2].Value)
+                )
+            )
             .ToArray()
     }
 
@@ -4051,19 +4054,18 @@ class Program {
         )
 
         private let RuntimeMetadataReferences Lazy[[]MetadataReference] = Lazy[[]MetadataReference](
-            () -> RuntimeReferences().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            () -> RuntimeReferences()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToArray()
         )
 
-        private func OutputPaths(fixture CSharpFixture)[]string -> []string{
+        private func OutputPaths(fixture CSharpFixture) []string -> []string{
             Path.Combine(fixture.DirectoryPath, "Consumer.dll"),
             Path.Combine(fixture.DirectoryPath, "Consumer.ref.dll"),
             Path.Combine(fixture.DirectoryPath, "Consumer.pdb")
         }
 
-        private func RuntimeReferences()[]string -> CachedRuntimeReferences.Value
+        private func RuntimeReferences() []string -> CachedRuntimeReferences.Value
 
         // Issue #5603 (review of 9910e997): the source has the `return` value on line 14 from column 24.
         private func OptionalMemberBody(other string, beforeGoto string) string -> "        var box = Box(1)\n" +
@@ -4123,7 +4125,7 @@ class Program {
             "            #\n            goto L\n        }\n        return \"x\"\n    }"
 
         // Issue #5603: function literals whose result is inferred. `|` is the literal body.
-        private let InferredResultShapes[]string = []string{
+        private let InferredResultShapes []string = []string{
             "let f = () -> |\n    Console.Write(Len(f()))",
             "let g = () -> () -> |\n    Console.Write(Len(g()()))",
             "Console.Write(Len(T(() -> |)))",
@@ -4147,7 +4149,7 @@ class Program {
         // Issue #5613: values whose common type is `string`. `@` marks the narrowed read in a branch. A form assigns
         // `s` in the other branch, after the read binds. The last forms yield the read from a block: in parentheses,
         // as the right operand of `??`, as the trailing value of a branch block, and in `checked`.
-        private let BranchValueForms[]string = []string{
+        private let BranchValueForms []string = []string{
             "n > 1 ? \"t\" : @s",
             "n > 1 ? \"t\" : (n > 2 ? \"u\" : @s)",
             "if n > 1 { \"t\" } else { @s }",
@@ -4174,7 +4176,7 @@ class Program {
 
         // Issue #5635: `return` values of a function literal with an inferred result that give the narrowed read at
         // `@` to a slot with no conversion.
-        private let NoConversionReturnForms[]string = []string{
+        private let NoConversionReturnForms []string = []string{
             "(@s, 1).Item1",
             "Id(@s)",
             "({\n                    n = n + 0\n                    @s\n                })"

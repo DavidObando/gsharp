@@ -1015,16 +1015,12 @@ import System.Collections.Generic
             default: throw InvalidOperationException("'$type' (${type.GetType().Name}) carries no type arguments.")
         }
 
-        private func Field(type StructSymbol, name string) TypeSymbol -> Assert.Single(
-            type.Fields,
-            (f FieldSymbol) -> f.Name == name
-        )
+        private func Field(type StructSymbol, name string) TypeSymbol -> Assert
+            .Single(type.Fields, (f FieldSymbol) -> f.Name == name)
             .Type
 
-        private func Property(type StructSymbol, name string) TypeSymbol -> Assert.Single(
-            type.Properties,
-            (p PropertySymbol) -> p.Name == name
-        )
+        private func Property(type StructSymbol, name string) TypeSymbol -> Assert
+            .Single(type.Properties, (p PropertySymbol) -> p.Name == name)
             .Type
 
         private func Method(type StructSymbol, name string) FunctionSymbol -> Assert.Single(

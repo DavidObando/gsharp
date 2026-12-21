@@ -145,7 +145,7 @@ Console.WriteLine(echo(default))
     }
 
     shared {
-        private func CompileAndRun(source string, contextName string)[]string {
+        private func CompileAndRun(source string, contextName string) []string {
             using let peStream = MemoryStream()
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)

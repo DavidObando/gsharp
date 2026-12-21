@@ -214,7 +214,7 @@ namespace Incomplete6361 {
             resolver ReferenceResolver,
             imageSet ReferenceImageSet,
             fullName string,
-            expectedDerived[]string
+            expectedDerived []string
         ) {
             let clrType = ResolveClrType(resolver, fullName)
             Assert.True(ClosedTypeMetadata.IsClosedType(clrType))
@@ -257,10 +257,10 @@ namespace Incomplete6361 {
         }
 
         internal prop DirectoryPath string
-        internal prop Net11RefPaths[]string
+        internal prop Net11RefPaths []string
         internal prop CscPath string
 
-        internal func CompileCSharp15(source string, assemblyName string, extraRefs[]?string = nil) string {
+        internal func CompileCSharp15(source string, assemblyName string, extraRefs []?string = nil) string {
             let sourcePath = Path.Combine(DirectoryPath, assemblyName + ".cs")
             let outputPath = Path.Combine(DirectoryPath, assemblyName + ".dll")
             File.WriteAllText(sourcePath, source)
@@ -516,16 +516,15 @@ namespace ClosedFallback6361 {
                 return candidates
             }
 
-            private func LocateNet11ReferencePaths()[]string {
+            private func LocateNet11ReferencePaths() []string {
                 for root in CandidateDotnetRoots() {
                     let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
                     if !Directory.Exists(packRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(packRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(packRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let refDir = Path.Combine(dir, "ref", "net11.0")
                         if Directory.Exists(refDir) {
                             return Directory.GetFiles(refDir, "*.dll")
@@ -541,10 +540,9 @@ namespace ClosedFallback6361 {
                     if !Directory.Exists(sdkRoot) {
                         continue
                     }
-                    for dir in Directory.GetDirectories(sdkRoot, "11.*").OrderByDescending(
-                        (d string) -> d,
-                        StringComparer.Ordinal
-                    ) {
+                    for dir in Directory
+                        .GetDirectories(sdkRoot, "11.*")
+                        .OrderByDescending((d string) -> d, StringComparer.Ordinal) {
                         let csc = Path.Combine(dir, "Roslyn", "bincore", "csc.dll")
                         if File.Exists(csc) {
                             return csc

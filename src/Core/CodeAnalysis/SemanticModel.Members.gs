@@ -718,9 +718,9 @@ partial class SemanticModel {
                 try {
                     return left.MetadataToken == MetadataTokens.GetToken(right.Handle) &&
                         MemberLookupHandleQueries.MetadataDefinitionMatchesReflectionType(
-                        right.Owner,
-                        left.DeclaringType
-                    )
+                            right.Owner,
+                            left.DeclaringType
+                        )
                 } catch (Exception) {
                     return false
                 }
@@ -1010,12 +1010,12 @@ partial class SemanticModel {
         let declared = found
             .Source
             .Select(
-            (f FunctionSymbol) -> (
-                Function: f,
-                File: f.Declaration?.SyntaxTree.Text?.FileName ?? string.Empty,
-                Start: f.Declaration?.Span.Start ?? int32.MaxValue
+                (f FunctionSymbol) -> (
+                    Function: f,
+                    File: f.Declaration?.SyntaxTree.Text?.FileName ?? string.Empty,
+                    Start: f.Declaration?.Span.Start ?? int32.MaxValue
+                )
             )
-        )
             .OrderBy((e(Function FunctionSymbol, File string, Start int32)) -> e.File, StringComparer.Ordinal)
             .ThenBy((e(Function FunctionSymbol, File string, Start int32)) -> e.Start)
         for entry in declared {
@@ -1179,14 +1179,16 @@ partial class SemanticModel {
                 using let createScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
                 let propType = if extProperty.Getter is {} getter {
                     MemberLookup.GetClrMethodReturnTypeSymbol(normalizedReceiver, getter, methodTypeArgs)
-                } else if extProperty.Setter is {} setter && setter.GetParameters()
-                    .Length >= (
-                    if extProperty.IsStatic {
-                        1
-                    } else {
-                        2
-                    }
-                ) {
+                } else if extProperty.Setter is {} setter &&
+                    setter
+                        .GetParameters()
+                        .Length >= (
+                        if extProperty.IsStatic {
+                            1
+                        } else {
+                            2
+                        }
+                    ) {
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         normalizedReceiver,
                         setter,
@@ -1490,32 +1492,32 @@ partial class SemanticModel {
         let calledVariable = single is VariableSymbol variable &&
             token.Parent is CallExpressionSyntax{Callee: nil} parentCall &&
             (
-            parentCall.TypeArgumentList == nil ||
-                (
-                referenced is not BoundIndirectCallExpression &&
-                    referenced is not BoundFunctionPointerInvocationExpression &&
-                    referenced is not BoundNullConditionalAccessExpression &&
-                    GSharp
-                    .Core
-                    .CodeAnalysis
-                    .Binding
-                    .OverloadResolution
-                    .OverloadResolver
-                    .IsCallableValueType(variable.Type)
+                parentCall.TypeArgumentList == nil ||
+                    (
+                        referenced is not BoundIndirectCallExpression &&
+                            referenced is not BoundFunctionPointerInvocationExpression &&
+                            referenced is not BoundNullConditionalAccessExpression &&
+                            GSharp
+                                .Core
+                                .CodeAnalysis
+                                .Binding
+                                .OverloadResolution
+                                .OverloadResolver
+                                .IsCallableValueType(variable.Type)
+                    )
             )
-        )
         if single != nil &&
             (
-            calledVariable ||
-                single is (
-                FunctionSymbol or
-                    ImportedFunctionSymbol or
-                    PropertySymbol or
-                    FieldSymbol or
-                    EventSymbol or
-                    EnumMemberSymbol
-            )
-        ) {
+                calledVariable ||
+                    single is (
+                        FunctionSymbol or
+                            ImportedFunctionSymbol or
+                            PropertySymbol or
+                            FieldSymbol or
+                            EventSymbol or
+                            EnumMemberSymbol
+                    )
+            ) {
             return ImmutableArray.Create(single)
         }
         if token.Parent is {} parent {
@@ -1586,9 +1588,9 @@ partial class SemanticModel {
                     candidateIface
                 ) &&
                     object.ReferenceEquals(
-                    candidateIface.Definition ?? candidateIface,
-                    declaredInterface.Definition ?? declaredInterface
-                ) {
+                        candidateIface.Definition ?? candidateIface,
+                        declaredInterface.Definition ?? declaredInterface
+                    ) {
                     return SubstituteSourceMember(candidateIface, function)
                 }
             } else if !function.IsStatic && function.Declaration != nil {
@@ -2107,12 +2109,12 @@ partial class SemanticModel {
             }
             if overridden != nil &&
                 (
-                overridden.CoversMetadata(getter, typeArguments, importContext) || overridden.CoversMetadata(
-                    setter,
-                    typeArguments,
-                    importContext
-                )
-            ) {
+                    overridden.CoversMetadata(getter, typeArguments, importContext) || overridden.CoversMetadata(
+                        setter,
+                        typeArguments,
+                        importContext
+                    )
+                ) {
                 continue
             }
             let cachedProperty = metadataMembers.GetOrAdd(
@@ -2348,11 +2350,11 @@ partial class SemanticModel {
         let reader = property.Owner.Module.Reader
         if HasRequiredMetadataModifier(rawPropType, "System.Runtime.InteropServices.InAttribute") ||
             MetadataAttributes.HasAttribute(
-            reader,
-            property.Handle,
-            MetadataAttributes.CompilerServicesNamespace,
-            MetadataAttributes.IsReadOnlyName
-        ) {
+                reader,
+                property.Handle,
+                MetadataAttributes.CompilerServicesNamespace,
+                MetadataAttributes.IsReadOnlyName
+            ) {
             return RefKind.RefReadOnly
         }
         if getter != nil {
@@ -2583,7 +2585,7 @@ partial class SemanticModel {
     }
 
     // The most accessible of the accessors, as C# reports a property's declared accessibility.
-    private func ClrAccessibility(accessors[]MethodInfo) Accessibility {
+    private func ClrAccessibility(accessors []MethodInfo) Accessibility {
         if accessors.Any((a MethodInfo) -> a.IsPublic) {
             return Accessibility.Public
         }
@@ -2703,11 +2705,11 @@ partial class SemanticModel {
                 enclosingFunction != nil &&
                 !IsStaticMember(member) &&
                 AccessibilityChecker.ViolatesProtectedReceiverRule(
-                accessibility,
-                declaring,
-                receiver,
-                enclosingFunction
-            ) {
+                    accessibility,
+                    declaring,
+                    receiver,
+                    enclosingFunction
+                ) {
                 return false
             }
             if declaring is InterfaceSymbol declaringInterface {

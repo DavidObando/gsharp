@@ -400,9 +400,9 @@ internal class BinderContext {
         if !parameter.HasKnownSourceNullableKind {
             if !isOperator ||
                 (
-                !sourceNullableAnnotationErrors.Contains(parameter) &&
-                    !Services.SourceNullableAnnotationErrors.Contains(parameter)
-            ) {
+                    !sourceNullableAnnotationErrors.Contains(parameter) &&
+                        !Services.SourceNullableAnnotationErrors.Contains(parameter)
+                ) {
                 Diagnostics.ReportNullableTypeParameterRequiresKind(location, parameter.Name)
             }
             if !isOperator {
@@ -594,11 +594,11 @@ internal class BinderContext {
         symbolicReceiver ImportedTypeSymbol? = nil,
         constructedReceiver ImportedTypeSymbol? = nil
     ) ImportedClassSymbol -> RootScope.CreateImportedClassSymbol(
-        type,
-        declaration,
-        symbolicReceiver,
-        constructedReceiver
-    )
+            type,
+            declaration,
+            symbolicReceiver,
+            constructedReceiver
+        )
 
     /// Gets a value indicating whether binding is currently inside an
     /// `unsafe` context (ADR-0122 / issue #1014). When true the prefix
@@ -928,9 +928,8 @@ internal class BinderContext {
     }
 
     func HasValueName($scope BoundScope, name string) bool -> $scope.TryLookupSymbol(name) != nil ||
-        !$scope.TryLookupFunctions(name).IsDefaultOrEmpty || GetStaticImportTypes().Any(
-        (type StructSymbol) -> ImportedTypeExposesStaticMember(type, name)
-    ) ||
+        !$scope.TryLookupFunctions(name).IsDefaultOrEmpty ||
+        GetStaticImportTypes().Any((type StructSymbol) -> ImportedTypeExposesStaticMember(type, name)) ||
         $scope.EnumerateStaticImportClrTypes().Any((type Type) -> ClrTypeExposesStaticMember(type, name)) ||
         SubmissionBinding.HasMember($scope, name)
 
@@ -972,18 +971,18 @@ internal class BinderContext {
         if foundSource &&
             type is {} sourceType &&
             ImportedTypeOverridesSourceType(
-            $scope,
-            name,
-            sourceType,
-            preferredArity,
-            currentFunction,
-            importedType: nil
-        ) &&
+                $scope,
+                name,
+                sourceType,
+                preferredArity,
+                currentFunction,
+                importedType: nil
+            ) &&
             $scope.TryResolveExplicitSourceTypeAlias(name, preferredArity, out var aliasedSourceType) &&
             (
-            allowUnclosedEnclosingTypeParameters ||
-                !HasUnclosedEnclosingTypeParameters(aliasedSourceType, currentFunction)
-        ) {
+                allowUnclosedEnclosingTypeParameters ||
+                    !HasUnclosedEnclosingTypeParameters(aliasedSourceType, currentFunction)
+            ) {
             type = aliasedSourceType
             ambiguousAcrossImportedPackages = false
             return true
@@ -1219,10 +1218,10 @@ internal class BinderContext {
                 let baseType = baseChain[level]
                 if object.ReferenceEquals(Definition(baseType), Definition(sourceStruct)) &&
                     AccessibilityChecker.IsAccessibleFromType(
-                    TypeAccessibility(sourceType),
-                    sourceStruct,
-                    currentStruct
-                ) {
+                        TypeAccessibility(sourceType),
+                        sourceStruct,
+                        currentStruct
+                    ) {
                     return false
                 }
             }
@@ -1672,15 +1671,15 @@ internal class BinderContext {
                 return false
             }
             const flags = BindingFlags.Static | BindingFlags.Public
-            return ClrTypeUtilities.SafeGetMethods(type, flags).Any(
-                (member MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
-            ) ||
-                ClrTypeUtilities.SafeGetProperties(type, flags).Any(
-                (member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
-            ) ||
-                ClrTypeUtilities.SafeGetFields(type, flags).Any(
-                (member FieldInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
-            )
+            return ClrTypeUtilities
+                .SafeGetMethods(type, flags)
+                .Any((member MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)) ||
+                ClrTypeUtilities
+                    .SafeGetProperties(type, flags)
+                    .Any((member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)) ||
+                ClrTypeUtilities
+                    .SafeGetFields(type, flags)
+                    .Any((member FieldInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name))
         }
 
         func ClrTypeExposesStaticCallable(type Type?, name string) bool {
@@ -1688,17 +1687,25 @@ internal class BinderContext {
                 return false
             }
             const flags = BindingFlags.Static | BindingFlags.Public
-            return ClrTypeUtilities.SafeGetMethods(type, flags).Any(
-                (member MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)
-            ) ||
-                ClrTypeUtilities.SafeGetProperties(type, flags).Any(
-                (member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
-                    (member.PropertyType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(member.PropertyType))
-            ) ||
-                ClrTypeUtilities.SafeGetFields(type, flags).Any(
-                (member FieldInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
-                    (member.FieldType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(member.FieldType))
-            )
+            return ClrTypeUtilities
+                .SafeGetMethods(type, flags)
+                .Any((member MethodInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name)) ||
+                ClrTypeUtilities
+                    .SafeGetProperties(type, flags)
+                    .Any(
+                        (member PropertyInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
+                            (
+                                member.PropertyType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(
+                                    member.PropertyType
+                                )
+                            )
+                    ) ||
+                ClrTypeUtilities
+                    .SafeGetFields(type, flags)
+                    .Any(
+                        (member FieldInfo) -> ClrTypeUtilities.EmittedMemberNameMatches(member, name) &&
+                            (member.FieldType.IsFunctionPointer || ClrTypeUtilities.IsDelegateType(member.FieldType))
+                    )
         }
 
         func ImportedTypeExposesStaticMember(
@@ -1709,28 +1716,29 @@ internal class BinderContext {
             !TypeMemberModel.GetMethods(type, name, MemberQuery.InheritedStatic(MemberKinds.Method)).IsDefaultOrEmpty
 
         func ImportedTypeExposesStaticCallable(type StructSymbol, name string) bool {
-            if !TypeMemberModel.GetMethods(type, name, MemberQuery.InheritedStatic(MemberKinds.Method))
+            if !TypeMemberModel
+                .GetMethods(type, name, MemberQuery.InheritedStatic(MemberKinds.Method))
                 .IsDefaultOrEmpty {
                 return true
             }
             if TypeMemberModel.TryGetStaticFieldIncludingInherited(type, name, out var field, out _) &&
                 field != nil &&
                 (
-                field.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                    field.Type,
-                    out _
-                )
-            ) {
+                    field.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                        field.Type,
+                        out _
+                    )
+                ) {
                 return true
             }
             if TypeMemberModel.TryGetStaticPropertyIncludingInherited(type, name, out var propSym, out _) &&
                 propSym != nil &&
                 (
-                propSym.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                    propSym.Type,
-                    out _
-                )
-            ) {
+                    propSym.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                        propSym.Type,
+                        out _
+                    )
+                ) {
                 return true
             }
             return false

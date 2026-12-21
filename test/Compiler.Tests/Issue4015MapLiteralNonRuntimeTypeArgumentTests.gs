@@ -107,7 +107,7 @@ open class Issue4015MapLiteralNonRuntimeTypeArgumentTests {
     func MapOverANonRuntimeTypeArgument_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     /// The neighbours that always worked keep working, and print what they
@@ -120,7 +120,7 @@ open class Issue4015MapLiteralNonRuntimeTypeArgumentTests {
     func AGreenNeighbour_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) -> CompileVerifyAndRun(name, source, expectedLines)
 
     shared {
@@ -294,7 +294,7 @@ let pair = (1, TimeSpan.FromSeconds(2))
 Console.WriteLine(pair.Item2.TotalSeconds.ToString())`, []string{"2"}}
         }
 
-        private func CompileVerifyAndRun(name string, source string, expectedLines[]string) {
+        private func CompileVerifyAndRun(name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory("gs_4015_").FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -319,9 +319,8 @@ Console.WriteLine(pair.Item2.TotalSeconds.ToString())`, []string{"2"}}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib",

@@ -68,12 +68,12 @@ internal shared class FriendAssemblyDeclarations {
                 let name = annotation.GetNameText()
                 if annotation.Target?.KindIdentifier.ValueText == "assembly" &&
                     (
-                    string.Equals(name, AnnotationName, StringComparison.Ordinal) || string.Equals(
-                        name,
-                        AnnotationNameWithSuffix,
-                        StringComparison.Ordinal
-                    )
-                ) {
+                        string.Equals(name, AnnotationName, StringComparison.Ordinal) || string.Equals(
+                            name,
+                            AnnotationNameWithSuffix,
+                            StringComparison.Ordinal
+                        )
+                    ) {
                     continue
                 }
                 builder.Add(annotation)

@@ -65,10 +65,10 @@ func Second(source IBoth) ISecond { return adapt[ISecond](source) }`)
             .Structs
             .Where((type StructSymbol) -> type.Name.StartsWith("<>Adapter", StringComparison.Ordinal))
             .SelectMany(
-            func (type StructSymbol) IEnumerable[FunctionSymbol] {
-                return type.Methods
-            }
-        )
+                func (type StructSymbol) IEnumerable[FunctionSymbol] {
+                    return type.Methods
+                }
+            )
             .ToArray()
         Assert.Equal(2, methods.Length)
         Assert.False(methods[0].ReturnRefKind == methods[1].ReturnRefKind && methods[0].Type == methods[1].Type)
@@ -111,10 +111,10 @@ func Second(source IBoth) ISecond { return adapt[ISecond](source) }`)
                 .Binding
                 .Binder
                 .IsUnsupportedRichBaseArgument(
-                valueInitializer,
-                argumentIndex: 0,
-                TypeSymbol.FromClrType(typeof(ReadOnlySpan[int32]))
-            )
+                    valueInitializer,
+                    argumentIndex: 0,
+                    TypeSymbol.FromClrType(typeof(ReadOnlySpan[int32]))
+                )
         )
     }
 
@@ -196,11 +196,11 @@ func Build() Reader {
                 program
                     .Diagnostics
                     .Select(
-                    func (diagnostic Diagnostic) string {
-                        Assert.Equal("GS0100", diagnostic.Id)
-                        return diagnostic.Location.Text!!.ToString(diagnostic.Location.Span)
-                    }
-                )
+                        func (diagnostic Diagnostic) string {
+                            Assert.Equal("GS0100", diagnostic.Id)
+                            return diagnostic.Location.Text!!.ToString(diagnostic.Location.Span)
+                        }
+                    )
                     .ToArray()
             )
         }
@@ -283,11 +283,11 @@ public interface Reader { func Read() int32; }
 public class Source(Value int32) { public func Read() int32 -> Value }
 let top = adapt[Reader](Source(1))`, "top.gs")), SyntaxTree
                 .Parse(
-                SourceText.From(
-                    "package AdapterNames\npublic func Build() Reader { return adapt[Reader](Source(2)) }",
-                    "body.gs"
-                )
-            ), SyntaxTree.Parse(SourceText.From(`package AdapterNames.Consumer
+                    SourceText.From(
+                        "package AdapterNames\npublic func Build() Reader { return adapt[Reader](Source(2)) }",
+                        "body.gs"
+                    )
+                ), SyntaxTree.Parse(SourceText.From(`package AdapterNames.Consumer
 import AdapterNames
 public func BuildOther() Reader { return adapt[Reader](Source(3)) }`, "other.gs"))}
         let compilation = Compilation(trees)
@@ -345,9 +345,9 @@ public func BuildOther() Reader { return adapt[Reader](Source(3)) }`, "other.gs"
             let syntheticTypes = program
                 .Structs
                 .Where(
-                (type StructSymbol) -> type.Name.StartsWith("<>AnonClass", StringComparison.Ordinal) ||
-                    type.Name.StartsWith("<>Adapter", StringComparison.Ordinal)
-            )
+                    (type StructSymbol) -> type.Name.StartsWith("<>AnonClass", StringComparison.Ordinal) ||
+                        type.Name.StartsWith("<>Adapter", StringComparison.Ordinal)
+                )
                 .ToArray()
             Assert.Equal(2, syntheticTypes.Length)
             for method in syntheticTypes.SelectMany(

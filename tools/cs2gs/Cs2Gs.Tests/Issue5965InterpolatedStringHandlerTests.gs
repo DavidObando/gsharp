@@ -212,10 +212,12 @@ public static class Api {
             ) -> {
                 Assert
                     .Empty(
-                    context.Diagnostics.Where(
-                        (diagnostic TranslationDiagnostic) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE"
+                        context.Diagnostics.Where(
+                            (
+                                diagnostic TranslationDiagnostic
+                            ) -> diagnostic.DiagnosticId == "CS2GS-IMPORTED-NONNULL-BRIDGE"
+                        )
                     )
-                )
             }, strictIl: true, expectedOutput: "True:1", rejectedWarning: "GS0536")
         Assert.DoesNotContain("Handler(5, 0, __handler0!!)", printed, StringComparison.Ordinal)
     }

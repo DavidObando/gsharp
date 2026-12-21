@@ -296,19 +296,13 @@ open class MigrationPipelineTests {
             StringComparison.Ordinal
         )
         let generatedProjectPath = Path.Combine(projectDir, "L2-Library.gsproj")
-        GSharpProjectTransformer.Transform(
-            l2.ProjectPath,
-            projectDir,
-            "Gsharp.NET.Sdk/" + sdk.Version,
-            generatedProjectPaths: nil
-        )
+        GSharpProjectTransformer
+            .Transform(l2.ProjectPath, projectDir, "Gsharp.NET.Sdk/" + sdk.Version, generatedProjectPaths: nil)
             .Save(generatedProjectPath, SaveOptions.DisableFormatting)
         Assert.Single(
             XDocument.Load(generatedProjectPath).Descendants(),
-            (element XElement) -> element.Name.LocalName == "InternalsVisibleTo" && element.Attribute(
-                XName?("Include")!!
-            )
-                ?.Value == "L2-Library.Tests"
+            (element XElement) -> element.Name.LocalName == "InternalsVisibleTo" &&
+                element.Attribute(XName?("Include")!!)?.Value == "L2-Library.Tests"
         )
         GsharpTestProjectRunner.EnsureInLocalFeed(repoRoot, sdk.NupkgPath)
         GsharpTestProjectRunner.WriteIsolationBoundary(projectDir)
@@ -510,7 +504,7 @@ public delegate void GlobalCallback();`)
         // attempt to open them throws instead of silently succeeding.
         let objDir = Path.Combine(appDir, "test-parity", "Sample", "obj")
         Directory.CreateDirectory(objDir)
-        let decoys[]string = []string{
+        let decoys []string = []string{
             Path.Combine(objDir, "project.assets.json"),
             Path.Combine(objDir, "Sample.csproj.nuget.dgspec.json"),
             Path.Combine(objDir, "Sample.csproj.nuget.g.props.json")
@@ -695,11 +689,13 @@ public delegate void GlobalCallback();`)
             File.Copy(original.ProjectPath, projectPath)
             File.WriteAllText(
                 projectPath,
-                File.ReadAllText(projectPath).Replace(
-                    "<PropertyGroup>",
-                    "<PropertyGroup>" + Environment.NewLine + "    <TargetFramework>net10.0</TargetFramework>",
-                    StringComparison.Ordinal
-                )
+                File
+                    .ReadAllText(projectPath)
+                    .Replace(
+                        "<PropertyGroup>",
+                        "<PropertyGroup>" + Environment.NewLine + "    <TargetFramework>net10.0</TargetFramework>",
+                        StringComparison.Ordinal
+                    )
             )
             File.WriteAllText(Path.Combine(projectDir, "FriendAssembly.cs"), `[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("L2-Library.Source.Tests")]
 
@@ -724,11 +720,15 @@ public sealed class Marker
                 let friendAssemblies = assembly
                     .GetCustomAttributesData()
                     .Where(
-                    (attribute CustomAttributeData) -> attribute.AttributeType == typeof(InternalsVisibleToAttribute)
-                )
+                        (attribute CustomAttributeData) -> attribute.AttributeType == typeof(
+                            InternalsVisibleToAttribute
+                        )
+                    )
                     .Select(
-                    (attribute CustomAttributeData) -> cast[string](Assert.Single(attribute.ConstructorArguments).Value)
-                )
+                        (attribute CustomAttributeData) -> cast[string](
+                            Assert.Single(attribute.ConstructorArguments).Value
+                        )
+                    )
                     .OrderBy((name string) -> name, StringComparer.Ordinal)
                     .ToArray()
                 Assert.Equal([]string{"L2-Library.Source.Tests", "L2-Library.Tests"}, friendAssemblies)

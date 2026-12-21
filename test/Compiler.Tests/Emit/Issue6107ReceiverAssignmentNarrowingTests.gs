@@ -159,13 +159,13 @@ Console.WriteLine(Consumer.Run())`).Replace(
             }
         )
             .Replace(
-            "TRACE",
-            if imported {
-                "Trace + Extensions.Trace"
-            } else {
-                "Trace"
-            }
-        )
+                "TRACE",
+                if imported {
+                    "Trace + Extensions.Trace"
+                } else {
+                    "Trace"
+                }
+            )
 
         private const SourceExtensions string = `import System
 func (self string?) KeepExtension(length int32) {

@@ -29,10 +29,10 @@ internal shared class DelegateRefKindUtilities {
             if blockExpr.Expression is BoundVariableExpression{Variable: LocalVariableSymbol resultLocal} &&
                 resultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                 conversions.RewriteCleanupBlockExpression(
-                blockExpr,
-                resultLocal,
-                (initExpr BoundExpression) -> UnwrapSynthesizedRefDelegateBranch(initExpr, conversions)
-            ) is {} unwrappedCleanupBlock {
+                    blockExpr,
+                    resultLocal,
+                    (initExpr BoundExpression) -> UnwrapSynthesizedRefDelegateBranch(initExpr, conversions)
+                ) is {} unwrappedCleanupBlock {
                 return unwrappedCleanupBlock
             }
             let unwrappedTail = UnwrapSynthesizedRefDelegateBranch(blockExpr.Expression, conversions)
@@ -233,11 +233,13 @@ internal shared class DelegateRefKindUtilities {
         } else {
             TypeSymbol.MaterializeNeverFunctionReturns(resultFnType.ReturnType)
         }
-        let refDelegateType = boundScope.GetSynthesizedRefDelegateCache().GetOrCreate(
-            synthesizedParams.MoveToImmutable(),
-            materializedReturn,
-            boundScope.GetCurrentDeclaringPackageName()
-        )
+        let refDelegateType = boundScope
+            .GetSynthesizedRefDelegateCache()
+            .GetOrCreate(
+                synthesizedParams.MoveToImmutable(),
+                materializedReturn,
+                boundScope.GetCurrentDeclaringPackageName()
+            )
         return if isNullable {
             NullableTypeSymbol.Get(refDelegateType)
         } else if isPlatform {

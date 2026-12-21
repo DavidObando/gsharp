@@ -116,12 +116,12 @@ shared class AnalysisBridge {
         sb.Append('\n')
         let childIndent = indent +
             (
-            if isLast {
-                "   "
-            } else {
-                "│  "
-            }
-        )
+                if isLast {
+                    "   "
+                } else {
+                    "│  "
+                }
+            )
         let children = node.GetChildren().ToList()
         for var i = 0; i < children.Count; i++ {
             AppendSyntaxTree(sb, children[i], childIndent, i == children.Count - 1)
@@ -238,16 +238,16 @@ shared class AnalysisBridge {
         let diagnostics = result
             .Diagnostics
             .Select(
-            (d GSharp.LanguageServer.Protocol.Diagnostic) -> EditorDiagnostic(
-                d.Range.Start.Line,
-                d.Range.Start.Character,
-                d.Range.End.Line,
-                d.Range.End.Character,
-                d.Code?.Value ?? string.Empty,
-                d.Message,
-                int32(d.Severity)
+                (d GSharp.LanguageServer.Protocol.Diagnostic) -> EditorDiagnostic(
+                    d.Range.Start.Line,
+                    d.Range.Start.Character,
+                    d.Range.End.Line,
+                    d.Range.End.Character,
+                    d.Code?.Value ?? string.Empty,
+                    d.Message,
+                    int32(d.Severity)
+                )
             )
-        )
             .ToArray()
         return EditorAnalysis(tokens, diagnostics)
     }
@@ -335,9 +335,8 @@ shared class AnalysisBridge {
             return nil
         }
         let name = token.ValueText
-        return AllSymbols(state).FirstOrDefault(
-            (symbol ReplSymbol) -> string.Equals(symbol.Name, name, StringComparison.Ordinal)
-        )
+        return AllSymbols(state)
+            .FirstOrDefault((symbol ReplSymbol) -> string.Equals(symbol.Name, name, StringComparison.Ordinal))
             ?.Display
     }
 

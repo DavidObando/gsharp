@@ -182,8 +182,8 @@ public sealed class FieldBackedPolicy
         private func AssertClassShape(
             unit CompilationUnit,
             className string,
-            parameterNames[]string,
-            propertyNames[]string
+            parameterNames []string,
+            propertyNames []string
         ) {
             let type = unit.Members.OfType[TypeDeclaration]().Single((t TypeDeclaration) -> t.Name == className)
             Assert.True(type.PrimaryConstructorParameters == nil || type.PrimaryConstructorParameters.Count == 0)

@@ -505,7 +505,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
             }
             case "nested-project" {
                 manifest.AppId = "src/Interop/Interop.csproj"
-                fixture = fixture with{AppId = manifest.AppId}
+                fixture = fixture with { AppId = manifest.AppId }
             }
         }
         ValidationManifest.Write(
@@ -531,10 +531,9 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         let manifest = ValidationManifest.Read(Path.GetDirectoryName(fixture.ManifestPath))!!
         Assert.NotNull(manifest)
         manifest.EmittedFiles.RemoveAll(
-            (file ValidationManifestFile) -> Path.GetRelativePath(fixture.Source, file.CsFilePath!!).Replace(
-                '\\',
-                '/'
-            ) != "test/Shared/Linked.cs"
+            (file ValidationManifestFile) -> Path
+                .GetRelativePath(fixture.Source, file.CsFilePath!!)
+                .Replace('\\', '/') != "test/Shared/Linked.cs"
         )
         ValidationManifest.Write(manifest, Path.GetDirectoryName(fixture.ManifestPath))
         let relocated = Path.Combine(this.root, "relocated")
@@ -753,7 +752,7 @@ class Issue4752PortableValidationSourcesTests : IDisposable {
         Migrated string,
         Manifests string,
         ManifestPath string,
-        ManifestBytes[]uint8,
+        ManifestBytes []uint8,
         AppId string
     ) : IEquatable[Issue4752PortableValidationSourcesTests.Fixture] { }
 

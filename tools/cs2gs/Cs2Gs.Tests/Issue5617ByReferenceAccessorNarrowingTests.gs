@@ -47,12 +47,12 @@ open class Issue5617ByReferenceAccessorNarrowingTests {
             "#nullable enable\npublic class Numbers { public void Deconstruct(out int first, out int second) { first = 3; second = 4; } } public static class Demo { public static string Run() { " +
                 "(string?, int) pair = (\"x\", 1); int tuple = 0; int other = 0; " +
                 (
-                if deconstructionFirst {
-                    deconstruction + bridge
-                } else {
-                    bridge + deconstruction
-                }
-            ) +
+                    if deconstructionFirst {
+                        deconstruction + bridge
+                    } else {
+                        bridge + deconstruction
+                    }
+                ) +
                 "return typed.Item1 + \":\" + tuple + \":\" + other; } }",
             path: "CachedBridgeBodyOccupancy.cs"
         )
@@ -262,12 +262,12 @@ public static class Demo {
         let tree = CSharpSyntaxTree.ParseText(
             "public sealed class Owner { public int[] items; public bool SawShared; public Owner() { " +
                 (
-                if replacementReads {
-                    ""
-                } else {
-                    observe
-                }
-            ) +
+                    if replacementReads {
+                        ""
+                    } else {
+                        observe
+                    }
+                ) +
                 "items = new int[1]; } public Owner(int control) { items = new int[2]; } } " +
                 "public static class Demo { public static string Run() { var other = new Owner(2); var value = new Owner(); return value.SawShared.ToString() + \":\" + other.items.Length; } }",
             path: "SpeculativeArrayConstructor.cs"
@@ -284,22 +284,22 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
             .Single(
-            (ctor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> ctor
-                .ParameterList
-                .Parameters
-                .Count == 0
-        )
+                (ctor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> ctor
+                    .ParameterList
+                    .Parameters
+                    .Count == 0
+            )
         let special = CreateSpeculativeBodyModel(
             normal,
             original,
             "public Owner() { " +
                 (
-                if replacementReads {
-                    observe
-                } else {
-                    ""
-                }
-            ) +
+                    if replacementReads {
+                        observe
+                    } else {
+                        ""
+                    }
+                ) +
                 "items = new int[1]; }"
         )
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
@@ -338,12 +338,12 @@ public static class Demo {
         let tree = CSharpSyntaxTree.ParseText(
             "public record struct Pair { public int First; public int Second; public Pair(int first, int second) { " +
                 (
-                if replacementSwaps {
-                    straight
-                } else {
-                    swapped
-                }
-            ) +
+                    if replacementSwaps {
+                        straight
+                    } else {
+                        swapped
+                    }
+                ) +
                 " } } " +
                 "public struct Other { public int Value; public Other(int value) { Value = value; } } " +
                 "public static class SourceProbe { private static int order; private static int Next(int value) { order = order * 10 + value; return value; } " +
@@ -362,21 +362,21 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax]()
             .Single(
-            (ctor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> ctor
-                .Identifier
-                .ValueText == "Pair"
-        )
+                (ctor Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax) -> ctor
+                    .Identifier
+                    .ValueText == "Pair"
+            )
         let special = CreateSpeculativeBodyModel(
             normal,
             original,
             "public Pair(int first, int second) { " +
                 (
-                if replacementSwaps {
-                    swapped
-                } else {
-                    straight
-                }
-            ) +
+                    if replacementSwaps {
+                        swapped
+                    } else {
+                        straight
+                    }
+                ) +
                 " }"
         )
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
@@ -518,11 +518,11 @@ public static class Demo {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculative
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculative
+                )
         )
         return speculative ?? throw InvalidOperationException("Speculative model missing.")
     }
@@ -536,12 +536,12 @@ public static class Demo {
         let tree = CSharpSyntaxTree.ParseText(
             "public static class Demo { public static string Slot = \"initial\"; static Demo() { " +
                 (
-                if replacementFolds {
-                    unfolded
-                } else {
-                    folded
-                }
-            ) +
+                    if replacementFolds {
+                        unfolded
+                    } else {
+                        folded
+                    }
+                ) +
                 " } private static string Touch() => \"from-call\"; public static string Run() => Slot; }",
             path: "SpeculativeConstructorFacts.cs"
         )
@@ -561,12 +561,12 @@ public static class Demo {
             SyntaxFactory.ParseMemberDeclaration(
                 "static Demo() { " +
                     (
-                    if replacementFolds {
-                        folded
-                    } else {
-                        unfolded
-                    }
-                ) +
+                        if replacementFolds {
+                            folded
+                        } else {
+                            unfolded
+                        }
+                    ) +
                     " }"
             )
         )
@@ -576,11 +576,11 @@ public static class Demo {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculative
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculative
+                )
         )
         let supplied = speculative ?? throw InvalidOperationException("Speculative model missing.")
         let printed = GSharpPrinter.Print(
@@ -615,12 +615,12 @@ public static class Demo {
         let tree = CSharpSyntaxTree.ParseText(
             "using System.Collections.Generic; public static class Demo { public static IEnumerable<string> Items() { " +
                 (
-                if replacementYields {
-                    ordinary
-                } else {
-                    iterator
-                }
-            ) +
+                    if replacementYields {
+                        ordinary
+                    } else {
+                        iterator
+                    }
+                ) +
                 " } public static string Keep() => \"other\"; public static string Run() { foreach(var value in Items()) return (value ?? \"nil\") + \":\" + Keep(); return \"empty\"; } }",
             path: "SpeculativeIteratorSignature.cs"
         )
@@ -636,20 +636,20 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-            (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
-                .Identifier
-                .ValueText == "Items"
-        )
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Items"
+            )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
                 "public static IEnumerable<string> Items() { " +
                     (
-                    if replacementYields {
-                        iterator
-                    } else {
-                        ordinary
-                    }
-                ) +
+                        if replacementYields {
+                            iterator
+                        } else {
+                            ordinary
+                        }
+                    ) +
                     " }"
             )
         )
@@ -659,11 +659,11 @@ public static class Demo {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculativeModel
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculativeModel
+                )
         )
         let supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
@@ -726,20 +726,20 @@ public static class Demo {
         let tree = CSharpSyntaxTree.ParseText(
             "#nullable enable\n" +
                 (
-                if partialOwner {
-                    "public static partial class Demo { "
-                } else {
-                    "public class Box {} public static class Demo { " + members
-                }
-            ) +
+                    if partialOwner {
+                        "public static partial class Demo { "
+                    } else {
+                        "public class Box {} public static class Demo { " + members
+                    }
+                ) +
                 " public static void Change() { " +
                 (
-                if replacementCompares {
-                    ""
-                } else {
-                    comparison
-                }
-            ) +
+                    if replacementCompares {
+                        ""
+                    } else {
+                        comparison
+                    }
+                ) +
                 " } }",
             path: "SpeculativeMemberScope.cs"
         )
@@ -766,20 +766,20 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-            (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
-                .Identifier
-                .ValueText == "Change"
-        )
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Change"
+            )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
                 "public static void Change() { " +
                     (
-                    if replacementCompares {
-                        comparison
-                    } else {
-                        ""
-                    }
-                ) +
+                        if replacementCompares {
+                            comparison
+                        } else {
+                            ""
+                        }
+                    ) +
                     " }"
             )
         )
@@ -789,11 +789,11 @@ public static class Demo {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculativeModel
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculativeModel
+                )
         )
         let supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
         for isSpecial in[]bool{specialFirst, !specialFirst, specialFirst} {
@@ -844,12 +844,12 @@ public static class Demo {
         let tree = CSharpSyntaxTree.ParseText(
             "public static class Demo { public static string Slot = \"safe\"; private static void Use(string text) {} private static void Ref(ref string value) {} public static object Stable() => new { Item = \"safe\" }; public static void Change() { " +
                 (
-                if replacementWritesNull {
-                    unchanged
-                } else {
-                    changed
-                }
-            ) +
+                    if replacementWritesNull {
+                        unchanged
+                    } else {
+                        changed
+                    }
+                ) +
                 " } public static string Run() { Change(); return \"ok\"; } }",
             path: "SpeculativeAllInventories.cs"
         )
@@ -865,20 +865,20 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-            (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
-                .Identifier
-                .ValueText == "Change"
-        )
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Change"
+            )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration(
                 "public static void Change() { " +
                     (
-                    if replacementWritesNull {
-                        changed
-                    } else {
-                        unchanged
-                    }
-                ) +
+                        if replacementWritesNull {
+                            changed
+                        } else {
+                            unchanged
+                        }
+                    ) +
                     " }"
             )
         )
@@ -888,11 +888,11 @@ public static class Demo {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculativeModel
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculativeModel
+                )
         )
         let supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
         let owner = compilation.GetTypeByMetadataName("Demo") ?? throw InvalidOperationException("Demo missing.")
@@ -983,10 +983,10 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]()
             .Single(
-            (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
-                .Identifier
-                .ValueText == "Change"
-        )
+                (method Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "Change"
+            )
         let replacement = Assert.IsAssignableFrom[Microsoft.CodeAnalysis.CSharp.Syntax.BaseMethodDeclarationSyntax](
             SyntaxFactory.ParseMemberDeclaration("public static void Change() { " + replacementWrite + " }")
         )
@@ -996,11 +996,11 @@ public static class Demo {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculativeModel
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculativeModel
+                )
         )
         let supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
         let context = TranslationContext(compilation, supplied, tree.FilePath)
@@ -1070,10 +1070,10 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]()
             .Single(
-            (
-                access Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
-            ) -> access.ToString() == "Secret.Value"
-        )
+                (
+                    access Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
+                ) -> access.ToString() == "Secret.Value"
+            )
         using let cancellation = CancellationTokenSource()
         let catalog = List[CSharpCompilation]{compilation, producer}
         let context = TranslationContext(compilation, model, tree.FilePath, catalog, catalog, cancellation.Token)
@@ -1188,7 +1188,8 @@ public static class Demo {
             throw InvalidOperationException("Secrets missing.")
         let value = Assert.IsAssignableFrom[IFieldSymbol](Assert.Single(secrets.GetMembers("Value")))
         let pair = Assert.IsAssignableFrom[IFieldSymbol](Assert.Single(secrets.GetMembers("Pair")))
-        let parameter = Assert.IsAssignableFrom[IMethodSymbol](Assert.Single(secrets.GetMembers("Accept")))
+        let parameter = Assert
+            .IsAssignableFrom[IMethodSymbol](Assert.Single(secrets.GetMembers("Accept")))
             .Parameters[0]
         let read = Assert.IsAssignableFrom[IMethodSymbol](
             Assert.Single(
@@ -1202,10 +1203,10 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax]()
             .First(
-            (
-                member Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
-            ) -> member.ToString() == "Secrets.Value"
-        )
+                (
+                    member Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
+                ) -> member.ToString() == "Secrets.Value"
+            )
         Assert.Null(normal.GetSymbolInfo(access).Symbol)
         Assert.NotNull(special.GetSymbolInfo(access).Symbol)
         let normalContext = TranslationContext(compilation, normal, tree.FilePath)
@@ -1306,11 +1307,12 @@ public static class Demo {
             Assert.Equal(isSpecial, Assert.Single(propertyTypes).IsNullable)
             Assert.Same(
                 propertyTypes,
-                sharedMapper.GetOrCreateAnonymousDataClassShape(
-                    model.GetTypeInfo(firstCreation).Type as INamedTypeSymbol,
-                    context,
-                    firstCreation.GetLocation()
-                )
+                sharedMapper
+                    .GetOrCreateAnonymousDataClassShape(
+                        model.GetTypeInfo(firstCreation).Type as INamedTypeSymbol,
+                        context,
+                        firstCreation.GetLocation()
+                    )
                     .PropertyTypes
             )
             let directMapper = CSharpTypeMapper()
@@ -1423,7 +1425,8 @@ public static class Demo {
             let shape = mapper.GetOrCreateAnonymousDataClassShape(type, context, creation.GetLocation())
             Assert.Equal(
                 nullable,
-                Assert.Single(shape.PropertyTypes ?? throw InvalidOperationException("Property contract missing."))
+                Assert
+                    .Single(shape.PropertyTypes ?? throw InvalidOperationException("Property contract missing."))
                     .IsNullable
             )
             Assert.Same(
@@ -1457,11 +1460,13 @@ public static class Demo {
         let compilation = CSharpCompilation.Create(
             "SpecialModelInventory5326",
             []SyntaxTree{tree},
-            CSharpProjectLoader.RuntimeReferences().Append(
-                cast[MetadataReference](
-                    MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)
-                )
-            ),
+            CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(
+                    cast[MetadataReference](
+                        MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)
+                    )
+                ),
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
                 NullableContextOptions.Enable
             )
@@ -1473,19 +1478,19 @@ public static class Demo {
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]()
             .Single(
-            (
-                call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
-            ) -> call.ToString() == "Secrets.Make()"
-        )
+                (
+                    call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
+                ) -> call.ToString() == "Secrets.Make()"
+            )
         let projected = tree
             .GetRoot()
             .DescendantNodes()
             .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]()
             .Single(
-            (
-                call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
-            ) -> call.ToString() == "bucket.Observe()"
-        )
+                (
+                    call Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
+                ) -> call.ToString() == "bucket.Observe()"
+            )
         Assert.Null(normal.GetSymbolInfo(factory).Symbol)
         Assert.NotNull(special.GetSymbolInfo(factory).Symbol)
         Assert.Null(normal.GetSymbolInfo(projected).Symbol)
@@ -1524,10 +1529,10 @@ public static class Demo {
                     .MemberConsumersByCandidate
                     .Values
                     .Any(
-                    (entries List[(CSharpCompilation, SyntaxNode)]) -> entries.Any(
-                        (entry(CSharpCompilation, SyntaxNode)) -> object.ReferenceEquals(entry.Item2, projected)
+                        (entries List[(CSharpCompilation, SyntaxNode)]) -> entries.Any(
+                            (entry(CSharpCompilation, SyntaxNode)) -> object.ReferenceEquals(entry.Item2, projected)
+                        )
                     )
-                )
             )
             if isSpecial {
                 let other = compilation.WithAssemblyName("RelatedNormalModel5326")
@@ -1555,10 +1560,10 @@ public static class Demo {
                         .MemberConsumersByCandidate
                         .Values
                         .Any(
-                        (entries List[(CSharpCompilation, SyntaxNode)]) -> entries.Any(
-                            (entry(CSharpCompilation, SyntaxNode)) -> object.ReferenceEquals(entry.Item2, projected)
+                            (entries List[(CSharpCompilation, SyntaxNode)]) -> entries.Any(
+                                (entry(CSharpCompilation, SyntaxNode)) -> object.ReferenceEquals(entry.Item2, projected)
+                            )
                         )
-                    )
                 )
                 Assert.Contains(
                     callbacks.Comparers,
@@ -1633,12 +1638,14 @@ public static class Demo {
         } else {
             []SyntaxTree{source}
         }
-        let references = CSharpProjectLoader.RuntimeReferences().Concat(
-            []MetadataReference{
-                producer.ToMetadataReference(),
-                other.ToMetadataReference(aliases: ImmutableArray.Create("Unused"))
-            }
-        )
+        let references = CSharpProjectLoader
+            .RuntimeReferences()
+            .Concat(
+                []MetadataReference{
+                    producer.ToMetadataReference(),
+                    other.ToMetadataReference(aliases: ImmutableArray.Create("Unused"))
+                }
+            )
         let consumer = CSharpCompilation.Create("ArrayOwnerConsumer5326", trees, references, options)
         Assert.Empty(
             consumer.GetDiagnostics().Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
@@ -3754,10 +3761,10 @@ public static class Caller {
             ) -> {
                 Assert
                     .DoesNotContain(
-                    context.Compilation.References,
-                    (reference MetadataReference) ->
-                    context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
-                )
+                        context.Compilation.References,
+                        (reference MetadataReference) ->
+                        context.Compilation.GetAssemblyOrModuleSymbol(reference)?.Name == "HiddenCaller5326"
+                    )
             })
         Assert.Contains("return value!!.Length", printed)
     }
@@ -3815,9 +3822,9 @@ public static class Demo {
             )
         )
         Assert.Empty(
-            compilation.GetDiagnostics().Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-            )
+            compilation
+                .GetDiagnostics()
+                .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
         )
         let model = compilation.GetSemanticModel(tree)
         let document = LoadedDocument("Snippet.cs", tree, model)
@@ -3841,10 +3848,10 @@ public static class Demo {
             let references = CSharpProjectLoader
                 .RuntimeReferences()
                 .Where(
-                (item MetadataReference) -> (item as PortableExecutableReference)?.FilePath != typeof(Console)
-                    .Assembly
-                    .Location
-            )
+                    (item MetadataReference) -> (item as PortableExecutableReference)?.FilePath != typeof(Console)
+                        .Assembly
+                        .Location
+                )
                 .Append(cast[MetadataReference](reference))
             let tree = CSharpSyntaxTree.ParseText(`
 public static class Demo {
@@ -3903,9 +3910,9 @@ public static class Demo {
             )
         )
         Assert.Empty(
-            compilation.GetDiagnostics().Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-            )
+            compilation
+                .GetDiagnostics()
+                .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
         )
         let model = compilation.GetSemanticModel(tree)
         let document = LoadedDocument("Snippet.cs", tree, model)
@@ -4304,9 +4311,9 @@ public static class Demo {
         let root = CSharpCompilation.Create(
             "TupleEpochConsumer5326",
             []SyntaxTree{tree},
-            CSharpProjectLoader.RuntimeReferences().Append(
-                cast[MetadataReference](MetadataReference.CreateFromImage(image.ToArray()))
-            ),
+            CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(cast[MetadataReference](MetadataReference.CreateFromImage(image.ToArray()))),
             options
         )
         let method = root.GetTypeByMetadataName("Demo")!!
@@ -4491,9 +4498,9 @@ public static class Demo {
         let trees = Enumerable
             .Range(0, 48)
             .Select(
-            (index int32) ->
-            cast[SyntaxTree](CSharpSyntaxTree.ParseText("public class C$index {}", path: "C$index.cs"))
-        )
+                (index int32) ->
+                cast[SyntaxTree](CSharpSyntaxTree.ParseText("public class C$index {}", path: "C$index.cs"))
+            )
             .ToArray()
         let compilation = CSharpCompilation.Create("Owners5326", trees, CSharpProjectLoader.RuntimeReferences())
         let contexts = List[TranslationContext]()
@@ -4554,9 +4561,9 @@ public static class Demo {
         let trees = Enumerable
             .Range(0, 8)
             .Select(
-            (index int32) ->
-            cast[SyntaxTree](CSharpSyntaxTree.ParseText("public class Cancel$index {}", path: "Cancel$index.cs"))
-        )
+                (index int32) ->
+                cast[SyntaxTree](CSharpSyntaxTree.ParseText("public class Cancel$index {}", path: "Cancel$index.cs"))
+            )
             .ToArray()
         let compilation = CSharpCompilation.Create(
             "CancelledOwners5326",
@@ -4615,15 +4622,15 @@ public static class Demo {
         let trees = Enumerable
             .Range(0, 8)
             .Select(
-            (index int32) -> cast[SyntaxTree](
-                CSharpSyntaxTree.ParseText(
-                    "using System.Linq; public static class Part" + index.ToString() +
-                        " { private static string? text; private static ref string? Slot() => ref text; private static void Clear() { text = null; } " +
-                        "private static int Guard(ref string? value) { if(value == null) return 0; Clear(); _ = new[] {1}.Where(x => true).Count(); return value.Length; } }",
-                    path: "Part" + index.ToString() + ".cs"
+                (index int32) -> cast[SyntaxTree](
+                    CSharpSyntaxTree.ParseText(
+                        "using System.Linq; public static class Part" + index.ToString() +
+                            " { private static string? text; private static ref string? Slot() => ref text; private static void Clear() { text = null; } " +
+                            "private static int Guard(ref string? value) { if(value == null) return 0; Clear(); _ = new[] {1}.Where(x => true).Count(); return value.Length; } }",
+                        path: "Part" + index.ToString() + ".cs"
+                    )
                 )
             )
-        )
             .ToArray()
         let compilation = CSharpCompilation.Create(
             "IndexSharing5326",
@@ -6202,9 +6209,8 @@ public class Demo
                 "Snippet" + Guid.NewGuid().ToString("N"),
                 []SyntaxTree{tree},
                 references,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithAllowUnsafe(true)
             )
             using let peStream = MemoryStream()
@@ -6255,7 +6261,7 @@ public class Demo
             }
         }
 
-        private func CorruptMetadataImage()[]byte {
+        private func CorruptMetadataImage() []byte {
             let image = File.ReadAllBytes(typeof(Console).Assembly.Location)
             using let reader = PEReader(MemoryStream(image))
             let headers = reader.PEHeaders
@@ -6272,7 +6278,7 @@ public class Demo
             return image
         }
 
-        private func EmitCSharp(name string, source string)[]byte {
+        private func EmitCSharp(name string, source string) []byte {
             let compilation = CSharpCompilation.Create(
                 name,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source, CSharpParseOptions(LanguageVersion.Latest))},
@@ -6289,7 +6295,7 @@ public class Demo
 
         private func CompileAndRun(
             printed string,
-            libraryImage[]byte,
+            libraryImage []byte,
             runtimeOnlyLibrary bool = false,
             strictIl bool = false,
             rejectConditionalIndexWarnings bool = false,
@@ -6354,10 +6360,8 @@ public class Demo
                 }
                 if strictIl {
                     let verify = List[string]{"tool", "run", "ilverify", dllPath, "-s", "System.Private.CoreLib"}
-                    for reference in Directory.EnumerateFiles(
-                        Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                        "*.dll"
-                    )
+                    for reference in Directory
+                        .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                         .Concat(verifyReferences) {
                         verify.Add("-r")
                         verify.Add(reference)

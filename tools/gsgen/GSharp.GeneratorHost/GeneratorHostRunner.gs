@@ -106,7 +106,7 @@ shared class GeneratorHostRunner {
     /// @param paths Source file paths in original input order.
     /// @param workBudget Shared request concurrency and memory budget.
     /// @returns Parsed syntax trees in the exact order of [`paths`](paramref).
-    func LoadSyntaxTrees(paths IReadOnlyList[string], workBudget CompilationWorkBudget)[]GsSyntaxTree {
+    func LoadSyntaxTrees(paths IReadOnlyList[string], workBudget CompilationWorkBudget) []GsSyntaxTree {
         ArgumentNullException.ThrowIfNull(paths, paramName: "paths")
         ArgumentNullException.ThrowIfNull(workBudget, paramName: "workBudget")
         let trees = [paths.Count]GsSyntaxTree

@@ -200,10 +200,12 @@ internal class ChannelRuntimeBinder {
     /// @returns A call typed `SelectWaiter`.
     func BindSelectRent(syntax SyntaxNode?, arms int32, context BoundExpression?) BoundExpression {
         let waiter = Required(selectWaiterType)
-        let rent = waiter.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (m MethodInfo) -> m.Name == "Rent" &&
-                m.GetParameters()[^1].ParameterType.FullName == "Gsharp.Concurrency.Context"
-        )
+        let rent = waiter
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(
+                (m MethodInfo) -> m.Name == "Rent" &&
+                    m.GetParameters()[^1].ParameterType.FullName == "Gsharp.Concurrency.Context"
+            )
         selectWaiterClass ??= ImportedClassSymbol(waiter, declaration: nil, references: references)
         let function = ImportedFunctionSymbol(
             "Rent",
@@ -256,9 +258,9 @@ internal class ChannelRuntimeBinder {
         resultType TypeSymbol?,
         arm int32
     ) BoundExpression {
-        let candidates = Required(selectWaiterType).GetMethods(BindingFlags.Public | BindingFlags.Instance).Where(
-            (m MethodInfo) -> m.Name == "AddTask"
-        )
+        let candidates = Required(selectWaiterType)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Where((m MethodInfo) -> m.Name == "AddTask")
         let arguments = ImmutableArray.Create(task, BoundLiteralExpression(nil, arm, TypeSymbol.Int32))
         if resultType == nil {
             return BoundImportedInstanceCallExpression(
@@ -337,12 +339,14 @@ internal class ChannelRuntimeBinder {
         } else {
             CarrierFor(direction)
         }
-        let open_ = Required(selectWaiterType).GetMethods(BindingFlags.Public | BindingFlags.Instance).Single(
-            (m MethodInfo) -> m.Name == name &&
-                m.IsGenericMethodDefinition &&
-                m.GetParameters()[0].ParameterType is {IsGenericType: true} first &&
-                first.GetGenericTypeDefinition().Name == carrier
-        )
+        let open_ = Required(selectWaiterType)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Single(
+                (m MethodInfo) -> m.Name == name &&
+                    m.IsGenericMethodDefinition &&
+                    m.GetParameters()[0].ParameterType is {IsGenericType: true} first &&
+                    first.GetGenericTypeDefinition().Name == carrier
+            )
         // A same-compilation element (a user struct, say) has no reference-context
         // CLR type, so the method closes over System.Object here and travels
         // symbolically; without that the emitted call would be `AddReceive<object>`
@@ -533,9 +537,9 @@ internal class ChannelRuntimeBinder {
         }
         let isWrapTask = (hasTaskShape && !isValueTask) ||
             (
-            BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(type, references, out var taskClr) &&
-                AwaitableShape.Resolve(taskClr) != nil && IsTask(taskClr)
-        )
+                BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(type, references, out var taskClr) &&
+                    AwaitableShape.Resolve(taskClr) != nil && IsTask(taskClr)
+            )
         if isWrapTask {
             let wrap = runtime.GetMethod("Wrap", BindingFlags.Public | BindingFlags.Static) ??
                 throw InvalidOperationException("GoroutineRuntime.Wrap is missing from the channel runtime.")
@@ -560,9 +564,9 @@ internal class ChannelRuntimeBinder {
         let open_ = Required(chanOpen)
         let (closedElement, symbolic) = ProjectElement(elementType)
         let closedType = open_.MakeGenericType(closedElement)
-        let constructor = closedType.GetConstructors(BindingFlags.Public | BindingFlags.Instance).Single(
-            (c ConstructorInfo) -> c.GetParameters().Length == 1
-        )
+        let constructor = closedType
+            .GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+            .Single((c ConstructorInfo) -> c.GetParameters().Length == 1)
         let resultType = if symbolic {
             cast[TypeSymbol](ImportedTypeSymbol.GetConstructed(closedType, open_, ImmutableArray.Create(elementType)))
         } else {
@@ -739,13 +743,13 @@ internal class ChannelRuntimeBinder {
         var selected MethodInfo
         var typeArguments = default(ImmutableArray[TypeSymbol?])
         if logicalType == TypeSymbol.Void {
-            selected = blocking.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-                (m MethodInfo) -> m.Name == "Wait" && !m.IsGenericMethodDefinition
-            )
+            selected = blocking
+                .GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Single((m MethodInfo) -> m.Name == "Wait" && !m.IsGenericMethodDefinition)
         } else {
-            let open_ = blocking.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-                (m MethodInfo) -> m.Name == "Wait" && m.IsGenericMethodDefinition
-            )
+            let open_ = blocking
+                .GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Single((m MethodInfo) -> m.Name == "Wait" && m.IsGenericMethodDefinition)
             let (closedResult, symbolic) = ProjectElement(logicalType)
             selected = open_.MakeGenericMethod(closedResult)
             if symbolic {
@@ -849,9 +853,9 @@ internal class ChannelRuntimeBinder {
     /// @returns A call typed `ValueTask`.
     func BindAsyncLetRun(cell BoundExpression, body BoundExpression, resultType TypeSymbol) BoundExpression {
         let shape = BodyShapeOf(body.Type)
-        let open_ = Required(asyncLetCellType).GetMethods(BindingFlags.Public | BindingFlags.Instance).Single(
-            (m MethodInfo) -> m.Name == "Run" && ParameterShapeOf(m.GetParameters()[0].ParameterType) == shape
-        )
+        let open_ = Required(asyncLetCellType)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Single((m MethodInfo) -> m.Name == "Run" && ParameterShapeOf(m.GetParameters()[0].ParameterType) == shape)
         let (closedResult, symbolic) = ProjectElement(resultType)
         return BoundImportedInstanceCallExpression(
             nil,
@@ -978,13 +982,16 @@ internal class ChannelRuntimeBinder {
         } else {
             CancellationTokenTypeName
         }
-        let open_ = ops.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (m MethodInfo) -> m.Name == name && m.IsGenericMethodDefinition && m.GetParameters()
-                .Length == arguments.Length &&
-                m.GetParameters()[0].ParameterType is {IsGenericType: true} carrier &&
-                carrier.GetGenericTypeDefinition().Name == carrierName &&
-                m.GetParameters()[^1].ParameterType.FullName == cancellationTypeName
-        )
+        let open_ = ops
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(
+                (m MethodInfo) -> m.Name == name &&
+                    m.IsGenericMethodDefinition &&
+                    m.GetParameters().Length == arguments.Length &&
+                    m.GetParameters()[0].ParameterType is {IsGenericType: true} carrier &&
+                    carrier.GetGenericTypeDefinition().Name == carrierName &&
+                    m.GetParameters()[^1].ParameterType.FullName == cancellationTypeName
+            )
         let (closedElement, symbolic) = ProjectElement(elementType)
         let closed = open_.MakeGenericMethod(closedElement)
         channelOpsClass ??= ImportedClassSymbol(ops, declaration: nil, references: references)
@@ -1245,11 +1252,11 @@ internal class ChannelRuntimeBinder {
             resultType TypeSymbol
         ) BoundExpression -> BoundAwaitExpression
             .CreateImplicitCompletion(
-            syntax,
-            call,
-            resultType,
-            ExpressionBinder.TryGetAwaiterTypeSymbol(Required(call.Type))
-        )
+                syntax,
+                call,
+                resultType,
+                ExpressionBinder.TryGetAwaiterTypeSymbol(Required(call.Type))
+            )
 
         private func CarrierFor(direction ChannelDirection) string -> switch direction {
             case ChannelDirection.In: "ChannelReader`1"
@@ -1268,8 +1275,8 @@ internal class ChannelRuntimeBinder {
 
         private func Required[T class](value T?) T -> value ??
             throw InvalidOperationException(
-            "The channel runtime is not in the reference set; callers must check IsAvailable first."
-        )
+                "The channel runtime is not in the reference set; callers must check IsAvailable first."
+            )
 
         private func BodyShapeOf(type TypeSymbol?) string -> BindingAuxHandleQueries.GetTaskBodyShape(type)
 

@@ -158,7 +158,7 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
     func TryInferTypeArguments_BoundIsTypeBuilderInstantiation_ComparesByNameWithoutThrowing() {
         let instantiation = BuildTypeBuilderInstantiation()
         let openMethod = typeof(Issue5157Probe).GetMethod("Pair")!!
-        var typeArgs[]?Type = nil
+        var typeArgs []?Type = nil
         var inferred = false
         let thrown = CountFirstChanceExceptions(
             func () {
@@ -180,12 +180,12 @@ open class Issue5157FirstChanceExceptionTests : IDisposable {
         // `IComparer<in T>` reaches the upper-bound guard: the narrower bound wins, in both orders.
         let instantiation = BuildTypeBuilderInstantiation()
         let openMethod = typeof(Issue5157Probe).GetMethod("PairComparers")!!
-        let comparerOfInstantiation = typeof(IComparer[object]).GetGenericTypeDefinition().MakeGenericType(
-            instantiation
-        )
+        let comparerOfInstantiation = typeof(IComparer[object])
+            .GetGenericTypeDefinition()
+            .MakeGenericType(instantiation)
         let comparerOfObject = typeof(IComparer[object])
-        var forward[]?Type = nil
-        var backward[]?Type = nil
+        var forward []?Type = nil
+        var backward []?Type = nil
         var forwardInferred = false
         var backwardInferred = false
         let thrown = CountFirstChanceExceptions(

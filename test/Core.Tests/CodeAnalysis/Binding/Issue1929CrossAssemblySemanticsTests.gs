@@ -397,7 +397,7 @@ let g int32 = a.Value + b.Value + c.Value + d.Value + e.Value + f.Value`)
     }
 
     shared {
-        private func BindGlobalScope(reference string, source string)[]Diagnostic {
+        private func BindGlobalScope(reference string, source string) []Diagnostic {
             using let resolver = ReferenceResolver.WithReferences([]string{reference})
             resolver.CurrentAssemblyName = "AliasArity5425.Consumer"
             let tree = SyntaxTree.Parse(SourceText.From(source))

@@ -74,10 +74,10 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> a.RelativeVirtualAddress >= s.VirtualAddress &&
-                        a.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> a.RelativeVirtualAddress >= s.VirtualAddress &&
+                            a.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 let headerOffset = a.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = (int32(bytes[headerOffset + 1]) >> 4) * 4 // fat header (method has EH)
                 let code = headerOffset + headerSize
@@ -153,10 +153,10 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> a.RelativeVirtualAddress >= s.VirtualAddress &&
-                        a.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> a.RelativeVirtualAddress >= s.VirtualAddress &&
+                            a.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 let headerOffset = a.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = (int32(originalBytes[headerOffset + 1]) >> 4) * 4
                 code = headerOffset + headerSize
@@ -173,10 +173,9 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             let filterTailDll = Path.Combine(dir, "filter-tail.dll")
             File.WriteAllBytes(filterTailDll, filterTailBytes)
             Assert.False(
-                IlVerifyFilterInFinallyRule.Load(filterTailDll).Matches(
-                    "StackUnderflow",
-                    Line("StackUnderflow", "P.<Program>::A()", filterOffset)
-                )
+                IlVerifyFilterInFinallyRule
+                    .Load(filterTailDll)
+                    .Matches("StackUnderflow", Line("StackUnderflow", "P.<Program>::A()", filterOffset))
             )
             let tailError = Assert.Throws[XunitException](() -> IlVerifier.Verify(filterTailDll))
             Assert.Contains("Stack underflow", tailError.Message, StringComparison.Ordinal)
@@ -213,10 +212,10 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (s SectionHeader) -> c.RelativeVirtualAddress >= s.VirtualAddress &&
-                        c.RelativeVirtualAddress < s.VirtualAddress +
-                        s.SizeOfRawData
-                )
+                        (s SectionHeader) -> c.RelativeVirtualAddress >= s.VirtualAddress &&
+                            c.RelativeVirtualAddress < s.VirtualAddress +
+                            s.SizeOfRawData
+                    )
                 cHeaderOffset = c.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let headerSize = (int32(originalBytes[cHeaderOffset + 1]) >> 4) * 4
                 cCode = cHeaderOffset + headerSize
@@ -241,10 +240,9 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             let badTokenDll = Path.Combine(dir, "bad-token-filter.dll")
             File.WriteAllBytes(badTokenDll, badTokenBytes)
             Assert.False(
-                IlVerifyFilterInFinallyRule.Load(badTokenDll).Matches(
-                    "StackUnderflow",
-                    Line("StackUnderflow", "P.<Program>::C(object)", cFilterOffset)
-                )
+                IlVerifyFilterInFinallyRule
+                    .Load(badTokenDll)
+                    .Matches("StackUnderflow", Line("StackUnderflow", "P.<Program>::C(object)", cFilterOffset))
             )
             Assert.False(IlVerifyFilterInFinallyRule.TryWritePatchedAssembly(badTokenDll, Path.Combine(dir, "out.dll")))
 
@@ -258,10 +256,9 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             let badFalseBranchDll = Path.Combine(dir, "bad-false-branch.dll")
             File.WriteAllBytes(badFalseBranchDll, badFalseBranchBytes)
             Assert.False(
-                IlVerifyFilterInFinallyRule.Load(badFalseBranchDll).Matches(
-                    "StackUnderflow",
-                    Line("StackUnderflow", "P.<Program>::C(object)", cFilterOffset)
-                )
+                IlVerifyFilterInFinallyRule
+                    .Load(badFalseBranchDll)
+                    .Matches("StackUnderflow", Line("StackUnderflow", "P.<Program>::C(object)", cFilterOffset))
             )
 
             // 6) Lowering `.maxstack` of `C` to `1` while the filter prelude uses `isinst; dup` (depth 2) must be rejected.
@@ -270,10 +267,9 @@ open class Issue4489FilterInFinallyIlVerifyTests {
             let lowMaxStackDll = Path.Combine(dir, "low-maxstack.dll")
             File.WriteAllBytes(lowMaxStackDll, lowMaxStackBytes)
             Assert.False(
-                IlVerifyFilterInFinallyRule.Load(lowMaxStackDll).Matches(
-                    "StackUnderflow",
-                    Line("StackUnderflow", "P.<Program>::C(object)", cFilterOffset)
-                )
+                IlVerifyFilterInFinallyRule
+                    .Load(lowMaxStackDll)
+                    .Matches("StackUnderflow", Line("StackUnderflow", "P.<Program>::C(object)", cFilterOffset))
             )
             Assert.False(
                 IlVerifyFilterInFinallyRule.TryWritePatchedAssembly(lowMaxStackDll, Path.Combine(dir, "out-max.dll"))

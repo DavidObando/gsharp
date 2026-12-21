@@ -153,8 +153,8 @@ public sealed class Holder2717
         private func Compile(
             directory string,
             assemblyName string,
-            sources[]string,
-            references[]string
+            sources []string,
+            references []string
         ) Issue2717ImportedNullableInitializerEmitTests
             .CompileResult {
             let outputPath = Path.Combine(directory, assemblyName + ".dll")

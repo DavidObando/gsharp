@@ -92,11 +92,13 @@ class SdkCompileRunner {
             analyzerVerifierPackageVersion
         )
         project.Save(generatedProjectPath, SaveOptions.DisableFormatting)
-        let projectNugetConfig = Directory.EnumerateFiles(projectDirectory!!).FirstOrDefault(
-            (path string) -> Path.GetFileName(path).Equals("nuget.config", StringComparison.OrdinalIgnoreCase)
-        ) ??
+        let projectNugetConfig = Directory
+            .EnumerateFiles(projectDirectory!!)
+            .FirstOrDefault(
+                (path string) -> Path.GetFileName(path).Equals("nuget.config", StringComparison.OrdinalIgnoreCase)
+            ) ??
             Path.Combine(projectDirectory!!, "nuget.config")
-        let originalNugetConfig[]?uint8 = if File.Exists(projectNugetConfig) {
+        let originalNugetConfig []?uint8 = if File.Exists(projectNugetConfig) {
             File.ReadAllBytes(projectNugetConfig)
         } else {
             default([]?uint8)
@@ -158,16 +160,17 @@ class SdkCompileRunner {
                 default(string?)
             }
             if result.ExitCode == 0 && (string.IsNullOrEmpty(assemblyPath) || !File.Exists(assemblyPath)) {
-                diagnostics = diagnostics.Append(
-                    GscDiagnostic(
-                        "GS9999",
-                        "The mirrored project built successfully but its evaluated TargetPath could not be resolved.",
-                        "error",
-                        Path.GetFileName(generatedProjectPath),
-                        1,
-                        1
+                diagnostics = diagnostics
+                    .Append(
+                        GscDiagnostic(
+                            "GS9999",
+                            "The mirrored project built successfully but its evaluated TargetPath could not be resolved.",
+                            "error",
+                            Path.GetFileName(generatedProjectPath),
+                            1,
+                            1
+                        )
                     )
-                )
                     .ToList()
             }
             return SdkCompileResult.Completed(result.ExitCode, result.Output, diagnostics, assemblyPath)
@@ -267,7 +270,8 @@ class SdkCompileRunner {
         )
         let hasDeclaredPackageReferences = ApplyDeclaredPackageReferencePolicy(packages, packageReferences)
         if projectReferences?.Any((item DeclaredProjectItem) -> !string.IsNullOrEmpty(item.SourceInclude)) == true {
-            references = references.Where((path string) -> !IsRepresentedByProjectReference(path, projectReferences))
+            references = references
+                .Where((path string) -> !IsRepresentedByProjectReference(path, projectReferences))
                 .ToList()
         }
         let packageIndex = Dictionary[string, int32](StringComparer.OrdinalIgnoreCase)
@@ -311,13 +315,11 @@ class SdkCompileRunner {
             declaredOnlyPackages.Add(declared)
         }
         let projectPath = Path.Combine(appRunDir, projectName + ".gsproj")
-        let projectSources IReadOnlyList[string] = (gsFilePaths ?? Array.Empty[string]()).Select(
-            (path string) -> Path.GetRelativePath(appRunDir, path)
-        )
+        let projectSources IReadOnlyList[string] = (gsFilePaths ?? Array.Empty[string]())
+            .Select((path string) -> Path.GetRelativePath(appRunDir, path))
             .ToList()
-        let explicitAdditionalFiles IReadOnlyList[string] = (additionalFiles ?? Array.Empty[string]()).Where(
-            (spec string) -> RequiresExplicitProjectItem(appRunDir, spec)
-        )
+        let explicitAdditionalFiles IReadOnlyList[string] = (additionalFiles ?? Array.Empty[string]())
+            .Where((spec string) -> RequiresExplicitProjectItem(appRunDir, spec))
             .ToList()
         let rewrittenProjectReferences = DeclaredProjectItems.RewriteProjectReferences(
             projectReferences,
@@ -839,13 +841,15 @@ class SdkCompileRunner {
                 for spec in additionalFiles {
                     let segments = spec.Split(';', StringSplitOptions.RemoveEmptyEntries)
                     let path = segments[0]
-                    let isAvaloniaXaml = segments.Skip(1).Any(
-                        (s string) -> string.Equals(
-                            s,
-                            "SourceItemGroup=AvaloniaXaml",
-                            StringComparison.OrdinalIgnoreCase
+                    let isAvaloniaXaml = segments
+                        .Skip(1)
+                        .Any(
+                            (s string) -> string.Equals(
+                                s,
+                                "SourceItemGroup=AvaloniaXaml",
+                                StringComparison.OrdinalIgnoreCase
+                            )
                         )
-                    )
                     let itemName = if isAvaloniaXaml {
                         "AvaloniaXaml"
                     } else {
@@ -865,9 +869,9 @@ class SdkCompileRunner {
                 return false
             }
             let segments = spec.Split(';', StringSplitOptions.RemoveEmptyEntries)
-            let isAvaloniaXaml = segments.Skip(1).Any(
-                (s string) -> string.Equals(s, "SourceItemGroup=AvaloniaXaml", StringComparison.OrdinalIgnoreCase)
-            )
+            let isAvaloniaXaml = segments
+                .Skip(1)
+                .Any((s string) -> string.Equals(s, "SourceItemGroup=AvaloniaXaml", StringComparison.OrdinalIgnoreCase))
             if !isAvaloniaXaml {
                 return true
             }
@@ -1169,10 +1173,10 @@ class SdkCompileRunner {
                     StringComparison.OrdinalIgnoreCase
                 ) &&
                     string.Equals(
-                    Path.GetFileName(runSettingsPath),
-                    "gsharp.generated.runsettings",
-                    StringComparison.OrdinalIgnoreCase
-                )
+                        Path.GetFileName(runSettingsPath),
+                        "gsharp.generated.runsettings",
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 if !isSdkGenerated || !IsFrameworkOnlyRunSettingsFile(runSettingsPath) {
                     return false
                 }
@@ -1200,7 +1204,7 @@ class SdkCompileRunner {
             emittedAssemblyPath string,
             targetFramework string,
             resultsDirectory string
-        )[]string -> []string{
+        ) []string -> []string{
             "test",
             emittedAssemblyPath,
             "--framework",
@@ -1241,11 +1245,13 @@ class SdkCompileRunner {
             } else {
                 Path.GetFullPath(emittedAssemblyPath)
             }
-            let projectNugetConfig = Directory.EnumerateFiles(projectDirectory!!).FirstOrDefault(
-                (path string) -> Path.GetFileName(path).Equals("nuget.config", StringComparison.OrdinalIgnoreCase)
-            ) ??
+            let projectNugetConfig = Directory
+                .EnumerateFiles(projectDirectory!!)
+                .FirstOrDefault(
+                    (path string) -> Path.GetFileName(path).Equals("nuget.config", StringComparison.OrdinalIgnoreCase)
+                ) ??
                 Path.Combine(projectDirectory!!, "nuget.config")
-            let originalNugetConfig[]?uint8 = if File.Exists(projectNugetConfig) {
+            let originalNugetConfig []?uint8 = if File.Exists(projectNugetConfig) {
                 File.ReadAllBytes(projectNugetConfig)
             } else {
                 default([]?uint8)
@@ -1319,12 +1325,11 @@ class SdkCompileRunner {
             let prepared = List[(Path string, Original[]?uint8)]()
             let mirrorRoot string? = ResolveMirrorRoot(generatedProjectPaths)
             try {
-                for projectDirectory in generatedProjectPaths.Select(
-                    (path string) -> Path.GetDirectoryName(Path.GetFullPath(path))!!
-                )
+                for projectDirectory in generatedProjectPaths
+                    .Select((path string) -> Path.GetDirectoryName(Path.GetFullPath(path))!!)
                     .Distinct(StringComparer.OrdinalIgnoreCase) {
                     let propsPath = Path.Combine(projectDirectory, "Directory.Build.props")
-                    let original[]?uint8 = if File.Exists(propsPath) {
+                    let original []?uint8 = if File.Exists(propsPath) {
                         File.ReadAllBytes(propsPath)
                     } else {
                         default([]?uint8)
@@ -1702,11 +1707,11 @@ class SdkCompileRunner {
                     .Split([]char{'\r', '\n'}, StringSplitOptions.RemoveEmptyEntries)
                     .Select((line string) -> line.Trim())
                     .LastOrDefault(
-                    (line string) -> line.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || line.EndsWith(
-                        ".exe",
-                        StringComparison.OrdinalIgnoreCase
+                        (line string) -> line.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || line.EndsWith(
+                            ".exe",
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
             }
             if string.IsNullOrWhiteSpace(candidate) {
                 return nil
@@ -1992,9 +1997,9 @@ class SdkCompileRunner {
             if string.IsNullOrEmpty(packageDir) || !Directory.Exists(packageDir) {
                 return false
             }
-            return Directory.EnumerateDirectories(packageDir).Any(
-                (dir string) -> string.Equals(Path.GetFileName(dir), version, StringComparison.OrdinalIgnoreCase)
-            )
+            return Directory
+                .EnumerateDirectories(packageDir)
+                .Any((dir string) -> string.Equals(Path.GetFileName(dir), version, StringComparison.OrdinalIgnoreCase))
         }
 
         internal func FindInstalledPackageDirectory(nugetPackagesRoot string?, packageId string) string? {
@@ -2005,9 +2010,11 @@ class SdkCompileRunner {
             if Directory.Exists(direct) {
                 return direct
             }
-            return Directory.EnumerateDirectories(nugetPackagesRoot).FirstOrDefault(
-                (dir string) -> string.Equals(Path.GetFileName(dir), packageId, StringComparison.OrdinalIgnoreCase)
-            )
+            return Directory
+                .EnumerateDirectories(nugetPackagesRoot)
+                .FirstOrDefault(
+                    (dir string) -> string.Equals(Path.GetFileName(dir), packageId, StringComparison.OrdinalIgnoreCase)
+                )
         }
 
         private func IsLocalGitPrereleaseVersion(version string) bool -> version.Contains(
@@ -2078,7 +2085,7 @@ internal class SdkBuildFailureDiagnostics {
         get;
     }
 
-    prop Arguments[]string {
+    prop Arguments []string {
         get;
     }
 

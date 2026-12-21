@@ -93,11 +93,13 @@ class Issue4449ArrayPlatformReaderTests : IDisposable {
                 .Select((assembly Assembly) -> assembly.GetType("System.IO.File"))
                 .FirstOrDefault((type Type?) -> type != nil)
         )
-        let method = fileType.GetMethods().Single(
-            (candidate MethodInfo) -> candidate.Name == "ReadAllLines" && candidate.GetParameters() is [
-                {ParameterType: {FullName: "System.String"}}
-            ]
-        )
+        let method = fileType
+            .GetMethods()
+            .Single(
+                (candidate MethodInfo) -> candidate.Name == "ReadAllLines" && candidate.GetParameters() is [
+                    {ParameterType: {FullName: "System.String"}}
+                ]
+            )
         let result = ClrNullability.GetReturnTypeSymbol(method)
         Assert.Equal("!<!>", ReaderAgreementHarness.Shape(result))
         Assert.Equal("[]!string!", SymbolDisplay.ToTypeDisplayString(result))
@@ -138,9 +140,9 @@ public sealed class Box<T>
     public ref T[] RefReturn() => throw null;
     public void RefParameter(ref T[] values) { }
 }`)
-        let type = Assert.IsAssignableFrom[Type](fixture.Load().GetType("Box`1", throwOnError: true)).MakeGenericType(
-            typeof(string)
-        )
+        let type = Assert
+            .IsAssignableFrom[Type](fixture.Load().GetType("Box`1", throwOnError: true))
+            .MakeGenericType(typeof(string))
         let receiver = ImportedTypeSymbol.Get(type)
         let field = Assert.IsAssignableFrom[FieldInfo](type.GetField("Values"))
         let returnMethod = Assert.IsAssignableFrom[MethodInfo](type.GetMethod("RefReturn"))
@@ -149,16 +151,16 @@ public sealed class Box<T>
         Assert.Equal(
             "!<n>",
             ReaderAgreementHarness.Shape(
-                Assert.IsType[ByRefTypeSymbol](MemberLookup.GetClrMethodReturnTypeSymbol(receiver, returnMethod))
+                Assert
+                    .IsType[ByRefTypeSymbol](MemberLookup.GetClrMethodReturnTypeSymbol(receiver, returnMethod))
                     .PointeeType
             )
         )
         Assert.Equal(
             "!<n>",
             ReaderAgreementHarness.Shape(
-                Assert.IsType[ByRefTypeSymbol](
-                    MemberLookup.GetClrMethodParameterTypeSymbol(receiver, parameterMethod, 0)
-                )
+                Assert
+                    .IsType[ByRefTypeSymbol](MemberLookup.GetClrMethodParameterTypeSymbol(receiver, parameterMethod, 0))
                     .PointeeType
             )
         )
@@ -222,10 +224,8 @@ namespace Issue4449.Contract
                 GsSyntaxTree.Parse(SourceText.From("import Issue4449.Contract\nlet probe = " + expression))
             ){Nullability = NullabilityMode.PlatformTypes}
             Assert.Empty(compilation.GlobalScope.Diagnostics.Where((diagnostic Diagnostic) -> diagnostic.IsError))
-            let type = Assert.Single(
-                compilation.GlobalScope.Variables,
-                (variable VariableSymbol) -> variable.Name == "probe"
-            )
+            let type = Assert
+                .Single(compilation.GlobalScope.Variables, (variable VariableSymbol) -> variable.Name == "probe")
                 .Type
             return SymbolDisplay.ToTypeDisplayString(type)
         }

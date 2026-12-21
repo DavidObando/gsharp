@@ -251,9 +251,9 @@ partial class SemanticModel {
             syntaxTree
         ) &&
             index
-            .Value
-            .TypesByPartStart
-            .TryGetValue(partInterface.Identifier.Span.Start, out var declaredPartInterface) {
+                .Value
+                .TypesByPartStart
+                .TryGetValue(partInterface.Identifier.Span.Start, out var declaredPartInterface) {
             return declaredPartInterface
         }
         return nil
@@ -575,15 +575,15 @@ partial class SemanticModel {
             }
             if current is BoundExpression expression &&
                 (
-                current is BoundLiteralExpression ||
-                    current is BoundFieldAccessExpression ||
-                    current is BoundPropertyAccessExpression ||
-                    current is BoundCallExpression ||
-                    current is BoundConstrainedStaticCallExpression ||
-                    current is BoundUserInstanceCallExpression ||
-                    current is BoundBaseClassCallExpression ||
-                    current is BoundBaseInterfaceCallExpression
-            ) &&
+                    current is BoundLiteralExpression ||
+                        current is BoundFieldAccessExpression ||
+                        current is BoundPropertyAccessExpression ||
+                        current is BoundCallExpression ||
+                        current is BoundConstrainedStaticCallExpression ||
+                        current is BoundUserInstanceCallExpression ||
+                        current is BoundBaseClassCallExpression ||
+                        current is BoundBaseInterfaceCallExpression
+                ) &&
                 ReferencedSourceSymbol(expression) is {} widened {
                 return SymbolInfo(widened)
             }
@@ -604,29 +604,29 @@ partial class SemanticModel {
                     (derefOperand as BoundBlockExpression)?.Expression as BoundImportedCallExpression
                 if extRefCall != nil &&
                     (
-                    extRefCall.Function.AssociatedExtensionProperty != nil ||
-                        extRefCall.Function.AssociatedExtensionIndexer != nil ||
-                        extRefCall.Function.IsStaticExtensionMethodCall
-                ) &&
+                        extRefCall.Function.AssociatedExtensionProperty != nil ||
+                            extRefCall.Function.AssociatedExtensionIndexer != nil ||
+                            extRefCall.Function.IsStaticExtensionMethodCall
+                    ) &&
                     ReferencedImportedSymbol(extRefCall) is {} extRefSymbol {
                     return SymbolInfo(extRefSymbol)
                 }
             }
             if current is BoundBlockExpression{Expression: BoundImportedCallExpression extBlockCall} &&
                 (
-                extBlockCall.Function.AssociatedExtensionProperty != nil ||
-                    extBlockCall.Function.AssociatedExtensionIndexer != nil ||
-                    extBlockCall.Function.IsStaticExtensionMethodCall
-            ) &&
+                    extBlockCall.Function.AssociatedExtensionProperty != nil ||
+                        extBlockCall.Function.AssociatedExtensionIndexer != nil ||
+                        extBlockCall.Function.IsStaticExtensionMethodCall
+                ) &&
                 ReferencedImportedSymbol(extBlockCall) is {} extBlockSymbol {
                 return SymbolInfo(extBlockSymbol)
             }
             if current is BoundImportedCallExpression importedExtCall &&
                 (
-                importedExtCall.Function.AssociatedExtensionProperty != nil ||
-                    importedExtCall.Function.AssociatedExtensionIndexer != nil ||
-                    importedExtCall.Function.IsStaticExtensionMethodCall
-            ) &&
+                    importedExtCall.Function.AssociatedExtensionProperty != nil ||
+                        importedExtCall.Function.AssociatedExtensionIndexer != nil ||
+                        importedExtCall.Function.IsStaticExtensionMethodCall
+                ) &&
                 ReferencedImportedSymbol(importedExtCall) is {} importedExtSymbol {
                 return SymbolInfo(importedExtSymbol)
             }
@@ -784,11 +784,11 @@ partial class SemanticModel {
         while !object.ReferenceEquals(current, root) {
             if current.Parent is AccessorExpressionSyntax accessor &&
                 (
-                object.ReferenceEquals(accessor.LeftPart, current) || object.ReferenceEquals(
-                    accessor.RightPart,
-                    current
-                )
-            ) {
+                    object.ReferenceEquals(accessor.LeftPart, current) || object.ReferenceEquals(
+                        accessor.RightPart,
+                        current
+                    )
+                ) {
                 current = accessor
             } else if current.Parent is IndexExpressionSyntax parentIndex && object.ReferenceEquals(
                 parentIndex.Target,
@@ -812,8 +812,8 @@ partial class SemanticModel {
     }
 
     private data class BoundNodeAccessors(
-        SymbolProperties[](BoundNode) -> object?,
-        BoundNodeProperties[](BoundNode) -> object?
+        SymbolProperties [](BoundNode) -> object?,
+        BoundNodeProperties [](BoundNode) -> object?
     ) : IEquatable[BoundNodeAccessors] { }
 
     /// Builds the index once. Concurrent first readers wait for that one build (ADR-0212 §8).

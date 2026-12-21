@@ -211,8 +211,8 @@ doIt()
         let methods = smType
             .GetMethods()
             .Select(
-            (mh MethodDefinitionHandle) -> metadataReader.GetString(metadataReader.GetMethodDefinition(mh).Name)
-        )
+                (mh MethodDefinitionHandle) -> metadataReader.GetString(metadataReader.GetMethodDefinition(mh).Name)
+            )
             .ToList()
         Assert.Contains("MoveNext", methods)
         Assert.Contains("SetStateMachine", methods)

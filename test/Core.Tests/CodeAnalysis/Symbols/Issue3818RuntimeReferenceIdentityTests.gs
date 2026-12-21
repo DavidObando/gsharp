@@ -53,9 +53,9 @@ open class Issue3818RuntimeReferenceIdentityTests {
         // The exact operation that failed in #3818: the two operands reach the
         // binder from different compilations, and MakeGenericMethod is what
         // rejects them when they are not the same identity.
-        let open_ = receiverType.GetMethods().Single(
-            (m MethodInfo) -> m.Name == "FirstAncestorOrSelf" && m.IsGenericMethodDefinition
-        )
+        let open_ = receiverType
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == "FirstAncestorOrSelf" && m.IsGenericMethodDefinition)
         let _ = open_.MakeGenericMethod(typeArgument)
     }
 

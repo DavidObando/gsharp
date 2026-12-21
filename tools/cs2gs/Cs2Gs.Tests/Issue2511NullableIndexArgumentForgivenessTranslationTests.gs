@@ -287,9 +287,8 @@ public static class Repro
                 "Issue2511.Consumer",
                 []SyntaxTree{tree},
                 CSharpProjectLoader.RuntimeReferences().Concat(additionalReferences),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    nullableContext
-                )
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(nullableContext)
                     .WithAllowUnsafe(true)
             )
             Assert.DoesNotContain(

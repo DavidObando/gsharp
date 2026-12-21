@@ -560,9 +560,9 @@ open class AsyncExceptionHandlerRewriterTests {
             .Select((es BoundExpressionStatement) -> es.Expression)
             .OfType[BoundImportedInstanceCallExpression]()
             .Where(
-            (ic BoundImportedInstanceCallExpression) -> ic.Method.DeclaringType == typeof(ExceptionDispatchInfo) &&
-                ic.Method.Name == "Throw"
-        )
+                (ic BoundImportedInstanceCallExpression) -> ic.Method.DeclaringType == typeof(ExceptionDispatchInfo) &&
+                    ic.Method.Name == "Throw"
+            )
             .ToArray()
         Assert.Single(ediThrowCalls)
         // The receiver must be ExceptionDispatchInfo.Capture(pendingException).

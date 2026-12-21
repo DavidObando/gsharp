@@ -136,12 +136,12 @@ let copy = Dictionary[string, TARGET](State().Values, StringComparer.Ordinal)
             AssertNativeRejects(
                 "Dictionary<string, " +
                     (
-                    if target == "int32" {
-                        "int"
-                    } else {
-                        target
-                    }
-                ) +
+                        if target == "int32" {
+                            "int"
+                        } else {
+                            target
+                        }
+                    ) +
                     ">",
                 "new State().Values, StringComparer.Ordinal",
                 contract
@@ -410,9 +410,9 @@ using System.Collections.Generic;
                 ExtraContractSource +
                 "\n" +
                 ObliviousContractSource
-                .Replace("#nullable disable", "")
-                .Replace("using System.Collections.Generic;", "")
-                .Replace("namespace Contracts6055;", "") +
+                    .Replace("#nullable disable", "")
+                    .Replace("using System.Collections.Generic;", "")
+                    .Replace("namespace Contracts6055;", "") +
                 `
 enum Failure { Suspension }
 class BoxRef {

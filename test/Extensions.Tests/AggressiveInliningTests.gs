@@ -30,9 +30,9 @@ open class AggressiveInliningTests {
     @MemberData("InlinedMethodCases")
     func HotHelper_HasAggressiveInliningFlag(declaringType Type, methodName string) {
         var matched = false
-        for m in declaringType.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(
-            (m MethodInfo) -> m.Name == methodName
-        ) {
+        for m in declaringType
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Where((m MethodInfo) -> m.Name == methodName) {
             matched = true
             Assert.True(
                 (m.MethodImplementationFlags & MethodImplAttributes.AggressiveInlining) != 0,
@@ -46,9 +46,9 @@ open class AggressiveInliningTests {
     @MemberData("NotInlinedMethodCases")
     func NonInlinedHelper_DoesNotHaveAggressiveInliningFlag(declaringType Type, methodName string) {
         var matched = false
-        for m in declaringType.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(
-            (m MethodInfo) -> m.Name == methodName
-        ) {
+        for m in declaringType
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Where((m MethodInfo) -> m.Name == methodName) {
             matched = true
             Assert.False(
                 (m.MethodImplementationFlags & MethodImplAttributes.AggressiveInlining) != 0,
@@ -72,7 +72,7 @@ open class AggressiveInliningTests {
 
         private let OptionalHost Type = ResolveHost("Gsharp.Extensions.Optional")
         private let SequencesHost Type = ResolveHost("Gsharp.Extensions.Sequences")
-        private let InlinedMethods[](Type Type, Method string) = [](Type, string){
+        private let InlinedMethods [](Type Type, Method string) = [](Type, string){
             (OptionalHost, "Map"),
             (OptionalHost, "FlatMap"),
             (OptionalHost, "OrElse"),
@@ -86,7 +86,7 @@ open class AggressiveInliningTests {
             (typeof(Sequences), "Of"),
             (typeof(Sequences), "Empty")
         }
-        private let NotInlinedMethods[](Type Type, Method string) = [](Type, string){
+        private let NotInlinedMethods [](Type Type, Method string) = [](Type, string){
             (OptionalHost, "OrThrow"),
             (SequencesHost, "Windowed"),
             (SequencesHost, "Chunked"),
@@ -99,13 +99,13 @@ open class AggressiveInliningTests {
         }
 
         func InlinedMethodCases() IEnumerable[[]object] -> InlinedMethods.Select(
-            func (pair(Type Type, Method string))[]object {
+            func (pair(Type Type, Method string)) []object {
                 return []object{pair.Type, pair.Method}
             }
         )
 
         func NotInlinedMethodCases() IEnumerable[[]object] -> NotInlinedMethods.Select(
-            func (pair(Type Type, Method string))[]object {
+            func (pair(Type Type, Method string)) []object {
                 return []object{pair.Type, pair.Method}
             }
         )

@@ -173,9 +173,10 @@ internal shared class RepositoryMirror {
                 continue
             }
             let project = XDocument.Load(path, LoadOptions.PreserveWhitespace)
-            if project.Root == nil || !SdkPin.ProjectSdkNames(project.Root).Any(
-                (name string) -> string.Equals(name, SdkPin.PackageId, StringComparison.OrdinalIgnoreCase)
-            ) {
+            if project.Root == nil ||
+                !SdkPin
+                    .ProjectSdkNames(project.Root)
+                    .Any((name string) -> string.Equals(name, SdkPin.PackageId, StringComparison.OrdinalIgnoreCase)) {
                 continue
             }
             SdkPin.RebindProjectSdk(project.Root, sdkMoniker)
@@ -212,10 +213,10 @@ internal shared class RepositoryMirror {
                 }
             )
                 .SelectMany(
-                func (path string) IEnumerable[string] {
-                    return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)
-                }
-            ),
+                    func (path string) IEnumerable[string] {
+                        return DestinationRelativePaths(path, verbatim, copyAndTranslate, sourceRoot, excludedScope)
+                    }
+                ),
             StringComparer.OrdinalIgnoreCase
         )
         if additionalFiles != nil {
@@ -233,10 +234,10 @@ internal shared class RepositoryMirror {
                     .Select((path string) -> Path.GetRelativePath(source, Path.GetFullPath(path)))
                     .Where((path string) -> !RepositoryFileInventory.HasExcludedDirectory(path))
                     .SelectMany(
-                    func (path string) IEnumerable[string] {
-                        return DestinationRelativePaths(path, nil)
-                    }
-                )
+                        func (path string) IEnumerable[string] {
+                            return DestinationRelativePaths(path, nil)
+                        }
+                    )
             )
         }
         if !sourceFiles!!.Any(
@@ -362,8 +363,11 @@ internal shared class RepositoryMirror {
         for reference in project
             .Descendants()
             .Where(
-            (element XElement) -> element.Name.LocalName.Equals("ProjectReference", StringComparison.OrdinalIgnoreCase)
-        )
+                (element XElement) -> element
+                    .Name
+                    .LocalName
+                    .Equals("ProjectReference", StringComparison.OrdinalIgnoreCase)
+            )
             .ToList() {
             let include XAttribute? = reference.Attribute(XName?("Include")!!)
             if include == nil || GSharpProjectTransformer.TryRewriteExpression(
@@ -410,12 +414,12 @@ internal shared class RepositoryMirror {
         let bootstrapImports = project.Root!!
             .Descendants()
             .Where(
-            (element XElement) -> element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase) &&
-                element
-                .Attribute(XName?("Project")!!)
-                ?.Value
-                ?.Contains("Gsharp.NET.Sdk.Bootstrap", StringComparison.OrdinalIgnoreCase) == true
-        )
+                (element XElement) -> element.Name.LocalName.Equals("Import", StringComparison.OrdinalIgnoreCase) &&
+                    element
+                        .Attribute(XName?("Project")!!)
+                        ?.Value
+                        ?.Contains("Gsharp.NET.Sdk.Bootstrap", StringComparison.OrdinalIgnoreCase) == true
+            )
             .ToArray()
         let bootstrapProject = bootstrapImports.Length > 0
         if !bootstrapProject && SdkPin.RebindProjectSdk(project.Root, sdkMoniker) {
@@ -428,15 +432,15 @@ internal shared class RepositoryMirror {
             let importedSdk string? = import_.Attribute(XName?("Sdk")!!)?.Value
             if !bootstrapImports.Contains(import_) &&
                 (
-                string.IsNullOrWhiteSpace(importedSdk) ||
-                    (
-                    !SdkPin.IsGsharpSdkAttribute(importedSdk) && !string.Equals(
-                        importedSdk.Trim(),
-                        "Microsoft.NET.Sdk",
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                )
-            ) {
+                    string.IsNullOrWhiteSpace(importedSdk) ||
+                        (
+                            !SdkPin.IsGsharpSdkAttribute(importedSdk) && !string.Equals(
+                                importedSdk.Trim(),
+                                "Microsoft.NET.Sdk",
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        )
+                ) {
                 continue
             }
             import_.Remove()
@@ -445,16 +449,16 @@ internal shared class RepositoryMirror {
         for reference in project.Root!!
             .Descendants()
             .Where(
-            (element XElement) -> element
-                .Name
-                .LocalName
-                .Equals("ProjectReference", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(
-                element.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value?.Trim(),
-                "false",
-                StringComparison.OrdinalIgnoreCase
+                (element XElement) -> element
+                    .Name
+                    .LocalName
+                    .Equals("ProjectReference", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(
+                        element.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value?.Trim(),
+                        "false",
+                        StringComparison.OrdinalIgnoreCase
+                    )
             )
-        )
             .ToList() {
             reference.Remove()
         }
@@ -462,9 +466,14 @@ internal shared class RepositoryMirror {
         // `<DocumentationFile>$(IntermediateOutputPath)...</DocumentationFile>` in
         // the project body evaluates before Sdk.targets defines IntermediateOutputPath,
         // dropping the XML file into the project source directory.
-        for docFile in project.Root!!.Descendants().Where(
-            (element XElement) -> element.Name.LocalName.Equals("DocumentationFile", StringComparison.OrdinalIgnoreCase)
-        ) {
+        for docFile in project.Root!!
+            .Descendants()
+            .Where(
+                (element XElement) -> element
+                    .Name
+                    .LocalName
+                    .Equals("DocumentationFile", StringComparison.OrdinalIgnoreCase)
+            ) {
             if docFile.Value.Contains("$$(IntermediateOutputPath)", StringComparison.OrdinalIgnoreCase) {
                 docFile.Value = docFile.Value.Replace(
                     "$$(IntermediateOutputPath)",
@@ -521,9 +530,9 @@ internal shared class RepositoryMirror {
         let normalizedSource = source.Replace('\\', '/')
         if fileName.Equals("Sync.gs", StringComparison.OrdinalIgnoreCase) &&
             (
-            normalizedSource.EndsWith("/Gsharp.Extensions/Sync/Sync.gs", StringComparison.OrdinalIgnoreCase) ||
-                normalizedSource.Equals("Gsharp.Extensions/Sync/Sync.gs", StringComparison.OrdinalIgnoreCase)
-        ) {
+                normalizedSource.EndsWith("/Gsharp.Extensions/Sync/Sync.gs", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedSource.Equals("Gsharp.Extensions/Sync/Sync.gs", StringComparison.OrdinalIgnoreCase)
+            ) {
             content = File.ReadAllText(source)
             let rewritten = content.Replace(
                 "class SyncMap[K, V any] {",
@@ -588,13 +597,13 @@ internal shared class RepositoryMirror {
             }
             let isTemplateOrExcluded = (excludedScope != nil && excludedScope.IsExcluded(source)) ||
                 (
-                fullRoot != nil && SdkPin.IsTemplatePayload(
-                    Path.GetFullPath(
-                        Path.Combine(fullRoot, source.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar))
-                    ),
-                    fullRoot
+                    fullRoot != nil && SdkPin.IsTemplatePayload(
+                        Path.GetFullPath(
+                            Path.Combine(fullRoot, source.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar))
+                        ),
+                        fullRoot
+                    )
                 )
-            )
             if !isTemplateOrExcluded {
                 yield Path.ChangeExtension(source, ".slnx")
             }

@@ -64,15 +64,15 @@ open class Issue4219GenericLocalRecursionTests {
                 .MethodDefinitions
                 .Select((handle MethodDefinitionHandle) -> (Handle: handle, Method: reader.GetMethodDefinition(handle)))
                 .Where(
-                (pair(Handle MethodDefinitionHandle, Method MethodDefinition)) -> expected.ContainsKey(
-                    reader.GetString(pair.Item2.Name)
+                    (pair(Handle MethodDefinitionHandle, Method MethodDefinition)) -> expected.ContainsKey(
+                        reader.GetString(pair.Item2.Name)
+                    )
                 )
-            )
                 .ToDictionary(
-                func (pair(Handle MethodDefinitionHandle, Method MethodDefinition)) string {
-                    return reader.GetString(pair.Item2.Name)
-                }
-            )
+                    func (pair(Handle MethodDefinitionHandle, Method MethodDefinition)) string {
+                        return reader.GetString(pair.Item2.Name)
+                    }
+                )
             Assert.Equal(expected.Count, methods.Count)
             for (name, arity) in expected {
                 let method = methods[name].Item2
@@ -90,14 +90,14 @@ open class Issue4219GenericLocalRecursionTests {
             let constructedTargets = Enumerable
                 .Range(1, reader.GetTableRowCount(TableIndex.MethodSpec))
                 .Select(
-                (row int32) -> reader.GetMethodSpecification(MetadataTokens.MethodSpecificationHandle(row)).Method
-            )
+                    (row int32) -> reader.GetMethodSpecification(MetadataTokens.MethodSpecificationHandle(row)).Method
+                )
                 .Where((handle EntityHandle) -> handle.Kind == HandleKind.MethodDefinition)
                 .Select(
-                (handle EntityHandle) -> reader.GetString(
-                    reader.GetMethodDefinition(MethodDefinitionHandle(handle)).Name
+                    (handle EntityHandle) -> reader.GetString(
+                        reader.GetMethodDefinition(MethodDefinitionHandle(handle)).Name
+                    )
                 )
-            )
                 .ToHashSet(StringComparer.Ordinal)
             Assert.All(expected.Keys, (name string) -> Assert.Contains(name, constructedTargets))
         } finally {

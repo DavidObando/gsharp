@@ -251,22 +251,25 @@ internal partial class StatementBinder {
                     )
                     valueType = ExpressionBinder.GetIndexElementType(annotated) ??
                         (
-                        if annotated.TryGetAnnotatedTypeArgumentForClrType(arrayElemClr, out var annotatedElem) {
-                            annotatedElem
-                        } else {
-                            TypeSymbol.FromClrTypeWithoutNullability(arrayElemClr, NullabilityFreeReason.TypeStructure)
-                        }
-                    )
+                            if annotated.TryGetAnnotatedTypeArgumentForClrType(arrayElemClr, out var annotatedElem) {
+                                annotatedElem
+                            } else {
+                                TypeSymbol.FromClrTypeWithoutNullability(
+                                    arrayElemClr,
+                                    NullabilityFreeReason.TypeStructure
+                                )
+                            }
+                        )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol projected &&
                     MemberLookup.TryGetClrDictionaryTypes(
-                    Invariant.Required(
-                        projected.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(projected, nil),
-                        "an imported projection receiver has a CLR type",
-                        expression: "projected.OpenDefinition"
-                    ),
-                    out var aDKey,
-                    out var aDVal
-                ) {
+                        Invariant.Required(
+                            projected.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(projected, nil),
+                            "an imported projection receiver has a CLR type",
+                            expression: "projected.OpenDefinition"
+                        ),
+                        out var aDKey,
+                        out var aDVal
+                    ) {
                     iterationKind = ForRangeKind.Dictionary
                     keyType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
                         Invariant.Required(aDKey, "a dictionary has a key type", expression: "aDKey"),
@@ -280,13 +283,13 @@ internal partial class StatementBinder {
                     )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol enumerable &&
                     MemberLookup.TryGetClrEnumerableElementType(
-                    Invariant.Required(
-                        enumerable.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(enumerable, nil),
-                        "an imported projection receiver has a CLR type",
-                        expression: "enumerable.OpenDefinition"
-                    ),
-                    out var aElemType
-                ) {
+                        Invariant.Required(
+                            enumerable.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(enumerable, nil),
+                            "an imported projection receiver has a CLR type",
+                            expression: "enumerable.OpenDefinition"
+                        ),
+                        out var aElemType
+                    ) {
                     iterationKind = ForRangeKind.Enumerable
                     keyType = TypeSymbol.Int32
                     valueType = MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
@@ -296,13 +299,13 @@ internal partial class StatementBinder {
                     )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol pattern &&
                     MemberLookup.TryGetClrPatternEnumerableCurrentMember(
-                    Invariant.Required(
-                        pattern.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(pattern, nil),
-                        "an imported projection receiver has a CLR type",
-                        expression: "pattern.OpenDefinition"
-                    ),
-                    out var aPatternCurrent
-                ) {
+                        Invariant.Required(
+                            pattern.OpenDefinition ?? StatementBinderHandleQueries.GetClrTypeOrNull(pattern, nil),
+                            "an imported projection receiver has a CLR type",
+                            expression: "pattern.OpenDefinition"
+                        ),
+                        out var aPatternCurrent
+                    ) {
                     iterationKind = ForRangeKind.PatternEnumerator
                     keyType = TypeSymbol.Int32
                     valueType = MemberLookup.DereferenceByRefElement(
@@ -1411,10 +1414,10 @@ internal partial class StatementBinder {
         /// @returns The constructed `KeyValuePair[K, V]` symbol.
         private func BuildKeyValuePairType(keyType TypeSymbol, valueType TypeSymbol) TypeSymbol -> ImportedTypeSymbol
             .GetConstructed(
-            typeof(KeyValuePair[object, object]),
-            typeof(System.Collections.Generic.KeyValuePair[_, _]),
-            ImmutableArray.Create(keyType, valueType)
-        )
+                typeof(KeyValuePair[object, object]),
+                typeof(System.Collections.Generic.KeyValuePair[_, _]),
+                ImmutableArray.Create(keyType, valueType)
+            )
 
         /// Issue #1885: true when [`type`](paramref) is a reference type and
         /// therefore a legal `lock` target. Unwraps a nullable annotation to

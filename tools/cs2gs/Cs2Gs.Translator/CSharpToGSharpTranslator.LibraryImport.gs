@@ -154,7 +154,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(GExpression?)
             }
-            let stringReturn = TranslationContext.GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.InteropMetadata)
+            let stringReturn = TranslationContext
+                .GetRawCSharpReturnType(symbol!!, RawRoslynTypeReason.InteropMetadata)
                 .SpecialType == SpecialType.System_String
             let result = List[AttributeUse](mapped.Count)
             for var index = 0; index < mapped.Count; index++ {
@@ -274,10 +275,10 @@ partial class CSharpToGSharpTranslator {
             if returnMarshalAs != nil &&
                 returnType.SpecialType != SpecialType.System_String &&
                 !(
-                returnMarshalAs.ConstructorArguments.Length == 1 &&
-                    returnMarshalAs.ConstructorArguments[0].Value is int32 unmanagedType &&
-                    unmanagedType == int32(UnmanagedType.Bool)
-            ) {
+                    returnMarshalAs.ConstructorArguments.Length == 1 &&
+                        returnMarshalAs.ConstructorArguments[0].Value is int32 unmanagedType &&
+                        unmanagedType == int32(UnmanagedType.Bool)
+                ) {
                 let message = "$returnSubject carries [return: MarshalAs] other than UnmanagedType.Bool; gsc applies " +
                     "no return-value MarshalAs to a P/Invoke (a 'bool' return always marshals as a 4-byte " +
                     "BOOL), so the translated import would read the native return differently."
@@ -305,12 +306,14 @@ partial class CSharpToGSharpTranslator {
         /// on every platform except 32-bit Windows, so it translates with a
         /// warning; any other calling convention or modifier is a gap.
         private func ReportUnmanagedCallConv(node MethodDeclarationSyntax, symbol IMethodSymbol) {
-            let callConv AttributeData? = symbol.GetAttributes().FirstOrDefault(
-                (attribute AttributeData) -> CSharpToGSharpTranslator.IsAttributeOfType(
-                    attribute,
-                    "System.Runtime.InteropServices.UnmanagedCallConvAttribute"
+            let callConv AttributeData? = symbol
+                .GetAttributes()
+                .FirstOrDefault(
+                    (attribute AttributeData) -> CSharpToGSharpTranslator.IsAttributeOfType(
+                        attribute,
+                        "System.Runtime.InteropServices.UnmanagedCallConvAttribute"
+                    )
                 )
-            )
             if callConv == nil {
                 return
             }
@@ -327,13 +330,13 @@ partial class CSharpToGSharpTranslator {
                 (named KeyValuePair[string, TypedConstant]) -> named.Key == "CallConvs" &&
                     named.Value.Kind == TypedConstantKind.Array &&
                     named
-                    .Value
-                    .Values
-                    .All(
-                    (value TypedConstant) -> value.Value is ITypeSymbol type && type.ToDisplayString(
-                        SymbolDisplayFormat.FullyQualifiedFormat
-                    ) == "global::System.Runtime.CompilerServices.CallConvCdecl"
-                )
+                        .Value
+                        .Values
+                        .All(
+                            (value TypedConstant) -> value.Value is ITypeSymbol type && type.ToDisplayString(
+                                SymbolDisplayFormat.FullyQualifiedFormat
+                            ) == "global::System.Runtime.CompilerServices.CallConvCdecl"
+                        )
             )
             if cdeclOnly {
                 let warning = "[LibraryImport] method '${symbol.Name}' carries [UnmanagedCallConv(CallConvCdecl)]; gsc's " +
@@ -376,12 +379,15 @@ partial class CSharpToGSharpTranslator {
             } else {
                 type
             }
-            if marshalledType != nil && marshalledType.GetAttributes().Any(
-                (attribute AttributeData) -> CSharpToGSharpTranslator.IsAttributeOfType(
-                    attribute,
-                    "System.Runtime.InteropServices.Marshalling.NativeMarshallingAttribute"
-                )
-            ) {
+            if marshalledType != nil &&
+                marshalledType
+                    .GetAttributes()
+                    .Any(
+                        (attribute AttributeData) -> CSharpToGSharpTranslator.IsAttributeOfType(
+                            attribute,
+                            "System.Runtime.InteropServices.Marshalling.NativeMarshallingAttribute"
+                        )
+                    ) {
                 let message = "$subject has type '${marshalledType.Name}', which declares a [NativeMarshalling] custom " +
                     "marshaller; gsc's native @LibraryImport has no custom marshallers (ADR-0092)."
                 this.context.ReportUnsupported(node, message)
@@ -434,8 +440,8 @@ partial class CSharpToGSharpTranslator {
             if implementation == nil ||
                 implementation.DeclaringSyntaxReferences.Length == 0 ||
                 implementation.DeclaringSyntaxReferences.Any(
-                (reference SyntaxReference) -> this.IsTranslatedByThisRun(reference.SyntaxTree)
-            ) {
+                    (reference SyntaxReference) -> this.IsTranslatedByThisRun(reference.SyntaxTree)
+                ) {
                 return
             }
             let generatedFile = implementation.DeclaringSyntaxReferences[0].SyntaxTree.FilePath
@@ -502,9 +508,9 @@ partial class CSharpToGSharpTranslator {
 
         private const LibraryImportAttributeName string = "System.Runtime.InteropServices.LibraryImportAttribute"
         private const MarshalAsAttributeName string = "System.Runtime.InteropServices.MarshalAsAttribute"
-        private func HasAttribute(symbol ISymbol?, attributeName string) bool -> symbol!!.GetAttributes().Any(
-            (attribute AttributeData) -> IsAttributeOfType(attribute, attributeName)
-        )
+        private func HasAttribute(symbol ISymbol?, attributeName string) bool -> symbol!!
+            .GetAttributes()
+            .Any((attribute AttributeData) -> IsAttributeOfType(attribute, attributeName))
 
         // AttributeData carries the RESOLVED attribute class, so its fully
         // qualified name identifies the type independent of how the source spelled
@@ -525,7 +531,8 @@ partial class CSharpToGSharpTranslator {
             method.IsPartialDefinition &&
             FindLibraryImportAttribute(method) != nil
 
-        private func FindLibraryImportAttribute(method IMethodSymbol?) AttributeData? -> method!!.GetAttributes()
+        private func FindLibraryImportAttribute(method IMethodSymbol?) AttributeData? -> method!!
+            .GetAttributes()
             .FirstOrDefault((attribute AttributeData) -> IsAttributeOfType(attribute, LibraryImportAttributeName))
 
         /// The StringMarshalling (1 = Utf8, 2 = Utf16) every string parameter and
@@ -555,14 +562,16 @@ partial class CSharpToGSharpTranslator {
             let stringAttributes = List[IEnumerable[AttributeData]]()
             let stringPositions = List[string]()
             for parameter in method!!.Parameters {
-                if TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                if TranslationContext
+                    .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
                     .SpecialType == SpecialType
                     .System_String {
                     stringAttributes.Add(parameter.GetAttributes())
                     stringPositions.Add("parameter '${parameter.Name}'")
                 }
             }
-            if TranslationContext.GetRawCSharpReturnType(method!!, RawRoslynTypeReason.InteropMetadata)
+            if TranslationContext
+                .GetRawCSharpReturnType(method!!, RawRoslynTypeReason.InteropMetadata)
                 .SpecialType == SpecialType
                 .System_String {
                 stringAttributes.Add(method!!.GetReturnTypeAttributes())

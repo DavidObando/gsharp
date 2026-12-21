@@ -328,10 +328,10 @@ internal shared class PInvokeBinder {
             // sneak through.
             return IsBlittablePrimitive(byRef.PointeeType) ||
                 (
-                IsStructMarshallingType(byRef.PointeeType) &&
-                    byRef.PointeeType.IsValueType &&
-                    BlittableDetector().IsBlittable(byRef.PointeeType)
-            )
+                    IsStructMarshallingType(byRef.PointeeType) &&
+                        byRef.PointeeType.IsValueType &&
+                        BlittableDetector().IsBlittable(byRef.PointeeType)
+                )
         }
         // ADR-0122 / issue #1014: an unmanaged raw pointer `*T` (CLR
         // ELEMENT_TYPE_PTR) marshals as a native pointer when its pointee is a
@@ -667,10 +667,10 @@ internal shared class PInvokeBinder {
             diagnostics.ReportLibraryImportRequiresStringMarshalling(
                 Invariant
                     .Required(
-                    function.Declaration,
-                    "a LibraryImport function must retain its declaration",
-                    expression: "function.Declaration"
-                )
+                        function.Declaration,
+                        "a LibraryImport function must retain its declaration",
+                        expression: "function.Declaration"
+                    )
                     .Identifier
                     .Location,
                 function.Name
@@ -844,8 +844,10 @@ internal shared class PInvokeBinder {
                 case "IidParameterIndex" {
                     if !(TryReadInt32(named.Value, out var iid) && iid >= 0 && iid <= 0x1fffffff) &&
                         (
-                        unmanagedType is UnmanagedType.Interface or UnmanagedType.IUnknown or UnmanagedType.IDispatch
-                    ) {
+                            unmanagedType is UnmanagedType.Interface or
+                                UnmanagedType.IUnknown or
+                                UnmanagedType.IDispatch
+                        ) {
                         invalidArgument = named.Name
                     }
                 }
@@ -1043,8 +1045,8 @@ internal shared class PInvokeBinder {
         syntax FunctionDeclarationSyntax,
         diagnostics DiagnosticBag
     ) {
-        if owner.TypeParameters.IsDefaultOrEmpty && StructSymbol.CollectEnclosingTypeParameters(owner)
-            .IsDefaultOrEmpty {
+        if owner.TypeParameters.IsDefaultOrEmpty &&
+            StructSymbol.CollectEnclosingTypeParameters(owner).IsDefaultOrEmpty {
             return
         }
         diagnostics.ReportDllImportInvalidFunctionShape(

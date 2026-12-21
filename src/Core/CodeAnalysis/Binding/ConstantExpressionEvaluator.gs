@@ -44,10 +44,9 @@ internal shared class ConstantExpressionEvaluator {
                 TryNormalizeFinalPayload(converted, targetType, out var payload) &&
                 TryInvoke(payload, out value) &&
                 (
-                value == nil || targetType.StripToBareShape() == TypeSymbol.String || !Conversion.IsReferenceLikeTarget(
-                    targetType.StripToBareShape()
+                    value == nil || targetType.StripToBareShape() == TypeSymbol.String ||
+                        !Conversion.IsReferenceLikeTarget(targetType.StripToBareShape())
                 )
-            )
         } catch (ex Exception) when IsFoldFailure(ex) {
             return false
         }
@@ -256,11 +255,11 @@ internal shared class ConstantExpressionEvaluator {
         }
         return operation != nil &&
             TryConvert(
-            operation,
-            unary.Type,
-            checkedNegation && unary.Op.Kind == BoundUnaryOperatorKind.Negation,
-            out built
-        )
+                operation,
+                unary.Type,
+                checkedNegation && unary.Op.Kind == BoundUnaryOperatorKind.Negation,
+                out built
+            )
     }
 
     private func TryBuildBinary(binary BoundBinaryExpression, @NotNullWhen(true) out built Expression?) bool {
@@ -362,10 +361,10 @@ internal shared class ConstantExpressionEvaluator {
         }
         let checkedResult = checkedArithmetic &&
             (
-            binary.Op.Kind is BoundBinaryOperatorKind.Sum or
-                BoundBinaryOperatorKind.Difference or
-                BoundBinaryOperatorKind.Product
-        )
+                binary.Op.Kind is BoundBinaryOperatorKind.Sum or
+                    BoundBinaryOperatorKind.Difference or
+                    BoundBinaryOperatorKind.Product
+            )
         return TryConvert(operation, binary.Type, checkedResult, out built)
     }
 
@@ -519,10 +518,10 @@ internal shared class ConstantExpressionEvaluator {
         return bare is not TypeParameterSymbol &&
             bare != TypeSymbol.String &&
             (
-            Conversion.IsReferenceLikeTarget(bare) ||
-                type.IsValueTypeNullable ||
-                ConversionMetadataHelpers.IsValueTypeNullable(type)
-        )
+                Conversion.IsReferenceLikeTarget(bare) ||
+                    type.IsValueTypeNullable ||
+                    ConversionMetadataHelpers.IsValueTypeNullable(type)
+            )
     }
 
     private func TryConvert(

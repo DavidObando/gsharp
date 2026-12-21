@@ -165,7 +165,7 @@ namespace OahuServer6353
             cliProject.Compilation,
             serverProject.Compilation
         }
-        let TranslateOne = func (project LoadedCSharpProject, deps[]CSharpCompilation) string {
+        let TranslateOne = func (project LoadedCSharpProject, deps []CSharpCompilation) string {
             let doc = Assert.Single(project.Documents)
             let context = TranslationContext(
                 project.Compilation,

@@ -376,11 +376,11 @@ internal shared class ConversionMetadataHelpers {
         "System.Delegate"
     ) ||
         IsWellKnownSpecialType(
-        type,
-        SpecialType.MulticastDelegate,
-        typeof(MulticastDelegate),
-        "System.MulticastDelegate"
-    )
+            type,
+            SpecialType.MulticastDelegate,
+            typeof(MulticastDelegate),
+            "System.MulticastDelegate"
+        )
 
     /// Tells whether [`assemblyName`](paramref) names a .NET core-library / BCL runtime facade assembly.
     private func IsCoreLibraryAssemblyName(assemblyName string?) bool -> string.Equals(
@@ -967,10 +967,10 @@ internal shared class ConversionMetadataHelpers {
         if current is ConstructedMetadataTypeSymbol constructed &&
             constructed.TypeArguments.Length == 1 &&
             constructed
-            .Definition
-            .Module
-            .Set
-            .IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
+                .Definition
+                .Module
+                .Set
+                .IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.Nullable) {
             underlying = constructed.TypeArguments[0]
             return true
         }
@@ -1455,9 +1455,9 @@ internal shared class ConversionMetadataHelpers {
         let bare = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(type)
         if bare is MetadataTypeSymbol metaType &&
             TryGetBuiltInSymbolForSpecialType(
-            MetadataTypeSubstitution.TryGetSpecialType(metaType.Module.Set, metaType),
-            out var builtIn
-        ) {
+                MetadataTypeSubstitution.TryGetSpecialType(metaType.Module.Set, metaType),
+                out var builtIn
+            ) {
             return builtIn
         }
         return type
@@ -1707,14 +1707,14 @@ internal shared class ConversionMetadataHelpers {
         let reflectionAsmName = reflectionType.Assembly.GetName().Name
         let bothCoreLib = module.IsCoreLibrary &&
             (
-            string.Equals(reflectionAsmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(reflectionAsmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
-                reflectionAsmName,
-                "mscorlib",
-                StringComparison.OrdinalIgnoreCase
-            ) ||
-                string.Equals(reflectionAsmName, "netstandard", StringComparison.OrdinalIgnoreCase)
-        )
+                string.Equals(reflectionAsmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(reflectionAsmName, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(reflectionAsmName, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                    reflectionAsmName,
+                    "netstandard",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
         if metaMvid != Guid.Empty && reflectionMvid != Guid.Empty {
             if metaMvid == reflectionMvid {
                 return true
@@ -2806,10 +2806,10 @@ internal shared class ConversionMetadataHelpers {
         if bareSource is AsyncSequenceTypeSymbol asyncSeqSource &&
             IsCoreLibrarySymbol(targetDefinition) &&
             string.Equals(
-            targetDefinition.FullName,
-            "System.Collections.Generic.IAsyncEnumerable`1",
-            StringComparison.Ordinal
-        ) {
+                targetDefinition.FullName,
+                "System.Collections.Generic.IAsyncEnumerable`1",
+                StringComparison.Ordinal
+            ) {
             results.Add(ImmutableArray.Create(asyncSeqSource.ElementType))
             return results
         }
@@ -3097,13 +3097,13 @@ internal shared class ConversionMetadataHelpers {
                 HasRequiredInModifier(byRefRet.PointeeType)
             let isReadOnlyReturn = hasRequiredInModifier ||
                 (
-                !returnParamHandle.IsNil && MetadataAttributes.HasAttribute(
-                    reader,
-                    returnParamHandle,
-                    MetadataAttributes.CompilerServicesNamespace,
-                    MetadataAttributes.IsReadOnlyName
+                    !returnParamHandle.IsNil && MetadataAttributes.HasAttribute(
+                        reader,
+                        returnParamHandle,
+                        MetadataAttributes.CompilerServicesNamespace,
+                        MetadataAttributes.IsReadOnlyName
+                    )
                 )
-            )
             returnRefKind = if isReadOnlyReturn {
                 RefKind.RefReadOnly
             } else {
@@ -3221,28 +3221,28 @@ internal shared class ConversionMetadataHelpers {
         }
         if !IsValueTypeNullable(source) && !TypeSymbol.IsByRefLike(source) &&
             TryFindBestMetadataOperatorInTier(
-            set,
-            context,
-            source,
-            target,
-            allowExplicit,
-            allowOperandWrap: true,
-            allowLift: false,
-            out resolution
-        ) {
+                set,
+                context,
+                source,
+                target,
+                allowExplicit,
+                allowOperandWrap: true,
+                allowLift: false,
+                out resolution
+            ) {
             return true
         }
         return IsValueTypeNullable(source) &&
             TryFindBestMetadataOperatorInTier(
-            set,
-            context,
-            source,
-            target,
-            allowExplicit,
-            allowOperandWrap: false,
-            allowLift: true,
-            out resolution
-        )
+                set,
+                context,
+                source,
+                target,
+                allowExplicit,
+                allowOperandWrap: false,
+                allowLift: true,
+                out resolution
+            )
     }
 
     private func TryFindBestMetadataOperatorInTier(
@@ -3270,16 +3270,16 @@ internal shared class ConversionMetadataHelpers {
         }
         return IsValueTypeNullable(target) &&
             TryFindBestMetadataOperatorInSubTier(
-            set,
-            context,
-            source,
-            target,
-            allowExplicit,
-            allowOperandWrap,
-            allowReturnWrap: true,
-            allowLift,
-            out resolution
-        )
+                set,
+                context,
+                source,
+                target,
+                allowExplicit,
+                allowOperandWrap,
+                allowReturnWrap: true,
+                allowLift,
+                out resolution
+            )
     }
 
     private func TryFindBestMetadataOperatorInSubTier(
@@ -3309,17 +3309,17 @@ internal shared class ConversionMetadataHelpers {
         }
         return allowExplicit &&
             TryFindBestMetadataOperator(
-            set,
-            context,
-            source,
-            target,
-            "op_Explicit",
-            isExplicit: true,
-            allowOperandWrap,
-            allowReturnWrap,
-            allowLift,
-            out resolution
-        )
+                set,
+                context,
+                source,
+                target,
+                "op_Explicit",
+                isExplicit: true,
+                allowOperandWrap,
+                allowReturnWrap,
+                allowLift,
+                out resolution
+            )
     }
 
     /// Attempts to bridge a resolved (cref:MetadataMethodSymbol) to its (cref:MethodInfo) for legacy emit nodes.
@@ -3628,11 +3628,8 @@ internal shared class ConversionMetadataHelpers {
             let paramOk = Conversion.ClassifyNonStructural(source, declaredParam).IsImplicit
             let returnOk = if isLifted {
                 Conversion.ClassifyNonStructural(narrowedReturn, target).IsImplicit ||
-                    target.TryGetStatedNullableUnderlying(out var targetUnderlying) && Conversion.ClassifyNonStructural(
-                    narrowedReturn,
-                    targetUnderlying
-                )
-                    .IsImplicit
+                    target.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
+                    Conversion.ClassifyNonStructural(narrowedReturn, targetUnderlying).IsImplicit
             } else {
                 Conversion.ClassifyNonStructural(narrowedReturn, target).IsImplicit
             }
@@ -3730,9 +3727,11 @@ internal shared class ConversionMetadataHelpers {
             }
         }
         // More specific parameter type: leftParam converts to rightParam (but not vice versa).
-        let leftParamToRight = Conversion.ClassifyNonStructural(left.DeclaredParameterType, right.DeclaredParameterType)
+        let leftParamToRight = Conversion
+            .ClassifyNonStructural(left.DeclaredParameterType, right.DeclaredParameterType)
             .IsImplicit
-        let rightParamToLeft = Conversion.ClassifyNonStructural(right.DeclaredParameterType, left.DeclaredParameterType)
+        let rightParamToLeft = Conversion
+            .ClassifyNonStructural(right.DeclaredParameterType, left.DeclaredParameterType)
             .IsImplicit
         if leftParamToRight != rightParamToLeft {
             return if leftParamToRight {
@@ -3742,9 +3741,11 @@ internal shared class ConversionMetadataHelpers {
             }
         }
         // More specific return type: leftReturn converts to rightReturn (but not vice versa).
-        let leftRetToRight = Conversion.ClassifyNonStructural(left.DeclaredReturnType, right.DeclaredReturnType)
+        let leftRetToRight = Conversion
+            .ClassifyNonStructural(left.DeclaredReturnType, right.DeclaredReturnType)
             .IsImplicit
-        let rightRetToLeft = Conversion.ClassifyNonStructural(right.DeclaredReturnType, left.DeclaredReturnType)
+        let rightRetToLeft = Conversion
+            .ClassifyNonStructural(right.DeclaredReturnType, left.DeclaredReturnType)
             .IsImplicit
         if leftRetToRight != rightRetToLeft {
             return if leftRetToRight {

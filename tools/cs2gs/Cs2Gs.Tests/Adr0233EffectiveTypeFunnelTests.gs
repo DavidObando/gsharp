@@ -117,8 +117,8 @@ public static class P {
             .SemanticModel
             .Compilation
             .GetTypeByMetadataName("System.Collections.Generic.List`1")!!.Construct(
-            stringType.WithNullableAnnotation(NullableAnnotation.Annotated)
-        )
+                stringType.WithNullableAnnotation(NullableAnnotation.Annotated)
+            )
         let listRef = NamedTypeReference("List", []GTypeReference{widenedRef})
         let noOpOblivious = EffectiveType.Create(
             listOfNullableString,
@@ -476,10 +476,10 @@ public static class P {
             .SemanticModel
             .Compilation
             .CreateArrayTypeSymbol(
-            document.SemanticModel.Compilation.GetSpecialType(SpecialType.System_Object),
-            1,
-            NullableAnnotation.Annotated
-        )
+                document.SemanticModel.Compilation.GetSpecialType(SpecialType.System_Object),
+                1,
+                NullableAnnotation.Annotated
+            )
         resolver.SetProjectedLocalType(localA, projectedArray)
         Assert.True(resolver.OverlayEpochVersion > epochAfterFirst)
         let afterOverlay = resolver.GetExpressionType(sinkArgs[0])
@@ -1029,12 +1029,12 @@ public static class P {
             let arguments = constructor
                 .GetParameters()
                 .Select(
-                (parameter ParameterInfo) -> if parameter.HasDefaultValue {
-                    parameter.DefaultValue
-                } else {
-                    nil
-                }
-            )
+                    (parameter ParameterInfo) -> if parameter.HasDefaultValue {
+                        parameter.DefaultValue
+                    } else {
+                        nil
+                    }
+                )
                 .ToArray()
             let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             let typeMapper = CSharpTypeMapper(){AnalyzerApiMode = analyzerApiMode}

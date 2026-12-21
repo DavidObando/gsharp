@@ -373,9 +373,12 @@ internal class MetadataFieldSymbol : Symbol {
         .Reader
         .GetFieldDefinition(Handle)
         .DecodeSignature[TypeSymbol, MetadataGenericContext](
-        Owner.Module.Decoder,
-        MetadataGenericContext(MetadataTypeParameters.CastUp(Owner.TypeParameters), ImmutableArray[TypeSymbol].Empty)
-    )
+            Owner.Module.Decoder,
+            MetadataGenericContext(
+                MetadataTypeParameters.CastUp(Owner.TypeParameters),
+                ImmutableArray[TypeSymbol].Empty
+            )
+        )
 }
 
 /// A property definition row as a symbol, with its accessors from the `MethodSemantics` table.
@@ -498,13 +501,15 @@ internal class MetadataPropertySymbol : Symbol {
     private func Decode() MetadataMethodSignature {
         let module = Owner.Module
         let reader = module.Reader
-        let decoded = reader.GetPropertyDefinition(Handle).DecodeSignature[TypeSymbol, MetadataGenericContext](
-            module.Decoder,
-            MetadataGenericContext(
-                MetadataTypeParameters.CastUp(Owner.TypeParameters),
-                ImmutableArray[TypeSymbol].Empty
+        let decoded = reader
+            .GetPropertyDefinition(Handle)
+            .DecodeSignature[TypeSymbol, MetadataGenericContext](
+                module.Decoder,
+                MetadataGenericContext(
+                    MetadataTypeParameters.CastUp(Owner.TypeParameters),
+                    ImmutableArray[TypeSymbol].Empty
+                )
             )
-        )
         if decoded.ParameterTypes.IsEmpty {
             return MetadataMethodSignature(
                 decoded.ReturnType,
@@ -610,9 +615,12 @@ internal class MetadataEventSymbol : Symbol {
         .Module
         .Decoder
         .Decode(
-        Owner.Module.Reader.GetEventDefinition(Handle).Type,
-        MetadataGenericContext(MetadataTypeParameters.CastUp(Owner.TypeParameters), ImmutableArray[TypeSymbol].Empty)
-    )
+            Owner.Module.Reader.GetEventDefinition(Handle).Type,
+            MetadataGenericContext(
+                MetadataTypeParameters.CastUp(Owner.TypeParameters),
+                ImmutableArray[TypeSymbol].Empty
+            )
+        )
 }
 
 /// The rules shared by the member symbols.

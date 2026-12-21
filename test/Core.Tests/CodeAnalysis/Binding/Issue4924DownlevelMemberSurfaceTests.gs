@@ -401,7 +401,7 @@ class Probe {
             )
         }
 
-        private func CompileOrFail(references IReadOnlyList[string]?, source string)[]uint8 {
+        private func CompileOrFail(references IReadOnlyList[string]?, source string) []uint8 {
             let (diagnostics, image) = Compile(references, source)
             if image is []uint8 bytes {
                 return bytes
@@ -413,7 +413,7 @@ class Probe {
 
         /// The (resolution scope, signature blob) of every MemberRef named
         /// [`name`](paramref) whose parent is a `System.String` TypeRef.
-        private func StringMemberSignatures(image[]uint8, name string) List[(string, string)] {
+        private func StringMemberSignatures(image []uint8, name string) List[(string, string)] {
             using let peReader = PEReader(ImmutableArray.Create(image))
             let metadata = PEReaderExtensions.GetMetadataReader(peReader)
             let found = List[(string, string)]()

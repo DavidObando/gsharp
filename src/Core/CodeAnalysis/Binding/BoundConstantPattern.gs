@@ -57,10 +57,10 @@ class BoundConstantPattern : BoundPattern {
             let unwrapped = UnwrapInputConversion(valueType, value)
             let isNullLiteral = (value is BoundLiteralExpression literal && literal.Value == nil) ||
                 (
-                !NullableLifting.IsValueTypeNullable(valueType) &&
-                    unwrapped is BoundLiteralExpression unwrappedLiteral &&
-                    unwrappedLiteral.Value == nil
-            )
+                    !NullableLifting.IsValueTypeNullable(valueType) &&
+                        unwrapped is BoundLiteralExpression unwrappedLiteral &&
+                        unwrappedLiteral.Value == nil
+                )
             return ClassifyTestOf(valueType, isNullLiteral, unwrapped.Type)
         }
 
@@ -77,8 +77,9 @@ class BoundConstantPattern : BoundPattern {
             }
             if valueType == TypeSymbol.String ||
                 (
-                valueType.TryGetStatedNullableUnderlying(out var nullableString) && nullableString == TypeSymbol.String
-            ) ||
+                    valueType.TryGetStatedNullableUnderlying(out var nullableString) &&
+                        nullableString == TypeSymbol.String
+                ) ||
                 (valueType.TryGetPlatformUnderlying(out var platformString) && platformString == TypeSymbol.String) {
                 return ConstantPatternTestKind.StringEquals
             }
@@ -108,11 +109,11 @@ class BoundConstantPattern : BoundPattern {
         ) BoundExpression -> if value is BoundConversionExpression conversion &&
             conversion.IsPatternInputConversion &&
             (
-            conversion.Type == valueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                conversion.Type,
-                valueType
-            )
-        ) {
+                conversion.Type == valueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    conversion.Type,
+                    valueType
+                )
+            ) {
             conversion.Expression
         } else {
             value

@@ -272,12 +272,12 @@ partial class BoundScope {
         @NotNullWhen(true) out aggregate StructSymbol?
     ) bool -> ImportedTypeSymbol
         .TryCreateSemanticAggregate(
-        type,
-        References,
-        out aggregate,
-        ConsumerAssemblyName,
-        HasExplicitConsumerAssemblyName
-    )
+            type,
+            References,
+            out aggregate,
+            ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName
+        )
 
     internal func NormalizeSemanticAggregate(type TypeSymbol, clrType Type?) TypeSymbol -> ImportedTypeSymbol
         .NormalizeSemanticAggregate(type, clrType, References, ConsumerAssemblyName, HasExplicitConsumerAssemblyName)
@@ -1016,7 +1016,7 @@ partial class BoundScope {
     /// @param segmentTexts The dotted name segments.
     /// @param length The number of segments to join.
     /// @returns The complete name after import expansion.
-    internal func ExpandQualifiedTypeName(segmentTexts[]string, length int32) string {
+    internal func ExpandQualifiedTypeName(segmentTexts []string, length int32) string {
         if TryLookupImport(segmentTexts[0], out var import_) {
             return import_.Target + "." + string.Join(".", segmentTexts.Skip(1).Take(length - 1))
         }
@@ -2164,14 +2164,14 @@ partial class BoundScope {
             }
             if containerStruct.BaseClass != nil &&
                 TryLookupNestedTypeAliasIncludingInheritedCore(
-                containerStruct,
-                simpleName,
-                preferredArity,
-                out type,
-                out var inheritedOwner,
-                out blockedByHiding,
-                trackHiding
-            ) {
+                    containerStruct,
+                    simpleName,
+                    preferredArity,
+                    out type,
+                    out var inheritedOwner,
+                    out blockedByHiding,
+                    trackHiding
+                ) {
                 declaringContainer = inheritedOwner
                 return true
             }
@@ -3477,10 +3477,10 @@ partial class BoundScope {
                     // the receiver as parameter 0 — picks the most specific one.
                     if !matches &&
                         (
-                        ext.TypeParameters.IsDefaultOrEmpty ||
-                            ext.ExtensionReceiverType == nil ||
-                            !ReceiverMentionsAnyTypeParameter(ext.ExtensionReceiverType, ext.TypeParameters)
-                    ) &&
+                            ext.TypeParameters.IsDefaultOrEmpty ||
+                                ext.ExtensionReceiverType == nil ||
+                                !ReceiverMentionsAnyTypeParameter(ext.ExtensionReceiverType, ext.TypeParameters)
+                        ) &&
                         ReceiverConvertible(ext.ExtensionReceiverType, receiverType) {
                         matches = true
                     }
@@ -4332,17 +4332,17 @@ partial class BoundScope {
                 let defY = structY.Definition ?? structY
                 let sameDef = object.ReferenceEquals(defX, defY) ||
                     (
-                    structX.Declaration == nil &&
-                        structY.Declaration == nil &&
-                        BindingAuxHandleQueries.AreSameImportedAggregateDefinition(structX, structY)
-                )
+                        structX.Declaration == nil &&
+                            structY.Declaration == nil &&
+                            BindingAuxHandleQueries.AreSameImportedAggregateDefinition(structX, structY)
+                    )
                 return sameDef &&
                     SigTypeArgumentsEquivalent(
-                    Conversion.GetEffectiveStructTypeArguments(structX),
-                    Conversion.GetEffectiveStructTypeArguments(structY),
-                    fx,
-                    fy
-                )
+                        Conversion.GetEffectiveStructTypeArguments(structX),
+                        Conversion.GetEffectiveStructTypeArguments(structY),
+                        fx,
+                        fy
+                    )
             }
             if x is InterfaceSymbol || y is InterfaceSymbol {
                 return x is InterfaceSymbol ifaceX && y is InterfaceSymbol ifaceY && object.ReferenceEquals(
@@ -4350,11 +4350,11 @@ partial class BoundScope {
                     ifaceY.Definition ?? ifaceY
                 ) &&
                     SigTypeArgumentsEquivalent(
-                    Conversion.GetEffectiveInterfaceTypeArguments(ifaceX),
-                    Conversion.GetEffectiveInterfaceTypeArguments(ifaceY),
-                    fx,
-                    fy
-                )
+                        Conversion.GetEffectiveInterfaceTypeArguments(ifaceX),
+                        Conversion.GetEffectiveInterfaceTypeArguments(ifaceY),
+                        fx,
+                        fy
+                    )
             }
             if x is EnumSymbol || y is EnumSymbol {
                 return x is EnumSymbol enumX && y is EnumSymbol enumY && object.ReferenceEquals(
@@ -4387,11 +4387,11 @@ partial class BoundScope {
                     out _
                 ) ||
                     !StatementBinderHandleQueries.TryGetMetadataDefinitionAndArgs(
-                    y,
-                    out var metaDefY,
-                    out var argsY,
-                    out _
-                ) {
+                        y,
+                        out var metaDefY,
+                        out var argsY,
+                        out _
+                    ) {
                     return BindingAuxHandleQueries.AreSameImportedRuntimeIdentity(x, y)
                 }
                 return MetadataTypeSymbolQueries.AreSameDefinition(metaDefX, metaDefY) &&
@@ -4403,28 +4403,28 @@ partial class BoundScope {
                 }
                 let openX = importedX.OpenDefinition ??
                     (
-                    if importedX.Type.IsGenericType {
-                        importedX.Type.GetGenericTypeDefinition()
-                    } else {
-                        default(Type?)
-                    }
-                )
+                        if importedX.Type.IsGenericType {
+                            importedX.Type.GetGenericTypeDefinition()
+                        } else {
+                            default(Type?)
+                        }
+                    )
                 let openY = importedY.OpenDefinition ??
                     (
-                    if importedY.Type.IsGenericType {
-                        importedY.Type.GetGenericTypeDefinition()
-                    } else {
-                        default(Type?)
-                    }
-                )
+                        if importedY.Type.IsGenericType {
+                            importedY.Type.GetGenericTypeDefinition()
+                        } else {
+                            default(Type?)
+                        }
+                    )
                 if openX != nil || openY != nil {
                     return openX != nil && openY != nil && ClrTypeUtilities.AreSame(openX, openY) &&
                         SigTypeArgumentsEquivalent(
-                        importedX.ConstructedTypeArguments,
-                        importedY.ConstructedTypeArguments,
-                        fx,
-                        fy
-                    )
+                            importedX.ConstructedTypeArguments,
+                            importedY.ConstructedTypeArguments,
+                            fx,
+                            fy
+                        )
                 }
                 return ClrTypeUtilities.AreSame(importedX.Type, importedY.Type)
             }

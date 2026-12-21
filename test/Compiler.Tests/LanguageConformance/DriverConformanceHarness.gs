@@ -22,7 +22,7 @@ internal shared class DriverConformanceHarness {
     private data class DriverResult(
         ExitCode int32,
         Output string,
-        DiagnosticIds[]string,
+        DiagnosticIds []string,
         StandardError string,
         CompilerOutput string = "",
         IlDump string? = nil,
@@ -94,7 +94,7 @@ internal shared class DriverConformanceHarness {
         AssertResults(displayName, ("gsc", emitted, gscInProcessHost), ("gsi", emitted, gsiInProcessHost))
     }
 
-    async func AssertEmittedMatchesGoldenAsync(displayName string, sourcePaths[]string, goldenPath string) {
+    async func AssertEmittedMatchesGoldenAsync(displayName string, sourcePaths []string, goldenPath string) {
         let emitted = await RunEmittedAsync(sourcePaths, displayName)
         GoldenFile.AssertMatches(goldenPath, emitted.Output, "$displayName emitted output changed.")
     }
@@ -116,7 +116,7 @@ internal shared class DriverConformanceHarness {
     /// @param sourcePaths The sample's source files.
     /// @param goldenPath The sample's golden file, or `null`.
     /// @returns The differential outcome, for the caller to triage.
-    async func RunDifferentialAsync(displayName string, sourcePaths[]string, goldenPath string?) DifferentialOutcome {
+    async func RunDifferentialAsync(displayName string, sourcePaths []string, goldenPath string?) DifferentialOutcome {
         let assemblyName = Path.GetFileNameWithoutExtension(displayName.TrimEnd('/'))
         let tpa = await RunEmittedAsync(
             sourcePaths,
@@ -223,7 +223,7 @@ internal shared class DriverConformanceHarness {
         return string.Join("\n", report)
     }
 
-    private func DescribeMethodDifference(left[]string, right[]string) sequence[string] {
+    private func DescribeMethodDifference(left []string, right []string) sequence[string] {
         let leftRegions = OffsetInsensitive(left, "  .region ")
         let rightRegions = OffsetInsensitive(right, "  .region ")
         for missing in leftRegions.Except(rightRegions, StringComparer.Ordinal) {
@@ -273,7 +273,7 @@ internal shared class DriverConformanceHarness {
     /// @param lines The method's dump lines.
     /// @param prefix The line prefix to select.
     /// @returns Offset-insensitive lines.
-    private func OffsetInsensitive(lines[]string, prefix string)[]string -> lines
+    private func OffsetInsensitive(lines []string, prefix string) []string -> lines
         .Where((line string) -> line.StartsWith(prefix, StringComparison.Ordinal))
         .Select((line string) -> IlOffsetPattern.Replace(line, "IL_x"))
         .Select((line string) -> line.TrimStart())
@@ -307,7 +307,7 @@ internal shared class DriverConformanceHarness {
     }
 
     private async func RunEmittedAsync(
-        sourcePaths[]string,
+        sourcePaths []string,
         assemblyName string,
         referenceMode ReferenceClosureMode = ReferenceClosureMode.HostTrustedPlatform,
         captureIl bool = false
@@ -422,7 +422,7 @@ internal shared class DriverConformanceHarness {
         executableName string,
         sourcePath string,
         compilerProtocol bool,
-        arguments[]string
+        arguments []string
     ) DriverConformanceHarness
         .DriverResult {
         let testDirectory string? = Path.GetDirectoryName(typeof(DriverConformanceHarness).Assembly.Location)
@@ -532,25 +532,25 @@ internal shared class DriverConformanceHarness {
     ) {
         let failures = results
             .Where(
-            (
-                result(
-                    Driver string,
-                    Expected DriverConformanceHarness.DriverResult,
-                    Actual DriverConformanceHarness.DriverResult
-                )
-            ) -> !Equivalent(result.Expected, result.Actual)
-        )
+                (
+                    result(
+                        Driver string,
+                        Expected DriverConformanceHarness.DriverResult,
+                        Actual DriverConformanceHarness.DriverResult
+                    )
+                ) -> !Equivalent(result.Expected, result.Actual)
+            )
             .Select(
-            (
-                result(
-                    Driver string,
-                    Expected DriverConformanceHarness.DriverResult,
-                    Actual DriverConformanceHarness.DriverResult
-                )
-            ) -> (("$sample" + ` diverged under ` + "${result.Driver}" + `.
+                (
+                    result(
+                        Driver string,
+                        Expected DriverConformanceHarness.DriverResult,
+                        Actual DriverConformanceHarness.DriverResult
+                    )
+                ) -> (("$sample" + ` diverged under ` + "${result.Driver}" + `.
 `) + (`Expected: ` + "${Format(result.Expected)}" + `
 `) + "Actual:   ${Format(result.Actual)}")
-        )
+            )
             .ToArray()
         Assert.True(failures.Length == 0, string.Join(`
 

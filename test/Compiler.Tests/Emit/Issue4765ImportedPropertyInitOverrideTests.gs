@@ -40,9 +40,9 @@ class Issue4765ImportedPropertyInitOverrideTests {
         let csharp = CSharpCompilation.Create(
             "MismatchMirror",
             []SyntaxTree{CSharpSyntaxTree.ParseText(contract), CSharpSyntaxTree.ParseText(mirror)},
-            ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                (path string) -> MetadataReference.CreateFromFile(path)
-            ),
+            ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Select((path string) -> MetadataReference.CreateFromFile(path)),
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
         )
         Assert.Contains(csharp.GetDiagnostics(), (diagnostic Diagnostic) -> diagnostic.Id == "CS8853")

@@ -82,13 +82,13 @@ Console.Write(read().ToString())`
                         }
                     )
                         .Replace(
-                        "AWAIT",
-                        if asyncDispose {
-                            "await "
-                        } else {
-                            ""
-                        }
-                    ),
+                            "AWAIT",
+                            if asyncDispose {
+                                "await "
+                            } else {
+                                ""
+                            }
+                        ),
                     helper
                 )
             )
@@ -588,7 +588,7 @@ test()`
             .GetString(CompileAndRunBytes(source))
             .ReplaceLineEndings(Environment.NewLine)
 
-        private func CompileAndRunBytes(source string, timeoutMilliseconds int32 = 30_000)[]uint8 {
+        private func CompileAndRunBytes(source string, timeoutMilliseconds int32 = 30_000) []uint8 {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue605_").FullName
             var completed = false
             try {
@@ -611,7 +611,7 @@ test()`
             }
         }
 
-        private func CompileAndRunBytesInDirectory(tempDir string, source string, timeoutMilliseconds int32)[]uint8 {
+        private func CompileAndRunBytesInDirectory(tempDir string, source string, timeoutMilliseconds int32) []uint8 {
             let srcPath = Path.Combine(tempDir, "test.gs")
             let outPath = Path.Combine(tempDir, "test.dll")
             File.WriteAllText(srcPath, source)

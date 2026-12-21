@@ -204,25 +204,22 @@ class Issue3501ScaledTestParityBudgetTests {
         /// that has only fixture `.cs` files is still the G# mirror of the suite.
         /// @param suite The suite directory.
         /// @returns The C# sources, excluding build output and fixture data.
-        internal func SuiteCSharpSources(suite string)[]string {
+        internal func SuiteCSharpSources(suite string) []string {
             return Directory
                 .EnumerateFiles(suite, "*.cs", SearchOption.AllDirectories)
                 .Where(
-                (path string) -> {
-                    let segments = Path.GetRelativePath(suite, path).Split(
-                        []char{'/', '\\'},
-                        StringSplitOptions.RemoveEmptyEntries
-                    )
-                    let directories = segments.Take(segments.Length - 1).ToArray()
-                    return !directories.Any(
-                        (segment string) -> segment.Equals("bin", StringComparison.OrdinalIgnoreCase) || segment.Equals(
-                            "obj",
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                    ) &&
-                        !(directories.Length > 0 && directories[0].Equals("Fixtures", StringComparison.Ordinal))
-                }
-            )
+                    (path string) -> {
+                        let segments = Path
+                            .GetRelativePath(suite, path)
+                            .Split([]char{'/', '\\'}, StringSplitOptions.RemoveEmptyEntries)
+                        let directories = segments.Take(segments.Length - 1).ToArray()
+                        return !directories.Any(
+                            (segment string) -> segment.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                                segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
+                        ) &&
+                            !(directories.Length > 0 && directories[0].Equals("Fixtures", StringComparison.Ordinal))
+                    }
+                )
                 .ToArray()
         }
 

@@ -61,9 +61,9 @@ partial class CSharpToGSharpTranslator {
                     case IPropertySymbol{
                         PartialDefinitionPart: IPropertySymbol property
                     } when CSharpToGSharpTranslator.HasAttribute(
-                        property,
-                        CSharpToGSharpTranslator.GeneratedRegexAttributeName
-                    ): cast[ISymbol](property)
+                            property,
+                            CSharpToGSharpTranslator.GeneratedRegexAttributeName
+                        ): cast[ISymbol](property)
                     default: nil
                 }
                 if definition == nil {
@@ -194,25 +194,28 @@ partial class CSharpToGSharpTranslator {
             method.IsPartialDefinition &&
             FindGeneratedRegexAttribute(method) != nil
 
-        private func FindGeneratedRegexAttribute(method IMethodSymbol?) AttributeData? -> method!!.GetAttributes()
+        private func FindGeneratedRegexAttribute(method IMethodSymbol?) AttributeData? -> method!!
+            .GetAttributes()
             .FirstOrDefault((attribute AttributeData) -> IsAttributeOfType(attribute, GeneratedRegexAttributeName))
 
-        private func IsRegexGeneratorDeclaration(symbol ISymbol?) bool -> symbol?.GetAttributes().Any(
-            (attribute AttributeData) -> attribute
-                .AttributeClass
-                ?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
-                attribute.ConstructorArguments.Length > 0 &&
-                attribute.ConstructorArguments[0].Value is string generator &&
-                generator == RegexGeneratorName
-        ) == true
+        private func IsRegexGeneratorDeclaration(symbol ISymbol?) bool -> symbol
+            ?.GetAttributes()
+            .Any(
+                (attribute AttributeData) -> attribute
+                    .AttributeClass
+                    ?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
+                    attribute.ConstructorArguments.Length > 0 &&
+                    attribute.ConstructorArguments[0].Value is string generator &&
+                    generator == RegexGeneratorName
+            ) == true
 
         /// Whether [`type`](paramref) declares a `[GeneratedRegex]`
         /// partial method. Such an entry class keeps its type rather than being
         /// hoisted to top-level funcs, which cannot be partial.
         /// @param type The type to inspect.
         /// @returns `true` when any member is a `[GeneratedRegex]` definition.
-        private func DeclaresGeneratedRegexDefinition(type INamedTypeSymbol?) bool -> type!!.GetMembers().Any(
-            (member ISymbol) -> member is IMethodSymbol method && IsGeneratedRegexDefinition(method)
-        )
+        private func DeclaresGeneratedRegexDefinition(type INamedTypeSymbol?) bool -> type!!
+            .GetMembers()
+            .Any((member ISymbol) -> member is IMethodSymbol method && IsGeneratedRegexDefinition(method))
     }
 }

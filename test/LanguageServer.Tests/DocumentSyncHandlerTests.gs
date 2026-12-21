@@ -94,22 +94,22 @@ func Sample() {
             let bodyErrors = result
                 .Diagnostics
                 .Where(
-                (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Severity == GSharp
-                    .LanguageServer
-                    .Protocol
-                    .DiagnosticSeverity
-                    .Error
-            )
-                .Where(
-                (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Message.Contains(
-                    "Variable 'null'",
-                    StringComparison.Ordinal
-                ) ||
-                    d.Message.Contains("ReferenceEquals", StringComparison.Ordinal) || d.Message.Contains(
-                    "function True",
-                    StringComparison.Ordinal
+                    (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Severity == GSharp
+                        .LanguageServer
+                        .Protocol
+                        .DiagnosticSeverity
+                        .Error
                 )
-            )
+                .Where(
+                    (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Message.Contains(
+                        "Variable 'null'",
+                        StringComparison.Ordinal
+                    ) ||
+                        d.Message.Contains("ReferenceEquals", StringComparison.Ordinal) || d.Message.Contains(
+                        "function True",
+                        StringComparison.Ordinal
+                    )
+                )
                 .ToList()
             Assert.Empty(bodyErrors)
         } finally {
@@ -252,10 +252,8 @@ func Sample() {
             "}\n"
         let clean = DocumentSyncHandler.ComputeDiagnostics(documented, skipBinding: false).Diagnostics
         Assert.Single(clean, (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code!!.Value == "GS0231")
-        let broken = DocumentSyncHandler.ComputeDiagnostics(
-            documented + "func Bad() int32 {\n    return \"x\"\n}\n",
-            skipBinding: false
-        )
+        let broken = DocumentSyncHandler
+            .ComputeDiagnostics(documented + "func Bad() int32 {\n    return \"x\"\n}\n", skipBinding: false)
             .Diagnostics
         Assert.Contains(broken, (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code!!.Value == "Binding")
         Assert.DoesNotContain(broken, (d GSharp.LanguageServer.Protocol.Diagnostic) -> d.Code!!.Value == "GS0231")

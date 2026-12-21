@@ -51,17 +51,14 @@ class Issue2661ExpressionTreeNullablePipelineTests {
                 app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
             )
         )
-        let assembly = Directory.GetFiles(
-            Path.Combine(runDirectory, "bin"),
-            "Issue2661.dll",
-            SearchOption.AllDirectories
-        )
+        let assembly = Directory
+            .GetFiles(Path.Combine(runDirectory, "bin"), "Issue2661.dll", SearchOption.AllDirectories)
             .Single(
-            (path string) -> !path.Contains(
-                Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal
+                (path string) -> !path.Contains(
+                    Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal
+                )
             )
-        )
         let startInfo = ProcessStartInfo("dotnet", "\"" + assembly + "\""){
             RedirectStandardOutput = true,
             RedirectStandardError = true,

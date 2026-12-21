@@ -173,5 +173,5 @@ class ServerCapabilities {
 
 class ExecuteCommandOptions {
     @JsonPropertyName("commands")
-    prop Commands[]string
+    prop Commands []string
 }

@@ -286,7 +286,7 @@ open class Issue2942ConditionalGotoFinallyFunnelTests {
             )
         }
 
-        private func Emit(program BoundProgram)[]uint8 {
+        private func Emit(program BoundProgram) []uint8 {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From("package Issue2942\nfunc Placeholder() {}")))
             BoundProgramField.SetValue(compilation, program)
             using let peStream = MemoryStream()
@@ -301,7 +301,7 @@ open class Issue2942ConditionalGotoFinallyFunnelTests {
             return peStream.ToArray()
         }
 
-        private func VerifyLoadAndRunChild(bytes[]uint8, expectedExitCode int32) {
+        private func VerifyLoadAndRunChild(bytes []uint8, expectedExitCode int32) {
             let prefix = "Issue2942_${Guid.NewGuid():N}"
             let directory = Directory.GetCurrentDirectory()
             let assemblyPath = Path.Combine(directory, prefix + ".dll")

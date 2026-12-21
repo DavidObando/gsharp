@@ -106,7 +106,8 @@ internal class MetadataSignatureDecoder : ISignatureTypeProvider[TypeSymbol, Met
         handle TypeSpecificationHandle,
         rawTypeKind uint8
     ) TypeSymbol -> reader
-        .GetTypeSpecification(handle).DecodeSignature[TypeSymbol, MetadataGenericContext](this, genericContext)
+        .GetTypeSpecification(handle)
+        .DecodeSignature[TypeSymbol, MetadataGenericContext](this, genericContext)
 
     /// Decodes the type that a TypeDef, TypeRef or TypeSpec handle names.
     internal func Decode(entity EntityHandle, genericContext MetadataGenericContext) TypeSymbol {

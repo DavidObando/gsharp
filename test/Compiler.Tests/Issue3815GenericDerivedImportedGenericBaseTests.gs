@@ -41,7 +41,7 @@ open class Issue3815GenericDerivedImportedGenericBaseTests {
     func GenericDerivedFromImportedGenericBase_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3815_").FullName
         try {

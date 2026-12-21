@@ -251,11 +251,11 @@ class CSharpTypeMapper {
         if !string.IsNullOrEmpty(aliasTarget) {
             let aliasName = this.nameAllocator?.GetName(alias) ??
                 GSharp
-                .Core
-                .CodeAnalysis
-                .Syntax
-                .SyntaxFacts
-                .GetEmittedIdentifier(alias!!.Name, IdentifierNameContext.Type)
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxFacts
+                    .GetEmittedIdentifier(alias!!.Name, IdentifierNameContext.Type)
             this.synthesizedTypeAliases[aliasName] = aliasTarget
         }
     }
@@ -499,8 +499,9 @@ class CSharpTypeMapper {
             named.TypeKind == TypeKind.Delegate &&
             named.DelegateInvokeMethod != nil &&
             (
-            named.ContainingNamespace?.ToDisplayString() != "System" || (named.Name != "Func" && named.Name != "Action")
-        ) {
+                named.ContainingNamespace?.ToDisplayString() != "System" ||
+                    (named.Name != "Func" && named.Name != "Action")
+            ) {
             let mapped GTypeReference? = this.MapEventType(type, context, location)
             return if mapped != nil {
                 NullabilityImportAdapter.ApplyToDeclaration(mapped, type)
@@ -828,10 +829,10 @@ class CSharpTypeMapper {
                     for member in declaredAggregate.GetMembers() {
                         if member.IsStatic &&
                             (
-                            member is IFieldSymbol ||
-                                member is IPropertySymbol ||
-                                (member is IMethodSymbol method && method.MethodKind == MethodKind.Ordinary)
-                        ) {
+                                member is IFieldSymbol ||
+                                    member is IPropertySymbol ||
+                                    (member is IMethodSymbol method && method.MethodKind == MethodKind.Ordinary)
+                            ) {
                             this.reservedSiblingMemberNames.Add(names.GetName(member)!!)
                         }
                     }
@@ -986,11 +987,11 @@ class CSharpTypeMapper {
                 .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax]()
                 .SelectMany((u Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax) -> u.Usings)
                 .Concat(
-                root
-                    .DescendantNodes()
-                    .OfType[BaseNamespaceDeclarationSyntax]()
-                    .SelectMany((n BaseNamespaceDeclarationSyntax) -> n.Usings)
-            )
+                    root
+                        .DescendantNodes()
+                        .OfType[BaseNamespaceDeclarationSyntax]()
+                        .SelectMany((n BaseNamespaceDeclarationSyntax) -> n.Usings)
+                )
             for directive in usings {
                 if !directive.StaticKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
                     directive.NamespaceOrType is not NameSyntax {
@@ -1105,25 +1106,27 @@ class CSharpTypeMapper {
         } else {
             TranslationContext.GetEffectiveSemanticModel(context.Compilation, location.SourceTree!!)
         }
-        return semanticModel.LookupSymbols(position).Any(
-            (symbol ISymbol) -> (
-                (
-                    symbol is IMethodSymbol method &&
-                        (
-                        method.MethodKind == MethodKind.Ordinary ||
-                            method.MethodKind == MethodKind.ReducedExtension ||
-                            method.MethodKind == MethodKind.LocalFunction
-                    )
-                ) ||
-                    symbol is IFieldSymbol ||
-                    symbol is IPropertySymbol ||
-                    symbol is ILocalSymbol ||
-                    symbol is IParameterSymbol ||
-                    symbol is IRangeVariableSymbol ||
-                    symbol is IEventSymbol
-            ) &&
-                names.GetName(symbol) == name
-        )
+        return semanticModel
+            .LookupSymbols(position)
+            .Any(
+                (symbol ISymbol) -> (
+                    (
+                        symbol is IMethodSymbol method &&
+                            (
+                                method.MethodKind == MethodKind.Ordinary ||
+                                    method.MethodKind == MethodKind.ReducedExtension ||
+                                    method.MethodKind == MethodKind.LocalFunction
+                            )
+                    ) ||
+                        symbol is IFieldSymbol ||
+                        symbol is IPropertySymbol ||
+                        symbol is ILocalSymbol ||
+                        symbol is IParameterSymbol ||
+                        symbol is IRangeVariableSymbol ||
+                        symbol is IEventSymbol
+                ) &&
+                    names.GetName(symbol) == name
+            )
     }
 
     internal func GetOrCreateImportedTypeAlias(
@@ -1156,12 +1159,12 @@ class CSharpTypeMapper {
         }
         let target string? = precomputedTarget ??
             (
-            if namespaceName != nil {
-                "$namespaceName.$simpleName"
-            } else {
-                simpleName
-            }
-        )
+                if namespaceName != nil {
+                    "$namespaceName.$simpleName"
+                } else {
+                    simpleName
+                }
+            )
         let ConflictsWithCompilationSourceType = func (aliasName string) bool {
             return if aliasName == simpleName {
                 this.HasSourceHomonym(named, context)
@@ -1206,17 +1209,19 @@ class CSharpTypeMapper {
         reserved.UnionWith(this.sourceDeclaredTypeNames!!)
         reserved.UnionWith(this.reservedSiblingMemberNames)
         let namespaceQualifier = namespaceName?.Split('.').Last() ?? "Global"
-        let alias = LiftedLocalFunctionNameAllocator.For(context.Compilation).ClaimAlias(
-            target,
-            "$namespaceQualifier$simpleName",
-            (candidate string) -> reserved.Contains(candidate) || this.HasVisibleCallableOrValueName(
-                candidate,
-                context,
-                location,
-                names
-            ) ||
-                this.HasVisibleSourceTypeName(candidate, context, location)
-        )
+        let alias = LiftedLocalFunctionNameAllocator
+            .For(context.Compilation)
+            .ClaimAlias(
+                target,
+                "$namespaceQualifier$simpleName",
+                (candidate string) -> reserved.Contains(candidate) || this.HasVisibleCallableOrValueName(
+                    candidate,
+                    context,
+                    location,
+                    names
+                ) ||
+                    this.HasVisibleSourceTypeName(candidate, context, location)
+            )
         this.synthesizedTypeAliases.Add(alias, target!!)
         return alias
     }
@@ -1262,9 +1267,9 @@ class CSharpTypeMapper {
         }
         if shortName != simpleName &&
             (
-            this.reservedTypeAliases.ContainsKey(shortName) || this.synthesizedTypeAliases.ContainsKey(shortName) ||
-                this.reservedImportedTypeNames.Contains(shortName)
-        ) {
+                this.reservedTypeAliases.ContainsKey(shortName) || this.synthesizedTypeAliases.ContainsKey(shortName) ||
+                    this.reservedImportedTypeNames.Contains(shortName)
+            ) {
             return false
         }
         return true
@@ -1328,17 +1333,19 @@ class CSharpTypeMapper {
         reserved.UnionWith(this.sourceDeclaredTypeNames!!)
         reserved.UnionWith(this.reservedSiblingMemberNames)
         let baseAlias = string.Concat(namespaceName.Split('.')) + "Namespace"
-        let alias = LiftedLocalFunctionNameAllocator.For(context.Compilation).ClaimAlias(
-            namespaceName,
-            baseAlias,
-            (candidate string) -> reserved.Contains(candidate) || this.HasVisibleCallableOrValueName(
-                candidate,
-                context,
-                location,
-                names
-            ) ||
-                this.HasVisibleSourceTypeName(candidate, context, location)
-        )
+        let alias = LiftedLocalFunctionNameAllocator
+            .For(context.Compilation)
+            .ClaimAlias(
+                namespaceName,
+                baseAlias,
+                (candidate string) -> reserved.Contains(candidate) || this.HasVisibleCallableOrValueName(
+                    candidate,
+                    context,
+                    location,
+                    names
+                ) ||
+                    this.HasVisibleSourceTypeName(candidate, context, location)
+            )
         this.synthesizedTypeAliases.Add(alias, namespaceName)
         return alias
     }
@@ -1432,7 +1439,8 @@ class CSharpTypeMapper {
             )
         }
         if unboundNamed.ContainingType != nil {
-            let ownPlaceholders = Enumerable.Repeat(cast[GTypeReference](NamedTypeReference("_")), unboundNamed.Arity)
+            let ownPlaceholders = Enumerable
+                .Repeat(cast[GTypeReference](NamedTypeReference("_")), unboundNamed.Arity)
                 .ToList()
             return NamedTypeReference(
                 this.Names(context).GetName(unboundNamed),
@@ -1479,12 +1487,12 @@ class CSharpTypeMapper {
             let elements = tuple
                 .TupleElements
                 .Select(
-                (element IFieldSymbol) -> this.MapDestinationSafeType(
-                    TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata),
-                    context,
-                    location
-                )!!
-            )
+                    (element IFieldSymbol) -> this.MapDestinationSafeType(
+                        TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata),
+                        context,
+                        location
+                    )!!
+                )
                 .ToList()
             return TupleTypeReference(elements)
         }
@@ -1524,13 +1532,14 @@ class CSharpTypeMapper {
     ) {
         var mappedPropertyTypes = mappedPropertyTypes
         let properties = anonymousType!!.GetMembers().OfType[IPropertySymbol]().ToList()
-        mappedPropertyTypes ??= properties.Select(
-            (property IPropertySymbol) -> this.Map(
-                TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata),
-                context,
-                location
-            )!!
-        )
+        mappedPropertyTypes ??= properties
+            .Select(
+                (property IPropertySymbol) -> this.Map(
+                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata),
+                    context,
+                    location
+                )!!
+            )
             .ToList()
         mappedPropertyTypes = this.MergeAnonymousShapeContracts(properties, mappedPropertyTypes, context)
         // Different emitted contracts need different declarations, without exposing model-domain identity in names.
@@ -1549,12 +1558,12 @@ class CSharpTypeMapper {
         let hasContractVariant = nullability.Contains('?') || nullability.Contains('@')
         let shapeKey = AnonymousShapeKey(properties) +
             (
-            if hasContractVariant {
-                "#nullable:" + nullability
-            } else {
-                ""
-            }
-        )
+                if hasContractVariant {
+                    "#nullable:" + nullability
+                } else {
+                    ""
+                }
+            )
         // A shape synthesized by an earlier file in the same package is reused
         // without redeclaration. A new shape gets the same deterministic name
         // in every document or project that translates it (#2598).
@@ -1565,10 +1574,9 @@ class CSharpTypeMapper {
         // declare it again when it is re-translated — once per translation.
         if this.anonymousTypeRegistry.TryGetExisting(shapeKey, out var existing) &&
             (
-            !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath) || this.declaredAnonymousShapes.Contains(
-                shapeKey
-            )
-        ) {
+                !this.anonymousTypeRegistry.IsOwnedBy(shapeKey, context.FilePath) ||
+                    this.declaredAnonymousShapes.Contains(shapeKey)
+            ) {
             return (existing, properties, mappedPropertyTypes)
         }
         let syntheticName = AnonymousTypeRegistry.SyntheticName(shapeKey, properties.Count)
@@ -1578,15 +1586,16 @@ class CSharpTypeMapper {
             }
             return (NamedTypeReference(syntheticName), properties, mappedPropertyTypes)
         }
-        let parameters = properties.Select(
-            (property IPropertySymbol, index int32) -> Cs2Gs
-                .CodeModel
-                .Ast
-                .Parameter(
-                this.Names(context).GetName(property, IdentifierNameContext.Parameter),
-                mappedPropertyTypes!![index]
+        let parameters = properties
+            .Select(
+                (property IPropertySymbol, index int32) -> Cs2Gs
+                    .CodeModel
+                    .Ast
+                    .Parameter(
+                        this.Names(context).GetName(property, IdentifierNameContext.Parameter),
+                        mappedPropertyTypes!![index]
+                    )
             )
-        )
             .ToList()
         context.Report(
             TranslationDiagnostic(
@@ -1751,9 +1760,9 @@ class CSharpTypeMapper {
         }
         if mapped is TupleTypeReference &&
             declaredType is INamedTypeSymbol{
-            OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
-            TypeArguments: {Length: 1}
-        } nullableTuple {
+                OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
+                TypeArguments: {Length: 1}
+            } nullableTuple {
             path.Add(0)
             let promoted = this.PromoteTupleTypeArguments(
                 mapped,
@@ -1813,13 +1822,13 @@ class CSharpTypeMapper {
         let isTainted = if createdType != nil {
             (nullablePositions?.Contains(string.Join(".", path)) == true) ||
                 ObliviousNullabilityAnalyzer.IsCreationTupleElementTainted(
-                context.Compilation,
-                symbol,
-                createdType,
-                path,
-                context.SiblingCompilations,
-                creation
-            )
+                    context.Compilation,
+                    symbol,
+                    createdType,
+                    path,
+                    context.SiblingCompilations,
+                    creation
+                )
         } else {
             nullablePositions?.Contains(string.Join(".", path)) ?? ObliviousNullabilityAnalyzer.IsTupleElementTainted(
                 context.Compilation,
@@ -1905,9 +1914,8 @@ class CSharpTypeMapper {
         } else {
             named.TypeArguments.Skip(named.TypeArguments.Length - named.Arity).ToArray()
         }
-        let mappedOwnTypeArguments = ownTypeArguments.Select(
-            (argument ITypeSymbol) -> this.Map(argument, context, location)!!
-        )
+        let mappedOwnTypeArguments = ownTypeArguments
+            .Select((argument ITypeSymbol) -> this.Map(argument, context, location)!!)
             .ToList()
         // A source nested type used from inside its own generic
         // containing type remains directly in scope. Qualifying it
@@ -1984,12 +1992,12 @@ class CSharpTypeMapper {
         let parameterTypes = signature
             .Parameters
             .Select(
-            (p IParameterSymbol) -> this.Map(
-                TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata),
-                context,
-                location
-            )!!
-        )
+                (p IParameterSymbol) -> this.Map(
+                    TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata),
+                    context,
+                    location
+                )!!
+            )
             .ToList()
         let returnType GTypeReference? = if signature.ReturnsVoid {
             default(GTypeReference?)
@@ -2027,15 +2035,15 @@ class CSharpTypeMapper {
             let conventionNames = signature
                 .UnmanagedCallingConventionTypes
                 .Select(
-                (conventionType INamedTypeSymbol) -> if conventionType.Name.StartsWith(
-                    "CallConv",
-                    StringComparison.Ordinal
-                ) {
-                    conventionType.Name.Substring("CallConv".Length)
-                } else {
-                    conventionType.Name
-                }
-            )
+                    (conventionType INamedTypeSymbol) -> if conventionType.Name.StartsWith(
+                        "CallConv",
+                        StringComparison.Ordinal
+                    ) {
+                        conventionType.Name.Substring("CallConv".Length)
+                    } else {
+                        conventionType.Name
+                    }
+                )
                 .ToList()
             return FunctionPointerTypeReference(conventionNames, parameterTypes, returnType)
         }
@@ -2079,8 +2087,9 @@ class CSharpTypeMapper {
                     location.SourceTree != context.SemanticModel.SyntaxTree ||
                     context.SemanticModel.LookupSymbols(location.SourceSpan.Start, name: "managed").Any() ||
                     (
-                    readOnly && context.SemanticModel.LookupSymbols(location.SourceSpan.Start, name: "readonly").Any()
-                ) {
+                        readOnly &&
+                            context.SemanticModel.LookupSymbols(location.SourceSpan.Start, name: "readonly").Any()
+                    ) {
                     return NamedTypeReference("Gsharp.Values." + named.Name, []GTypeReference{element!!})
                 }
                 return ManagedReferenceTypeReference(element, readOnly)
@@ -2106,29 +2115,31 @@ class CSharpTypeMapper {
                 let elementTypes = named
                     .TupleElements
                     .Select(
-                    (e IFieldSymbol) -> this.Map(
-                        TranslationContext.GetRawCSharpFieldType(e, RawRoslynTypeReason.InteropMetadata),
-                        context,
-                        location
-                    )!!
-                )
+                        (e IFieldSymbol) -> this.Map(
+                            TranslationContext.GetRawCSharpFieldType(e, RawRoslynTypeReason.InteropMetadata),
+                            context,
+                            location
+                        )!!
+                    )
                     .ToList()
                 let elementNames = named
                     .TupleElements
                     .Select(
-                    (e IFieldSymbol, i int32) -> if e.IsImplicitlyDeclared || e.Name == "Item" + (i + 1).ToString() {
-                        default(string?)
-                    } else if GSharp
-                        .Core
-                        .CodeAnalysis
-                        .Syntax
-                        .SyntaxFacts
-                        .IsReservedIdentifier(e.Name, IdentifierNameContext.General) {
-                        "$$" + e.Name
-                    } else {
-                        e.Name
-                    }
-                )
+                        (e IFieldSymbol, i int32) -> if e.IsImplicitlyDeclared ||
+                            e.Name == "Item" +
+                            (i + 1).ToString() {
+                            default(string?)
+                        } else if GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Syntax
+                            .SyntaxFacts
+                            .IsReservedIdentifier(e.Name, IdentifierNameContext.General) {
+                            "$$" + e.Name
+                        } else {
+                            e.Name
+                        }
+                    )
                     .ToList()
                 return TupleTypeReference(elementTypes, elementNames)
             }
@@ -2182,9 +2193,9 @@ class CSharpTypeMapper {
             if named.ContainingType != nil &&
                 named.Name == "Builder" &&
                 named
-                .ContainingType
-                .OriginalDefinition
-                .ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" {
+                    .ContainingType
+                    .OriginalDefinition
+                    .ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>" {
                 return NamedTypeReference("Builder", containingType: this.Map(named.ContainingType, context, location))
             }
             if HasGenericContainingType(named) {
@@ -2696,12 +2707,12 @@ class CSharpTypeMapper {
     ) bool {
         let candidateNamespace INamespaceSymbol? = ResolveNamespace(compilation, namespaceName) ??
             (
-            if this.nameAllocator != nil {
-                ResolveEmittedNamespace(compilation, namespaceName, this.nameAllocator)
-            } else {
-                default(INamespaceSymbol?)
-            }
-        )
+                if this.nameAllocator != nil {
+                    ResolveEmittedNamespace(compilation, namespaceName, this.nameAllocator)
+                } else {
+                    default(INamespaceSymbol?)
+                }
+            )
         if candidateNamespace == nil {
             return false
         }
@@ -2870,9 +2881,8 @@ class CSharpTypeMapper {
     /// @param context The translation context.
     /// @returns The compilations that compile the file being translated.
     private func LinkedDocumentCompilations(context TranslationContext) IEnumerable[CSharpCompilation] -> this
-        .LinkedDocumentModels(context).Select(
-        (model Microsoft.CodeAnalysis.SemanticModel) -> cast[CSharpCompilation](model.Compilation)
-    )
+        .LinkedDocumentModels(context)
+        .Select((model Microsoft.CodeAnalysis.SemanticModel) -> cast[CSharpCompilation](model.Compilation))
 
     /// Issue #3841: whether [`named`](paramref) is a delegate type whose
     /// IDENTITY is load-bearing somewhere in the compilation being translated,
@@ -2916,12 +2926,12 @@ class CSharpTypeMapper {
         let parameters = invoke!!
             .Parameters
             .Select(
-            (p IParameterSymbol) -> this.Map(
-                TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata),
-                context,
-                location
-            )!!
-        )
+                (p IParameterSymbol) -> this.Map(
+                    TranslationContext.GetRawCSharpParameterType(p, RawRoslynTypeReason.InteropMetadata),
+                    context,
+                    location
+                )!!
+            )
             .ToList()
         let declaredReturnType = TranslationContext.GetRawCSharpReturnType(
             invoke!!,
@@ -3050,13 +3060,14 @@ class CSharpTypeMapper {
             return (Array.Empty[IPropertySymbol](), Array.Empty[GTypeReference]())
         }
         let properties = anonymousType.GetMembers().OfType[IPropertySymbol]().ToList()
-        let mapped = properties.Select(
-            (property IPropertySymbol) -> this.Map(
-                TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata),
-                context,
-                location
-            )!!
-        )
+        let mapped = properties
+            .Select(
+                (property IPropertySymbol) -> this.Map(
+                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata),
+                    context,
+                    location
+                )!!
+            )
             .ToList()
         return (properties, this.MergeAnonymousShapeContracts(properties, mapped, context))
     }
@@ -3097,12 +3108,13 @@ class CSharpTypeMapper {
         if contracts.TryGetValue(inputKey, out var existing) {
             return existing
         }
-        let merged = properties.Select(
-            (property IPropertySymbol, index int32) -> NormalizeAnonymousProjectedStorage(
-                TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata),
-                mappedPropertyTypes!![index]
+        let merged = properties
+            .Select(
+                (property IPropertySymbol, index int32) -> NormalizeAnonymousProjectedStorage(
+                    TranslationContext.GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata),
+                    mappedPropertyTypes!![index]
+                )
             )
-        )
             .ToList()
         let evidenceIndex = AnonymousShapeEvidenceIndexes.GetValue(
             context.Compilation,
@@ -3233,14 +3245,14 @@ class CSharpTypeMapper {
 
     private class ConstraintShapeTree {
         init(
-            heads[]ITypeSymbol?,
-            arrayRanks[]int32,
-            arrayIsSz[]bool,
-            childStarts[]int32,
-            childCounts[]int32,
-            childIndices[]int32,
-            depths[]int32,
-            sizes[]int32
+            heads []ITypeSymbol?,
+            arrayRanks []int32,
+            arrayIsSz []bool,
+            childStarts []int32,
+            childCounts []int32,
+            childIndices []int32,
+            depths []int32,
+            sizes []int32
         ) {
             this.Heads = heads
             this.ArrayRanks = arrayRanks
@@ -3252,35 +3264,35 @@ class CSharpTypeMapper {
             this.Sizes = sizes
         }
 
-        prop Heads[]ITypeSymbol? {
+        prop Heads []ITypeSymbol? {
             get;
         }
 
-        prop ArrayRanks[]int32 {
+        prop ArrayRanks []int32 {
             get;
         }
 
-        prop ArrayIsSz[]bool {
+        prop ArrayIsSz []bool {
             get;
         }
 
-        prop ChildStarts[]int32 {
+        prop ChildStarts []int32 {
             get;
         }
 
-        prop ChildCounts[]int32 {
+        prop ChildCounts []int32 {
             get;
         }
 
-        prop ChildIndices[]int32 {
+        prop ChildIndices []int32 {
             get;
         }
 
-        prop Depths[]int32 {
+        prop Depths []int32 {
             get;
         }
 
-        prop Sizes[]int32 {
+        prop Sizes []int32 {
             get;
         }
     }
@@ -3387,10 +3399,10 @@ class CSharpTypeMapper {
             obj(ActualHead ITypeSymbol, BoundDef INamedTypeSymbol, Variance VarianceKind)
         ) int32 -> HashCode
             .Combine(
-            SymbolEqualityComparer.Default.GetHashCode(obj.ActualHead),
-            SymbolEqualityComparer.Default.GetHashCode(obj.BoundDef),
-            cast[int32](obj.Variance)
-        )
+                SymbolEqualityComparer.Default.GetHashCode(obj.ActualHead),
+                SymbolEqualityComparer.Default.GetHashCode(obj.BoundDef),
+                cast[int32](obj.Variance)
+            )
 
         shared {
             let Instance ConstraintProjectionDefComparer = ConstraintProjectionDefComparer()
@@ -3819,10 +3831,10 @@ class CSharpTypeMapper {
             if type is IArrayTypeSymbol nested {
                 return if !preserveProjectedNestedArrays &&
                     ContainsManagedReferenceStorage(
-                    nested.ElementType,
-                    context.Compilation,
-                    HashSet[ITypeSymbol](SymbolEqualityComparer.Default)
-                ) {
+                        nested.ElementType,
+                        context.Compilation,
+                        HashSet[ITypeSymbol](SymbolEqualityComparer.Default)
+                    ) {
                     WithNullable(mapped, true)
                 } else {
                     mapped
@@ -3859,10 +3871,10 @@ class CSharpTypeMapper {
                 named.IsValueType &&
                 named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
                 ContainsManagedReferenceStorage(
-                named,
-                context.Compilation,
-                HashSet[ITypeSymbol](SymbolEqualityComparer.Default)
-            ) {
+                    named,
+                    context.Compilation,
+                    HashSet[ITypeSymbol](SymbolEqualityComparer.Default)
+                ) {
                 context.Report(
                     TranslationDiagnostic(
                         "ArrayElementType",
@@ -3899,13 +3911,13 @@ class CSharpTypeMapper {
                 .GetMembers()
                 .OfType[IFieldSymbol]()
                 .Any(
-                (field IFieldSymbol) -> !field.IsStatic &&
-                    ContainsManagedReferenceStorage(
-                    TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.InteropMetadata),
-                    compilation,
-                    visited
+                    (field IFieldSymbol) -> !field.IsStatic &&
+                        ContainsManagedReferenceStorage(
+                            TranslationContext.GetRawCSharpFieldType(field, RawRoslynTypeReason.InteropMetadata),
+                            compilation,
+                            visited
+                        )
                 )
-            )
         }
 
         internal func HasGenericContainingType(named INamedTypeSymbol) bool {
@@ -3989,10 +4001,10 @@ class CSharpTypeMapper {
                         .DescendantNodes()
                         .OfType[BaseNamespaceDeclarationSyntax]()
                         .SelectMany(
-                        func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
-                            return n.Usings
-                        }
-                    )
+                            func (n BaseNamespaceDeclarationSyntax) IEnumerable[UsingDirectiveSyntax] {
+                                return n.Usings
+                            }
+                        )
                 )
                 for directive in usings {
                     if directive.Alias != nil || !directive.StaticKeyword.IsKind(
@@ -4136,23 +4148,23 @@ class CSharpTypeMapper {
             }
             for path in byPath
                 .Where(
-                (
-                    entry KeyValuePair[
-                        string,
-                        List[(Compilation CSharpCompilation, Tree Microsoft.CodeAnalysis.SyntaxTree)]
-                    ]
-                ) -> entry
-                    .Value
-                    .Count < 2
-            )
+                    (
+                        entry KeyValuePair[
+                            string,
+                            List[(Compilation CSharpCompilation, Tree Microsoft.CodeAnalysis.SyntaxTree)]
+                        ]
+                    ) -> entry
+                        .Value
+                        .Count < 2
+                )
                 .Select(
-                (
-                    entry KeyValuePair[
-                        string,
-                        List[(Compilation CSharpCompilation, Tree Microsoft.CodeAnalysis.SyntaxTree)]
-                    ]
-                ) -> entry.Key
-            )
+                    (
+                        entry KeyValuePair[
+                            string,
+                            List[(Compilation CSharpCompilation, Tree Microsoft.CodeAnalysis.SyntaxTree)]
+                        ]
+                    ) -> entry.Key
+                )
                 .ToList() {
                 byPath.Remove(path)
             }
@@ -4235,9 +4247,9 @@ class CSharpTypeMapper {
         ) INamespaceSymbol? {
             var current INamespaceSymbol? = compilation.GlobalNamespace
             for part in StripGlobalPrefix(dottedName).Split('.') {
-                current = current!!.GetNamespaceMembers().FirstOrDefault(
-                    (candidate INamespaceSymbol) -> names.GetName(candidate) == part
-                )
+                current = current!!
+                    .GetNamespaceMembers()
+                    .FirstOrDefault((candidate INamespaceSymbol) -> names.GetName(candidate) == part)
                 if current == nil {
                     return nil
                 }
@@ -4442,9 +4454,9 @@ class CSharpTypeMapper {
                 if a.RefKind != b.RefKind ||
                     a.IsParams != b.IsParams ||
                     !TypesEraseAlike(
-                    TranslationContext.GetRawCSharpParameterType(a, RawRoslynTypeReason.InteropMetadata),
-                    TranslationContext.GetRawCSharpParameterType(b, RawRoslynTypeReason.InteropMetadata)
-                ) {
+                        TranslationContext.GetRawCSharpParameterType(a, RawRoslynTypeReason.InteropMetadata),
+                        TranslationContext.GetRawCSharpParameterType(b, RawRoslynTypeReason.InteropMetadata)
+                    ) {
                     return false
                 }
                 sawDelegateDifference |= !SymbolEqualityComparer.Default.Equals(
@@ -4491,23 +4503,23 @@ class CSharpTypeMapper {
             let rightInvoke IMethodSymbol? = rightDelegate.DelegateInvokeMethod
             if leftInvoke!!.Parameters.Length != rightInvoke!!.Parameters.Length ||
                 !TypesEraseAlike(
-                TranslationContext.GetRawCSharpReturnType(leftInvoke!!, RawRoslynTypeReason.InteropMetadata),
-                TranslationContext.GetRawCSharpReturnType(rightInvoke!!, RawRoslynTypeReason.InteropMetadata)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(leftInvoke!!, RawRoslynTypeReason.InteropMetadata),
+                    TranslationContext.GetRawCSharpReturnType(rightInvoke!!, RawRoslynTypeReason.InteropMetadata)
+                ) {
                 return false
             }
             for var i = 0; i < leftInvoke!!.Parameters.Length; i++ {
                 if leftInvoke!!.Parameters[i].RefKind != rightInvoke!!.Parameters[i].RefKind ||
                     !TypesEraseAlike(
-                    TranslationContext.GetRawCSharpParameterType(
-                        leftInvoke!!.Parameters[i],
-                        RawRoslynTypeReason.InteropMetadata
-                    ),
-                    TranslationContext.GetRawCSharpParameterType(
-                        rightInvoke!!.Parameters[i],
-                        RawRoslynTypeReason.InteropMetadata
-                    )
-                ) {
+                        TranslationContext.GetRawCSharpParameterType(
+                            leftInvoke!!.Parameters[i],
+                            RawRoslynTypeReason.InteropMetadata
+                        ),
+                        TranslationContext.GetRawCSharpParameterType(
+                            rightInvoke!!.Parameters[i],
+                            RawRoslynTypeReason.InteropMetadata
+                        )
+                    ) {
                     return false
                 }
             }
@@ -4524,7 +4536,8 @@ class CSharpTypeMapper {
             for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
                 let tree = root.SyntaxTree
                 let model = TranslationContext.GetEffectiveSemanticModel(compilation, tree)
-                for creation in TranslationContext.GetEffectiveNodes(root, compilation)
+                for creation in TranslationContext
+                    .GetEffectiveNodes(root, compilation)
                     .OfType[AnonymousObjectCreationExpressionSyntax]() {
                     if TranslationContext.GetRawCSharpExpressionType(
                         model,
@@ -4548,12 +4561,13 @@ class CSharpTypeMapper {
                     }
                     evidence.Add(
                         (
-                            properties.Select(
-                                (property IPropertySymbol) -> TranslationContext.GetRawCSharpPropertyType(
-                                    property,
-                                    RawRoslynTypeReason.InteropMetadata
+                            properties
+                                .Select(
+                                    (property IPropertySymbol) -> TranslationContext.GetRawCSharpPropertyType(
+                                        property,
+                                        RawRoslynTypeReason.InteropMetadata
+                                    )
                                 )
-                            )
                                 .ToArray(),
                             acceptsNil
                         )
@@ -4589,20 +4603,26 @@ class CSharpTypeMapper {
                     tupleSymbol
                         .TupleElements
                         .Select(
-                        (element IFieldSymbol, index int32) -> {
-                            let normalized = NormalizeAnonymousProjectedStorage(
-                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata),
-                                tuple.ElementTypes[index]
-                            )
-                            return if ShouldWidenObliviousAnonymousStoragePosition(
-                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata)
-                            ) {
-                                WithNullable(normalized, true)!!
-                            } else {
-                                normalized
+                            (element IFieldSymbol, index int32) -> {
+                                let normalized = NormalizeAnonymousProjectedStorage(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        element,
+                                        RawRoslynTypeReason.InteropMetadata
+                                    ),
+                                    tuple.ElementTypes[index]
+                                )
+                                return if ShouldWidenObliviousAnonymousStoragePosition(
+                                    TranslationContext.GetRawCSharpFieldType(
+                                        element,
+                                        RawRoslynTypeReason.InteropMetadata
+                                    )
+                                ) {
+                                    WithNullable(normalized, true)!!
+                                } else {
+                                    normalized
+                                }
                             }
-                        }
-                    )
+                        )
                         .ToList(),
                     tuple.ElementNames
                 ){IsNullable = tuple.IsNullable}
@@ -4625,9 +4645,9 @@ class CSharpTypeMapper {
                     if index < namedSymbol.OriginalDefinition.TypeParameters.Length &&
                         ShouldWidenObliviousAnonymousStoragePosition(namedSymbol.TypeArguments[index]) &&
                         !TypeParameterForbidsNullableReferenceArgument(
-                        namedSymbol.OriginalDefinition.TypeParameters[index],
-                        namedSymbol
-                    ) {
+                            namedSymbol.OriginalDefinition.TypeParameters[index],
+                            namedSymbol
+                        ) {
                         normalized = WithNullable(normalized, true)!!
                     }
                     proposedArguments.Add(normalized)
@@ -4646,12 +4666,12 @@ class CSharpTypeMapper {
                 mapped is ArrowTypeReference arrow &&
                 invoke.Parameters.Length == arrow.ParameterTypes.Count &&
                 (
-                if invoke.ReturnsVoid {
-                    arrow.ReturnTypes.Count == 0
-                } else {
-                    arrow.ReturnTypes.Count == 1
-                }
-            ) {
+                    if invoke.ReturnsVoid {
+                        arrow.ReturnTypes.Count == 0
+                    } else {
+                        arrow.ReturnTypes.Count == 1
+                    }
+                ) {
                 return MergeAnonymousDelegateNullability(arrow, invoke)
             }
             return mapped
@@ -4683,9 +4703,9 @@ class CSharpTypeMapper {
                             boundParameter.Ordinal < owner.TypeParameters.Length &&
                             boundParameter.Ordinal < owner.TypeArguments.Length &&
                             SymbolEqualityComparer.Default.Equals(
-                            owner.TypeParameters[boundParameter.Ordinal],
-                            boundParameter
-                        ) &&
+                                owner.TypeParameters[boundParameter.Ordinal],
+                                boundParameter
+                            ) &&
                             !owner.TypeArguments[boundParameter.Ordinal].IsReferenceType {
                             return true
                         }
@@ -4967,10 +4987,10 @@ class CSharpTypeMapper {
                 TypeArguments: {Length: 1}
             } nullableValue &&
                 !(
-                proposed is NamedTypeReference proposedNamedNullable &&
-                    proposedNamedNullable.TypeArguments.Count == 1 &&
-                    proposedNamedNullable.Name == "Nullable"
-            ) {
+                    proposed is NamedTypeReference proposedNamedNullable &&
+                        proposedNamedNullable.TypeArguments.Count == 1 &&
+                        proposedNamedNullable.Name == "Nullable"
+                ) {
                 CollectTypeReferencePromotionPositions(
                     original,
                     proposed,
@@ -5121,7 +5141,7 @@ class CSharpTypeMapper {
             original GTypeReference,
             proposed GTypeReference,
             namedSymbol INamedTypeSymbol,
-            candidateIndexByFlat[]int32,
+            candidateIndexByFlat []int32,
             alreadyNullable IReadOnlyList[HashSet[string]],
             freshPromotions IReadOnlyList[HashSet[string]]
         ) GTypeReference {
@@ -5193,10 +5213,10 @@ class CSharpTypeMapper {
                 TypeArguments: {Length: 1}
             } nullableValue &&
                 !(
-                proposed is NamedTypeReference proposedNamedNullable &&
-                    proposedNamedNullable.TypeArguments.Count == 1 &&
-                    proposedNamedNullable.Name == "Nullable"
-            ) {
+                    proposed is NamedTypeReference proposedNamedNullable &&
+                        proposedNamedNullable.TypeArguments.Count == 1 &&
+                        proposedNamedNullable.Name == "Nullable"
+                ) {
                 return RevertRolledBackPromotions(
                     original,
                     proposed,
@@ -5670,12 +5690,12 @@ class CSharpTypeMapper {
                         boundDefinition.TypeArguments.Length == 1 &&
                         boundDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
                         (
-                        boundDefinition.Name is "IEnumerable" or
-                            "IList" or
-                            "ICollection" or
-                            "IReadOnlyList" or
-                            "IReadOnlyCollection"
-                    ) {
+                            boundDefinition.Name is "IEnumerable" or
+                                "IList" or
+                                "ICollection" or
+                                "IReadOnlyList" or
+                                "IReadOnlyCollection"
+                        ) {
                         let arrayChildren = GetConstraintShapeChildren(current)
                         if arrayChildren.Count == 1 {
                             result.Add(List[ConstraintTypeShape]{arrayChildren[0]})
@@ -5938,7 +5958,7 @@ class CSharpTypeMapper {
             leftIndex int32,
             rightIndex int32,
             rightCount int32,
-            memo[]uint8
+            memo []uint8
         ) bool {
             if left.Sizes[leftIndex] > right.Sizes[rightIndex] || left.Depths[leftIndex] > right.Depths[rightIndex] {
                 return false
@@ -6141,9 +6161,9 @@ class CSharpTypeMapper {
                 if bound.Symbol is INamedTypeSymbol boundNamed {
                     let sameDefinition = actual.Symbol is INamedTypeSymbol actualNamed &&
                         SymbolEqualityComparer.Default.Equals(
-                        boundNamed.OriginalDefinition,
-                        actualNamed.OriginalDefinition
-                    )
+                            boundNamed.OriginalDefinition,
+                            actualNamed.OriginalDefinition
+                        )
                     if !sameDefinition {
                         if variance != VarianceKind.Out {
                             nominallyMatched = false
@@ -6292,11 +6312,11 @@ class CSharpTypeMapper {
         private func AnonymousShapeKey(properties IReadOnlyList[IPropertySymbol]) string -> string.Join(
             "|",
             properties.Select(
-                (property IPropertySymbol) -> property.Name + ":" + TranslationContext.GetRawCSharpPropertyType(
-                    property,
-                    RawRoslynTypeReason.InteropMetadata
-                )
-                    .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                (property IPropertySymbol) -> property.Name +
+                    ":" +
+                    TranslationContext
+                        .GetRawCSharpPropertyType(property, RawRoslynTypeReason.InteropMetadata)
+                        .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
             )
         )
 
@@ -6388,33 +6408,35 @@ class CSharpTypeMapper {
                 }
             ) +
                 (
-                if type is NamedTypeReference named &&
-                    (
-                    registry.IsContractVariant(named.Name) || inspectionContractVariants?.Contains(named.Name) == true
-                ) {
-                    "@" + named.Name
-                } else {
-                    ""
-                }
-            ) +
+                    if type is NamedTypeReference named &&
+                        (
+                            registry.IsContractVariant(named.Name) || inspectionContractVariants?.Contains(
+                                named.Name
+                            ) == true
+                        ) {
+                        "@" + named.Name
+                    } else {
+                        ""
+                    }
+                ) +
                 structure +
                 "[" +
                 string.Join(
-                ",",
-                children.Select(
-                    (child GTypeReference, index int32) -> AnonymousOutputContractKey(
-                        child,
-                        registry,
-                        if index < sourceChildren.Count {
-                            sourceChildren[index]
-                        } else {
-                            nil
-                        },
-                        owner,
-                        inspectionContractVariants
+                    ",",
+                    children.Select(
+                        (child GTypeReference, index int32) -> AnonymousOutputContractKey(
+                            child,
+                            registry,
+                            if index < sourceChildren.Count {
+                                sourceChildren[index]
+                            } else {
+                                nil
+                            },
+                            owner,
+                            inspectionContractVariants
+                        )
                     )
-                )
-            ) +
+                ) +
                 "]"
         }
 
@@ -6502,8 +6524,9 @@ class CSharpTypeMapper {
             let nullable = mapped.IsNullable ||
                 nullableValueWrapper ||
                 (
-                NullabilityImportAdapter.IsDeclaredNullable(symbol) && CanAnnotateTypeParameterNullableInGSharp(symbol)
-            )
+                    NullabilityImportAdapter.IsDeclaredNullable(symbol) &&
+                        CanAnnotateTypeParameterNullableInGSharp(symbol)
+                )
             var merged GTypeReference
             if symbol is IArrayTypeSymbol arraySymbol && mapped is ArrayTypeReference array {
                 merged = ArrayTypeReference(
@@ -6517,11 +6540,11 @@ class CSharpTypeMapper {
                     tupleSymbol
                         .TupleElements
                         .Select(
-                        (element IFieldSymbol, index int32) -> MergeAnonymousNullability(
-                            tuple.ElementTypes[index],
-                            TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata)
+                            (element IFieldSymbol, index int32) -> MergeAnonymousNullability(
+                                tuple.ElementTypes[index],
+                                TranslationContext.GetRawCSharpFieldType(element, RawRoslynTypeReason.InteropMetadata)
+                            )
                         )
-                    )
                         .ToList(),
                     tuple.ElementNames
                 )
@@ -6529,12 +6552,12 @@ class CSharpTypeMapper {
                 mapped is ArrowTypeReference arrow &&
                 invoke.Parameters.Length == arrow.ParameterTypes.Count &&
                 (
-                if invoke.ReturnsVoid {
-                    arrow.ReturnTypes.Count == 0
-                } else {
-                    arrow.ReturnTypes.Count == 1
-                }
-            ) {
+                    if invoke.ReturnsVoid {
+                        arrow.ReturnTypes.Count == 0
+                    } else {
+                        arrow.ReturnTypes.Count == 1
+                    }
+                ) {
                 merged = MergeAnonymousDelegateNullability(arrow, invoke)
             } else if symbol is INamedTypeSymbol namedSymbol &&
                 mapped is NamedTypeReference named &&
@@ -6544,11 +6567,11 @@ class CSharpTypeMapper {
                     namedSymbol
                         .TypeArguments
                         .Select(
-                        (argument ITypeSymbol, index int32) -> MergeAnonymousNullability(
-                            named.TypeArguments[index],
-                            argument
+                            (argument ITypeSymbol, index int32) -> MergeAnonymousNullability(
+                                named.TypeArguments[index],
+                                argument
+                            )
                         )
-                    )
                         .ToList(),
                     MergeAnonymousContainingType(named, namedSymbol)
                 )
@@ -6588,11 +6611,11 @@ class CSharpTypeMapper {
                 invoke
                     .Parameters
                     .Select(
-                    (parameter IParameterSymbol, index int32) -> MergeAnonymousNullability(
-                        arrow.ParameterTypes[index],
-                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                        (parameter IParameterSymbol, index int32) -> MergeAnonymousNullability(
+                            arrow.ParameterTypes[index],
+                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.InteropMetadata)
+                        )
                     )
-                )
                     .ToList(),
                 returnTypes,
                 arrow.IsAsync
@@ -6618,46 +6641,46 @@ class CSharpTypeMapper {
                 expression is ConditionalAccessExpressionSyntax ||
                 expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsExpression) ||
                 (
-                expression is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
-                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
-                ) &&
-                    AnonymousInitializerAcceptsNil(suppression.Operand, model)
-            ) ||
+                    expression is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                    ) &&
+                        AnonymousInitializerAcceptsNil(suppression.Operand, model)
+                ) ||
                 (expression is CastExpressionSyntax cast && AnonymousInitializerAcceptsNil(cast.Expression, model)) ||
                 (
-                expression is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional &&
+                    expression is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional &&
+                        (
+                            AnonymousInitializerAcceptsNil(conditional.WhenTrue, model) ||
+                                AnonymousInitializerAcceptsNil(conditional.WhenFalse, model)
+                        )
+                ) ||
+                (
+                    expression is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression &&
+                        switchExpression.Arms.Any(
+                            (
+                                arm Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
+                            ) -> AnonymousInitializerAcceptsNil(arm.Expression, model)
+                        )
+                ) ||
+                (
                     (
-                    AnonymousInitializerAcceptsNil(conditional.WhenTrue, model) ||
-                        AnonymousInitializerAcceptsNil(conditional.WhenFalse, model)
+                        expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultLiteralExpression) ||
+                            expression is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax
+                    ) &&
+                        (
+                            TranslationContext.GetRawCSharpConvertedType(
+                                model,
+                                expression,
+                                RawRoslynTypeReason.InteropMetadata
+                            ) ??
+                                TranslationContext.GetRawCSharpExpressionType(
+                                    model,
+                                    expression,
+                                    RawRoslynTypeReason.InteropMetadata
+                                )
+                        ) is ITypeSymbol type &&
+                        (type.IsReferenceType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
                 )
-            ) ||
-                (
-                expression is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression &&
-                    switchExpression.Arms.Any(
-                    (
-                        arm Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionArmSyntax
-                    ) -> AnonymousInitializerAcceptsNil(arm.Expression, model)
-                )
-            ) ||
-                (
-                (
-                    expression.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultLiteralExpression) ||
-                        expression is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax
-                ) &&
-                    (
-                    TranslationContext.GetRawCSharpConvertedType(
-                        model,
-                        expression,
-                        RawRoslynTypeReason.InteropMetadata
-                    ) ??
-                        TranslationContext.GetRawCSharpExpressionType(
-                        model,
-                        expression,
-                        RawRoslynTypeReason.InteropMetadata
-                    )
-                ) is ITypeSymbol type &&
-                    (type.IsReferenceType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-            )
         }
     }
 }

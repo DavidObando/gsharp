@@ -66,11 +66,11 @@ open class CSharpProjectLoaderDiagnosticsTests {
                 .CSharp
                 .CSharpExtensions
                 .TryGetSpeculativeSemanticModelForMethodBody(
-                normal,
-                original.Body!!.SpanStart,
-                replacement,
-                out var speculativeModel
-            )
+                    normal,
+                    original.Body!!.SpanStart,
+                    replacement,
+                    out var speculativeModel
+                )
         )
         let supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
         let context = TranslationContext(compilation, supplied, supplied.SyntaxTree.FilePath)
@@ -120,11 +120,11 @@ open class CSharpProjectLoaderDiagnosticsTests {
                     .CSharp
                     .CSharpExtensions
                     .TryGetSpeculativeSemanticModelForMethodBody(
-                    supplied,
-                    original.Body!!.SpanStart,
-                    replacement,
-                    out var speculativeModel
-                )
+                        supplied,
+                        original.Body!!.SpanStart,
+                        replacement,
+                        out var speculativeModel
+                    )
             )
             supplied = speculativeModel ?? throw InvalidOperationException("Speculative model missing.")
             member = replacement.DescendantNodes().OfType[MemberAccessExpressionSyntax]().Single()
@@ -264,16 +264,16 @@ open class CSharpProjectLoaderDiagnosticsTests {
             let solution = workspace
                 .CurrentSolution
                 .AddProject(
-                ProjectInfo.Create(
-                    id,
-                    VersionStamp.Create(),
-                    "ModuleConsumer",
-                    "ModuleConsumer",
-                    LanguageNames.CSharp,
-                    compilationOptions: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-                    metadataReferences: references.Append(cast[MetadataReference](original))
+                    ProjectInfo.Create(
+                        id,
+                        VersionStamp.Create(),
+                        "ModuleConsumer",
+                        "ModuleConsumer",
+                        LanguageNames.CSharp,
+                        compilationOptions: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+                        metadataReferences: references.Append(cast[MetadataReference](original))
+                    )
                 )
-            )
                 .AddDocument(DocumentId.CreateNewId(id), "ReadLinked.cs", tree.GetText())
             let project = solution.GetProject(id)!!
             let before = Assert.IsType[CSharpCompilation](await project.GetCompilationAsync())
@@ -422,19 +422,21 @@ open class CSharpProjectLoaderDiagnosticsTests {
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Where(
-            (reference MetadataReference) ->
-            (reference as PortableExecutableReference)?.FilePath != nativeAssembly.Location
-        )
+                (reference MetadataReference) ->
+                (reference as PortableExecutableReference)?.FilePath != nativeAssembly.Location
+            )
             .ToList()
         for assembly in[]System.Reflection.Assembly{typeof(CSharpCompilation).Assembly, typeof(Compilation).Assembly} {
-            if !references.OfType[PortableExecutableReference]().Any(
-                (reference PortableExecutableReference) ->
-                reference.FilePath == assembly.Location
-            ) {
+            if !references
+                .OfType[PortableExecutableReference]()
+                .Any(
+                    (reference PortableExecutableReference) ->
+                    reference.FilePath == assembly.Location
+                ) {
                 references.Add(MetadataReference.CreateFromFile(assembly.Location))
             }
         }
-        let Emit = func (assemblyName string, source string, metadata IEnumerable[MetadataReference])[]byte {
+        let Emit = func (assemblyName string, source string, metadata IEnumerable[MetadataReference]) []byte {
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -518,27 +520,27 @@ open class CSharpProjectLoaderDiagnosticsTests {
         let solution = workspace
             .CurrentSolution
             .AddProject(
-            ProjectInfo.Create(
-                id,
-                VersionStamp.Create(),
-                "Consumer",
-                "Consumer",
-                LanguageNames.CSharp,
-                compilationOptions: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-                metadataReferences: references
+                ProjectInfo.Create(
+                    id,
+                    VersionStamp.Create(),
+                    "Consumer",
+                    "Consumer",
+                    LanguageNames.CSharp,
+                    compilationOptions: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+                    metadataReferences: references
+                )
             )
-        )
             .AddDocument(
-            DocumentId.CreateNewId(id),
-            "Consumer.cs",
-            Microsoft
-                .CodeAnalysis
-                .Text
-                .SourceText
-                .From(
-                "using System; public static class Consumer { public static int Call() => MemoryOnly.Selected(1); public static int Guard(ref string? value) { if(value == null)return 0; MemoryOnly.Clear(); return value.Length; } public static string Run() { MemoryOnly.Value = \"safe\"; try { return Guard(ref MemoryOnly.Value).ToString(); } catch(NullReferenceException) { return \"cleared\"; } } }"
+                DocumentId.CreateNewId(id),
+                "Consumer.cs",
+                Microsoft
+                    .CodeAnalysis
+                    .Text
+                    .SourceText
+                    .From(
+                        "using System; public static class Consumer { public static int Call() => MemoryOnly.Selected(1); public static int Guard(ref string? value) { if(value == null)return 0; MemoryOnly.Clear(); return value.Length; } public static string Run() { MemoryOnly.Value = \"safe\"; try { return Guard(ref MemoryOnly.Value).ToString(); } catch(NullReferenceException) { return \"cleared\"; } } }"
+                    )
             )
-        )
         let project = solution.GetProject(id) ?? throw InvalidOperationException("project missing")
         let frozen = CSharpProjectLoader.SnapshotProjectGraph(
             project,
@@ -549,9 +551,9 @@ open class CSharpProjectLoaderDiagnosticsTests {
         Assert.False(TranslationContext.HasTrustedEffectImage(reference, typeof(Console).Assembly.FullName!!))
         let compilation = Assert.IsType[CSharpCompilation](await frozen.GetCompilationAsync())
         Assert.Empty(
-            compilation.GetDiagnostics().Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-            )
+            compilation
+                .GetDiagnostics()
+                .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
         )
         let memory = compilation.GetTypeByMetadataName("MemoryOnly") ??
             throw InvalidOperationException("original image type missing")
@@ -614,11 +616,11 @@ open class CSharpProjectLoaderDiagnosticsTests {
                 .References
                 .OfType[PortableExecutableReference]()
                 .Single(
-                (item PortableExecutableReference) -> SymbolEqualityComparer.Default.Equals(
-                    loaded.Compilation.GetAssemblyOrModuleSymbol(item),
-                    core
+                    (item PortableExecutableReference) -> SymbolEqualityComparer.Default.Equals(
+                        loaded.Compilation.GetAssemblyOrModuleSymbol(item),
+                        core
+                    )
                 )
-            )
             Assert.True(TranslationContext.HasTrustedEffectImage(reference, core.Identity.GetDisplayName()))
         } finally {
             Directory.Delete(directory, recursive: true)
@@ -636,10 +638,12 @@ open class CSharpProjectLoaderDiagnosticsTests {
             let references = CSharpProjectLoader
                 .RuntimeReferences()
                 .Where(
-                (reference MetadataReference) -> (reference as PortableExecutableReference)?.FilePath != typeof(Console)
-                    .Assembly
-                    .Location
-            )
+                    (reference MetadataReference) -> (reference as PortableExecutableReference)?.FilePath != typeof(
+                        Console
+                    )
+                        .Assembly
+                        .Location
+                )
                 .Append(cast[MetadataReference](original))
                 .ToArray()
             let producerProperties = original
@@ -661,27 +665,27 @@ open class CSharpProjectLoaderDiagnosticsTests {
             let solution = workspace
                 .CurrentSolution
                 .AddProject(
-                ProjectInfo.Create(
-                    producerId,
-                    VersionStamp.Create(),
-                    "Producer",
-                    "Producer",
-                    LanguageNames.CSharp,
-                    compilationOptions: options,
-                    metadataReferences: producerReferences
+                    ProjectInfo.Create(
+                        producerId,
+                        VersionStamp.Create(),
+                        "Producer",
+                        "Producer",
+                        LanguageNames.CSharp,
+                        compilationOptions: options,
+                        metadataReferences: producerReferences
+                    )
                 )
-            )
                 .AddProject(
-                ProjectInfo.Create(
-                    consumerId,
-                    VersionStamp.Create(),
-                    "Consumer",
-                    "Consumer",
-                    LanguageNames.CSharp,
-                    compilationOptions: options,
-                    metadataReferences: references
+                    ProjectInfo.Create(
+                        consumerId,
+                        VersionStamp.Create(),
+                        "Consumer",
+                        "Consumer",
+                        LanguageNames.CSharp,
+                        compilationOptions: options,
+                        metadataReferences: references
+                    )
                 )
-            )
                 .AddProjectReference(consumerId, ProjectReference(producerId))
             let root = solution.GetProject(consumerId) ?? throw InvalidOperationException("consumer missing")
             let images = Dictionary[string, PortableExecutableReference](StringComparer.Ordinal)
@@ -746,9 +750,9 @@ open class CSharpProjectLoaderDiagnosticsTests {
             Assert.True(TranslationContext.HasTrustedEffectImage(ownedProducer, typeof(Console).Assembly.FullName!!))
             Assert.True(TranslationContext.HasTrustedEffectImage(ownedRoot, typeof(Console).Assembly.FullName!!))
             Assert.Empty(
-                consumer.GetDiagnostics().Where(
-                    (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                )
+                consumer
+                    .GetDiagnostics()
+                    .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
             )
         } finally {
             Directory.Delete(directory, recursive: true)
@@ -768,8 +772,10 @@ open class CSharpProjectLoaderDiagnosticsTests {
         let references = CSharpProjectLoader
             .RuntimeReferences()
             .Where(
-            (reference MetadataReference) -> (reference as PortableExecutableReference)?.FilePath != healthy.FilePath
-        )
+                (reference MetadataReference) -> (
+                    reference as PortableExecutableReference
+                )?.FilePath != healthy.FilePath
+            )
             .Append(cast[MetadataReference](broken))
             .Append(cast[MetadataReference](healthy))
         let solution = workspace.CurrentSolution.AddProject(
@@ -826,22 +832,22 @@ open class CSharpProjectLoaderDiagnosticsTests {
             let project = workspace
                 .CurrentSolution
                 .AddProject(
-                ProjectInfo.Create(
-                    id,
-                    VersionStamp.Create(),
-                    "CorruptInput",
-                    "CorruptInput",
-                    LanguageNames.CSharp,
-                    compilationOptions: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
-                    metadataReferences: CSharpProjectLoader
-                        .RuntimeReferences()
-                        .Where(
-                        (reference MetadataReference) ->
-                        (reference as PortableExecutableReference)?.FilePath != healthy.FilePath
+                    ProjectInfo.Create(
+                        id,
+                        VersionStamp.Create(),
+                        "CorruptInput",
+                        "CorruptInput",
+                        LanguageNames.CSharp,
+                        compilationOptions: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+                        metadataReferences: CSharpProjectLoader
+                            .RuntimeReferences()
+                            .Where(
+                                (reference MetadataReference) ->
+                                (reference as PortableExecutableReference)?.FilePath != healthy.FilePath
+                            )
+                            .Concat([]MetadataReference{broken, healthy})
                     )
-                        .Concat([]MetadataReference{broken, healthy})
                 )
-            )
                 .GetProject(id)!!
             let images = Dictionary[string, PortableExecutableReference](StringComparer.Ordinal)
             let frozen = CSharpProjectLoader.SnapshotProjectGraph(
@@ -1277,12 +1283,12 @@ namespace Extra { internal class RootKeep { } }
         let contexts = project
             .Documents
             .Select(
-            (candidate LoadedDocument) -> TranslationContext(
-                project.Compilation,
-                candidate.SemanticModel,
-                candidate.FilePath
+                (candidate LoadedDocument) -> TranslationContext(
+                    project.Compilation,
+                    candidate.SemanticModel,
+                    candidate.FilePath
+                )
             )
-        )
             .ToArray()
         let translated = string.Join(
             Environment.NewLine,

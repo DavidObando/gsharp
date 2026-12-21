@@ -89,13 +89,13 @@ unsafe async func f(h Holder, b Bone) int32 {
             }
         )
             .Replace(
-            "LOCAL",
-            if parameter {
-                string.Empty
-            } else {
-                "var b = Bone{}"
-            }
-        )
+                "LOCAL",
+                if parameter {
+                    string.Empty
+                } else {
+                    "var b = Bone{}"
+                }
+            )
         let error = Assert.Single(GetDiagnostics(source), (d Diagnostic) -> d.IsError)
         Assert.Equal("GS0638", error.Id)
         Assert.Equal(source.LastIndexOf("Name", StringComparison.Ordinal), error.Location.Span.Start)

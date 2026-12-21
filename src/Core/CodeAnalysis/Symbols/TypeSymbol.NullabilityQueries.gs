@@ -532,9 +532,9 @@ open partial class TypeSymbol : Symbol {
             }
             if common.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 (
-                left.ReferenceNullability == ReferenceNullabilityKind.Platform ||
-                    right.ReferenceNullability == ReferenceNullabilityKind.Platform
-            ) {
+                    left.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        right.ReferenceNullability == ReferenceNullabilityKind.Platform
+                ) {
                 return PlatformTypeSymbol.Get(common)
             }
             return common
@@ -799,16 +799,16 @@ open partial class TypeSymbol : Symbol {
             }
             let restIsTuple = rest is TupleTypeSymbol ||
                 (
-                restShape is {IsGenericType: true} restGeneric &&
-                    (
-                    if restGeneric.IsGenericTypeDefinition {
-                        restGeneric
-                    } else {
-                        restGeneric.GetGenericTypeDefinition()
-                    }
-                ).FullName is {} restName &&
-                    restName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
-            )
+                    restShape is {IsGenericType: true} restGeneric &&
+                        (
+                            if restGeneric.IsGenericTypeDefinition {
+                                restGeneric
+                            } else {
+                                restGeneric.GetGenericTypeDefinition()
+                            }
+                        ).FullName is {} restName &&
+                        restName.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
+                )
             return if restIsTuple {
                 positions.RemoveAt(7).AddRange(rest.GetElementPositions())
             } else {

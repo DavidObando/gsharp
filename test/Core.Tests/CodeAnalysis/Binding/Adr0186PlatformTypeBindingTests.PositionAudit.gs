@@ -171,7 +171,8 @@ partial class Adr0186PlatformTypeBindingTests {
         Assert.Contains("may be nil", report.Message, StringComparison.Ordinal)
         Assert.Equal(
             "F",
-            world.Run("    let x Fns? = Ob.LiveFns()\n    Console.WriteLine(x?.F())", NullabilityMode.PlatformTypes)
+            world
+                .Run("    let x Fns? = Ob.LiveFns()\n    Console.WriteLine(x?.F())", NullabilityMode.PlatformTypes)
                 .Trim()
         )
     }

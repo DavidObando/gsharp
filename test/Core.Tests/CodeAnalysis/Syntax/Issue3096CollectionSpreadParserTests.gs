@@ -20,8 +20,8 @@ class Issue3096CollectionSpreadParserTests {
             "first",
             Assert
                 .IsType[NameExpressionSyntax](
-                Assert.IsType[SpreadElementExpressionSyntax](array.Elements!![1]).Expression
-            )
+                    Assert.IsType[SpreadElementExpressionSyntax](array.Elements!![1]).Expression
+                )
                 .IdentifierToken
                 .Text
         )
@@ -29,8 +29,8 @@ class Issue3096CollectionSpreadParserTests {
             "second",
             Assert
                 .IsType[NameExpressionSyntax](
-                Assert.IsType[SpreadElementExpressionSyntax](array.Elements!![2]).Expression
-            )
+                    Assert.IsType[SpreadElementExpressionSyntax](array.Elements!![2]).Expression
+                )
                 .IdentifierToken
                 .Text
         )

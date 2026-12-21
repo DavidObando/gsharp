@@ -203,7 +203,7 @@ internal shared class CallerInfo {
         location TextLocation,
         enclosingFunction FunctionSymbol?,
         parameters ImmutableArray[ParameterSymbol],
-        parameterSyntax[]ExpressionSyntax?,
+        parameterSyntax []ExpressionSyntax?,
         parameterOffset int32 = 0,
         receiverText string? = nil,
         receiverCallSyntax CallExpressionSyntax? = nil,
@@ -269,7 +269,7 @@ internal shared class CallerInfo {
     internal func ForClrCall(
         location TextLocation,
         enclosingFunction FunctionSymbol?,
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         sourceArguments SeparatedSyntaxList[ExpressionSyntax],
         parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
         receiverArgCount int32 = 0,
@@ -323,7 +323,7 @@ internal shared class CallerInfo {
     internal func ForPositionalClrCall(
         location TextLocation,
         enclosingFunction FunctionSymbol?,
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
         suppliedCount int32,
         receiverText string? = nil,
@@ -422,16 +422,16 @@ internal shared class CallerInfo {
         if attributes.HasCallerFilePath &&
             callerInfo.Location.Text != nil &&
             TryCreateStringArgument(
-            SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, currentPathMap.Value),
-            targetType
-        ) is {} filePathArgument {
+                SourcePathMapper.MapPath(callerInfo.Location.FileName ?? string.Empty, currentPathMap.Value),
+                targetType
+            ) is {} filePathArgument {
             return filePathArgument
         }
         if attributes.HasCallerMemberName &&
             TryCreateStringArgument(
-            GetCallerMemberName(callerInfo.EnclosingFunction),
-            targetType
-        ) is {} memberArgument {
+                GetCallerMemberName(callerInfo.EnclosingFunction),
+                targetType
+            ) is {} memberArgument {
             return memberArgument
         }
         if attributes.CallerArgumentExpressionParameterName is {} targetParameterName && !string.Equals(
@@ -556,11 +556,11 @@ internal shared class CallerInfo {
             out _
         ) &&
             ExpressionBinder.TryAdaptConstantInteger(
-            intLiteral,
-            targetType,
-            out var adaptedValue,
-            out var integerType
-        ) {
+                intLiteral,
+                targetType,
+                out var adaptedValue,
+                out var integerType
+            ) {
             let adapted = BoundLiteralExpression(nil, adaptedValue, integerType)
             return if object.ReferenceEquals(integerType, targetType) {
                 cast[BoundExpression](adapted)

@@ -26,10 +26,11 @@ internal class InterceptorLocations : CSharpSyntaxRewriter {
     }
 
     override func VisitAttribute(node AttributeSyntax) SyntaxNode? {
-        if SourceModel is {} model && model.GetSymbolInfo(node).Symbol is IMethodSymbol constructor &&
+        if SourceModel is {} model &&
+            model.GetSymbolInfo(node).Symbol is IMethodSymbol constructor &&
             constructor
-            .ContainingType
-            .ToDisplayString() == "System.Runtime.CompilerServices.InterceptsLocationAttribute" {
+                .ContainingType
+                .ToDisplayString() == "System.Runtime.CompilerServices.InterceptsLocationAttribute" {
             let arguments = node.ArgumentList?.Arguments
             if arguments is {} args && args.Count == 2 && model.GetConstantValue(args[0].Expression) is {
                 HasValue: true,

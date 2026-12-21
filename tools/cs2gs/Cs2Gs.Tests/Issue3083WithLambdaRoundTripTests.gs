@@ -71,11 +71,12 @@ class Issue3083WithLambdaRoundTripTests {
         let app = Assert.Single(result.Apps)
         let emitted = string.Join(
             Environment.NewLine,
-            Directory.GetFiles(
-                Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId)),
-                "*.gs",
-                SearchOption.AllDirectories
-            )
+            Directory
+                .GetFiles(
+                    Path.Combine(outputRoot, result.RunId, MigrationPipeline.SanitizeAppId(app.AppId)),
+                    "*.gs",
+                    SearchOption.AllDirectories
+                )
                 .Select(File.ReadAllText)
         )
         // ADR-0179 phase 7b: the gsfmt post-pass wraps this call. The shape of

@@ -13,12 +13,14 @@ class Issue5041BoundedDriverTests {
     func CanonicalEnumReadersPreserveOutputsAndParticipateInBodyWorkers() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let functions = string.Concat(
-            Enumerable.Range(0, 32).Select(
-                (index int32) -> "func Classify$index(text string) Token {\nswitch text {\n" + string.Concat(
-                    Enumerable.Range(0, 32).Select((arm int32) -> "case \"word$arm\" { return Token.Word }\n")
-                ) +
-                    "default { return Token.Other }\n}\n}\n"
-            )
+            Enumerable
+                .Range(0, 32)
+                .Select(
+                    (index int32) -> "func Classify$index(text string) Token {\nswitch text {\n" + string.Concat(
+                        Enumerable.Range(0, 32).Select((arm int32) -> "case \"word$arm\" { return Token.Word }\n")
+                    ) +
+                        "default { return Token.Other }\n}\n}\n"
+                )
         )
         let source = "package ScalarWorkers\nimport System\nenum Token { Word, Other }\n" + functions + `func Rank(token Token) int32 -> switch token { case Token.Word, Token.Other: 7 default: 0 }
 func Main() {
@@ -34,9 +36,9 @@ func Main() {
         try {
             Environment.SetEnvironmentVariable("GSHARP_WORKER_GRANT", nil)
             Environment.SetEnvironmentVariable("GSHARP_MEASURE_PHASES", report)
-            var implementation[]uint8 = Array.Empty[uint8]()
-            var referenceImage[]uint8 = Array.Empty[uint8]()
-            var pdb[]uint8 = Array.Empty[uint8]()
+            var implementation []uint8 = Array.Empty[uint8]()
+            var referenceImage []uint8 = Array.Empty[uint8]()
+            var pdb []uint8 = Array.Empty[uint8]()
             for workers in[]int32{1, 2, 4, 8, 4, 2} {
                 let dll = fixture.Compile(
                     source,
@@ -79,12 +81,14 @@ func Main() {
     func EveryBodyIsClassifiedAfterAllOwnersAreCollected(declaredTypes bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let pure = string.Concat(
-            Enumerable.Range(0, 8).Select(
-                (i int32) -> "func Pure$i(x int32) int32 {\nlet n0 = x + 1\n" + string.Concat(
-                    Enumerable.Range(1, 32).Select((n int32) -> "let n$n = n${n - 1} + $n\n")
-                ) +
-                    "return n31\n}\n"
-            )
+            Enumerable
+                .Range(0, 8)
+                .Select(
+                    (i int32) -> "func Pure$i(x int32) int32 {\nlet n0 = x + 1\n" + string.Concat(
+                        Enumerable.Range(1, 32).Select((n int32) -> "let n$n = n${n - 1} + $n\n")
+                    ) +
+                        "return n31\n}\n"
+                )
         )
         const dependent = `func Anon(x int32) int32 {
     let value = object { let Value = x + 1 }
@@ -112,7 +116,7 @@ func Closure(x int32) int32 {
         let previous = Environment.GetEnvironmentVariable("GSHARP_MEASURE_PHASES")
         try {
             Environment.SetEnvironmentVariable("GSHARP_MEASURE_PHASES", report)
-            var baseline[]uint8 = Array.Empty[uint8]()
+            var baseline []uint8 = Array.Empty[uint8]()
             for workers in[]int32{1, 2, 4, 8} {
                 let dll = fixture.Compile(
                     source,
@@ -152,8 +156,8 @@ func Closure(x int32) int32 {
         File.WriteAllText(second, "package Implicit\nfunc Second(x int32) int32 -> x + 2")
         File.WriteAllText(third, "package Implicit\nfunc Third(x int32) int32 -> x + 3")
         File.WriteAllText(fourth, "package Implicit\nfunc Fourth(x int32) int32 -> x + 4")
-        var baseline[]uint8 = Array.Empty[uint8]()
-        var baselinePdb[]uint8 = Array.Empty[uint8]()
+        var baseline []uint8 = Array.Empty[uint8]()
+        var baselinePdb []uint8 = Array.Empty[uint8]()
         for workers in[]int32{1, 2, 4, 8} {
             let start = ProcessStartInfo("dotnet"){
                 UseShellExecute = false,
@@ -229,7 +233,7 @@ namespace Foreign { public static class Api { public static string Read() => "ok
             primitiveBodies
         for mode in[]string{"oblivious", "platform-types"} {
             var expected string? = nil
-            var image[]uint8 = Array.Empty[uint8]()
+            var image []uint8 = Array.Empty[uint8]()
             for workers in[]int32{1, 2, 4, 8} {
                 let (code, diagnostics) = fixture.TryCompile(
                     source,
@@ -264,21 +268,23 @@ namespace Foreign { public static class Api { public static string Read() => "ok
         let sources = Enumerable
             .Range(0, 16)
             .Select(
-            (file int32) -> {
-                let path = Path.Combine(fixture.Directory, "part-$file.gs")
-                File.WriteAllText(
-                    path,
-                    "package Parallel\n" + string.Concat(
-                        Enumerable.Range(0, 32).Select(
-                            (
-                                member int32
-                            ) -> "func F${file}_$member(x int32) int32 { let y = x + $member\nif y > 10 { return y }\nreturn x }\n"
+                (file int32) -> {
+                    let path = Path.Combine(fixture.Directory, "part-$file.gs")
+                    File.WriteAllText(
+                        path,
+                        "package Parallel\n" + string.Concat(
+                            Enumerable
+                                .Range(0, 32)
+                                .Select(
+                                    (
+                                        member int32
+                                    ) -> "func F${file}_$member(x int32) int32 { let y = x + $member\nif y > 10 { return y }\nreturn x }\n"
+                                )
                         )
                     )
-                )
-                return path
-            }
-        )
+                    return path
+                }
+            )
             .ToArray()
         let partial = Path.Combine(fixture.Directory, "partial.gs")
         File.WriteAllText(partial, `package Parallel
@@ -353,9 +359,9 @@ async func Main() {
         try {
             Environment.SetEnvironmentVariable("GSHARP_WORKER_GRANT", nil)
             Environment.SetEnvironmentVariable("GSHARP_MEASURE_PHASES", report)
-            var implementation[]uint8 = Array.Empty[uint8]()
-            var referenceImage[]uint8 = Array.Empty[uint8]()
-            var pdb[]uint8 = Array.Empty[uint8]()
+            var implementation []uint8 = Array.Empty[uint8]()
+            var referenceImage []uint8 = Array.Empty[uint8]()
+            var pdb []uint8 = Array.Empty[uint8]()
             for workers in[]int32{1, 2, 4, 8, 8, 4, 2} {
                 let options = []string{
                     "/deterministic+",

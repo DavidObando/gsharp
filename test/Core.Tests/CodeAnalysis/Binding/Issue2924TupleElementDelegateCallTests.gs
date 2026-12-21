@@ -24,9 +24,9 @@ let handler (int32) -> int32 = (value int32) -> value + 1
 let t = (handler, 0)
 t.0(1)`)
         Assert.Empty(tree.Diagnostics)
-        let call = Walk(tree.Root).OfType[CallExpressionSyntax]().Single(
-            (expression CallExpressionSyntax) -> expression.Callee != nil
-        )
+        let call = Walk(tree.Root)
+            .OfType[CallExpressionSyntax]()
+            .Single((expression CallExpressionSyntax) -> expression.Callee != nil)
         let accessor = Assert.IsType[AccessorExpressionSyntax](call.Callee)
         Assert.Equal("t", Assert.IsType[NameExpressionSyntax](accessor.LeftPart).IdentifierToken.Text)
         Assert.Equal("0", Assert.IsType[NameExpressionSyntax](accessor.RightPart).IdentifierToken.Text)
@@ -62,9 +62,9 @@ let handler System.Action[int32] = (value int32) -> Console.WriteLine(value)
 let holder = Holder((handler, 0))
 holder.Value.0(1)`)
         Assert.Empty(tree.Diagnostics)
-        let call = Walk(tree.Root).OfType[CallExpressionSyntax]().Single(
-            (expression CallExpressionSyntax) -> expression.Callee != nil
-        )
+        let call = Walk(tree.Root)
+            .OfType[CallExpressionSyntax]()
+            .Single((expression CallExpressionSyntax) -> expression.Callee != nil)
         Assert.Equal("holder.Value.0", tree.Text.ToString(call.Callee!!.Span))
     }
 
@@ -93,9 +93,9 @@ holder.Value.0(1)`)
     func PointerMemberCurriedCall_ParsesAsReceiverWideIndirectCall() {
         let tree = SyntaxTree.Parse("package P\nq[0]->m(x)(y)")
         Assert.Empty(tree.Diagnostics)
-        let call = Walk(tree.Root).OfType[CallExpressionSyntax]().Single(
-            (expression CallExpressionSyntax) -> expression.Callee != nil
-        )
+        let call = Walk(tree.Root)
+            .OfType[CallExpressionSyntax]()
+            .Single((expression CallExpressionSyntax) -> expression.Callee != nil)
         Assert.Equal("q[0]->m(x)", tree.Text.ToString(call.Callee!!.Span))
     }
 

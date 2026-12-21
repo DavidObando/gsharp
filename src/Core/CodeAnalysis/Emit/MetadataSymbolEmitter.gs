@@ -815,12 +815,12 @@ internal class MetadataSymbolEmitter {
         let openRef = this.RequireWellKnownTypeReferenceByName(typeName)
         let typeArgCount = arity +
             (
-            if isVoid {
-                0
-            } else {
-                1
-            }
-        )
+                if isVoid {
+                    0
+                } else {
+                    1
+                }
+            )
         let gi = encoder.GenericInstantiation(openRef, typeArgCount, isValueType: false)
         for var i = 0; i < arity; i++ {
             this.EncodeType(gi.AddArgument(), fnType.ParameterTypes[i], applyRemaps)
@@ -1365,10 +1365,10 @@ internal class MetadataSymbolEmitter {
             return unwrapped is ConstructedMetadataTypeSymbol cmd &&
                 cmd.TypeArguments.Length == 1 &&
                 cmd
-                .Definition
-                .Module
-                .Set
-                .IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable)
+                    .Definition
+                    .Module
+                    .Set
+                    .IsWellKnown(cmd.Definition.Module, cmd.Definition.Handle, SpecialType.Nullable)
         }
 
         /// Tells whether [`type`](paramref) is a handle-backed `ref struct` (by-ref-like) type.

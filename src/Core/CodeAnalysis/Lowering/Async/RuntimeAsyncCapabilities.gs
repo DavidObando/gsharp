@@ -222,8 +222,8 @@ internal class RuntimeAsyncCapabilities {
                         if arity == 0 {
                             if paramType.FullName == "System.Threading.Tasks.Task" && IsVoid(method.ReturnType) {
                                 handleEntryPointTask = method
-                            } else if paramType.IsGenericType && paramType.GetGenericTypeDefinition()
-                                .FullName == "System.Threading.Tasks.Task`1" &&
+                            } else if paramType.IsGenericType &&
+                                paramType.GetGenericTypeDefinition().FullName == "System.Threading.Tasks.Task`1" &&
                                 paramType.GetGenericArguments().Length == 1 &&
                                 paramType.GetGenericArguments()[0].FullName == "System.Int32" &&
                                 method.ReturnType.FullName == "System.Int32" {

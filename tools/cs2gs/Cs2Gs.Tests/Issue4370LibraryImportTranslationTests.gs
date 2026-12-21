@@ -460,12 +460,12 @@ public static partial class Registry
             .Compilation
             .SyntaxTrees
             .Select(
-            (tree Microsoft.CodeAnalysis.SyntaxTree) -> LoadedDocument(
-                tree.FilePath,
-                tree,
-                project.Compilation.GetSemanticModel(tree)
+                (tree Microsoft.CodeAnalysis.SyntaxTree) -> LoadedDocument(
+                    tree.FilePath,
+                    tree,
+                    project.Compilation.GetSemanticModel(tree)
+                )
             )
-        )
             .ToList()
         let translator = CSharpToGSharpTranslator(
             translatedFilePaths: documents.Select((document LoadedDocument) -> document.FilePath).ToList()

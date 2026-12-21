@@ -173,10 +173,9 @@ func Main() {
                 } finally {
                     Console.SetOut(stdout)
                 }
-                let lines = captured.ToString().Split(
-                    []string{Environment.NewLine, "\n"},
-                    StringSplitOptions.RemoveEmptyEntries
-                )
+                let lines = captured
+                    .ToString()
+                    .Split([]string{Environment.NewLine, "\n"}, StringSplitOptions.RemoveEmptyEntries)
                 Assert.Contains("Entity", lines[0])
                 Assert.Equal("True", lines[1])
                 Assert.Equal("True", lines[2])

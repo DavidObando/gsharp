@@ -686,11 +686,11 @@ internal shared class BodyLocalDelta {
                 d.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanLength, out var lengthText) &&
                 int32.TryParse(startText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var receiverStart) &&
                 int32.TryParse(
-                lengthText,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var receiverLength
-            ) &&
+                    lengthText,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var receiverLength
+                ) &&
                 receiverStart >= 0 &&
                 receiverLength >= 0 {
                 if !spanMap.TryMapSpan(TextSpan(receiverStart, receiverLength), out var mappedReceiverSpan) {

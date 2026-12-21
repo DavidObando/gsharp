@@ -401,10 +401,13 @@ class GsStubRenderer {
                 structSymbol
                     .ImplementedClrInterfaces
                     .Where(
-                    (i TypeSymbol) -> !(
-                        structSymbol.IsData && DataEqualityMemberModel.ListsSelfEquatable(structSymbol, []TypeSymbol{i})
+                        (i TypeSymbol) -> !(
+                            structSymbol.IsData && DataEqualityMemberModel.ListsSelfEquatable(
+                                structSymbol,
+                                []TypeSymbol{i}
+                            )
+                        )
                     )
-                )
                     .Select((i TypeSymbol) -> speller.Spell(i))
             )
         }
@@ -671,9 +674,9 @@ class GsStubRenderer {
         if !HasDeclaredCopyConstructor(baseDefinition) {
             if recordTypes.Contains(baseDefinition) ||
                 (
-                copyConstructorTypes.Contains(baseDefinition) &&
-                    CopyConstructorAccessibility(baseDefinition) != Accessibility.Private
-            ) {
+                    copyConstructorTypes.Contains(baseDefinition) &&
+                        CopyConstructorAccessibility(baseDefinition) != Accessibility.Private
+                ) {
                 matches++
             }
         }
@@ -712,16 +715,16 @@ class GsStubRenderer {
             sb
                 .Append(" : base(")
                 .Append(
-                string.Join(
-                    ", ",
-                    baseInitializer.Arguments.Select(
-                        (argument GSharp.Core.CodeAnalysis.Binding.BoundExpression) -> "default(" + speller.Spell(
-                            argument.Type
-                        ) +
-                            ")"
+                    string.Join(
+                        ", ",
+                        baseInitializer.Arguments.Select(
+                            (argument GSharp.Core.CodeAnalysis.Binding.BoundExpression) -> "default(" + speller.Spell(
+                                argument.Type
+                            ) +
+                                ")"
+                        )
                     )
                 )
-            )
                 .Append(')')
         }
     }
@@ -1294,14 +1297,14 @@ class GsStubRenderer {
                 .SyntaxKind
                 .None ||
                 Microsoft
-                .CodeAnalysis
-                .CSharp
-                .SyntaxFacts
-                .GetContextualKeywordKind(name!!) != Microsoft
-                .CodeAnalysis
-                .CSharp
-                .SyntaxKind
-                .None
+                    .CodeAnalysis
+                    .CSharp
+                    .SyntaxFacts
+                    .GetContextualKeywordKind(name!!) != Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .SyntaxKind
+                    .None
         ) {
             "@$name"
         } else {

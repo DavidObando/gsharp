@@ -167,9 +167,9 @@ class Derived : GenericBase[IEnumerable[string?]] {
         prop ContractPath string -> libraryPath
 
         func RejectCSharp(source string) {
-            let references = TrustedPlatformAssemblies().Append(libraryPath).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Append(libraryPath)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 "Oracle",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -240,7 +240,8 @@ class Derived : GenericBase[IEnumerable[string?]] {
                     "Issue4480.Library",
                     []SyntaxTree{CSharpSyntaxTree.ParseText(Issue4480ImportedCallConversionTests.LibrarySource)},
                     references,
-                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithDeterministic(true)
+                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                        .WithDeterministic(true)
                         .WithNullableContextOptions(NullableContextOptions.Enable)
                 )
                 let path = Path.Combine(root, "Issue4480.Library.dll")

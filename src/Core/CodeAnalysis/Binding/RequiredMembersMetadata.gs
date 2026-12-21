@@ -84,9 +84,9 @@ internal shared class RequiredMembersMetadata {
                         (literal.StructType.IsClass && constructor != nil && constructor.GetParameters().Length > 0)
                 ) &&
                     BoundStructLiteralExpression.GetPrimaryMember(
-                    literal.StructType,
-                    initializer.MemberName
-                ) is {} primary &&
+                        literal.StructType,
+                        initializer.MemberName
+                    ) is {} primary &&
                     (initializer.Field == primary || initializer.Property == primary)
                 if consumesPrimary {
                     continue
@@ -150,10 +150,9 @@ internal shared class RequiredMembersMetadata {
             }
             hasContract = true
             let result = ImmutableArray.CreateBuilder[MemberInfo]()
-            for member in required.OrderBy((m MemberInfo) -> m.DeclaringType?.FullName, StringComparer.Ordinal).ThenBy(
-                (m MemberInfo) -> m.Name,
-                StringComparer.Ordinal
-            ) {
+            for member in required
+                .OrderBy((m MemberInfo) -> m.DeclaringType?.FullName, StringComparer.Ordinal)
+                .ThenBy((m MemberInfo) -> m.Name, StringComparer.Ordinal) {
                 if assignments.IsDefaultOrEmpty || !assignments.Any(
                     (assigned MemberInfo) -> Matches(member, assigned)
                 ) {
@@ -196,10 +195,10 @@ internal shared class RequiredMembersMetadata {
                     attribute.ConstructorArguments[0].Value is string name &&
                     name == RequiredFeature &&
                     !attribute.NamedArguments.Any(
-                    (argument CustomAttributeNamedArgument) -> argument.MemberName == "IsOptional" &&
-                        argument.TypedValue.Value is bool optional &&
-                        optional
-                ) {
+                        (argument CustomAttributeNamedArgument) -> argument.MemberName == "IsOptional" &&
+                            argument.TypedValue.Value is bool optional &&
+                            optional
+                    ) {
                     return true
                 }
             }
@@ -207,9 +206,9 @@ internal shared class RequiredMembersMetadata {
         return false
     }
 
-    private func HasAttribute(member MemberInfo, name string) bool -> member.GetCustomAttributesData().Any(
-        (attribute CustomAttributeData) -> attribute.AttributeType.FullName == name
-    )
+    private func HasAttribute(member MemberInfo, name string) bool -> member
+        .GetCustomAttributesData()
+        .Any((attribute CustomAttributeData) -> attribute.AttributeType.FullName == name)
 
     private func Matches(required MemberInfo, assigned MemberInfo) bool {
         if SameDefinition(required, assigned) {

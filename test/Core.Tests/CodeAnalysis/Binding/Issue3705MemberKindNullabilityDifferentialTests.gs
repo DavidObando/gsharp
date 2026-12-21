@@ -415,10 +415,8 @@ func Main() {
             )
             Assert.Equal(
                 []uint8{0},
-                ClrNullability.ReadNullableFlags(
-                    zeroConstrained.GetProperty("ObliviousZeroProperty")!!,
-                    zeroConstrained
-                )
+                ClrNullability
+                    .ReadNullableFlags(zeroConstrained.GetProperty("ObliviousZeroProperty")!!, zeroConstrained)
                     .ToArray()
             )
         } finally {
@@ -596,8 +594,8 @@ let probe = ObliviousNullAtRuntimeSurface().ObliviousField`)
 
     private data struct CompileResult(
         Success bool,
-        Diagnostics[]Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo,
-        PeBytes[]uint8
+        Diagnostics []Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo,
+        PeBytes []uint8
     ) : IEquatable[Issue3705MemberKindNullabilityDifferentialTests.CompileResult] { }
 
     private data struct DiagnosticInfo(Id string, Message string?) : IEquatable[
@@ -855,7 +853,7 @@ public class ObliviousNullAtRuntimeSurface
         /// Gets the signature-position kinds and receiver shapes under test. Each
         /// names a distinct reader inside the compiler; the invariant is that they
         /// all give the same answer for the same declaration.
-        private prop Kinds[]string -> []string{
+        private prop Kinds []string -> []string{
             "Field",
             "Property",
             "MethodReturn",
@@ -874,7 +872,7 @@ public class ObliviousNullAtRuntimeSurface
         /// Gets the annotation states. `ObliviousAbsent` and
         /// `ObliviousZero` are the two physical shapes of "unannotated"; #1354
         /// gives them the same answer and so must every kind.
-        private prop States[]string -> []string{"NonNull", "Nullable", "ObliviousAbsent", "ObliviousZero"}
+        private prop States []string -> []string{"NonNull", "Nullable", "ObliviousAbsent", "ObliviousZero"}
 
         /// Gets the differential matrix: signature-position path × annotation
         /// state. Both expectations — "does this bind as non-null?" and "what does
@@ -1041,11 +1039,11 @@ func Main() {
 
         private func Describe(result Issue3705MemberKindNullabilityDifferentialTests.CompileResult) string -> string
             .Join(
-            Environment.NewLine,
-            result.Diagnostics.Select(
-                (d Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo) -> d.Id + ": " + d.Message
+                Environment.NewLine,
+                result.Diagnostics.Select(
+                    (d Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo) -> d.Id + ": " + d.Message
+                )
             )
-        )
 
         private func CompileGSharp(source string, references ...string) Issue3705MemberKindNullabilityDifferentialTests
             .CompileResult {
@@ -1061,10 +1059,10 @@ func Main() {
                 emit
                     .Diagnostics
                     .Select(
-                    (
-                        d GSharp.Core.CodeAnalysis.Diagnostic
-                    ) -> Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo(d.Id, d.Message)
-                )
+                        (
+                            d GSharp.Core.CodeAnalysis.Diagnostic
+                        ) -> Issue3705MemberKindNullabilityDifferentialTests.DiagnosticInfo(d.Id, d.Message)
+                    )
                     .ToArray(),
                 if emit.Success {
                     output.ToArray()
@@ -1104,7 +1102,7 @@ func Main() {
                 let captured = StringWriter()
                 Console.SetOut(captured)
                 try {
-                    let arguments[]?object? = if entry!!.GetParameters().Length == 0 {
+                    let arguments []?object? = if entry!!.GetParameters().Length == 0 {
                         default([]?object?)
                     } else {
                         []object? {Array.Empty[string]()}
@@ -1124,9 +1122,8 @@ func Main() {
                 (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                     Array.Empty[string]()
             )
-                .Where(File.Exists).Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+                .Where(File.Exists)
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []Microsoft

@@ -101,7 +101,8 @@ internal shared class StructLayoutBinder {
         if attributes.IsDefaultOrEmpty {
             return
         }
-        let fieldAttributes = attributes.Where((a BoundAttribute) -> a.Target == AttributeTargetKind.Field)
+        let fieldAttributes = attributes
+            .Where((a BoundAttribute) -> a.Target == AttributeTargetKind.Field)
             .ToImmutableArray()
         if field == nil {
             for attribute in fieldAttributes {
@@ -239,12 +240,12 @@ internal shared class StructLayoutBinder {
         if type is StructSymbol structType {
             return !structType.IsClass &&
                 (
-                (
-                    MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
-                        TryGetClrStorageSize(structClr, out size)
-                ) ||
-                    StructValue.TryGetStorageSize(structType, out size)
-            )
+                    (
+                        MetadataTypeSymbolQueries.TryGetLegacyClrType(structType, out var structClr) &&
+                            TryGetClrStorageSize(structClr, out size)
+                    ) ||
+                        StructValue.TryGetStorageSize(structType, out size)
+                )
         }
         // ADR-0209 sections 8 and 15: Marshal.SizeOf fails on MLC-loaded imported types, so
         // handle-backed imported types keep the same false result until PR 6 symbolic layout.

@@ -347,10 +347,9 @@ async func collect() {
 
 collect().Wait()`
         Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(Source, []string{"T"}, 1)
-        let migrated = Source.Replace("values[T]", "values[T struct]").Replace(
-            "values[string]",
-            "referenceValues[string]"
-        ) +
+        let migrated = Source
+            .Replace("values[T]", "values[T struct]")
+            .Replace("values[string]", "referenceValues[string]") +
             `
 async func referenceValues[T class?](value T) async sequence[T?] {
     await using let resource = Resource{}
@@ -379,10 +378,9 @@ func empty[T]() sequence[T?] { yield nil }
 for value in empty[int32]() { Console.WriteLine(intText(value)) }
 for value in empty[string]() { Console.WriteLine(stringText(value)) }`
         Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(Source, []string{"T"}, 1)
-        let migrated = Source.Replace("empty[T]", "empty[T struct]").Replace(
-            "empty[string]",
-            "referenceEmpty[string]"
-        ) +
+        let migrated = Source
+            .Replace("empty[T]", "empty[T struct]")
+            .Replace("empty[string]", "referenceEmpty[string]") +
             "\nfunc referenceEmpty[T class?]() sequence[T?] { yield nil }"
         AssertEmittedProgram(migrated, `nil
 nil
@@ -692,19 +690,19 @@ func relay[U](u U) { let values = opt(u) }`
         }
 
         private func AssertDeclaredMethods(
-            types[]Type,
+            types []Type,
             valueMethodName string,
             referenceMethodName string,
             openReturnType Type
         ) {
             let methods = types
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
-                    )
-                }
-            )
+                    func (type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
+                        )
+                    }
+                )
                 .Where((method MethodInfo) -> method.Name == valueMethodName || method.Name == referenceMethodName)
                 .ToArray()
             Assert.Equal(2, methods.Length)
@@ -730,16 +728,17 @@ func relay[U](u U) { let values = opt(u) }`
             AssertNullableGenericParameter(valueMethod.ReturnType.GetGenericArguments()[0])
         }
 
-        private func AssertSpecializedIteratorInterfaces(types[]Type, openInterface Type) {
+        private func AssertSpecializedIteratorInterfaces(types []Type, openInterface Type) {
             let elements = types
                 .SelectMany(
-                func (type Type) IEnumerable[Type] {
-                    return type.GetInterfaces()
-                }
-            )
+                    func (type Type) IEnumerable[Type] {
+                        return type.GetInterfaces()
+                    }
+                )
                 .Where(
-                ($interface Type) -> $interface.IsGenericType && $interface.GetGenericTypeDefinition() == openInterface
-            )
+                    ($interface Type) -> $interface.IsGenericType &&
+                        $interface.GetGenericTypeDefinition() == openInterface
+                )
                 .Select(($interface Type) -> $interface.GetGenericArguments()[0])
                 .ToArray()
             Assert.Contains(elements, (element Type) -> element.IsGenericParameter)

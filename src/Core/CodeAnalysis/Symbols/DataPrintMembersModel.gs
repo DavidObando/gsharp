@@ -260,10 +260,10 @@ internal shared class DataPrintMembersModel {
             if (
                 ImportedAssemblySemantics.TryGetTypeSemantics(currentDef, out var semantics) ||
                     ImportedAssemblySemantics.TryDetectCSharpRecordSemantics(
-                    currentDef,
-                    out semantics,
-                    allowGenericDefinition: isConstructed
-                )
+                        currentDef,
+                        out semantics,
+                        allowGenericDefinition: isConstructed
+                    )
             ) &&
                 semantics.IsData {
                 return true
@@ -412,23 +412,19 @@ internal shared class DataPrintMembersModel {
                 property.Type is PointerTypeSymbol or
                 FunctionPointerTypeSymbol ||
                 (
-                property.Declaration == nil &&
-                    property.BackingField is {} backingField &&
-                    (
-                    !property.OwnsBackingField(owner) || owner.Fields.Any(
-                        (field FieldSymbol) -> field.Accessibility == Accessibility.Public && object.ReferenceEquals(
-                            field,
-                            backingField
+                    property.Declaration == nil &&
+                        property.BackingField is {} backingField &&
+                        (
+                            !property.OwnsBackingField(owner) || owner.Fields.Any(
+                                (field FieldSymbol) -> field.Accessibility == Accessibility.Public &&
+                                    object.ReferenceEquals(field, backingField)
+                            ) ||
+                                declaredFields.Any(
+                                    (field FieldSymbol) -> field.Accessibility == Accessibility.Public &&
+                                        object.ReferenceEquals(field, backingField)
+                                )
                         )
-                    ) ||
-                        declaredFields.Any(
-                        (field FieldSymbol) -> field.Accessibility == Accessibility.Public && object.ReferenceEquals(
-                            field,
-                            backingField
-                        )
-                    )
-                )
-            ) {
+                ) {
                 continue
             }
             members.Add(
@@ -446,30 +442,30 @@ internal shared class DataPrintMembersModel {
         // a position is only comparable within one file.
         return members
             .Select(
-            (entry(File string, Position int32, Group int32, Member PrintableMember), index int32) -> (
-                entry.File,
-                entry.Position,
-                entry.Group,
-                Index: index,
-                entry.Member
+                (entry(File string, Position int32, Group int32, Member PrintableMember), index int32) -> (
+                    entry.File,
+                    entry.Position,
+                    entry.Group,
+                    Index: index,
+                    entry.Member
+                )
             )
-        )
             .OrderBy(
-            (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item1,
-            StringComparer.Ordinal
-        )
+                (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item1,
+                StringComparer.Ordinal
+            )
             .ThenBy(
-            (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item2
-        )
+                (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item2
+            )
             .ThenBy(
-            (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item3
-        )
+                (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item3
+            )
             .ThenBy(
-            (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item4
-        )
+                (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item4
+            )
             .Select(
-            (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item5
-        )
+                (entry(File string, Position int32, Group int32, Index int32, Member PrintableMember)) -> entry.Item5
+            )
             .ToImmutableArray()
     }
 

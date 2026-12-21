@@ -405,13 +405,13 @@ System.IndexOutOfRangeException`)
             additionalReferences IReadOnlyList[string]? = nil
         ) IlVerifyResult -> IlVerifyResult
             .Incomplete(
-            1,
-            "System.IndexOutOfRangeException",
-            []IlVerifyError{
-                IlVerifyError("StackUnexpected", "Program::Recovered()", IlVerifyStageTests.ErrorLine("Recovered"))
-            },
-            []string{"[App]Program.Crash"}
-        )
+                1,
+                "System.IndexOutOfRangeException",
+                []IlVerifyError{
+                    IlVerifyError("StackUnexpected", "Program::Recovered()", IlVerifyStageTests.ErrorLine("Recovered"))
+                },
+                []string{"[App]Program.Crash"}
+            )
     }
 
     private class ScriptedIlVerifyRunner : IlVerifyRunner {

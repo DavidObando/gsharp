@@ -210,20 +210,21 @@ internal class ClosureEmitter {
                 literal.Function.LocalDeclaration != nil && literal.Function.HasNonGenericLexicalOwner
             ) ||
                 (
-                (literal.ClosedFirstArgument != nil || literal.CanonicalAdapterKey != nil) &&
-                    !literal.Function.IsGeneric &&
-                    (
-                    literal.Function.LexicalEnclosingType is StructSymbol ||
-                        literal.Function.LexicalEnclosingType is InterfaceSymbol
+                    (literal.ClosedFirstArgument != nil || literal.CanonicalAdapterKey != nil) &&
+                        !literal.Function.IsGeneric &&
+                        (
+                            literal.Function.LexicalEnclosingType is StructSymbol ||
+                                literal.Function.LexicalEnclosingType is InterfaceSymbol
+                        )
                 )
-            )
             if canHostAsStaticNested &&
                 literal.CapturedVariables.IsEmpty &&
                 literal.Function.LexicalEnclosingType is {} localEnclosing {
                 // Keep direct generic MethodDef/MethodSpec identity while sharing the
                 // lexical type's accessibility domain. No delegate or host instance.
                 let host = StructSymbol(
-                    name: "<local_host_" + Interlocked.Increment(&this.Counter).ToString(CultureInfo.InvariantCulture) +
+                    name: "<local_host_" +
+                        Interlocked.Increment(&this.Counter).ToString(CultureInfo.InvariantCulture) +
                         ">",
                     fields: ImmutableArray[FieldSymbol].Empty,
                     accessibility: Accessibility.Internal,
@@ -322,15 +323,18 @@ internal class ClosureEmitter {
                 if !literal.Function.IsAsyncOrSuspending &&
                     literal.Function.ReturnRefKind == RefKind.None &&
                     literal
-                    .Function
-                    .Parameters
-                    .All((p ParameterSymbol) -> p.RefKind == RefKind.None && p.Type is not ByRefTypeSymbol) &&
+                        .Function
+                        .Parameters
+                        .All((p ParameterSymbol) -> p.RefKind == RefKind.None && p.Type is not ByRefTypeSymbol) &&
                     this.slotPlanner.LambdaTargetDelegateTypes.TryGetValue(literal, out var recordedTarget) &&
                     CanEncodeCachedDelegateFieldType(recordedTarget) {
                     cachedDelegateType = recordedTarget
                 }
-                let hostName = "<lambda_host_" + literal.Function.Name + "_" + Interlocked.Increment(&this.Counter)
-                    .ToString(CultureInfo.InvariantCulture) + ">"
+                let hostName = "<lambda_host_" +
+                    literal.Function.Name +
+                    "_" +
+                    Interlocked.Increment(&this.Counter).ToString(CultureInfo.InvariantCulture) +
+                    ">"
                 let hostInfo = this.SynthesizeDisplayClass(
                     hostName,
                     ImmutableArray[VariableSymbol].Empty,
@@ -363,10 +367,11 @@ internal class ClosureEmitter {
             // sets it and keeps using the default closure branch below,
             // dispatched through its delegate value instead of a direct call.
             if literal.Function.LocalDeclaration != nil && literal.CapturedVariables.Length > 0 {
-                let genericClosureName = "<closure_" + literal.Function.Name + "_" + Interlocked.Increment(
-                    &this.Counter
-                )
-                    .ToString(CultureInfo.InvariantCulture) + ">"
+                let genericClosureName = "<closure_" +
+                    literal.Function.Name +
+                    "_" +
+                    Interlocked.Increment(&this.Counter).ToString(CultureInfo.InvariantCulture) +
+                    ">"
                 let requiredTypeParameters = if literal.Function.LexicalEnclosingType is {} genericOwner {
                     CollectOwnerTypeParameters(genericOwner)
                 } else {
@@ -397,9 +402,10 @@ internal class ClosureEmitter {
                 }
                 continue
             }
-            let closureName = "<closure_" + literal.Function.Name + "_" + Interlocked.Increment(&this.Counter).ToString(
-                CultureInfo.InvariantCulture
-            ) +
+            let closureName = "<closure_" +
+                literal.Function.Name +
+                "_" +
+                Interlocked.Increment(&this.Counter).ToString(CultureInfo.InvariantCulture) +
                 ">"
             let requiredClosureTypeParameters = if literal.Function.LexicalEnclosingType is {} owner {
                 CollectOwnerTypeParameters(owner)
@@ -765,8 +771,10 @@ internal class ClosureEmitter {
         var origTPs = SynthesizedClosureReifier
             .CollectOrdered(metadataTypeParameters)
             .Where(
-            (tp TypeParameterSymbol) -> excludedTypeParameters.IsDefaultOrEmpty || !excludedTypeParameters.Contains(tp)
-        )
+                (tp TypeParameterSymbol) -> excludedTypeParameters.IsDefaultOrEmpty || !excludedTypeParameters.Contains(
+                    tp
+                )
+            )
             .ToImmutableArray()
         if !requiredTypeParameters.IsDefaultOrEmpty {
             let seeded = ImmutableArray.CreateBuilder[TypeParameterSymbol](
@@ -1034,13 +1042,14 @@ internal class ClosureEmitter {
         }
 
         private func CollectOwnerTypeParameters(owner TypeSymbol) ImmutableArray[TypeParameterSymbol] -> StructSymbol
-            .CollectEnclosingTypeParameters(owner).AddRange(
-            switch owner {
-                case enclosingStruct is StructSymbol: (enclosingStruct.Definition ?? enclosingStruct).TypeParameters
-                case enclosingInterface is InterfaceSymbol: enclosingInterface.Definition!!.TypeParameters
-                default: ImmutableArray[TypeParameterSymbol].Empty
-            }
-        )
+            .CollectEnclosingTypeParameters(owner)
+            .AddRange(
+                switch owner {
+                    case enclosingStruct is StructSymbol: (enclosingStruct.Definition ?? enclosingStruct).TypeParameters
+                    case enclosingInterface is InterfaceSymbol: enclosingInterface.Definition!!.TypeParameters
+                    default: ImmutableArray[TypeParameterSymbol].Empty
+                }
+            )
 
         private func CanEncodeCachedDelegateFieldType(type TypeSymbol?) bool {
             if type == nil {

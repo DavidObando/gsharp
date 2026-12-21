@@ -138,9 +138,9 @@ open class Adr0212InheritedMemberTests {
 
     @Fact
     func ImportedInterface_BaseMembersAreReadAtTheReceiversArguments() {
-        let enumerator = Query("PIList", "GetEnumerator").OfType[ImportedFunctionSymbol]().First(
-            (f ImportedFunctionSymbol) -> f.Method.DeclaringType!!.IsGenericType
-        )
+        let enumerator = Query("PIList", "GetEnumerator")
+            .OfType[ImportedFunctionSymbol]()
+            .First((f ImportedFunctionSymbol) -> f.Method.DeclaringType!!.IsGenericType)
         Assert.Contains("[string]", SymbolDisplay.ToTypeDisplayString(enumerator.Type), StringComparison.Ordinal)
     }
 
@@ -268,9 +268,9 @@ open class Adr0212InheritedMemberTests {
         Assert.Equal("IBase", Assert.Single(Query("PTSubIface", "Hello")).ContainingType!!.Name)
         Assert.Single(Query("PTCounted", "Count"))
         Assert.Single(Query("PTCounted", "Add"))
-        let maybeEnumerator = Query("PTIMaybes", "GetEnumerator").OfType[ImportedFunctionSymbol]().First(
-            (f ImportedFunctionSymbol) -> f.Method.DeclaringType!!.IsGenericType
-        )
+        let maybeEnumerator = Query("PTIMaybes", "GetEnumerator")
+            .OfType[ImportedFunctionSymbol]()
+            .First((f ImportedFunctionSymbol) -> f.Method.DeclaringType!!.IsGenericType)
         Assert.Contains("[string?]", SymbolDisplay.ToTypeDisplayString(maybeEnumerator.Type), StringComparison.Ordinal)
         let boxValue = cast[PropertySymbol](Assert.Single(Query("PTBox", "Value")))
         Assert.Equal(TypeSymbol.String, boxValue.Type)
@@ -790,23 +790,23 @@ func UseTypeParameters[
             return ModelOf().LookupMembers(Position(marker), ReceiverOf(marker), name)
         }
 
-        private func Names(members ImmutableArray[Symbol])[]string {
+        private func Names(members ImmutableArray[Symbol]) []string {
             return members.Select((m Symbol) -> m.Name + "@" + m.GetType().Name).ToArray()
         }
 
         // The extensions in scope depend on the element type (a constraint such as IEquatable), not on the
         // collection; the built-in members do not.
-        private func OwnMembers(members ImmutableArray[Symbol])[]string {
+        private func OwnMembers(members ImmutableArray[Symbol]) []string {
             return members
                 .Where(
-                (m Symbol) -> !(m is FunctionSymbol{IsExtension: true}) &&
-                    !(
-                    m is ImportedFunctionSymbol imported && imported.Method.IsDefined(
-                        typeof(System.Runtime.CompilerServices.ExtensionAttribute),
-                        false
-                    )
+                    (m Symbol) -> !(m is FunctionSymbol{IsExtension: true}) &&
+                        !(
+                            m is ImportedFunctionSymbol imported && imported.Method.IsDefined(
+                                typeof(System.Runtime.CompilerServices.ExtensionAttribute),
+                                false
+                            )
+                        )
                 )
-            )
                 .Select((m Symbol) -> m.Name + "@" + m.GetType().Name)
                 .ToArray()
         }

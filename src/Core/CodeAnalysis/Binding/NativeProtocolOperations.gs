@@ -256,19 +256,19 @@ internal class NativeProtocolOperations {
                 if query.IsPayloadRecovery {
                     if !NativeProtocolSafety.ContainsSavedProtocol(query.Target) &&
                         (
-                        registry.ProtocolEntries.Any(
-                            (entry NativeProtocolEntryPlan) -> entry.Protocols.Contains(query.Source) &&
-                                NativeProtocolSafety.ContainsSavedProtocol(entry.SourceType) &&
-                                Conversion.ClassifyNonStructural(entry.SourceType, query.Target).Exists
-                        ) ||
-                            registry.ImportedProtocolEntries.Any(
-                            (entry ImportedNativeProtocolEntry) ->
-                            entry.Decisions.TryGetValue(query.Source, out var decision) &&
-                                decision.Positive &&
-                                NativeProtocolSafety.ContainsSavedProtocol(entry.SourceType) &&
-                                Conversion.ClassifyNonStructural(entry.SourceType, query.Target).Exists
-                        )
-                    ) {
+                            registry.ProtocolEntries.Any(
+                                (entry NativeProtocolEntryPlan) -> entry.Protocols.Contains(query.Source) &&
+                                    NativeProtocolSafety.ContainsSavedProtocol(entry.SourceType) &&
+                                    Conversion.ClassifyNonStructural(entry.SourceType, query.Target).Exists
+                            ) ||
+                                registry.ImportedProtocolEntries.Any(
+                                    (entry ImportedNativeProtocolEntry) ->
+                                    entry.Decisions.TryGetValue(query.Source, out var decision) &&
+                                        decision.Positive &&
+                                        NativeProtocolSafety.ContainsSavedProtocol(entry.SourceType) &&
+                                        Conversion.ClassifyNonStructural(entry.SourceType, query.Target).Exists
+                                )
+                        ) {
                         diagnostics.ReportNativeProtocol(
                             query.Location,
                             "native payload recovery cannot erase saved-storage restrictions through object or nominal targets"
@@ -323,9 +323,9 @@ internal class NativeProtocolOperations {
                 .ProtocolOperations
                 .Values
                 .OrderBy(
-                (item NativeProtocolOperations) -> item.Protocol.ToDisplayString(DisplayFormat.FullyQualified),
-                StringComparer.Ordinal
-            ) {
+                    (item NativeProtocolOperations) -> item.Protocol.ToDisplayString(DisplayFormat.FullyQualified),
+                    StringComparer.Ordinal
+                ) {
                 for method in[]FunctionSymbol{operations.Validate, operations.Payload, operations.Present} {
                     let statements = ImmutableArray.CreateBuilder[BoundStatement]()
                     let value = BoundVariableExpression(nil, method.Parameters[0])

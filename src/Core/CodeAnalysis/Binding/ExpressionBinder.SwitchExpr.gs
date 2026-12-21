@@ -303,26 +303,27 @@ internal partial class ExpressionBinder {
         let unmatchedExit = CaptureExpressionNarrowingFrames(recordSiblingCount: false)
         let includeUnmatched = !hasDefault && !ExhaustivenessAnalyzer.CoversAllVariants(
             switchType,
-            boundArmBuilders.Where(
-                (
-                    a(
-                        Syntax SwitchExpressionArmSyntax,
-                        Pattern BoundPattern?,
-                        Guard BoundExpression?,
-                        Result BoundExpression
-                    )
-                ) -> a.Guard == nil
-            )
+            boundArmBuilders
+                .Where(
+                    (
+                        a(
+                            Syntax SwitchExpressionArmSyntax,
+                            Pattern BoundPattern?,
+                            Guard BoundExpression?,
+                            Result BoundExpression
+                        )
+                    ) -> a.Guard == nil
+                )
                 .Select(
-                (
-                    a(
-                        Syntax SwitchExpressionArmSyntax,
-                        Pattern BoundPattern?,
-                        Guard BoundExpression?,
-                        Result BoundExpression
-                    )
-                ) -> a.Pattern
-            ),
+                    (
+                        a(
+                            Syntax SwitchExpressionArmSyntax,
+                            Pattern BoundPattern?,
+                            Guard BoundExpression?,
+                            Result BoundExpression
+                        )
+                    ) -> a.Pattern
+                ),
             $scope.GetDeclaredStructs(),
             $scope.ConsumerAssemblyName,
             CanAccessProtectedClrNestedType,
@@ -369,8 +370,9 @@ internal partial class ExpressionBinder {
             (arm BoundExpression) -> IsDeferredBranchyArgumentPlaceholder(arm, out _)
         ) &&
             armResults.All(
-            (arm BoundExpression) -> arm is not BoundErrorExpression || IsDeferredBranchyArgumentPlaceholder(arm, out _)
-        ) {
+                (arm BoundExpression) -> arm is not BoundErrorExpression ||
+                    IsDeferredBranchyArgumentPlaceholder(arm, out _)
+            ) {
             Diagnostics.TruncateTo(sourceNullableDiagnosticMark)
             Diagnostics.RestoreSuppressionsTo(suppressionMark)
             return BoundErrorExpression.ForDeferredBranchy(syntax, armResults)

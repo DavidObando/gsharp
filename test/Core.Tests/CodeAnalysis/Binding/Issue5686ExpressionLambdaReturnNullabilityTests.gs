@@ -619,9 +619,9 @@ func Run() int32 {
             snippet string,
             expectedSnippet string,
             expectedId string = "GS0155"
-        )[]object -> []object{name, Prelude + "\n" + snippet, expectedSnippet, expectedId}
+        ) []object -> []object{name, Prelude + "\n" + snippet, expectedSnippet, expectedId}
 
-        private func AcceptedRow(name string, snippet string)[]object -> []object{name, Prelude + "\n" + snippet}
+        private func AcceptedRow(name string, snippet string) []object -> []object{name, Prelude + "\n" + snippet}
 
         private let LibraryPath string = EmitLibrary()
 

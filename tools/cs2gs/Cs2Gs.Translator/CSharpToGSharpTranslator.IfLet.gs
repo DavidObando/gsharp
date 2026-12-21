@@ -68,9 +68,11 @@ partial class CSharpToGSharpTranslator {
             // the over-match bug this round fixes.
             if !bareNonNullPattern &&
                 (
-                this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(typeSyntax) ||
-                    this.IsVariableReferenceAnalyzerType(typeSyntax, out _)
-            ) {
+                    this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(
+                        typeSyntax
+                    ) ||
+                        this.IsVariableReferenceAnalyzerType(typeSyntax, out _)
+                ) {
                 return false
             }
             if !bareNonNullPattern {
@@ -201,11 +203,11 @@ partial class CSharpToGSharpTranslator {
             for var i = 0; i < clauses.Count; i++ {
                 if clauses[i] is not IsPatternExpressionSyntax candidatePattern ||
                     !TryExtractSingleTopLevelIfLetPattern(
-                    candidatePattern.Pattern,
-                    out var candidateType,
-                    out var candidateDesignation,
-                    out var candidateResidual
-                ) {
+                        candidatePattern.Pattern,
+                        out var candidateType,
+                        out var candidateDesignation,
+                        out var candidateResidual
+                    ) {
                     continue
                 }
                 if patternIndex >= 0 {
@@ -228,9 +230,11 @@ partial class CSharpToGSharpTranslator {
             // identical decline.
             if !bareNonNullPattern &&
                 (
-                this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(typeSyntax) ||
-                    this.IsVariableReferenceAnalyzerType(typeSyntax, out _)
-            ) {
+                    this.IsPlainAccessAnalyzerType(typeSyntax, out _) || this.IsConditionalAccessAnalyzerType(
+                        typeSyntax
+                    ) ||
+                        this.IsVariableReferenceAnalyzerType(typeSyntax, out _)
+                ) {
                 return false
             }
             if !bareNonNullPattern {
@@ -244,9 +248,9 @@ partial class CSharpToGSharpTranslator {
                 if prefix.Count == 0 &&
                     guards.Count == 0 &&
                     (
-                    IsTrivialPatternReceiver(isPattern!!.Expression) ||
-                        (residualPattern == nil && !targetSymbol.IsValueType)
-                ) {
+                        IsTrivialPatternReceiver(isPattern!!.Expression) ||
+                            (residualPattern == nil && !targetSymbol.IsValueType)
+                    ) {
                     return false
                 }
                 asTarget = this.MapTypeSyntax(typeSyntax)
@@ -279,22 +283,27 @@ partial class CSharpToGSharpTranslator {
             // A guard that itself hoists a spill would need a statement seam
             // ahead of the `if`, but the spill may read the binding — which is
             // only in scope inside the `if let`. Leave those to the general path.
-            if prefix.Concat(guards).Any(
-                ($guard ExpressionSyntax) -> ContainsSpillHoistingConstruct($guard, includeOutVarDeclarations: false)
-            ) ||
-                prefix
-                .SelectMany(
-                func (clause ExpressionSyntax) IEnumerable[SyntaxNode] {
-                    return clause.DescendantNodesAndSelf()
-                }
-            )
-                .OfType[SingleVariableDesignationSyntax]()
+            if prefix
+                .Concat(guards)
                 .Any(
-                (designationNode SingleVariableDesignationSyntax) -> this.context.GetDeclaredSymbol(
-                    designationNode
-                ) is ILocalSymbol prefixBinder &&
-                    ReadsSymbol(ifStatement.Statement, prefixBinder)
-            ) {
+                    ($guard ExpressionSyntax) -> ContainsSpillHoistingConstruct(
+                        $guard,
+                        includeOutVarDeclarations: false
+                    )
+                ) ||
+                prefix
+                    .SelectMany(
+                        func (clause ExpressionSyntax) IEnumerable[SyntaxNode] {
+                            return clause.DescendantNodesAndSelf()
+                        }
+                    )
+                    .OfType[SingleVariableDesignationSyntax]()
+                    .Any(
+                        (designationNode SingleVariableDesignationSyntax) -> this.context.GetDeclaredSymbol(
+                            designationNode
+                        ) is ILocalSymbol prefixBinder &&
+                            ReadsSymbol(ifStatement.Statement, prefixBinder)
+                    ) {
                 return false
             }
             // `if let` binds only for the then-branch, matching C#'s definite
@@ -532,11 +541,11 @@ partial class CSharpToGSharpTranslator {
             DecomposeConjunction(expression, out var leftmost, out var guards)
             if leftmost is not IsPatternExpressionSyntax isPattern ||
                 !TryExtractSingleTopLevelIfLetPattern(
-                isPattern.Pattern,
-                out var typeSyntax,
-                out var designation,
-                out var residualPattern
-            ) ||
+                    isPattern.Pattern,
+                    out var typeSyntax,
+                    out var designation,
+                    out var residualPattern
+                ) ||
                 this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder || this.IsLocalReassigned(
                 binder
             ) ||
@@ -702,25 +711,25 @@ partial class CSharpToGSharpTranslator {
             private func ContainsAssignmentNeedingBranchSeam(branch ExpressionSyntax) bool {
                 return branch
                     .DescendantNodesAndSelf(
-                    descendIntoChildren: (node SyntaxNode) -> !(
-                        (node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax)
-                    )
-                )
-                    .OfType[AssignmentExpressionSyntax]()
-                    .Where(
-                    (
-                        assignment AssignmentExpressionSyntax
-                    ) -> assignment.Parent is not InitializerExpressionSyntax initializer ||
-                        (
-                        !initializer.IsKind(SyntaxKind.ObjectInitializerExpression) && !initializer.IsKind(
-                            SyntaxKind.WithInitializerExpression
+                        descendIntoChildren: (node SyntaxNode) -> !(
+                            (node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax)
                         )
                     )
-                )
+                    .OfType[AssignmentExpressionSyntax]()
+                    .Where(
+                        (
+                            assignment AssignmentExpressionSyntax
+                        ) -> assignment.Parent is not InitializerExpressionSyntax initializer ||
+                            (
+                                !initializer.IsKind(SyntaxKind.ObjectInitializerExpression) && !initializer.IsKind(
+                                    SyntaxKind.WithInitializerExpression
+                                )
+                            )
+                    )
                     .Any(
-                    (assignment AssignmentExpressionSyntax) -> AssignmentRequiresStatementLowering(assignment) &&
-                        !IsInsideConditionalValueBranch(assignment, branch)
-                )
+                        (assignment AssignmentExpressionSyntax) -> AssignmentRequiresStatementLowering(assignment) &&
+                            !IsInsideConditionalValueBranch(assignment, branch)
+                    )
             }
 
             /// Splits a left-associative `&&` chain into its leftmost

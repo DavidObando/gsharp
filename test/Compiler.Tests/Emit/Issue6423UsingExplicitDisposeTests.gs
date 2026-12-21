@@ -697,7 +697,7 @@ func Run() {
             }
         }
 
-        private func InvokeGsc(args[]string)(ExitCode int32, Output string) {
+        private func InvokeGsc(args []string)(ExitCode int32, Output string) {
             using let compileOut = StringWriter()
             using let compileErr = StringWriter()
             let prevOut = Console.Out
@@ -725,12 +725,12 @@ func Run() {
             return stdout.ReplaceLineEndings(Environment.NewLine)
         }
 
-        private func RunDotnetCli(workingDir string, args[]string) {
+        private func RunDotnetCli(workingDir string, args []string) {
             let (exitCode, stdout, stderr) = RunProcess(workingDir, "dotnet", args, timeoutMs: 60_000)
             Assert.True(exitCode == 0, "dotnet failed ($exitCode):\n$stdout\n$stderr")
         }
 
-        private func RunProcess(workingDir string, fileName string, args[]string, timeoutMs int32)(
+        private func RunProcess(workingDir string, fileName string, args []string, timeoutMs int32)(
             ExitCode int32,
             Stdout string,
             Stderr string
@@ -762,7 +762,7 @@ func Run() {
             return (proc.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult())
         }
 
-        private func ReadMethodIlBytes(assemblyPath string, typeName string, methodName string)[]uint8 {
+        private func ReadMethodIlBytes(assemblyPath string, typeName string, methodName string) []uint8 {
             using let stream = File.OpenRead(assemblyPath)
             using let pe = PEReader(stream)
             let reader = pe.GetMetadataReader()
@@ -782,7 +782,7 @@ func Run() {
             throw InvalidOperationException("Method $typeName.$methodName not found in $assemblyPath")
         }
 
-        private func ContainsConstrainedOpcode(il[]uint8) bool {
+        private func ContainsConstrainedOpcode(il []uint8) bool {
             for var i = 0; i + 1 < il.Length; i++ {
                 if il[i] == 0xFE && il[i + 1] == 0x16 {
                     return true
@@ -791,7 +791,7 @@ func Run() {
             return false
         }
 
-        private func ContainsBoxOpcode(il[]uint8) bool {
+        private func ContainsBoxOpcode(il []uint8) bool {
             // Walk instructions safely enough to spot top-level 0x8C (`box`) opcode.
             // Specifically verify no `box` precedes `callvirt` in DisposeLocal, which has
             // only simple locals and no 4-byte token operands matching 0x8C accidentally
@@ -813,14 +813,14 @@ func Run() {
                         // initobj / unaligned / ldloc / ldloca / stloc (2 or 4 bytes; initobj is 4)
                         i = i +
                             (
-                            if op2 == 0x15 {
-                                4
-                            } else if op2 == 0x12 {
-                                1
-                            } else {
-                                2
-                            }
-                        )
+                                if op2 == 0x15 {
+                                    4
+                                } else if op2 == 0x12 {
+                                    1
+                                } else {
+                                    2
+                                }
+                            )
                     }
                     continue
                 }
@@ -893,7 +893,7 @@ func Run() {
             return false
         }
 
-        private func TrustedPlatformAssemblies()[]string {
+        private func TrustedPlatformAssemblies() []string {
             let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? ""
             return tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
         }
@@ -931,8 +931,8 @@ func Run() {
             for root in DotnetRootCandidates() {
                 let candidate = Path.Combine(root, exeName)
                 let sharedDir = Path.Combine(root, "shared", "Microsoft.NETCore.App")
-                if File.Exists(candidate) && Directory.Exists(sharedDir) && Directory.GetDirectories(sharedDir, "11.*")
-                    .Length > 0 {
+                if File.Exists(candidate) && Directory.Exists(sharedDir) &&
+                    Directory.GetDirectories(sharedDir, "11.*").Length > 0 {
                     return candidate
                 }
             }
@@ -945,7 +945,7 @@ func Run() {
             return "dotnet"
         }
 
-        private func LocateNet11ReferencePaths()[]string {
+        private func LocateNet11ReferencePaths() []string {
             for root in DotnetRootCandidates() {
                 let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
                 if !Directory.Exists(packRoot) {

@@ -420,7 +420,7 @@ shared class HotReloadAgent {
     /// @param assembly The updated assembly.
     /// @param tokens TypeDef tokens in update order.
     /// @returns The resolved types, in the same order.
-    private func ResolveUpdatedTypes(assembly Assembly, tokens ImmutableArray[int32])[]Type {
+    private func ResolveUpdatedTypes(assembly Assembly, tokens ImmutableArray[int32]) []Type {
         let types = List[Type](tokens.Length)
         for token in tokens {
             // Hot reload supports single-module assemblies only, so every

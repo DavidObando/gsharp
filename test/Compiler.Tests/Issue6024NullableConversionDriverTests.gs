@@ -77,13 +77,13 @@ func Main() {
             }
         )
             .Replace(
-            "SECOND",
-            if explicitConversion {
-                "string(Source(some))"
-            } else {
-                "Source(some)"
-            }
-        )
+                "SECOND",
+                if explicitConversion {
+                    "string(Source(some))"
+                } else {
+                    "Source(some)"
+                }
+            )
         let (code, log, dll) = Compile(fixture, source, executable: true)
         Assert.True(code == 0, log)
         IlVerifier.Verify(dll)
@@ -97,12 +97,12 @@ func Main() {
             .GetTypes()
             .Single((type Type) -> type.Name == "Node")
             .GetMethod(
-            "op_" + if explicitConversion {
-                "Explicit"
-            } else {
-                "Implicit"
-            }
-        )!!
+                "op_" + if explicitConversion {
+                    "Explicit"
+                } else {
+                    "Implicit"
+                }
+            )!!
         Assert.Equal(NullabilityState.Nullable, NullabilityInfoContext().Create(method.GetParameters()[0]).ReadState)
     }
 

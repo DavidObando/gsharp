@@ -17,7 +17,7 @@ import System.Threading.Tasks
 
 /// One assembly image that a (cref:ReferenceImageSet) is built from.
 internal class ReferenceImage {
-    internal init(bytes[]uint8, path string?, isSearched bool, isRawMetadata bool = false) {
+    internal init(bytes []uint8, path string?, isSearched bool, isRawMetadata bool = false) {
         Bytes = bytes
         Path = path
         IsSearched = isSearched
@@ -25,7 +25,7 @@ internal class ReferenceImage {
     }
 
     /// Gets the image bytes.
-    internal prop Bytes[]uint8
+    internal prop Bytes []uint8
 
     /// Gets the path that the image was read from, or `null`.
     internal prop Path string?

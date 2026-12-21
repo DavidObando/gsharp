@@ -181,11 +181,11 @@ internal shared class NullabilityInvarianceDiagnostics {
             isSupertypeProjection = true
         } else if !IsExcludedOuterShape(bareSource) &&
             TryProjectRuntimeEquivalentArguments(
-            strippedSource,
-            strippedTarget,
-            out var projectedArgs,
-            out var projectedTargetArgs
-        ) {
+                strippedSource,
+                strippedTarget,
+                out var projectedArgs,
+                out var projectedTargetArgs
+            ) {
             isSupertypeProjection = true
             srcArgs = projectedArgs
             dstArgs = projectedTargetArgs

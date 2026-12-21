@@ -88,12 +88,12 @@ internal sealed class SyntaxTreeDeclarationScan {
                 }
                 if !HasConditionalCompilationAnnotation &&
                     (
-                    node is TupleDeconstructionStatementSyntax or
-                        NamedDeconstructionStatementSyntax or
-                        MultiAssignmentStatementSyntax or
-                        PropertyAccessorSyntax or
-                        EventAccessorSyntax
-                ) {
+                        node is TupleDeconstructionStatementSyntax or
+                            NamedDeconstructionStatementSyntax or
+                            MultiAssignmentStatementSyntax or
+                            PropertyAccessorSyntax or
+                            EventAccessorSyntax
+                    ) {
                     HasConditionalCompilationAnnotation = true
                 }
             }

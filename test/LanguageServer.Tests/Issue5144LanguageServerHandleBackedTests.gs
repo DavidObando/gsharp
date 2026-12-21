@@ -25,7 +25,7 @@ import Xunit
 /// documentation, member lookup, and cross-assembly navigation operate on handle-backed
 /// imported symbols whose `ClrType` is `nil`.
 open class Issue5144LanguageServerHandleBackedTests {
-    private let ForbiddenPatterns[]Regex = []Regex{
+    private let ForbiddenPatterns []Regex = []Regex{
         Regex("\\.ClrType\\b"),
         Regex("\\bFromClrType\\b"),
         Regex("(?m)^import\\s+System\\.Reflection\\s*$"),
@@ -123,9 +123,8 @@ func Use() {
                 SymbolDisplay.ToImportedDisplayString(clearMethod, SymbolDisplayFormat.Hover, compilation)
             )
             // StringBuilder overrides Object.ToString(): hierarchy walk must not return duplicate ToString().
-            let toStringMethods = members.Where(
-                (m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) && m.Name == "ToString"
-            )
+            let toStringMethods = members
+                .Where((m Symbol) -> ImportedSymbolQueries.IsImportedMethod(m) && m.Name == "ToString")
                 .ToList()
             Assert.Equal(2, toStringMethods.Count)
             Assert.Single(

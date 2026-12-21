@@ -34,10 +34,10 @@ open class Issue4663SymbolSourceOrderComparerTests {
             let constructors = bound
                 .Structs
                 .SelectMany(
-                func (s StructSymbol) IEnumerable[ConstructorSymbol] {
-                    return s.ExplicitConstructors
-                }
-            )
+                    func (s StructSymbol) IEnumerable[ConstructorSymbol] {
+                        return s.ExplicitConstructors
+                    }
+                )
                 .Where((c ConstructorSymbol) -> c.DeclaringType?.Name == "B")
                 .ToArray()
             Assert.Equal(2, constructors.Length)
@@ -74,9 +74,8 @@ class Host { init(` + "$parameter" + `) { ` + "${(if parameter == second { body 
                     Assert.Empty(compilation.GlobalScope.Diagnostics.Where((d Diagnostic) -> d.IsError))
                     let bound = compilation.BoundProgram
                     Assert.Empty(bound.Diagnostics.Where((d Diagnostic) -> d.IsError))
-                    return Assert.Single(
-                        Assert.Single(bound.Structs, (s StructSymbol) -> s.Name == "Host").ExplicitConstructors
-                    )
+                    return Assert
+                        .Single(Assert.Single(bound.Structs, (s StructSymbol) -> s.Name == "Host").ExplicitConstructors)
                         .Function
                 }
             )

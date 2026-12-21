@@ -45,18 +45,18 @@ func Run(ref a C?, xs ` + bufferType + `) int32 {
 }
 let items = []C?{C{}}
 ` + (
-            if disjoint {
-                "let buffer = []int32{7}\n"
-            } else {
-                ""
-            }
-        ) + "Console.WriteLine(Run(ref items[0], " + (
-            if disjoint {
-                "buffer"
-            } else {
-                "items"
-            }
-        ) + "))\n"
+                if disjoint {
+                    "let buffer = []int32{7}\n"
+                } else {
+                    ""
+                }
+            ) + "Console.WriteLine(Run(ref items[0], " + (
+                if disjoint {
+                    "buffer"
+                } else {
+                    "items"
+                }
+            ) + "))\n"
         let directory = Path.Combine(AppContext.BaseDirectory, "erased-array-effects", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory)
         try {
@@ -122,12 +122,12 @@ public readonly struct Token {
             } else {
                 "func Guard(" +
                     (
-                    if rootKind == "ref" {
-                        "ref "
-                    } else {
-                        ""
-                    }
-                ) +
+                        if rootKind == "ref" {
+                            "ref "
+                        } else {
+                            ""
+                        }
+                    ) +
                     "box Box, left Token, right Token) int32 {\n"
             }
             let call = if rootKind == "alias" {
@@ -135,12 +135,12 @@ public readonly struct Token {
             } else {
                 "Guard(" +
                     (
-                    if rootKind == "ref" {
-                        "ref "
-                    } else {
-                        ""
-                    }
-                ) +
+                        if rootKind == "ref" {
+                            "ref "
+                        } else {
+                            ""
+                        }
+                    ) +
                     "Store.Value, default(Token), default(Token))"
             }
             let source = "import System\nimport RootReplacement\n" +
@@ -255,12 +255,12 @@ class SourceEvents {
 class PlainEvents { event Changed Action }
 func Guard[T init()](ref text string?, ref box Box, source SourceEvents, external Events, plain PlainEvents) int32 {
 ` + (
-                if rootKind == "value" {
-                    "    let owned = box\n"
-                } else {
-                    ""
-                }
-            ) + "    if " + root + " == nil { return 0 }\n    " + action + "\n    return " + root + `.Length
+                    if rootKind == "value" {
+                        "    let owned = box\n"
+                    } else {
+                        ""
+                    }
+                ) + "    if " + root + " == nil { return 0 }\n    " + action + "\n    return " + root + `.Length
 }
 func Main() {
     Store.Value = "safe"
@@ -351,9 +351,9 @@ Main()`
             let (exit, log) = Compile(directory, source, output)
             Assert.NotEqual(0, exit)
             Assert.False(File.Exists(output))
-            let line = source.Substring(0, source.LastIndexOf("return text.Length", StringComparison.Ordinal)).Count(
-                (value char) -> value == '\n'
-            ) +
+            let line = source
+                .Substring(0, source.LastIndexOf("return text.Length", StringComparison.Ordinal))
+                .Count((value char) -> value == '\n') +
                 1
             Assert.True(
                 log.Contains(Path.Combine(directory, "ImmediateAggregate.gs") + "($line,17,$line,23): error GS0158"),
@@ -482,12 +482,12 @@ func Guard(ref text string?, item ` + type + `) int32 {
     return text.Length
 }
 func Main() { let _ = Guard(ref Store.Value, ` + (
-                if type == "object" {
-                    "Formatted()"
-                } else {
-                    "(Formatted(), 1)"
-                }
-            ) + `) }`
+                    if type == "object" {
+                        "Formatted()"
+                    } else {
+                        "(Formatted(), 1)"
+                    }
+                ) + `) }`
             let output = Path.Combine(directory, "Formatting.dll")
             let (exit, log) = Compile(directory, source, output, []string{library.AssemblyPath})
             Assert.NotEqual(0, exit)
@@ -633,7 +633,11 @@ Run()
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("AcceptedCases")
-    func UnrelatedWrite_KeepsAliasNarrowing_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func UnrelatedWrite_KeepsAliasNarrowing_CompilesVerifiesAndRuns(
+        name string,
+        source string,
+        expectedLines []string
+    ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_5171_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -3099,9 +3103,9 @@ Console.WriteLine(Run(ref globalC))
                 return Enumerable.Empty[string]()
             }
             let framework = Path.GetDirectoryName(typeof(object).Assembly.Location)
-            return tpa.Split(Path.PathSeparator).Where(
-                (path string) -> File.Exists(path) && Path.GetDirectoryName(path) == framework
-            )
+            return tpa
+                .Split(Path.PathSeparator)
+                .Where((path string) -> File.Exists(path) && Path.GetDirectoryName(path) == framework)
         }
     }
 }

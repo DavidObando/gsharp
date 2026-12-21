@@ -281,7 +281,7 @@ class BaseRepo[T] : Base[T] {
 }
 `)
 
-        private func CompileErrors(library CSharpFixture, program string)[]string {
+        private func CompileErrors(library CSharpFixture, program string) []string {
             using let resolver = ReferenceResolver.WithReferences([]string{library.AssemblyPath})
             let compilation = GsCompilation(resolver, GsSyntaxTree.Parse(SourceText.From(Prelude + program))){
                 Nullability = NullabilityMode.PlatformTypes

@@ -310,9 +310,8 @@ func main() {
         }
 
         private func Bind(sources ...string) ImmutableArray[Diagnostic] {
-            let trees = sources.Select(
-                (source string, index int32) -> SyntaxTree.Parse(SourceText.From(source, "Test$index.gs"))
-            )
+            let trees = sources
+                .Select((source string, index int32) -> SyntaxTree.Parse(SourceText.From(source, "Test$index.gs")))
                 .ToImmutableArray()
             using let resolver = MetadataLoadContextResolver()
             let globalScope = Binder.BindGlobalScope(previous: nil, trees, resolver)
@@ -347,10 +346,10 @@ func main() {
             let main MethodInfo? = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                }
-            )
+                    func (type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    }
+                )
                 .SingleOrDefault((method MethodInfo) -> method.Name == "main" && method.GetParameters().Length == 0)
             Assert.NotNull(main)
             main!!.Invoke(nil, nil)

@@ -131,7 +131,7 @@ Console.WriteLine(x * 2)
                 Console.SetOut(writer)
                 var returnValue object?
                 try {
-                    let arguments[]?object? = if entryPoint!!.GetParameters().Length == 0 {
+                    let arguments []?object? = if entryPoint!!.GetParameters().Length == 0 {
                         default([]?object?)
                     } else {
                         []object? {Array.Empty[string]()}

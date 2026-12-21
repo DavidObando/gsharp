@@ -208,12 +208,12 @@ internal class DefaultInterpolatedStringHandlerShape {
             }
             if !references.TryResolveType(HandlerTypeFullName, effectiveConsumer, out var handlerType) ||
                 (
-                references.IsHostFallback(handlerType) &&
-                    (
-                    !references.TryResolveType("System.Object", effectiveConsumer, out var objectType) ||
-                        !references.IsHostFallback(objectType)
-                )
-            ) {
+                    references.IsHostFallback(handlerType) &&
+                        (
+                            !references.TryResolveType("System.Object", effectiveConsumer, out var objectType) ||
+                                !references.IsHostFallback(objectType)
+                        )
+                ) {
                 missingMember = HandlerTypeFullName
                 return false
             }
@@ -286,19 +286,19 @@ internal class DefaultInterpolatedStringHandlerShape {
         private func FindAppendFormatted(handlerType Type, secondParam Type?, thirdParam Type?) MethodInfo? {
             let expectedArity = 1 +
                 (
-                if secondParam == nil {
-                    0
-                } else {
-                    1
-                }
-            ) +
+                    if secondParam == nil {
+                        0
+                    } else {
+                        1
+                    }
+                ) +
                 (
-                if thirdParam == nil {
-                    0
-                } else {
-                    1
-                }
-            )
+                    if thirdParam == nil {
+                        0
+                    } else {
+                        1
+                    }
+                )
             for candidate in handlerType.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
                 if candidate.Name != "AppendFormatted" ||
                     !candidate.IsGenericMethodDefinition ||

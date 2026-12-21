@@ -150,9 +150,9 @@ open class Adr0195AbstractAndSharedClassTranslationTests {
         let diagnostics = context
             .Diagnostics
             .Where(
-            (diagnostic TranslationDiagnostic) -> diagnostic.ConstructKind == "ClassDeclaration" &&
-                diagnostic.Message!!.Contains("static class Holder", StringComparison.Ordinal)
-        )
+                (diagnostic TranslationDiagnostic) -> diagnostic.ConstructKind == "ClassDeclaration" &&
+                    diagnostic.Message!!.Contains("static class Holder", StringComparison.Ordinal)
+            )
             .ToArray()
         let holder = Assert.Single(holders)
         Assert.True(holder.IsShared)

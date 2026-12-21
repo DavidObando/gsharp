@@ -103,10 +103,10 @@ shared class GSharpAnalyzerVerifier {
         let compilation = Compilation(trees.ToArray())
         let compileErrors = trees
             .SelectMany(
-            func (t SyntaxTree) IEnumerable[Diagnostic] {
-                return t.Diagnostics
-            }
-        )
+                func (t SyntaxTree) IEnumerable[Diagnostic] {
+                    return t.Diagnostics
+                }
+            )
             .Concat(compilation.GlobalScope.Diagnostics)
             .Concat(compilation.BoundProgram.Diagnostics)
             .Where((d Diagnostic) -> d.IsError)
@@ -125,12 +125,12 @@ shared class GSharpAnalyzerVerifier {
             throw GSharpAnalyzerVerificationException(
                 (`Expected diagnostics [` + "${string.Join(", ", diagnosticIds)}" + `] but the analyzer produced:
 `) + (
-                    if produced.Length == 0 {
-                        "(none)"
-                    } else {
-                        string.Join("\n", produced.Select(Format))
-                    }
-                )
+                        if produced.Length == 0 {
+                            "(none)"
+                        } else {
+                            string.Join("\n", produced.Select(Format))
+                        }
+                    )
             )
         }
         for var i = 0; i < expectedLocations.Count; i++ {

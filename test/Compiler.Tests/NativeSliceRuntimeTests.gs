@@ -160,7 +160,7 @@ class NativeSliceRuntimeTests {
                 return slice[string].FromArray(default([]string))
             }
         )
-        for owner[]object in[][]string{[]string{"text"}, Array.Empty[string]()} {
+        for owner []object in[][]string{[]string{"text"}, Array.Empty[string]()} {
             Assert.Throws[ArrayTypeMismatchException](
                 func () object? {
                     return slice[object].FromArray(owner)
@@ -293,7 +293,7 @@ class NativeSliceRuntimeTests {
     }
 
     private class CustomOwner : MemoryManager[int32] {
-        private let storage[]int32 = [4]int32
+        private let storage []int32 = [4]int32
         override func GetSpan() Span[int32] -> storage
 
         override func Pin(elementIndex int32 = 0) MemoryHandle {

@@ -207,12 +207,12 @@ await for x in gen() {
                 let hasByRefFields = asm
                     .GetTypes()
                     .SelectMany(
-                    func (t Type) IEnumerable[FieldInfo] {
-                        return t.GetFields(
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
-                        )
-                    }
-                )
+                        func (t Type) IEnumerable[FieldInfo] {
+                            return t.GetFields(
+                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+                            )
+                        }
+                    )
                     .Any((f FieldInfo) -> f.FieldType.IsByRef)
                 return (captured.ToString(), hasByRefFields)
             } finally {

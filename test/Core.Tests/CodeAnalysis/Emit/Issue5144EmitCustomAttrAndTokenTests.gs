@@ -2174,7 +2174,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         TagBytes(encoder, type)
     )
 
-    private func TagBytes(encoder MetadataCustomAttributeEncoder, type TypeSymbol)[]uint8 {
+    private func TagBytes(encoder MetadataCustomAttributeEncoder, type TypeSymbol) []uint8 {
         let bb = BlobBuilder()
         encoder.WriteFieldOrPropertyType(bb, type)
         return bb.ToArray()
@@ -2186,7 +2186,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         return Convert.ToHexString(bb.ToArray())
     }
 
-    private func BuildSetWithExtraImage(baseSet ReferenceImageSet, extraPe[]uint8) ReferenceImageSet {
+    private func BuildSetWithExtraImage(baseSet ReferenceImageSet, extraPe []uint8) ReferenceImageSet {
         let builder = ImmutableArray.CreateBuilder[ReferenceImage](baseSet.Modules.Length + 1)
         for m in baseSet.Modules {
             builder.Add(ReferenceImage(m.Image, m.Path, m.IsSearched))
@@ -2195,7 +2195,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         return ReferenceImageSet(builder.MoveToImmutable())
     }
 
-    private func BuildSyntheticEnumAndAttrPe()[]uint8 -> BuildPeImageWithIdentity(
+    private func BuildSyntheticEnumAndAttrPe() []uint8 -> BuildPeImageWithIdentity(
         "EnumAttrLib5144",
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2279,11 +2279,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 mb.GetOrAddBlob(BuildFieldSig((e SignatureTypeEncoder) -> e.Int32()))
             )
             let ctorSig = BlobBuilder()
-            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().Type(byteEnum, isValueType: true)
-            )
+            BlobEncoder(ctorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().Type(byteEnum, isValueType: true)
+                )
             let ctor = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
                 MethodAttributes.RTSpecialName,
@@ -2294,11 +2296,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 MetadataTokens.ParameterHandle(1)
             )
             let setterSig = BlobBuilder()
-            BlobEncoder(setterSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().String()
-            )
+            BlobEncoder(setterSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().String()
+                )
             let setter = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
                 MethodImplAttributes.IL,
@@ -2331,7 +2335,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         }
     )
 
-    private func BuildSyntheticInterfaceHierarchyPe()[]uint8 -> BuildPeImageWithIdentity(
+    private func BuildSyntheticInterfaceHierarchyPe() []uint8 -> BuildPeImageWithIdentity(
         "IfaceLib5144",
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2376,11 +2380,9 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             )
             mb.AddGenericParameter(iMiddle, GenericParameterAttributes.None, mb.GetOrAddString("U"), 0)
             let iBaseOfU = BlobBuilder()
-            let gi1 = BlobEncoder(iBaseOfU).TypeSpecificationSignature().GenericInstantiation(
-                iBase,
-                1,
-                isValueType: false
-            )
+            let gi1 = BlobEncoder(iBaseOfU)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(iBase, 1, isValueType: false)
             gi1.AddArgument().GenericTypeParameter(0)
             mb.AddInterfaceImplementation(iMiddle, mb.AddTypeSpecification(mb.GetOrAddBlob(iBaseOfU)))
 
@@ -2396,21 +2398,17 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             mb.AddGenericParameter(iDerived, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0)
 
             let iMiddleOfListT = BlobBuilder()
-            let gi2 = BlobEncoder(iMiddleOfListT).TypeSpecificationSignature().GenericInstantiation(
-                iMiddle,
-                1,
-                isValueType: false
-            )
+            let gi2 = BlobEncoder(iMiddleOfListT)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(iMiddle, 1, isValueType: false)
             let giListT = gi2.AddArgument().GenericInstantiation(listRef, 1, isValueType: false)
             giListT.AddArgument().GenericTypeParameter(0)
             mb.AddInterfaceImplementation(iDerived, mb.AddTypeSpecification(mb.GetOrAddBlob(iMiddleOfListT)))
 
             let iBaseOfT = BlobBuilder()
-            let gi3 = BlobEncoder(iBaseOfT).TypeSpecificationSignature().GenericInstantiation(
-                iBase,
-                1,
-                isValueType: false
-            )
+            let gi3 = BlobEncoder(iBaseOfT)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(iBase, 1, isValueType: false)
             gi3.AddArgument().GenericTypeParameter(0)
             mb.AddInterfaceImplementation(iDerived, mb.AddTypeSpecification(mb.GetOrAddBlob(iBaseOfT)))
 
@@ -2443,7 +2441,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         ns string,
         name string,
         encodeUnderlying(SignatureTypeEncoder) -> void
-    )[]uint8 -> BuildPeImageWithIdentity(
+    ) []uint8 -> BuildPeImageWithIdentity(
         assemblyName,
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2466,7 +2464,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         }
     )
 
-    private func BuildGenericArrayAttributePe()[]uint8 -> BuildPeImageWithIdentity(
+    private func BuildGenericArrayAttributePe() []uint8 -> BuildPeImageWithIdentity(
         "GenAttrLib5144",
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2479,11 +2477,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 mb.GetOrAddBlob(BuildFieldSig((e SignatureTypeEncoder) -> e.SZArray().GenericTypeParameter(0)))
             )
             let ctorSig = BlobBuilder()
-            BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
-            )
+            BlobEncoder(ctorSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
+                )
             let ctor = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
                 MethodAttributes.RTSpecialName,
@@ -2494,11 +2494,13 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 MetadataTokens.ParameterHandle(1)
             )
             let setterSig = BlobBuilder()
-            BlobEncoder(setterSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
-            )
+            BlobEncoder(setterSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().SZArray().GenericTypeParameter(0)
+                )
             let setter = mb.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
                 MethodImplAttributes.IL,
@@ -2532,7 +2534,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         }
     )
 
-    private func BuildDerivedHidingAttributePe()[]uint8 -> BuildPeImageWithIdentity(
+    private func BuildDerivedHidingAttributePe() []uint8 -> BuildPeImageWithIdentity(
         "HideAttrLib5144",
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2547,17 +2549,21 @@ open class Issue5144EmitCustomAttrAndTokenTests {
                 (_ ParametersEncoder) -> { }
             )
             let intSetSig = BlobBuilder()
-            BlobEncoder(intSetSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
-            )
+            BlobEncoder(intSetSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
+                )
             let strSetSig = BlobBuilder()
-            BlobEncoder(strSetSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().String()
-            )
+            BlobEncoder(strSetSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().String()
+                )
             let strGetSig = BlobBuilder()
             BlobEncoder(strGetSig).MethodSignature(isInstanceMethod: true).Parameters(
                 0,
@@ -2717,7 +2723,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         }
     )
 
-    private func BuildByRefFunctionPointerFieldPe()[]uint8 -> BuildPeImageWithIdentity(
+    private func BuildByRefFunctionPointerFieldPe() []uint8 -> BuildPeImageWithIdentity(
         "FnPtrRefLib5144",
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2730,20 +2736,18 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             )
             // Field 1: IEnumerable<delegate*<ref int, void>[]>
             let paramRefSig = BlobBuilder()
-            let paramRefInst = BlobEncoder(paramRefSig).FieldSignature().GenericInstantiation(
-                enumRef,
-                1,
-                isValueType: false
-            )
+            let paramRefInst = BlobEncoder(paramRefSig)
+                .FieldSignature()
+                .GenericInstantiation(enumRef, 1, isValueType: false)
             paramRefInst
                 .AddArgument()
                 .SZArray()
                 .FunctionPointer()
                 .Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Void(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type(isByRef: true).Int32()
-            )
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type(isByRef: true).Int32()
+                )
             let f1 = mb.AddFieldDefinition(
                 FieldAttributes.Public,
                 mb.GetOrAddString("ParamRefIface"),
@@ -2751,20 +2755,18 @@ open class Issue5144EmitCustomAttrAndTokenTests {
             )
             // Field 2: IEnumerable<delegate*<int, ref int>[]>
             let returnRefSig = BlobBuilder()
-            let returnRefInst = BlobEncoder(returnRefSig).FieldSignature().GenericInstantiation(
-                enumRef,
-                1,
-                isValueType: false
-            )
+            let returnRefInst = BlobEncoder(returnRefSig)
+                .FieldSignature()
+                .GenericInstantiation(enumRef, 1, isValueType: false)
             returnRefInst
                 .AddArgument()
                 .SZArray()
                 .FunctionPointer()
                 .Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Type(isByRef: true).Int32(),
-                (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
-            )
+                    1,
+                    (r ReturnTypeEncoder) -> r.Type(isByRef: true).Int32(),
+                    (ps ParametersEncoder) -> ps.AddParameter().Type().Int32()
+                )
             let _ = mb.AddFieldDefinition(
                 FieldAttributes.Public,
                 mb.GetOrAddString("ReturnRefIface"),
@@ -2781,7 +2783,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         }
     )
 
-    private func BuildDecodedListIntFieldPe()[]uint8 -> BuildPeImageWithIdentity(
+    private func BuildDecodedListIntFieldPe() []uint8 -> BuildPeImageWithIdentity(
         "ListFieldLib5144",
         Version(1, 0, 0, 0),
         string.Empty,
@@ -2866,7 +2868,7 @@ open class Issue5144EmitCustomAttrAndTokenTests {
         cultureName string,
         publicKeyToken ImmutableArray[uint8],
         populate(MetadataBuilder, EntityHandle, EntityHandle) -> void
-    )[]uint8 {
+    ) []uint8 {
         let mb = MetadataBuilder()
         mb.AddModule(
             0,

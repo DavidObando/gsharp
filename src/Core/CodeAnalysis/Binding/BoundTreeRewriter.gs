@@ -1634,7 +1634,7 @@ abstract class BoundTreeRewriter {
                     if newValue == init.Value {
                         init
                     } else {
-                        init with{Value = newValue}
+                        init with { Value = newValue }
                     }
                 )
             }

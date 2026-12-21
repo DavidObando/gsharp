@@ -34,7 +34,7 @@ internal class HotReloadDeltaBuilder {
     private let moduleName string
     private let metadataVersion string
     private let baselineMethods ImmutableArray[BaselineMethod]
-    private var previousImage[]uint8 = System.Array.Empty[uint8]()
+    private var previousImage []uint8 = System.Array.Empty[uint8]()
     private var standaloneSignatures Dictionary[string, int32]
     private var userStrings Dictionary[string, int32]
     private var standaloneSignatureCount int32
@@ -45,7 +45,7 @@ internal class HotReloadDeltaBuilder {
     private var generation int32
     private var previousEncId Guid
 
-    init(baselineImage[]uint8) {
+    init(baselineImage []uint8) {
         ArgumentNullException.ThrowIfNull(baselineImage, paramName: "baselineImage")
         this.previousImage = baselineImage
         using let stream = MemoryStream(baselineImage, writable: false)
@@ -65,7 +65,7 @@ internal class HotReloadDeltaBuilder {
         this.baselineMethods = ReadBaselineMethods(reader)
     }
 
-    func CreateUpdate(currentImage[]uint8) HotReloadDelta {
+    func CreateUpdate(currentImage []uint8) HotReloadDelta {
         ArgumentNullException.ThrowIfNull(currentImage, paramName: "currentImage")
         using let previousStream = MemoryStream(this.previousImage, writable: false)
         using let currentStream = MemoryStream(currentImage, writable: false)
@@ -203,7 +203,7 @@ internal class HotReloadDeltaBuilder {
         Attributes MethodAttributes,
         ImplAttributes MethodImplAttributes,
         Name string,
-        Signature[]uint8,
+        Signature []uint8,
         DisplayName string
     ) : IEquatable[BaselineMethod] { }
 
@@ -219,7 +219,7 @@ internal class HotReloadDeltaBuilder {
         /// @param reader Metadata of the candidate image.
         /// @param methods Methods whose bodies the delta replaces.
         /// @returns TypeDef tokens in update order, without duplicates.
-        private func GetUpdatedTypes(reader MetadataReader, methods List[MethodDefinitionHandle])[]int32 {
+        private func GetUpdatedTypes(reader MetadataReader, methods List[MethodDefinitionHandle]) []int32 {
             let changedTypes = HashSet[TypeDefinitionHandle]()
             for methodHandle in methods {
                 var type = reader.GetMethodDefinition(methodHandle).GetDeclaringType()
@@ -948,13 +948,13 @@ internal class HotReloadDeltaBuilder {
             return result.ToImmutable()
         }
 
-        private func ReadRawMethodBody(peReader PEReader, relativeVirtualAddress int32)[]uint8 {
+        private func ReadRawMethodBody(peReader PEReader, relativeVirtualAddress int32) []uint8 {
             let body = peReader.GetMethodBody(relativeVirtualAddress)
             return peReader.GetSectionData(relativeVirtualAddress).GetContent(0, body.Size).ToArray()
         }
 
         private func PatchMethodBodyTokens(
-            body[]uint8,
+            body []uint8,
             reader MetadataReader,
             metadata MetadataBuilder,
             signatures Dictionary[string, int32],
@@ -1039,7 +1039,7 @@ internal class HotReloadDeltaBuilder {
             return mapped
         }
 
-        private func GetMethodHeaderSize(body[]uint8) int32 {
+        private func GetMethodHeaderSize(body []uint8) int32 {
             let format = int32(body[0]) & 0x3
             if format == 0x2 {
                 return 1
@@ -1051,7 +1051,7 @@ internal class HotReloadDeltaBuilder {
             return ((int32(flagsAndSize) >> 12) & 0xf) * 4
         }
 
-        private func GetMethodCodeSize(body[]uint8, headerSize int32) int32 -> if headerSize == 1 {
+        private func GetMethodCodeSize(body []uint8, headerSize int32) int32 -> if headerSize == 1 {
             int32(body[0]) >> 2
         } else {
             BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(4, 4))
@@ -1144,12 +1144,12 @@ internal class HotReloadDeltaBuilder {
             right StringHandle
         ) bool -> left.IsNil == right.IsNil &&
             (
-            left.IsNil || string.Equals(
-                leftReader.GetString(left),
-                rightReader.GetString(right),
-                StringComparison.Ordinal
+                left.IsNil || string.Equals(
+                    leftReader.GetString(left),
+                    rightReader.GetString(right),
+                    StringComparison.Ordinal
+                )
             )
-        )
 
         private func EqualBlob(
             leftReader MetadataReader,
@@ -1207,7 +1207,7 @@ internal class HotReloadDeltaBuilder {
             }
         }
 
-        private func ToKey(bytes[]uint8) string -> Convert.ToBase64String(bytes)
+        private func ToKey(bytes []uint8) string -> Convert.ToBase64String(bytes)
     }
 }
 
@@ -1216,9 +1216,9 @@ internal class HotReloadDelta {
 
     private init(
         status HotReloadDeltaStatus,
-        metadataDelta[]uint8,
-        ilDelta[]uint8,
-        pdbDelta[]uint8,
+        metadataDelta []uint8,
+        ilDelta []uint8,
+        pdbDelta []uint8,
         updatedMethods ImmutableArray[string],
         updatedTypes ImmutableArray[int32],
         diagnostic string?,
@@ -1238,15 +1238,15 @@ internal class HotReloadDelta {
         get;
     }
 
-    prop MetadataDelta[]uint8 {
+    prop MetadataDelta []uint8 {
         get;
     }
 
-    prop IlDelta[]uint8 {
+    prop IlDelta []uint8 {
         get;
     }
 
-    prop PdbDelta[]uint8 {
+    prop PdbDelta []uint8 {
         get;
     }
 
@@ -1269,12 +1269,12 @@ internal class HotReloadDelta {
 
     shared {
         func Ready(
-            metadataDelta[]uint8,
-            ilDelta[]uint8,
+            metadataDelta []uint8,
+            ilDelta []uint8,
             updatedMethods ImmutableArray[string],
             updatedTypes ImmutableArray[int32],
             commit() -> void,
-            pdbDelta[]?uint8 = nil
+            pdbDelta []?uint8 = nil
         ) HotReloadDelta -> HotReloadDelta(
             HotReloadDeltaStatus.Ready,
             metadataDelta,

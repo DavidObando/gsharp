@@ -543,11 +543,11 @@ internal shared class CompilerFeatureRequiredMetadata {
                     out unsupported
                 ) ||
                     TryGetUnsupportedTypeSymbolFeatureCore(
-                    mapType.ValueType,
-                    includeTypeArguments,
-                    visited,
-                    out unsupported
-                )
+                        mapType.ValueType,
+                        includeTypeArguments,
+                        visited,
+                        out unsupported
+                    )
             }
             case tuple is TupleTypeSymbol {
                 for element in tuple.ElementTypes {
@@ -969,7 +969,7 @@ internal shared class CompilerFeatureRequiredMetadata {
     }
 
     /// Decodes a `CompilerFeatureRequiredAttribute(string)` custom attribute blob, honoring `IsOptional`.
-    internal func TryDecodeBlob(blob[]uint8, out featureName string, out isOptional bool) bool {
+    internal func TryDecodeBlob(blob []uint8, out featureName string, out isOptional bool) bool {
         featureName = string.Empty
         isOptional = false
         if blob.Length < 4 || blob[0] != 1 || blob[1] != 0 {
@@ -1016,7 +1016,7 @@ internal shared class CompilerFeatureRequiredMetadata {
         }
     }
 
-    private func TryReadSerString(blob[]uint8, ref pos int32, out value string?) bool {
+    private func TryReadSerString(blob []uint8, ref pos int32, out value string?) bool {
         value = nil
         if pos >= blob.Length {
             return false
@@ -1033,7 +1033,7 @@ internal shared class CompilerFeatureRequiredMetadata {
         return true
     }
 
-    private func TryReadCompressedUInt(blob[]uint8, ref pos int32, out value int32) bool {
+    private func TryReadCompressedUInt(blob []uint8, ref pos int32, out value int32) bool {
         value = 0
         if pos >= blob.Length {
             return false
@@ -1064,7 +1064,7 @@ internal shared class CompilerFeatureRequiredMetadata {
         return false
     }
 
-    private func TrySkipNamedArgumentValue(blob[]uint8, elemType uint8, ref pos int32) bool {
+    private func TrySkipNamedArgumentValue(blob []uint8, elemType uint8, ref pos int32) bool {
         switch elemType {
             case 0x02, 0x04, 0x05 {
                 if pos + 1 > blob.Length {

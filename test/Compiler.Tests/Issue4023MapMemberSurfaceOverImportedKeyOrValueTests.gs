@@ -77,7 +77,7 @@ open class Issue4023MapMemberSurfaceOverImportedKeyOrValueTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("AcceptedCases")
-    func AMapOverAnImportedKeyOrValue_HasItsMemberSurface(name string, source string, expectedLines[]string) {
+    func AMapOverAnImportedKeyOrValue_HasItsMemberSurface(name string, source string, expectedLines []string) {
         RunCase("gs_4023_", name, source, expectedLines)
     }
 
@@ -87,7 +87,7 @@ open class Issue4023MapMemberSurfaceOverImportedKeyOrValueTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("ControlCases")
-    func AShapeThatAlreadyWorked_StillWorks(name string, source string, expectedLines[]string) {
+    func AShapeThatAlreadyWorked_StillWorks(name string, source string, expectedLines []string) {
         RunCase("gs_4023_control_", name, source, expectedLines)
     }
 
@@ -397,7 +397,7 @@ func main2() {
 main2()`, "GS0566"}
         }
 
-        private func RunCase(prefix string, name string, source string, expectedLines[]string) {
+        private func RunCase(prefix string, name string, source string, expectedLines []string) {
             let tempDir = Directory.CreateTempSubdirectory(prefix).FullName
             try {
                 let libPath = CompileCSharpLibrary(tempDir)
@@ -415,16 +415,15 @@ main2()`, "GS0566"}
             }
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib",

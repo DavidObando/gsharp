@@ -251,7 +251,8 @@ open partial class Parser {
             return ImmutableArray[AnnotationSyntax].Empty
         }
         let builder = ImmutableArray.CreateBuilder[AnnotationSyntax]()
-        while Current.Kind == SyntaxKind.AtToken && Peek(1).Kind == SyntaxKind.IdentifierToken &&
+        while Current.Kind == SyntaxKind.AtToken &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken &&
             (Peek(1).Text is "assembly" or "module" or "file") &&
             Peek(2).Kind == SyntaxKind.ColonToken {
             builder.Add(ParseAnnotation())
@@ -413,16 +414,17 @@ open partial class Parser {
             // `unsafe` modifier (issue #1202) is consumed inside
             // ParseAggregateDeclaration so it composes with the other modifiers.
             member = ParseAggregateDeclaration(accessibilityModifier)
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "type" && Peek(1).Kind == SyntaxKind
-            .IdentifierToken {
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "type" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             // Issue #3510: `type` is contextual now — it heads a declaration
             // only when followed by an identifier at member position (the
             // erased-alias form `type Name [TParams]? = Target`, plus the
             // ADR-0078 legacy-aggregate and retired-delegate recoveries).
             member = ParseTypeAliasDeclaration(accessibilityModifier)
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "delegate" && Peek(
-            1
-        ).Kind == SyntaxKind.IdentifierToken &&
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "delegate" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken &&
             (Peek(2).Kind == SyntaxKind.OpenParenthesisToken || Peek(2).Kind == SyntaxKind.OpenSquareBracketToken) {
             // Issue #3510: named delegate declaration —
             // `delegate Name[TParams]?(params) ReturnType? ;`. The required
@@ -430,8 +432,9 @@ open partial class Parser {
             // (matching extern natives and interface bodiless members), so a
             // void delegate can no longer consume the next declaration.
             member = ParseDelegateDeclaration(accessibilityModifier)
-        } else if Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "record" && Peek(1).Kind == SyntaxKind
-            .IdentifierToken {
+        } else if Current.Kind == SyntaxKind.IdentifierToken &&
+            Current.Text == "record" &&
+            Peek(1).Kind == SyntaxKind.IdentifierToken {
             // ADR-0078 / issue #718: the standalone `record` keyword has been
             // removed. Detect `record Name ...` at member-position, emit
             // GS0307 with a migration suggestion, and recover by parsing the
@@ -439,10 +442,10 @@ open partial class Parser {
             member = ReportAndRecoverLegacyRecordHead(accessibilityModifier)
         } else if accessibilityModifier != nil &&
             (
-            Current.Kind == SyntaxKind.VarKeyword ||
-                Current.Kind == SyntaxKind.LetKeyword ||
-                Current.Kind == SyntaxKind.ConstKeyword
-        ) {
+                Current.Kind == SyntaxKind.VarKeyword ||
+                    Current.Kind == SyntaxKind.LetKeyword ||
+                    Current.Kind == SyntaxKind.ConstKeyword
+            ) {
             let declaration = ParseVariableDeclaration(accessibilityModifier)
             // Issue #187: annotations on a top-level `var`/`let`/`const`
             // belong to the variable declaration itself (default target
@@ -485,9 +488,9 @@ open partial class Parser {
     }
 
     private func LooksLikeDefinedExpressionStatement() bool {
-        if Current.Kind != SyntaxKind.AtToken || Peek(1).Text != "defined" || Peek(
-            2
-        ).Kind != SyntaxKind.OpenParenthesisToken {
+        if Current.Kind != SyntaxKind.AtToken ||
+            Peek(1).Text != "defined" ||
+            Peek(2).Kind != SyntaxKind.OpenParenthesisToken {
             return false
         }
         let cache = definedStatementLookahead ?? Dictionary[SyntaxToken, bool]()
@@ -523,9 +526,9 @@ open partial class Parser {
                     break
                 }
             }
-            if Peek(offset).Kind != SyntaxKind.AtToken || Peek(offset + 1).Text != "defined" || Peek(
-                offset + 2
-            ).Kind != SyntaxKind.OpenParenthesisToken {
+            if Peek(offset).Kind != SyntaxKind.AtToken ||
+                Peek(offset + 1).Text != "defined" ||
+                Peek(offset + 2).Kind != SyntaxKind.OpenParenthesisToken {
                 break
             }
         }
@@ -548,14 +551,14 @@ open partial class Parser {
                     IsFunctionColorModifier(next.Kind) ||
                     TryDetectAggregateDeclarationHead(offset) ||
                     (
-                    next.Kind == SyntaxKind.IdentifierToken &&
-                        (
-                        next.Text == "type" ||
-                            next.Text == "delegate" ||
-                            next.Text == "partial" ||
-                            next.Text == "unsafe"
+                        next.Kind == SyntaxKind.IdentifierToken &&
+                            (
+                                next.Text == "type" ||
+                                    next.Text == "delegate" ||
+                                    next.Text == "partial" ||
+                                    next.Text == "unsafe"
+                            )
                     )
-                )
             )
         )
     }

@@ -264,7 +264,7 @@ internal shared class WorkerServer {
     private func RunRequest(
         output BinaryWriter,
         directory string,
-        arguments[]string,
+        arguments []string,
         environment Dictionary[string, string],
         grant int32,
         compile([]string) -> int32,
@@ -376,7 +376,7 @@ internal shared class WorkerServer {
         }
     }
 
-    private func InvokeCompileIsolated(compile([]string) -> int32, arguments[]string) int32 {
+    private func InvokeCompileIsolated(compile([]string) -> int32, arguments []string) int32 {
         let savedSyncContext = SynchronizationContext.Current
         let wasFlowSuppressed = ExecutionContext.IsFlowSuppressed()
         var exitCode = 0

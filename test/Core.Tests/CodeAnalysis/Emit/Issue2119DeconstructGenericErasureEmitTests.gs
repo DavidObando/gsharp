@@ -70,9 +70,9 @@ open class Issue2119DeconstructGenericErasureEmitTests {
             .LocalVariables
             .Select((l LocalVariableInfo) -> l.LocalType)
             .Where(
-            (t Type) -> t.IsGenericType &&
-                t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
-        )
+                (t Type) -> t.IsGenericType &&
+                    t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
+            )
             .ToList()
         Assert.NotEmpty(tupleLocals)
         for tuple in tupleLocals {
@@ -118,9 +118,9 @@ open class Issue2119DeconstructGenericErasureEmitTests {
             .LocalVariables
             .Select((l LocalVariableInfo) -> l.LocalType)
             .Single(
-            (t Type) -> t.IsGenericType &&
-                t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
-        )
+                (t Type) -> t.IsGenericType &&
+                    t.GetGenericTypeDefinition().Name.StartsWith("ValueTuple", StringComparison.Ordinal)
+            )
         let objectArg = tuple.GetGenericArguments().Last()
         Assert.Equal(typeof(object).FullName, objectArg.FullName)
         Assert.False(objectArg.IsGenericParameter)

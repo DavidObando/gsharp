@@ -30,8 +30,8 @@ namespace Contracts {
 }`)}, ReferenceResolver
                     .HostTrustedPlatformAssemblyPaths()
                     .Select(
-                    (path string) -> MetadataReference.CreateFromFile(path)
-                ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+                        (path string) -> MetadataReference.CreateFromFile(path)
+                    ), CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             {
                 using let stream = File.Create(library)
                 let result = contract.Emit(stream)

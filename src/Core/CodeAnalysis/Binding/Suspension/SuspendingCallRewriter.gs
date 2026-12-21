@@ -56,12 +56,12 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
     /// `Context.None`).
     private prop Ambient BoundExpression? -> lexicalContext ??
         (
-        if container.AmbientContextParameter is {} ambient {
-            BoundVariableExpression(nil, ambient)
-        } else {
-            default(BoundVariableExpression?)
-        }
-    )
+            if container.AmbientContextParameter is {} ambient {
+                BoundVariableExpression(nil, ambient)
+            } else {
+                default(BoundVariableExpression?)
+            }
+        )
 
     /// ```xmldoc
     /// <inheritdoc />

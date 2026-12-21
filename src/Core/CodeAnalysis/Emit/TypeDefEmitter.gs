@@ -272,10 +272,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: attrs,
-                name: this.emitCtx.Metadata.GetOrAddString(field.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes: attrs,
+                    name: this.emitCtx.Metadata.GetOrAddString(field.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if firstField.IsNil {
                 firstField = handle
             }
@@ -332,10 +332,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes,
-                name: this.emitCtx.Metadata.GetOrAddString(prop.BackingField!!.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes,
+                    name: this.emitCtx.Metadata.GetOrAddString(prop.BackingField!!.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if firstField.IsNil {
                 firstField = backingHandle
             }
@@ -368,10 +368,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Family),
-                name: this.emitCtx.Metadata.GetOrAddString(ev.BackingField!!.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Family),
+                    name: this.emitCtx.Metadata.GetOrAddString(ev.BackingField!!.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if firstField.IsNil {
                 firstField = backingHandle
             }
@@ -401,10 +401,10 @@ internal class TypeDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddFieldDefinition(
-                    attributes: attrs,
-                    name: this.emitCtx.Metadata.GetOrAddString(staticField.Name),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-                )
+                        attributes: attrs,
+                        name: this.emitCtx.Metadata.GetOrAddString(staticField.Name),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                    )
                 if firstField.IsNil {
                     firstField = handle
                 }
@@ -436,10 +436,10 @@ internal class TypeDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddFieldDefinition(
-                    attributes: attrs,
-                    name: this.emitCtx.Metadata.GetOrAddString(constField.Name),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-                )
+                        attributes: attrs,
+                        name: this.emitCtx.Metadata.GetOrAddString(constField.Name),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                    )
                 if firstField.IsNil {
                     firstField = handle
                 }
@@ -467,13 +467,13 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: WithFieldMarshalling(
-                    prop.BackingField!!,
-                    FieldAttributes.Assembly | FieldAttributes.Static
-                ),
-                name: this.emitCtx.Metadata.GetOrAddString(backingName),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes: WithFieldMarshalling(
+                        prop.BackingField!!,
+                        FieldAttributes.Assembly | FieldAttributes.Static
+                    ),
+                    name: this.emitCtx.Metadata.GetOrAddString(backingName),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if firstField.IsNil {
                 firstField = backingHandle
             }
@@ -496,10 +496,13 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: WithFieldMarshalling(ev.BackingField!!, FieldAttributes.Private | FieldAttributes.Static),
-                name: this.emitCtx.Metadata.GetOrAddString(backingName),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes: WithFieldMarshalling(
+                        ev.BackingField!!,
+                        FieldAttributes.Private | FieldAttributes.Static
+                    ),
+                    name: this.emitCtx.Metadata.GetOrAddString(backingName),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if firstField.IsNil {
                 firstField = backingHandle
             }
@@ -598,9 +601,9 @@ internal class TypeDefEmitter {
                 baseType = baseHandle
             } else if structSym.ImportedBaseType is {} importedBase &&
                 (
-                MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase) ||
-                    MetadataTypeSymbolQueries.HasLegacyClrType(importedBase)
-            ) {
+                    MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase) ||
+                        MetadataTypeSymbolQueries.HasLegacyClrType(importedBase)
+                ) {
                 // Issue #296: the class inherits from an imported CLR base
                 // class; reference it as the TypeDef's base type so the emitted
                 // metadata extends the imported base.
@@ -644,13 +647,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            attributes: typeAttrs,
-            namespace: structNamespace,
-            name: this.emitCtx.Metadata.GetOrAddString(typeDefName),
-            baseType: baseType,
-            fieldList: firstField,
-            methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
-        )
+                attributes: typeAttrs,
+                namespace: structNamespace,
+                name: this.emitCtx.Metadata.GetOrAddString(typeDefName),
+                baseType: baseType,
+                fieldList: firstField,
+                methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
+            )
         this.cache.StructTypeDefs[structSym] = handle2
         if structSym.IsNativeProtocolSupport || NativeProtocolSafety.ContainsSavedProtocol(structSym) {
             this.EmitNativeProtocolFeature(handle2)
@@ -725,10 +728,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: attrs,
-                name: this.emitCtx.Metadata.GetOrAddString(field.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-            )
+                    attributes: attrs,
+                    name: this.emitCtx.Metadata.GetOrAddString(field.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                )
             if firstField.IsNil {
                 firstField = handle
             }
@@ -764,9 +767,9 @@ internal class TypeDefEmitter {
                 baseType = baseHandle
             } else if structSym.ImportedBaseType is {} nestedImportedBase &&
                 (
-                MetadataSymbolEmitter.IsHandleBackedImportedType(nestedImportedBase) ||
-                    MetadataTypeSymbolQueries.HasLegacyClrType(nestedImportedBase)
-            ) {
+                    MetadataSymbolEmitter.IsHandleBackedImportedType(nestedImportedBase) ||
+                        MetadataTypeSymbolQueries.HasLegacyClrType(nestedImportedBase)
+                ) {
                 // Issue #296: nested class inheriting an imported CLR base.
                 baseType = this.GetImportedBaseTypeHandle(nestedImportedBase)
             } else {
@@ -793,13 +796,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            attributes: typeAttrs,
-            namespace: default(StringHandle),
-            name: this.emitCtx.Metadata.GetOrAddString(nestedTypeDefName),
-            baseType: baseType,
-            fieldList: firstField,
-            methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
-        )
+                attributes: typeAttrs,
+                namespace: default(StringHandle),
+                name: this.emitCtx.Metadata.GetOrAddString(nestedTypeDefName),
+                baseType: baseType,
+                fieldList: firstField,
+                methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
+            )
         this.cache.StructTypeDefs[structSym] = handle2
         EmitGenericParamRows(this.emitCtx, handle2, nestedTypeParams)
         if structSym.IsRefStruct {
@@ -860,13 +863,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            attributes: typeAttrs,
-            namespace: enumNamespace,
-            name: this.emitCtx.Metadata.GetOrAddString(enumSym.Name),
-            baseType: enumTypeRef,
-            fieldList: firstFieldHandle,
-            methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
-        )
+                attributes: typeAttrs,
+                namespace: enumNamespace,
+                name: this.emitCtx.Metadata.GetOrAddString(enumSym.Name),
+                baseType: enumTypeRef,
+                fieldList: firstFieldHandle,
+                methodList: MetadataTokens.MethodDefinitionHandle(methodListRow)
+            )
         this.cache.EnumTypeDefs[enumSym] = enumTypeDef
         EmitGenericParamRows(this.emitCtx, enumTypeDef, enumSym.TypeParameters)
         // Field 1: instance int32 'value__' with SpecialName | RTSpecialName.
@@ -876,10 +879,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddFieldDefinition(
-            attributes: FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
-            name: this.emitCtx.Metadata.GetOrAddString("value__"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(valueFieldSigBlob)
-        )
+                attributes: FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+                name: this.emitCtx.Metadata.GetOrAddString("value__"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(valueFieldSigBlob)
+            )
         if valueFieldHandle != firstFieldHandle {
             throw InvalidOperationException(
                 "Enum '${enumSym.Name}' value__ FieldDef row ${MetadataTokens.GetRowNumber(valueFieldHandle)} did not match the fieldList row ${MetadataTokens.GetRowNumber(firstFieldHandle)} stamped on its TypeDef. This indicates another emitter inserted FieldDef rows between TypeDef creation and field emission."
@@ -913,10 +916,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .Metadata
                 .AddFieldDefinition(
-                attributes: attributes,
-                name: this.emitCtx.Metadata.GetOrAddString(member.Name),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(memberSigBlob)
-            )
+                    attributes: attributes,
+                    name: this.emitCtx.Metadata.GetOrAddString(member.Name),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(memberSigBlob)
+                )
             memberFieldHandles.Add(memberFieldHandle)
             this.cache.EnumMemberFieldDefs[member] = memberFieldHandle
         }
@@ -960,13 +963,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            attributes: typeAttrs,
-            namespace: ifaceNamespace,
-            name: this.emitCtx.Metadata.GetOrAddString(typeDefName),
-            baseType: default(EntityHandle),
-            fieldList: MetadataTokens.FieldDefinitionHandle(firstFieldRow),
-            methodList: MetadataTokens.MethodDefinitionHandle(firstMethodRow)
-        )
+                attributes: typeAttrs,
+                namespace: ifaceNamespace,
+                name: this.emitCtx.Metadata.GetOrAddString(typeDefName),
+                baseType: default(EntityHandle),
+                fieldList: MetadataTokens.FieldDefinitionHandle(firstFieldRow),
+                methodList: MetadataTokens.MethodDefinitionHandle(firstMethodRow)
+            )
         this.cache.InterfaceTypeDefs[ifaceSym] = handle
         if ifaceSym.IsProtocol || NativeProtocolSafety.ContainsSavedProtocol(ifaceSym) {
             this.EmitNativeProtocolFeature(handle)
@@ -994,10 +997,10 @@ internal class TypeDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddFieldDefinition(
-                    attributes: attrs,
-                    name: this.emitCtx.Metadata.GetOrAddString(staticField.Name),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-                )
+                        attributes: attrs,
+                        name: this.emitCtx.Metadata.GetOrAddString(staticField.Name),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                    )
                 if firstInterfaceField.IsNil {
                     firstInterfaceField = fieldHandle
                 }
@@ -1020,10 +1023,10 @@ internal class TypeDefEmitter {
                     .emitCtx
                     .Metadata
                     .AddFieldDefinition(
-                    attributes: attrs,
-                    name: this.emitCtx.Metadata.GetOrAddString(constField.Name),
-                    signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-                )
+                        attributes: attrs,
+                        name: this.emitCtx.Metadata.GetOrAddString(constField.Name),
+                        signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+                    )
                 if firstInterfaceField.IsNil {
                     firstInterfaceField = fieldHandle
                 }
@@ -1067,19 +1070,22 @@ internal class TypeDefEmitter {
             this.emitCtx.Metadata.GetRowCount(TableIndex.Field) + 1
         )
         let typeAttrs = TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.AnsiClass | TypeAttributes.AutoLayout | AccessibilityMap.MapTypeAccessibility(
-            delegateSym.Accessibility
-        )
+                delegateSym.Accessibility
+            )
         let delegateTypeDef = this
             .emitCtx
             .Metadata
             .AddTypeDefinition(
-            attributes: typeAttrs,
-            namespace: this.emitCtx.Metadata.GetOrAddString(delegateSym.PackageName ?? string.Empty),
-            name: this.emitCtx.Metadata.GetOrAddString(MangleGenericName(delegateSym.Name, delegateSym.TypeParameters)),
-            baseType: multicastTypeRef,
-            fieldList: firstFieldHandle,
-            methodList: MetadataTokens.MethodDefinitionHandle(firstMethodRow)
-        )
+                attributes: typeAttrs,
+                namespace: this.emitCtx.Metadata.GetOrAddString(delegateSym.PackageName ?? string.Empty),
+                name: this
+                    .emitCtx
+                    .Metadata
+                    .GetOrAddString(MangleGenericName(delegateSym.Name, delegateSym.TypeParameters)),
+                baseType: multicastTypeRef,
+                fieldList: firstFieldHandle,
+                methodList: MetadataTokens.MethodDefinitionHandle(firstMethodRow)
+            )
         this.cache.DelegateTypeDefs[delegateSym] = delegateTypeDef
         // Issue #1503 / ADR-0059 follow-up: a generic named delegate carries
         // one GenericParam row per type parameter (mangled name above adds the
@@ -1105,30 +1111,30 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddParameter(
-            attributes: ParameterAttributes.None,
-            name: this.emitCtx.Metadata.GetOrAddString("object"),
-            sequenceNumber: 1
-        )
+                attributes: ParameterAttributes.None,
+                name: this.emitCtx.Metadata.GetOrAddString("object"),
+                sequenceNumber: 1
+            )
         let ctorMethodRow = this
             .emitCtx
             .Metadata
             .AddParameter(
-            attributes: ParameterAttributes.None,
-            name: this.emitCtx.Metadata.GetOrAddString("method"),
-            sequenceNumber: 2
-        )
+                attributes: ParameterAttributes.None,
+                name: this.emitCtx.Metadata.GetOrAddString("method"),
+                sequenceNumber: 2
+            )
         let ctorAttrs = MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName
         let ctorHandle = this
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: ctorAttrs,
-            implAttributes: MethodImplAttributes.Runtime | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSigBlob),
-            bodyOffset: -1,
-            parameterList: ctorFirstParamHandle
-        )
+                attributes: ctorAttrs,
+                implAttributes: MethodImplAttributes.Runtime | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSigBlob),
+                bodyOffset: -1,
+                parameterList: ctorFirstParamHandle
+            )
         this.cache.DelegateCtorHandles[delegateSym] = ctorHandle
         // Issue #4988: even the runtime-provided constructor's signature goes
         // through the one nullability plan (its `object` is non-null and its
@@ -1233,13 +1239,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: invokeAttrs,
-            implAttributes: MethodImplAttributes.Runtime | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("Invoke"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(invokeSigBlob),
-            bodyOffset: -1,
-            parameterList: invokeParamList
-        )
+                attributes: invokeAttrs,
+                implAttributes: MethodImplAttributes.Runtime | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("Invoke"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(invokeSigBlob),
+                bodyOffset: -1,
+                parameterList: invokeParamList
+            )
         this.cache.DelegateInvokeHandles[delegateSym] = invokeHandle
         // Issue #2006: delegate Invoke parameters must keep their user
         // annotations same as the other Parameter-row-minting emit sites, or
@@ -1270,22 +1276,23 @@ internal class TypeDefEmitter {
         } else {
             method.TypeParameters.Length
         }
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: true, genericParameterCount: methodGenericArity)
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: true, genericParameterCount: methodGenericArity)
             .Parameters(
-            method.Parameters.Length,
-            (r ReturnTypeEncoder) -> this.encodeReturnSymbol(r, method.Type, method.ReturnRefKind),
-            (ps ParametersEncoder) -> {
-                // Issue #1610: encode ref/out/in parameters as managed
-                // pointers (`T&`, plus the IsReadOnlyAttribute modreq for
-                // `in`) exactly like the class-method path — otherwise the
-                // abstract slot's by-value signature never matches the
-                // implementing class's byref signature and type load fails
-                // with TypeLoadException.
-                for p in method.Parameters {
-                    EncodeParameterSignature(ps, p, this.encodeTypeSymbol, this.wellKnown)
+                method.Parameters.Length,
+                (r ReturnTypeEncoder) -> this.encodeReturnSymbol(r, method.Type, method.ReturnRefKind),
+                (ps ParametersEncoder) -> {
+                    // Issue #1610: encode ref/out/in parameters as managed
+                    // pointers (`T&`, plus the IsReadOnlyAttribute modreq for
+                    // `in`) exactly like the class-method path — otherwise the
+                    // abstract slot's by-value signature never matches the
+                    // implementing class's byref signature and type load fails
+                    // with TypeLoadException.
+                    for p in method.Parameters {
+                        EncodeParameterSignature(ps, p, this.encodeTypeSymbol, this.wellKnown)
+                    }
                 }
-            }
-        )
+            )
         // Issue #1610: emit a Parameter row per source parameter (name plus
         // ParameterAttributes.In/Out and the IsReadOnlyAttribute for `in`),
         // mirroring EmitFunction, so interface parameters keep their names in
@@ -1302,13 +1309,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: attrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(method.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: -1,
-            parameterList: firstParamHandle
-        )
+                attributes: attrs,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(method.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: -1,
+                parameterList: firstParamHandle
+            )
         if methodGenericArity > 0 {
             EmitGenericParamRows(this.emitCtx, handle, method.TypeParameters)
         }
@@ -1418,20 +1425,21 @@ internal class TypeDefEmitter {
         } else {
             method.TypeParameters.Length
         }
-        BlobEncoder(sigBlob).MethodSignature(isInstanceMethod: false, genericParameterCount: methodGenericArity)
+        BlobEncoder(sigBlob)
+            .MethodSignature(isInstanceMethod: false, genericParameterCount: methodGenericArity)
             .Parameters(
-            method.Parameters.Length,
-            (r ReturnTypeEncoder) -> this.encodeReturnSymbol(r, method.Type, method.ReturnRefKind),
-            (ps ParametersEncoder) -> {
-                // Issue #1610: same as EmitAbstractMethod — ref/out/in
-                // parameters must be encoded byref (plus the `in` modreq)
-                // or implementing types never satisfy the static-virtual
-                // slot.
-                for p in method.Parameters {
-                    EncodeParameterSignature(ps, p, this.encodeTypeSymbol, this.wellKnown)
+                method.Parameters.Length,
+                (r ReturnTypeEncoder) -> this.encodeReturnSymbol(r, method.Type, method.ReturnRefKind),
+                (ps ParametersEncoder) -> {
+                    // Issue #1610: same as EmitAbstractMethod — ref/out/in
+                    // parameters must be encoded byref (plus the `in` modreq)
+                    // or implementing types never satisfy the static-virtual
+                    // slot.
+                    for p in method.Parameters {
+                        EncodeParameterSignature(ps, p, this.encodeTypeSymbol, this.wellKnown)
+                    }
                 }
-            }
-        )
+            )
         // Issue #1610: Parameter rows with names and In/Out flags, mirroring
         // EmitFunction.
         let nullability = MethodNullabilityPlan.ForParameters(method.Type, method.Parameters, method.TypeParameters)
@@ -1446,17 +1454,17 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: attrs,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(method.Name),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
-            bodyOffset: if hasBody {
-                bodyOffset
-            } else {
-                -1
-            },
-            parameterList: firstParamHandle
-        )
+                attributes: attrs,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(method.Name),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob),
+                bodyOffset: if hasBody {
+                    bodyOffset
+                } else {
+                    -1
+                },
+                parameterList: firstParamHandle
+            )
         if methodGenericArity > 0 {
             EmitGenericParamRows(this.emitCtx, handle, method.TypeParameters)
         }
@@ -1598,13 +1606,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
         this.EmitClosedClassesConstructorFeature(ctorHandle, classSym)
         return ctorHandle
     }
@@ -1660,19 +1668,19 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: (
-                if markerCount == 0 {
-                    MethodAttributes.Public
-                } else {
-                    MethodAttributes.Assembly
-                }
-            ) | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: firstParameter
-        )
+                attributes: (
+                    if markerCount == 0 {
+                        MethodAttributes.Public
+                    } else {
+                        MethodAttributes.Assembly
+                    }
+                ) | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: firstParameter
+            )
         this.StampConstructorParameters(constructor, parameterHandles, parameters)
         return constructor
     }
@@ -1696,13 +1704,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(cctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".cctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(cctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
     }
 
     /// Emits the Kotlin-style primary constructor for a class
@@ -1780,13 +1788,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: firstParamHandle
-        )
+                attributes: visibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: firstParamHandle
+            )
         // Issue #2006: primary-ctor parameters must keep their user
         // annotations same as explicit ctors / interface methods, or
         // @Note-style attributes silently vanish for primary-ctor params.
@@ -1855,13 +1863,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: forwardingVisibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: firstParamHandle
-        )
+                attributes: forwardingVisibility | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: firstParamHandle
+            )
         // Issue #2006: primary-ctor parameters must keep their user
         // annotations same as explicit ctors / interface methods, or
         // @Note-style attributes silently vanish for primary-ctor params.
@@ -1991,15 +1999,15 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: AccessibilityMap.ToMethodVisibility(
-                function.Accessibility
-            ) | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: firstCtorParamHandle
-        )
+                attributes: AccessibilityMap.ToMethodVisibility(
+                    function.Accessibility
+                ) | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: firstCtorParamHandle
+            )
         // Issue #1913: constructor parameters must carry their user
         // annotations same as the class-method path (bug B1 — this was
         // dropped even after the binder-level #1913 fix).
@@ -2042,13 +2050,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Family | MethodAttributes.Virtual | MethodAttributes.HideBySig,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString("Finalize"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Family | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString("Finalize"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sig),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
     }
 
     /// Assembly-level synthesized default constructor used by synthesized
@@ -2073,13 +2081,13 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddMethodDefinition(
-            attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
-            implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
-            bodyOffset: bodyOffset,
-            parameterList: this.nextParameterHandle()
-        )
+                attributes: MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                implAttributes: MethodImplAttributes.IL | MethodImplAttributes.Managed,
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(ctorSig),
+                bodyOffset: bodyOffset,
+                parameterList: this.nextParameterHandle()
+            )
     }
 
     // Private helpers — exclusive to the methods above
@@ -2115,9 +2123,9 @@ internal class TypeDefEmitter {
         }
         if classSym.ImportedBaseType is {} importedBase &&
             (
-            MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase) ||
-                MetadataTypeSymbolQueries.HasLegacyClrType(importedBase)
-        ) {
+                MetadataSymbolEmitter.IsHandleBackedImportedType(importedBase) ||
+                    MetadataTypeSymbolQueries.HasLegacyClrType(importedBase)
+            ) {
             // Issue #296: chain the generated ctor to the imported CLR base's
             // accessible parameterless constructor.
             return this.GetImportedBaseDefaultCtorReference(importedBase)
@@ -2187,10 +2195,10 @@ internal class TypeDefEmitter {
                 .emitCtx
                 .MetadataRows
                 .AddMemberReference(
-                parent: this.GetImportedBaseTypeHandle(importedBaseType),
-                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-                signature: this.emitCtx.Metadata.GetOrAddBlob(mdSigBlob)
-            )
+                    parent: this.GetImportedBaseTypeHandle(importedBaseType),
+                    name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                    signature: this.emitCtx.Metadata.GetOrAddBlob(mdSigBlob)
+                )
         }
         let importedBaseClr = Invariant.Required(
             MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(importedBaseType),
@@ -2225,10 +2233,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .MetadataRows
             .AddMemberReference(
-            parent: this.GetImportedBaseTypeHandle(importedBaseType),
-            name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
-            signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
-        )
+                parent: this.GetImportedBaseTypeHandle(importedBaseType),
+                name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
+                signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
+            )
     }
 
     /// Issue #306: resolves the metadata token of the base constructor targeted by a
@@ -2308,10 +2316,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: typeHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Issue #367: emits the metadata that marks a user-declared `ref struct`
@@ -2330,10 +2338,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            typeHandle,
-            this.getCtorReference(constructor),
-            this.emitCtx.Metadata.GetOrAddBlob(blob)
-        )
+                typeHandle,
+                this.getCtorReference(constructor),
+                this.emitCtx.Metadata.GetOrAddBlob(blob)
+            )
     }
 
     /// Reports whether the type emits C# 15 closed-hierarchy interop metadata (#6361).
@@ -2382,10 +2390,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: typeHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     /// Emits `[CompilerFeatureRequired("ClosedClasses")]` on constructors of an abstract sealed hierarchy (#6361).
@@ -2401,10 +2409,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: ctorHandle,
-            constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: ctorHandle,
+                constructor: this.wellKnown.GetCompilerFeatureRequiredAttributeCtorRef(),
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     private func FormatEmittedTypeMetadataName(structSym StructSymbol) string {
@@ -2437,10 +2445,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: ctorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: typeHandle,
+                constructor: ctorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
         let obsoleteCtorRef = this.wellKnown.GetObsoleteAttributeStringBoolCtorRef()
         let obsoleteBlob = BlobBuilder()
         obsoleteBlob.WriteUInt16(0x0001)
@@ -2451,10 +2459,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: obsoleteCtorRef,
-            value: this.emitCtx.Metadata.GetOrAddBlob(obsoleteBlob)
-        )
+                parent: typeHandle,
+                constructor: obsoleteCtorRef,
+                value: this.emitCtx.Metadata.GetOrAddBlob(obsoleteBlob)
+            )
     }
 
     /// ADR-0122 §10 / issue #1035: emits the `[CompilerGenerated]` and
@@ -2470,18 +2478,18 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: this.wellKnown.GetCompilerGeneratedAttributeCtorRef(),
-            value: emptyValue
-        )
+                parent: typeHandle,
+                constructor: this.wellKnown.GetCompilerGeneratedAttributeCtorRef(),
+                value: emptyValue
+            )
         this
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: typeHandle,
-            constructor: this.wellKnown.GetUnsafeValueTypeAttributeCtorRef(),
-            value: emptyValue
-        )
+                parent: typeHandle,
+                constructor: this.wellKnown.GetUnsafeValueTypeAttributeCtorRef(),
+                value: emptyValue
+            )
     }
 
     /// ADR-0122 §10 / issue #1035: emits the
@@ -2507,10 +2515,10 @@ internal class TypeDefEmitter {
             .emitCtx
             .Metadata
             .AddCustomAttribute(
-            parent: fieldHandle,
-            constructor: this.wellKnown.GetFixedBufferAttributeCtorRef(),
-            value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
-        )
+                parent: fieldHandle,
+                constructor: this.wellKnown.GetFixedBufferAttributeCtorRef(),
+                value: this.emitCtx.Metadata.GetOrAddBlob(valueBlob)
+            )
     }
 
     private func RequireSymbolEmitter(fallbackSet ReferenceImageSet) MetadataSymbolEmitter {

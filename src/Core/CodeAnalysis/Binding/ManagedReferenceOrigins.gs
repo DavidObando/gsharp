@@ -46,9 +46,9 @@ internal shared class ManagedReferenceOrigins {
             }
             case field is BoundClrPropertyAccessExpression when field.Member is FieldInfo &&
                 BinderContext.NarrowedReadChangesRuntimeType(
-                field.EffectiveDeclaredType,
-                field.NarrowedType
-            ): BoundClrPropertyAccessExpression(
+                    field.EffectiveDeclaredType,
+                    field.NarrowedType
+                ): BoundClrPropertyAccessExpression(
                 field.Syntax,
                 field.Receiver,
                 field.Member,
@@ -71,12 +71,12 @@ internal shared class ManagedReferenceOrigins {
         return switch expression {
             case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Variable is ParameterSymbol &&
                 boundVariableExpression
-                .Variable
-                .IsReceiverParameter == true: "borrowed this is not compiler-owned storage"
+                    .Variable
+                    .IsReceiverParameter == true: "borrowed this is not compiler-owned storage"
             case boundVariableExpression is BoundVariableExpression when boundVariableExpression.Variable is ParameterSymbol &&
                 boundVariableExpression
-                .Variable
-                .RefKind != RefKind.None: "incoming ref/in/out storage has no retained owner"
+                    .Variable
+                    .RefKind != RefKind.None: "incoming ref/in/out storage has no retained owner"
             case BoundVariableExpression{Variable: LocalVariableSymbol local} when ExplicitlyScoped(
                 local
             ): "scoped storage cannot be retained"
@@ -131,19 +131,19 @@ internal shared class ManagedReferenceOrigins {
 
     internal func IsScopedHandle(variable VariableSymbol) bool -> variable is LocalVariableSymbol local &&
         (
-        local.HoldsScopedManagedReference ||
-            (
-            HasFunctionLocalValueScope(local) && ManagedReferenceTypes.TryGetElement(
-                if local.Type.TryGetStatedNullableUnderlying(out var localUnderlying) {
-                    localUnderlying
-                } else {
-                    local.Type
-                },
-                out _,
-                out _
-            )
+            local.HoldsScopedManagedReference ||
+                (
+                    HasFunctionLocalValueScope(local) && ManagedReferenceTypes.TryGetElement(
+                        if local.Type.TryGetStatedNullableUnderlying(out var localUnderlying) {
+                            localUnderlying
+                        } else {
+                            local.Type
+                        },
+                        out _,
+                        out _
+                    )
+                )
         )
-    )
 
     // Classify the value being retained, not every input evaluated to produce
     // it. A null assertion preserves handle identity; reading its pointee does not.

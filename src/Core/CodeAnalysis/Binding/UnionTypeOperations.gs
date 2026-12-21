@@ -539,8 +539,8 @@ internal shared class UnionTypeOperations {
         }
         let creation = selectedCase.Creation ??
             throw InvalidOperationException(
-            "Imported union '${targetUnionType.Name}' has no reflection creation member."
-        )
+                "Imported union '${targetUnionType.Name}' has no reflection creation member."
+            )
         var created BoundExpression
         if creation.Member is ConstructorInfo openCtor {
             let unionClr = GetUnionReflectionTypeOrNull(targetUnionType, references) ??
@@ -1103,9 +1103,9 @@ internal shared class UnionTypeOperations {
         }
         if stripped is MetadataTypeSymbol metaType &&
             (
-            metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.String) ||
-                metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.Decimal)
-        ) {
+                metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.String) ||
+                    metaType.Module.Set.IsWellKnown(metaType.Module, metaType.Handle, SpecialType.Decimal)
+            ) {
             return true
         }
         if stripped == TypeSymbol.Bool ||
@@ -1347,7 +1347,7 @@ internal shared class UnionTypeOperations {
         default: false
     }
 
-    private func SubstituteRawClrType(type Type, typeArgs[]Type) Type {
+    private func SubstituteRawClrType(type Type, typeArgs []Type) Type {
         if typeArgs.Length == 0 {
             return type
         }

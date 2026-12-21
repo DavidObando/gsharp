@@ -46,17 +46,14 @@ class Issue2613StaticDelegateMemberPipelineTests {
         Assert.Contains("var Field(int32) -> int32", emitted, StringComparison.Ordinal)
         Assert.Contains("Factory.Property(2)", emitted, StringComparison.Ordinal)
         Assert.Contains("Factory.Field(2)", emitted, StringComparison.Ordinal)
-        let assembly = Directory.GetFiles(
-            Path.Combine(runDirectory, "bin"),
-            "Issue2613.dll",
-            SearchOption.AllDirectories
-        )
+        let assembly = Directory
+            .GetFiles(Path.Combine(runDirectory, "bin"), "Issue2613.dll", SearchOption.AllDirectories)
             .Single(
-            (path string) -> !path.Contains(
-                Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal
+                (path string) -> !path.Contains(
+                    Path.DirectorySeparatorChar + "ref" + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal
+                )
             )
-        )
         let startInfo = ProcessStartInfo("dotnet", "\"" + assembly + "\""){
             RedirectStandardOutput = true,
             RedirectStandardError = true,

@@ -301,12 +301,12 @@ Console.WriteLine(p.X)`)
             }
             return "[" + string.Join(", ", parts) +
                 (
-                if truncated {
-                    ", " + Elision
-                } else {
-                    string.Empty
-                }
-            ) +
+                    if truncated {
+                        ", " + Elision
+                    } else {
+                        string.Empty
+                    }
+                ) +
                 "]"
         }
 

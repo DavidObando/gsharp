@@ -32,11 +32,8 @@ internal class InvocationProjection : BoundTreeWalker {
         let seen = HashSet[VariableSymbol]()
         while true {
             if current is BoundConversionExpression conversion {
-                if conversion.Expression is not BoundFunctionLiteralExpression && !GsConversion.Classify(
-                    conversion.Expression.Type,
-                    conversion.Type
-                )
-                    .IsImplicit {
+                if conversion.Expression is not BoundFunctionLiteralExpression &&
+                    !GsConversion.Classify(conversion.Expression.Type, conversion.Type).IsImplicit {
                     return nil
                 }
                 current = conversion.Expression
@@ -236,14 +233,14 @@ internal class InvocationProjection : BoundTreeWalker {
                         let target = argument.Type.StripReferenceNullability(deep: false) as DelegateTypeSymbol
                         if target != nil &&
                             (
-                            !IsWitnessTypeAccessible(target.ReturnType) || target.Parameters.Any(
-                                (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
-                                    parameter.IsScoped ||
-                                    parameter.IsVariadic ||
-                                    parameter.RefKind == RefKind.RefReadOnly ||
-                                    !IsIdentifier(parameter.Name)
-                            )
-                        ) {
+                                !IsWitnessTypeAccessible(target.ReturnType) || target.Parameters.Any(
+                                    (parameter ParameterSymbol) -> !IsWitnessTypeAccessible(parameter.Type) ||
+                                        parameter.IsScoped ||
+                                        parameter.IsVariadic ||
+                                        parameter.RefKind == RefKind.RefReadOnly ||
+                                        !IsIdentifier(parameter.Name)
+                                )
+                            ) {
                             supported = false
                             break
                         }
@@ -309,10 +306,12 @@ internal class InvocationProjection : BoundTreeWalker {
                 let witnessTree = CSharpSyntaxTree.ParseText("class __Witness {" + witness.ToString() + "}")
                 if witnessTree.GetRoot().DescendantNodes().OfType[PointerTypeSyntax]().Any() ||
                     witnessTree.GetRoot().DescendantNodes().OfType[FunctionPointerTypeSyntax]().Any() ||
-                    witnessTree.GetDiagnostics().Any(
-                    (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
-                    diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
-                ) {
+                    witnessTree
+                        .GetDiagnostics()
+                        .Any(
+                            (diagnostic Microsoft.CodeAnalysis.Diagnostic) ->
+                            diagnostic.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                        ) {
                     continue
                 }
                 builder.Append(witness)

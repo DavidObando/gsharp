@@ -174,7 +174,7 @@ Console.WriteLine(a.Length + b.Count)`
     }
 
     shared {
-        private func Compile(source string, fileName string = "test.gs")[]uint8 {
+        private func Compile(source string, fileName string = "test.gs") []uint8 {
             let tree = SyntaxTree.Parse(SourceText.From(source, fileName))
             using let references = SampleReferences.CreateResolver()
             let compilation = Compilation(references, tree){
@@ -193,7 +193,7 @@ Console.WriteLine(a.Length + b.Count)`
         }
 
         /// Rows whose encoded form equals an earlier row of the same table.
-        private func RepeatedRows(bytes[]uint8) List[string] {
+        private func RepeatedRows(bytes []uint8) List[string] {
             let repeats = List[string]()
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             let reader = pe.GetMetadataReader()

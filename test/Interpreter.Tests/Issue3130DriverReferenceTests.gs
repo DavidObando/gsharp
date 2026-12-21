@@ -359,7 +359,7 @@ var answer = Values.Answer()`)
     }
 
     shared {
-        private let ExtensionSamples[]string = []string{
+        private let ExtensionSamples []string = []string{
             "GsharpExtensionsOptional",
             "GsharpExtensionsMixed",
             "GsharpExtensionsSequences"

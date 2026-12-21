@@ -44,10 +44,11 @@ internal shared class ReaderAgreementAllowlist {
     /// @param disagreement The disagreement.
     /// @returns `true` when excused.
     internal func IsExcused(disagreement ReaderAgreementHarness.Disagreement) bool {
-        let applicable = Entries.Where(
-            (e ReaderAgreementAllowlist.Entry) -> (e.Tag == nil || disagreement.Tags.Contains(e.Tag)) &&
-                disagreement.Results.Any((r ReaderAgreementHarness.ReaderResult) -> e.Readers.Contains(r.Reader))
-        )
+        let applicable = Entries
+            .Where(
+                (e ReaderAgreementAllowlist.Entry) -> (e.Tag == nil || disagreement.Tags.Contains(e.Tag)) &&
+                    disagreement.Results.Any((r ReaderAgreementHarness.ReaderResult) -> e.Readers.Contains(r.Reader))
+            )
             .ToImmutableArray()
         // Try every combination of applicable entries. One succeeds only when
         // at least one reader remains and every remaining reader agrees:
@@ -57,10 +58,10 @@ internal shared class ReaderAgreementAllowlist {
             let excusedReaders = applicable
                 .Where((_ ReaderAgreementAllowlist.Entry, index int32) -> (mask & (1 << index)) != 0)
                 .SelectMany(
-                func (e ReaderAgreementAllowlist.Entry) IEnumerable[string] {
-                    return e.Readers
-                }
-            )
+                    func (e ReaderAgreementAllowlist.Entry) IEnumerable[string] {
+                        return e.Readers
+                    }
+                )
                 .ToImmutableHashSet(StringComparer.Ordinal)
             let remaining = disagreement
                 .Results
@@ -68,9 +69,9 @@ internal shared class ReaderAgreementAllowlist {
                 .ToList()
             if remaining.Count >= MinimumRemainingVoters &&
                 remaining
-                .Select((r ReaderAgreementHarness.ReaderResult) -> r.Shape)
-                .Distinct(StringComparer.Ordinal)
-                .Count() == 1 {
+                    .Select((r ReaderAgreementHarness.ReaderResult) -> r.Shape)
+                    .Distinct(StringComparer.Ordinal)
+                    .Count() == 1 {
                 return true
             }
         }

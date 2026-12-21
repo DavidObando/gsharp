@@ -661,11 +661,11 @@ shared class AsyncIteratorMoveNextBodyBuilder {
                 if !ctx.symbolicAwaiterPoolFields.TryGetValue(symbolicPoolKey, out awaiterField) {
                     if ctx.awaiterPoolFields.TryGetValue(clrPoolKey, out var fallbackField) &&
                         (
-                        !awaiterClrType.IsValueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                            fallbackField.Type,
-                            awaiterTypeSymbol
-                        )
-                    ) {
+                            !awaiterClrType.IsValueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                                fallbackField.Type,
+                                awaiterTypeSymbol
+                            )
+                        ) {
                         awaiterField = fallbackField
                     }
                 }

@@ -160,11 +160,11 @@ internal shared class SubmissionBinding {
         ) &&
             declared is {} previous &&
             (
-            previous.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                previous.Type,
-                out _
+                previous.Type is FunctionPointerTypeSymbol || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                    previous.Type,
+                    out _
+                )
             )
-        )
     }
 
     internal func TryBindCall(

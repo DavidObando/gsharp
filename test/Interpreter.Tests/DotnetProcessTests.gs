@@ -27,8 +27,13 @@ class DotnetProcessTests {
                     .Compiler
                     .Program
                     .Main(
-                    []string{"/out:" + childAssemblyPath, "/target:exe", "/targetframework:net10.0", childSourcePath}
-                )
+                        []string{
+                            "/out:" + childAssemblyPath,
+                            "/target:exe",
+                            "/targetframework:net10.0",
+                            childSourcePath
+                        }
+                    )
             )
             let parentSourcePath = Path.Combine(directory, "parent.gs")
             let parentAssemblyPath = Path.Combine(directory, "parent.dll")
@@ -48,8 +53,13 @@ for {
                     .Compiler
                     .Program
                     .Main(
-                    []string{"/out:" + parentAssemblyPath, "/target:exe", "/targetframework:net10.0", parentSourcePath}
-                )
+                        []string{
+                            "/out:" + parentAssemblyPath,
+                            "/target:exe",
+                            "/targetframework:net10.0",
+                            parentSourcePath
+                        }
+                    )
             )
             let error = await Assert.ThrowsAsync[TimeoutException](
                 func () Task {

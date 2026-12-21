@@ -139,33 +139,36 @@ class Issue4777InheritedDataEqualityTranslationTests {
         }
         try {
             let images = []Assembly{LoadActualImage(contexts[0], native), LoadActualImage(contexts[1], translated)}
-            let Snapshot = func (assembly Assembly)[]string {
+            let Snapshot = func (assembly Assembly) []string {
                 return assembly
                     .GetExportedTypes()
                     .SelectMany(
-                    func (type Type) IEnumerable[string] {
-                        return type
-                            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                            .Where(
-                            (method MethodInfo) -> method.Name == "Equals" && method.GetParameters().Length == 1 &&
-                                method.GetParameters()[0].ParameterType != typeof(object)
-                        )
-                            .Select(
-                            (method MethodInfo) -> {
-                                let parameter = Assert.Single(method.GetParameters())
-                                return type.FullName + "|" + method.ToString() + "|" + method.Attributes.ToString() +
-                                    "|" +
-                                    method.GetBaseDefinition().DeclaringType!!.FullName +
-                                    "|" +
-                                    parameter.Name +
-                                    "|" +
-                                    parameter.Attributes.ToString() +
-                                    "|" +
-                                    NullabilityInfoContext().Create(parameter).ReadState.ToString()
-                            }
-                        )
-                    }
-                )
+                        func (type Type) IEnumerable[string] {
+                            return type
+                                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                                .Where(
+                                    (method MethodInfo) -> method.Name == "Equals" &&
+                                        method.GetParameters().Length == 1 &&
+                                        method.GetParameters()[0].ParameterType != typeof(object)
+                                )
+                                .Select(
+                                    (method MethodInfo) -> {
+                                        let parameter = Assert.Single(method.GetParameters())
+                                        return type.FullName + "|" + method.ToString() +
+                                            "|" +
+                                            method.Attributes.ToString() +
+                                            "|" +
+                                            method.GetBaseDefinition().DeclaringType!!.FullName +
+                                            "|" +
+                                            parameter.Name +
+                                            "|" +
+                                            parameter.Attributes.ToString() +
+                                            "|" +
+                                            NullabilityInfoContext().Create(parameter).ReadState.ToString()
+                                    }
+                                )
+                        }
+                    )
                     .OrderBy((value string) -> value, StringComparer.Ordinal)
                     .ToArray()
             }
@@ -222,12 +225,12 @@ class Issue4777InheritedDataEqualityTranslationTests {
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
             (
-            if isRequired {
-                " modreq("
-            } else {
-                " modopt("
-            }
-        ) +
+                if isRequired {
+                    " modreq("
+                } else {
+                    " modopt("
+                }
+            ) +
             modifier +
             ")"
 
@@ -253,7 +256,8 @@ class Issue4777InheritedDataEqualityTranslationTests {
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         shared {
             private func DefinitionName(reader MetadataReader, handle TypeDefinitionHandle) string {
@@ -282,12 +286,11 @@ class Issue4777InheritedDataEqualityTranslationTests {
             let compilation = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(path),
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
-                CSharpProjectLoader.RuntimeReferences().Concat(
-                    references.Select((path string) -> MetadataReference.CreateFromFile(path))
-                ),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Concat(references.Select((path string) -> MetadataReference.CreateFromFile(path))),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithDeterministic(true)
             )
             using let image = File.Create(path)
@@ -295,7 +298,7 @@ class Issue4777InheritedDataEqualityTranslationTests {
             Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
         }
 
-        private func EqualityMetadata(path string)[]string {
+        private func EqualityMetadata(path string) []string {
             using let image = File.OpenRead(path)
             using let pe = PEReader(image)
             let metadata = pe.GetMetadataReader()

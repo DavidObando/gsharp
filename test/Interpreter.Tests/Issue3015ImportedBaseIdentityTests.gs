@@ -189,10 +189,8 @@ Console.WriteLine(value.GetType().FullName)`
             Assert.Equal(0, exit)
             let emittedTypeName = CollectibleAssembly.Inspect(
                 assemblyPath,
-                (assembly Assembly) -> Assert.Single(
-                    assembly.GetTypes(),
-                    (type Type) -> type.FullName == "Issue3015.CompilerDriver.Sentinel"
-                )
+                (assembly Assembly) -> Assert
+                    .Single(assembly.GetTypes(), (type Type) -> type.FullName == "Issue3015.CompilerDriver.Sentinel")
                     .FullName
             )
             Assert.Equal(emittedTypeName, oracleTypeName)

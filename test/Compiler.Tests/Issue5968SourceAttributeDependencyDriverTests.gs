@@ -122,10 +122,9 @@ class TagAttribute : Attribute {}`
         Assert.NotEqual(0, duplicateCode)
         Assert.Equal([]string{"GS0210@3,2,3,5"}, DiagnosticLocations(duplicateOutput))
         let (delegateDuplicateCode, delegateDuplicateOutput) = fixture.TryCompile(
-            source.Replace("class First {}", "delegate First() int32;").Replace(
-                "AttributeTargets.Class, AllowMultiple: true",
-                "AttributeTargets.Delegate"
-            ),
+            source
+                .Replace("class First {}", "delegate First() int32;")
+                .Replace("AttributeTargets.Class, AllowMultiple: true", "AttributeTargets.Delegate"),
             "delegate-duplicate5968",
             false
         )
@@ -184,20 +183,20 @@ class TagAttribute : Attribute {}`
                 []string{
                     "GS0152@" +
                         (
-                        if reverse {
-                            "2"
-                        } else {
-                            "3"
-                        }
-                    ) +
+                            if reverse {
+                                "2"
+                            } else {
+                                "3"
+                            }
+                        ) +
                         ",17," +
                         (
-                        if reverse {
-                            "2"
-                        } else {
-                            "3"
-                        }
-                    ) +
+                            if reverse {
+                                "2"
+                            } else {
+                                "3"
+                            }
+                        ) +
                         ",26"
                 },
                 DiagnosticLocations(output)
@@ -466,13 +465,13 @@ class Holder {
             Assert.Equal(typeof(int32), Assert.Single(inherited.GetGenericArguments()))
             Assert.NotNull(Activator.CreateInstance(outer.MakeGenericType(concrete)))
             Assert.NotNull(Activator.CreateInstance(concrete))
-            let optionalValue = types.Single((type Type) -> type.Name == "OptionalValue`1").MakeGenericType(
-                typeof(int32)
-            )
+            let optionalValue = types
+                .Single((type Type) -> type.Name == "OptionalValue`1")
+                .MakeGenericType(typeof(int32))
             Assert.Equal(typeof(int32?), Assert.Single(optionalValue.BaseType!!.GetGenericArguments()))
-            let optionalReference = types.Single((type Type) -> type.Name == "OptionalReference`1").MakeGenericType(
-                typeof(string)
-            )
+            let optionalReference = types
+                .Single((type Type) -> type.Name == "OptionalReference`1")
+                .MakeGenericType(typeof(string))
             Assert.Equal(typeof(string), Assert.Single(optionalReference.BaseType!!.GetGenericArguments()))
         }
     }
@@ -851,10 +850,9 @@ class AAttribute : Attribute {}
 @AttributeUsage(AttributeTargets.All, AllowMultiple: true)
 class BAttribute : Attribute {}`
         if sugar {
-            source = source.Replace("class AAttribute : Attribute", "@Attribute class AAttribute").Replace(
-                "class BAttribute : Attribute",
-                "@Attribute class BAttribute"
-            )
+            source = source
+                .Replace("class AAttribute : Attribute", "@Attribute class AAttribute")
+                .Replace("class BAttribute : Attribute", "@Attribute class BAttribute")
         }
         let dll = fixture.Compile(source, "cycle5968", false)
         let types = EmittedFixture.Load(dll).GetTypes()
@@ -920,20 +918,20 @@ class BAttribute : Attribute {}`
         const annotation = "@Derived(code: 7)\n"
         let source = "import System\n" +
             (
-            if memberApplication {
-                ""
-            } else {
-                annotation
-            }
-        ) +
+                if memberApplication {
+                    ""
+                } else {
+                    annotation
+                }
+            ) +
             "open class BaseAttribute : Attribute {\n" +
             (
-            if memberApplication {
-                annotation
-            } else {
-                ""
-            }
-        ) +
+                if memberApplication {
+                    annotation
+                } else {
+                    ""
+                }
+            ) +
             baseMember +
             "\n}\nclass DerivedAttribute : BaseAttribute {\ninit(code int32) {}\n" +
             derivedMember +
@@ -986,20 +984,20 @@ class BAttribute : Attribute {}`
         }
         let attribute = "@AttributeUsage(AttributeTargets.All, AllowMultiple: true)\n" +
             (
-            if sugar {
-                "@Attribute\n"
-            } else {
-                ""
-            }
-        ) +
+                if sugar {
+                    "@Attribute\n"
+                } else {
+                    ""
+                }
+            ) +
             "public class TagAttribute[T](Code int32)" +
             (
-            if sugar {
-                ""
-            } else {
-                " : Attribute"
-            }
-        ) +
+                if sugar {
+                    ""
+                } else {
+                    " : Attribute"
+                }
+            ) +
             " {}"
         let source = "import System\n@" +
             name +
@@ -1007,12 +1005,12 @@ class BAttribute : Attribute {}`
             name +
             "[int32](9)\ndelegate Reader() int32;\n" +
             (
-            if nested {
-                "class Container {\n" + attribute + "\n}"
-            } else {
-                attribute
-            }
-        )
+                if nested {
+                    "class Container {\n" + attribute + "\n}"
+                } else {
+                    attribute
+                }
+            )
         let dll = fixture.Compile(source, "constructed5968", false)
         IlVerifier.Verify(dll)
         let reader = EmittedFixture.Load(dll).GetTypes().Single((t Type) -> t.Name == "Reader")
@@ -1022,7 +1020,8 @@ class BAttribute : Attribute {}`
             .ToArray()
         Assert.Equal(
             []int32{7, 9},
-            applications.Select((a CustomAttributeData) -> cast[int32](Assert.Single(a.ConstructorArguments).Value))
+            applications
+                .Select((a CustomAttributeData) -> cast[int32](Assert.Single(a.ConstructorArguments).Value))
                 .ToArray()
         )
         for application in applications {
@@ -1136,9 +1135,9 @@ class BAttribute : Attribute {}`
             }
             if !inheritance && index + 1 < definitions.Length {
                 let application = Assert.Single(
-                    definition.GetCustomAttributes().Select(
-                        (handle CustomAttributeHandle) -> metadata.GetCustomAttribute(handle)
-                    ),
+                    definition
+                        .GetCustomAttributes()
+                        .Select((handle CustomAttributeHandle) -> metadata.GetCustomAttribute(handle)),
                     (attribute CustomAttribute) -> attribute.Constructor.Kind == HandleKind.MethodDefinition
                 )
                 let constructor = metadata.GetMethodDefinition(cast[MethodDefinitionHandle](application.Constructor))
@@ -1155,9 +1154,9 @@ class BAttribute : Attribute {}`
                 "A1",
                 Assert
                     .Single(
-                    first.GetCustomAttributes(false),
-                    (attribute object) -> attribute.GetType().Name.StartsWith("A", StringComparison.Ordinal)
-                )
+                        first.GetCustomAttributes(false),
+                        (attribute object) -> attribute.GetType().Name.StartsWith("A", StringComparison.Ordinal)
+                    )
                     .GetType()
                     .Name
             )
@@ -1178,12 +1177,12 @@ class BAttribute : Attribute {}`
             } else {
                 "@" +
                     (
-                    if even {
-                        "Right"
-                    } else {
-                        "Left"
-                    }
-                ) +
+                        if even {
+                            "Right"
+                        } else {
+                            "Left"
+                        }
+                    ) +
                     ".A" +
                     (index + 1).ToString() + "(Code: " + index.ToString() + ")\n"
             }
@@ -1192,12 +1191,12 @@ class BAttribute : Attribute {}`
                 index.ToString() +
                 "(Code int32) : " +
                 (
-                if even {
-                    "System.Attribute"
-                } else {
-                    "Base"
-                }
-            ) +
+                    if even {
+                        "System.Attribute"
+                    } else {
+                        "Base"
+                    }
+                ) +
                 " {}"
             (
                 if even {
@@ -1217,13 +1216,13 @@ class BAttribute : Attribute {}`
                 "package Left\nimport System\nimport Base = System.Exception\n" +
                     "@Right.A1(Code: 17)\nclass Probe[T] { shared { func Identity(value T) T -> value } }\n" +
                     string.Join(
-                    "\n",
-                    if reverseDeclarations {
-                        left.AsEnumerable().Reverse()
-                    } else {
-                        left
-                    }
-                )
+                        "\n",
+                        if reverseDeclarations {
+                            left.AsEnumerable().Reverse()
+                        } else {
+                            left
+                        }
+                    )
             )
             File.WriteAllText(
                 rightPath,
@@ -1623,22 +1622,22 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
         ) +
             usage +
             (
-            if derived {
-                "open "
-            } else {
-                ""
-            }
-        ) +
+                if derived {
+                    "open "
+                } else {
+                    ""
+                }
+            ) +
             "class AAttribute(Code int32) : Attribute {}"
         let second = "@A(11)\n@A(12)\n" +
             usage +
             (
-            if derived {
-                "class BAttribute(Input int32) : AAttribute(Input) {}"
-            } else {
-                "class BAttribute(Code int32) : Attribute {}"
-            }
-        )
+                if derived {
+                    "class BAttribute(Input int32) : AAttribute(Input) {}"
+                } else {
+                    "class BAttribute(Code int32) : Attribute {}"
+                }
+            )
         const target = "@A(31)\n@A(32)\nclass Target {}"
         for reverse in[]bool{false, true} {
             var declarations = if self {
@@ -1652,12 +1651,12 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
             let body = string.Join("\n", declarations)
             let source = "import System\n" +
                 (
-                if nested {
-                    "class Envelope {\n" + body + "\n}"
-                } else {
-                    body
-                }
-            )
+                    if nested {
+                        "class Envelope {\n" + body + "\n}"
+                    } else {
+                        body
+                    }
+                )
             let name = "cycle-instances-" + reverse.ToString()
             let sourcePath = Path.Combine(fixture.Directory, name + ".gs")
             let dll = Path.Combine(fixture.Directory, name + ".dll")
@@ -1714,16 +1713,15 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
     }
 
     shared {
-        private func AssertCycleApplications(owner Type, attributeName string, expected[]int32) {
+        private func AssertCycleApplications(owner Type, attributeName string, expected []int32) {
             let metadata = owner
                 .GetCustomAttributesData()
                 .Where((data CustomAttributeData) -> data.AttributeType.Name == attributeName)
                 .ToArray()
             Assert.Equal(
                 expected,
-                metadata.Select(
-                    (data CustomAttributeData) -> cast[int32](Assert.Single(data.ConstructorArguments).Value)
-                )
+                metadata
+                    .Select((data CustomAttributeData) -> cast[int32](Assert.Single(data.ConstructorArguments).Value))
                     .ToArray()
             )
             let instances = owner
@@ -1734,13 +1732,15 @@ func Main() { Console.Write(BaseAttribute.DerivedAttribute.Leaf.Answer()) }`
                 expected,
                 instances
                     .Select(
-                    (attribute object) -> cast[int32](
-                        attribute.GetType().GetField(
-                            "Code",
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-                        )!!.GetValue(attribute)
+                        (attribute object) -> cast[int32](
+                            attribute
+                                .GetType()
+                                .GetField(
+                                    "Code",
+                                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+                                )!!.GetValue(attribute)
+                        )
                     )
-                )
                     .OrderBy((value int32) -> value)
                     .ToArray()
             )
@@ -1792,18 +1792,18 @@ public static class Driver {
                     .Append(index)
                     .Append(" : ")
                     .Append(
-                    if index + 1 == count {
-                        "Attribute"
-                    } else {
-                        "A" + (index + 1).ToString()
-                    }
-                )
+                        if index + 1 == count {
+                            "Attribute"
+                        } else {
+                            "A" + (index + 1).ToString()
+                        }
+                    )
                     .AppendLine(" {}")
             }
             return source.ToString()
         }
 
-        private func AssertCodes(attributes[]CustomAttributeData, expected[]int32) {
+        private func AssertCodes(attributes []CustomAttributeData, expected []int32) {
             let tags = attributes.Where((a CustomAttributeData) -> a.AttributeType.Name == "TagAttribute").ToArray()
             Assert.Equal(
                 expected,
@@ -1811,7 +1811,7 @@ public static class Driver {
             )
         }
 
-        private func DiagnosticLocations(output string)[]string {
+        private func DiagnosticLocations(output string) []string {
             let matches = Regex.Matches(output, `\((\d+,\d+,\d+,\d+)\): error (GS\d+):`)
             Assert.NotEmpty(matches)
             return matches.Select((m Match) -> m.Groups[2].Value + "@" + m.Groups[1].Value).ToArray()

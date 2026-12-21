@@ -102,18 +102,18 @@ internal shared class ExternalClrOverrideResolver {
             if method.GetGenericArguments().Length != typeParameters.Length ||
                 !ParametersMatch(methodParameters, parameters, typeSubstitutions, method, methodTypeArguments) ||
                 !ReturnMatches(
-                ClrNullability.GetSignatureType(method.ReturnParameter),
-                returnType,
-                externalBase!!,
-                returnRefKind,
-                typeSubstitutions,
-                method,
-                methodTypeArguments,
-                isAsync || isSuspending,
-                isAsyncVoid,
-                isValueTask || isSuspending,
-                allowCovariantReturn: !isSuspending
-            ) {
+                    ClrNullability.GetSignatureType(method.ReturnParameter),
+                    returnType,
+                    externalBase!!,
+                    returnRefKind,
+                    typeSubstitutions,
+                    method,
+                    methodTypeArguments,
+                    isAsync || isSuspending,
+                    isAsyncVoid,
+                    isValueTask || isSuspending,
+                    allowCovariantReturn: !isSuspending
+                ) {
                 continue
             }
             if !method.IsVirtual || method.IsFinal {
@@ -153,13 +153,13 @@ internal shared class ExternalClrOverrideResolver {
                 (!hasGetter && getter != nil) ||
                 (!hasSetter && setter != nil) ||
                 (
-                getter != nil &&
-                    !IsAccessibleOverrideTarget(getter, getterAccessibility, references, consumerAssemblyName)
-            ) ||
+                    getter != nil &&
+                        !IsAccessibleOverrideTarget(getter, getterAccessibility, references, consumerAssemblyName)
+                ) ||
                 (
-                setter != nil &&
-                    !IsAccessibleOverrideTarget(setter, setterAccessibility, references, consumerAssemblyName)
-            ) {
+                    setter != nil &&
+                        !IsAccessibleOverrideTarget(setter, setterAccessibility, references, consumerAssemblyName)
+                ) {
                 continue
             }
             sawName = true
@@ -217,8 +217,9 @@ internal shared class ExternalClrOverrideResolver {
             if (add == nil && remove == nil) ||
                 (add != nil && !IsAccessibleOverrideTarget(add, accessibility, references, consumerAssemblyName)) ||
                 (
-                remove != nil && !IsAccessibleOverrideTarget(remove, accessibility, references, consumerAssemblyName)
-            ) ||
+                    remove != nil &&
+                        !IsAccessibleOverrideTarget(remove, accessibility, references, consumerAssemblyName)
+                ) ||
                 (raise != nil && !IsAccessibleOverrideTarget(raise, accessibility, references, consumerAssemblyName)) {
                 continue
             }
@@ -360,11 +361,11 @@ internal shared class ExternalClrOverrideResolver {
                         !ClrTypeUtilities.IsTypeBuilderInstantiation(baseSlot.DeclaringType)
                     let resolvedBaseSlot = canCompareTokens &&
                         !(
-                        baseSlot.MetadataToken == method.MetadataToken && object.ReferenceEquals(
-                            baseSlot.Module,
-                            method.Module
+                            baseSlot.MetadataToken == method.MetadataToken && object.ReferenceEquals(
+                                baseSlot.Module,
+                                method.Module
+                            )
                         )
-                    )
                     var overriddenSlot = -1
                     for var i = slots.Count - 1; i >= 0; i-- {
                         if resolvedBaseSlot {
@@ -464,7 +465,7 @@ internal shared class ExternalClrOverrideResolver {
     }
 
     private func FindMethodImplBodyMethod(
-        declaredMethods[]MethodInfo,
+        declaredMethods []MethodInfo,
         slots List[(PrimarySlot MethodInfo, Current MethodInfo, DelegatedBodySlot MethodInfo?)],
         bodyModule Module,
         bodyToken int32
@@ -708,12 +709,16 @@ internal shared class ExternalClrOverrideResolver {
     ) bool -> switch accessorKind {
         case AccessorKind.Getter: property.HasGetter &&
             (
-            property.IsAutoProperty || property.GetterBodySyntax != nil || property.GetterSymbol is {IsAbstract: false}
-        )
+                property.IsAutoProperty ||
+                    property.GetterBodySyntax != nil ||
+                    property.GetterSymbol is {IsAbstract: false}
+            )
         case AccessorKind.Setter: property.HasSetter &&
             (
-            property.IsAutoProperty || property.SetterBodySyntax != nil || property.SetterSymbol is {IsAbstract: false}
-        )
+                property.IsAutoProperty ||
+                    property.SetterBodySyntax != nil ||
+                    property.SetterSymbol is {IsAbstract: false}
+            )
         default: false
     }
 
@@ -972,10 +977,10 @@ internal shared class ExternalClrOverrideResolver {
                 if bareBase is ConstructedMetadataTypeSymbol baseCon {
                     if !MetadataTypeSymbolQueries.AreSameDefinition(baseCon.Definition, constructed.Definition) &&
                         MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-                        baseCon.Definition,
-                        references,
-                        out var baseOpenClr
-                    ) {
+                            baseCon.Definition,
+                            references,
+                            out var baseOpenClr
+                        ) {
                         substitutions.Add(TypeArgumentSubstitution(baseOpenClr, baseCon.TypeArguments))
                     }
                     curDef = baseCon.Definition
@@ -1008,10 +1013,10 @@ internal shared class ExternalClrOverrideResolver {
             }
             if ClrTypeUtilities.AreSame(openDefinition, imported.OpenDefinition) ||
                 !MemberLookup.TryMapConstructedTypeArgumentsThroughHierarchy(
-                imported,
-                openDefinition,
-                out var mappedArguments
-            ) {
+                    imported,
+                    openDefinition,
+                    out var mappedArguments
+                ) {
                 continue
             }
             substitutions.Add(TypeArgumentSubstitution(openDefinition, mappedArguments))
@@ -1034,7 +1039,7 @@ internal shared class ExternalClrOverrideResolver {
 
     private func EnumerateMethods(baseType Type?, name string) sequence[MethodInfo] {
         for var current Type? = baseType; current != nil; current = current!!.BaseType {
-            var methods[]MethodInfo
+            var methods []MethodInfo
             try {
                 methods = current.GetMethods(
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
@@ -1052,7 +1057,7 @@ internal shared class ExternalClrOverrideResolver {
 
     private func EnumerateProperties(baseType Type?, name string) sequence[PropertyInfo] {
         for var current Type? = baseType; current != nil; current = current!!.BaseType {
-            var properties[]PropertyInfo
+            var properties []PropertyInfo
             try {
                 properties = current.GetProperties(
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
@@ -1070,7 +1075,7 @@ internal shared class ExternalClrOverrideResolver {
 
     private func EnumerateEvents(baseType Type?, name string) sequence[EventInfo] {
         for var current Type? = baseType; current != nil; current = current!!.BaseType {
-            var events[]EventInfo
+            var events []EventInfo
             try {
                 events = current.GetEvents(
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
@@ -1087,7 +1092,7 @@ internal shared class ExternalClrOverrideResolver {
     }
 
     private func ParametersMatch(
-        clrParameters[]ParameterInfo,
+        clrParameters []ParameterInfo,
         parameters ImmutableArray[ParameterSymbol],
         typeSubstitutions ImmutableArray[TypeArgumentSubstitution],
         openMethodDefinition MethodInfo? = nil,
@@ -1116,12 +1121,12 @@ internal shared class ExternalClrOverrideResolver {
             }
             if clrRefKind != parameters[i].RefKind ||
                 !TypeMatches(
-                clrType,
-                parameters[i].Type,
-                typeSubstitutions,
-                openMethodDefinition,
-                methodTypeArguments
-            ) {
+                    clrType,
+                    parameters[i].Type,
+                    typeSubstitutions,
+                    openMethodDefinition,
+                    methodTypeArguments
+                ) {
                 return false
             }
         }
@@ -1249,10 +1254,10 @@ internal shared class ExternalClrOverrideResolver {
         if contract.ReferenceNullability == ReferenceNullabilityKind.NotNull &&
             implementation.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
             (
-            invariant &&
-                contract.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
-                implementation.ReferenceNullability == ReferenceNullabilityKind.NotNull
-        ) {
+                invariant &&
+                    contract.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+                    implementation.ReferenceNullability == ReferenceNullabilityKind.NotNull
+            ) {
             return false
         }
         let contractPositions = contract.GetElementPositions()
@@ -1350,12 +1355,12 @@ internal shared class ExternalClrOverrideResolver {
             if exact ||
                 variance == TypeParameterVariance.None ||
                 !(
-                if variance == TypeParameterVariance.In {
-                    Conversion.ProvesNominalReference(contract, implementation)
-                } else {
-                    Conversion.ProvesNominalReference(implementation, contract)
-                }
-            ) {
+                    if variance == TypeParameterVariance.In {
+                        Conversion.ProvesNominalReference(contract, implementation)
+                    } else {
+                        Conversion.ProvesNominalReference(implementation, contract)
+                    }
+                ) {
                 return false
             }
         }

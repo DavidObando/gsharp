@@ -839,9 +839,8 @@ Console.WriteLine(ExplicitSync().Run(second))`
         }
 
         private func CompileCSharpLibrary(directory string, assemblyName string, source string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .Append(MetadataReference.CreateFromFile(typeof(Context).Assembly.Location))
             let compilation = CSharpCompilation.Create(
                 assemblyName,

@@ -527,10 +527,11 @@ NestedScalarTuple.Item1!!.Add(nil)`
             let reemitStructValue = program.GetMethod("ReemitStructValue")!!
             Assert.Equal(
                 []uint8{0, 0},
-                ClrNullability.ExpandNullableFlags(
-                    reemitStructValue.ReturnType,
-                    ClrNullability.ReadNullableFlags(reemitStructValue.ReturnParameter, reemitStructValue)
-                )
+                ClrNullability
+                    .ExpandNullableFlags(
+                        reemitStructValue.ReturnType,
+                        ClrNullability.ReadNullableFlags(reemitStructValue.ReturnParameter, reemitStructValue)
+                    )
                     .ToArray()
             )
         }
@@ -579,9 +580,8 @@ func Build() RequiredBadge {
             LibraryPath = result.OutputPath
             IlVerifier.Verify(LibraryPath)
             MetadataPath = Path.Combine(Directory, "Issue3522.Metadata.dll")
-            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-                Path.PathSeparator
-            )
+            let references = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+                .Split(Path.PathSeparator)
                 .Select((path string) -> MetadataReference.CreateFromFile(path))
             let compilation = CSharpCompilation.Create(
                 "Issue3522.Metadata",
@@ -621,8 +621,8 @@ func Build() RequiredBadge {
     }
 
     shared {
-        private let Tuple8Flags[]uint8 = []uint8{0, 2, 1, 1, 1, 1, 1, 1, 0, 2}
-        private let Tuple15Flags[]uint8 = []uint8{0, 2, 1, 1, 1, 1, 1, 1, 0, 2, 1, 1, 1, 1, 1, 1, 0, 2}
+        private let Tuple8Flags []uint8 = []uint8{0, 2, 1, 1, 1, 1, 1, 1, 0, 2}
+        private let Tuple15Flags []uint8 = []uint8{0, 2, 1, 1, 1, 1, 1, 1, 0, 2, 1, 1, 1, 1, 1, 1, 0, 2}
 
         private const MetadataSource string = `#nullable enable
 using System;
@@ -902,7 +902,7 @@ stderr:
             return process.ExitCode
         }
 
-        private func GetNullableFlags(provider ICustomAttributeProvider?)[]uint8 {
+        private func GetNullableFlags(provider ICustomAttributeProvider?) []uint8 {
             let attributes = switch provider {
                 case member is MemberInfo: member.GetCustomAttributesData()
                 case parameter is ParameterInfo: parameter.GetCustomAttributesData()
@@ -920,20 +920,21 @@ stderr:
             if value is uint8 scalar {
                 return []uint8{scalar}
             }
-            return (cast[IEnumerable[CustomAttributeTypedArgument]](value!!)).Select(
-                (argument CustomAttributeTypedArgument) -> uint8(argument.Value!!)
-            )
+            return (cast[IEnumerable[CustomAttributeTypedArgument]](value!!))
+                .Select((argument CustomAttributeTypedArgument) -> uint8(argument.Value!!))
                 .ToArray()
         }
 
         private func GetNullableContext(member MemberInfo?) uint8 -> Assert.IsType[uint8](TryGetNullableContext(member))
 
         private func TryGetNullableContext(member MemberInfo?) uint8? {
-            let attribute CustomAttributeData? = member!!.GetCustomAttributesData().SingleOrDefault(
-                (data CustomAttributeData) -> data
-                    .AttributeType
-                    .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
-            )
+            let attribute CustomAttributeData? = member!!
+                .GetCustomAttributesData()
+                .SingleOrDefault(
+                    (data CustomAttributeData) -> data
+                        .AttributeType
+                        .FullName == "System.Runtime.CompilerServices.NullableContextAttribute"
+                )
             return if attribute == nil {
                 nil
             } else {

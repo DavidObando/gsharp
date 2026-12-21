@@ -542,13 +542,13 @@ internal partial class MethodBodyEmitter {
     /// return (`box` + `unbox.any`, loud on the impossible nil).
     private class UnconstrainedNullableLiftPlan {
         /// Gets or sets the full (lifted) MethodSpec type-argument vector.
-        prop TypeArguments[]TypeSymbol
+        prop TypeArguments []TypeSymbol
 
         /// Gets or sets, per argument index, the Nullable<X> to wrap the emitted argument into (null = pass
         /// through).
-        private var _argumentWraps[]TypeSymbol? = System.Array.Empty[TypeSymbol?]()
+        private var _argumentWraps []TypeSymbol? = System.Array.Empty[TypeSymbol?]()
 
-        prop ArgumentWraps[]TypeSymbol? {
+        prop ArgumentWraps []TypeSymbol? {
             get {
                 return _argumentWraps
             }
@@ -582,7 +582,7 @@ internal partial class MethodBodyEmitter {
             // MemberRefs, not the MethodSpec path the lift rewrites.
             return nil
         }
-        var liftedArgs[]?TypeSymbol = nil
+        var liftedArgs []?TypeSymbol = nil
         let liftedTps = [tps.Length]bool
         for var k = 0; k < tps.Length; k++ {
             let tp = tps[k]
@@ -829,17 +829,17 @@ internal partial class MethodBodyEmitter {
         // LIFTED type parameter it names; -1 for every other shape.
         private func IndexOfLiftedTypeParameter(
             tps ImmutableArray[TypeParameterSymbol],
-            liftedTps[]bool,
+            liftedTps []bool,
             declaredType TypeSymbol
         ) int32 {
             let tp TypeParameterSymbol? = declaredType as TypeParameterSymbol ??
                 (
-                if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
-                    declaredUnderlying as TypeParameterSymbol
-                } else {
-                    default(TypeParameterSymbol?)
-                }
-            )
+                    if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+                        declaredUnderlying as TypeParameterSymbol
+                    } else {
+                        default(TypeParameterSymbol?)
+                    }
+                )
             if tp == nil {
                 return -1
             }

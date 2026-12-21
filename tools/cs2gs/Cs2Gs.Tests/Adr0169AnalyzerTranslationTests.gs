@@ -189,9 +189,10 @@ public sealed class SyntaxAnalyzer : DiagnosticAnalyzer
     }
 }
 `)
-        let sites = diagnostics.Where(
-            (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-        )
+        let sites = diagnostics
+            .Where(
+                (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+            )
             .ToList()
         let site = Assert.Single(sites)
         Assert.Equal(16, site.Location!!.GetLineSpan().StartLinePosition.Line + 1)
@@ -1466,10 +1467,10 @@ public sealed class ArgumentListSpanAnalyzer : DiagnosticAnalyzer
         ) ||
             trees.Any((t GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) -> !t.Diagnostics.IsEmpty) ||
             compilation
-            .GlobalScope
-            .Diagnostics
-            .Concat(compilation.BoundProgram.Diagnostics)
-            .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                .GlobalScope
+                .Diagnostics
+                .Concat(compilation.BoundProgram.Diagnostics)
+                .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
         Assert.True(translationIsLoud, `ArgumentList/ParameterList access other than .Arguments/.Parameters should fail loudly, not silently observe a different node:
 ` + printed)
     }
@@ -1541,10 +1542,10 @@ public sealed class OtherArgumentListReceiversAnalyzer : DiagnosticAnalyzer
         ) ||
             trees.Any((t GSharp.Core.CodeAnalysis.Syntax.SyntaxTree) -> !t.Diagnostics.IsEmpty) ||
             compilation
-            .GlobalScope
-            .Diagnostics
-            .Concat(compilation.BoundProgram.Diagnostics)
-            .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
+                .GlobalScope
+                .Diagnostics
+                .Concat(compilation.BoundProgram.Diagnostics)
+                .Any((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError)
         Assert.True(translationIsLoud, `ElementAccessExpressionSyntax/ObjectCreationExpressionSyntax '.ArgumentList' reads should fail loudly, not silently reference a nonexistent 'Arguments' member:
 ` + printed)
     }
@@ -2001,11 +2002,11 @@ public sealed class MiniAnalyzer : DiagnosticAnalyzer
         )
 
         private func LoadAnalyzerProject(
-            sources[](FileName string, Source string)
+            sources [](FileName string, Source string)
         ) LoadedCSharpProject -> LoadAnalyzerProject(sources, references: nil)
 
         private func LoadAnalyzerProject(
-            sources[](FileName string, Source string),
+            sources [](FileName string, Source string),
             references IReadOnlyList[MetadataReference]?
         ) LoadedCSharpProject {
             // The test host's trusted platform assemblies include the restored
@@ -2064,9 +2065,8 @@ public sealed class MiniAnalyzer : DiagnosticAnalyzer
                 }
             )
                 .ToArray()
-            let referencePaths = []string{typeof(GSharp.Core.CodeAnalysis.Diagnostic).Assembly.Location}.Concat(
-                additionalReferencePaths ?? Array.Empty[string]()
-            )
+            let referencePaths = []string{typeof(GSharp.Core.CodeAnalysis.Diagnostic).Assembly.Location}
+                .Concat(additionalReferencePaths ?? Array.Empty[string]())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
             using let resolver = ReferenceResolver.WithRuntimeReferences(referencePaths)
             let compilation = GSharp.Core.CodeAnalysis.Compilation.Compilation(resolver, trees){IsLibrary = true}

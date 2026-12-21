@@ -574,21 +574,23 @@ func G(s string?, tag string = "") string {
         // overload, so the pair really is discriminating.
         Assert.Equal(
             "nilable",
-            world.Run(
-                "    let n string? = \"x\"\n    Console.WriteLine(G(n))",
-                NullabilityMode.PlatformTypes,
-                extraDeclarations: overloads
-            )
+            world
+                .Run(
+                    "    let n string? = \"x\"\n    Console.WriteLine(G(n))",
+                    NullabilityMode.PlatformTypes,
+                    extraDeclarations: overloads
+                )
                 .Trim()
         )
         // The rule: a `string!` argument picks the non-null overload.
         Assert.Equal(
             "non-null",
-            world.Run(
-                "    Console.WriteLine(G(Ob.Value()))",
-                NullabilityMode.PlatformTypes,
-                extraDeclarations: overloads
-            )
+            world
+                .Run(
+                    "    Console.WriteLine(G(Ob.Value()))",
+                    NullabilityMode.PlatformTypes,
+                    extraDeclarations: overloads
+                )
                 .Trim()
         )
     }
@@ -1456,10 +1458,9 @@ func G(s string?, tag string = "") string {
             }
             Assert.Equal(
                 []string{"4", "src", "inner"},
-                world.Run(remedies, mode).Split(
-                    '\n',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
-                )
+                world
+                    .Run(remedies, mode)
+                    .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             )
             Assert.IsType[NullableTypeSymbol](world.GlobalProbeType("let probe = Annotated().MaybeText", mode))
         }
@@ -1510,10 +1511,9 @@ func G(s string?, tag string = "") string {
             }
             Assert.Equal(
                 []string{"4", "0"},
-                world.Run(remedies, mode).Split(
-                    '\n',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
-                )
+                world
+                    .Run(remedies, mode)
+                    .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             )
             Assert.IsType[NullableTypeSymbol](
                 world.GlobalProbeType("let b = Box[List[int32]?]()\nlet probe = b.Value", mode)
@@ -1598,10 +1598,9 @@ func G(s string?, tag string = "") string {
             }
             Assert.Equal(
                 []string{"0", "0", "0", "0"},
-                world.Run(remedies, mode).Split(
-                    '\n',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries
-                )
+                world
+                    .Run(remedies, mode)
+                    .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             )
         }
     }
@@ -1632,7 +1631,7 @@ func G(s string?, tag string = "") string {
     private data class CompiledProgram(
         Success bool,
         Diagnostics IReadOnlyList[DiagnosticLine],
-        PeBytes[]uint8
+        PeBytes []uint8
     ) : IEquatable[CompiledProgram] { }
 
     /// The oblivious library plus the machinery to compile and run a G# probe
@@ -1921,9 +1920,8 @@ func Main() {
                     (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator) ??
                         Array.Empty[string]()
                 )
-                    .Where(File.Exists).Select(
-                    (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-                )
+                    .Where(File.Exists)
+                    .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 let compilation = CSharpCompilation.Create(
                     assemblyName,
                     []Microsoft

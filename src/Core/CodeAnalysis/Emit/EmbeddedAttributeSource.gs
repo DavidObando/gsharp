@@ -282,9 +282,9 @@ internal shared class EmbeddedAttributeSource {
         let declared = type as StructSymbol
         return declared != nil &&
             (
-            IsFrameworkAttributeDeclaration(declared, NullableFullName) ||
-                IsFrameworkAttributeDeclaration(declared, NullableContextFullName)
-        )
+                IsFrameworkAttributeDeclaration(declared, NullableFullName) ||
+                    IsFrameworkAttributeDeclaration(declared, NullableContextFullName)
+            )
     }
 
     private func CreateSyntheticTree(text string, suffix string) SyntaxTree {
@@ -407,8 +407,8 @@ internal shared class IsExternalInit {
                     }
                     case typeClause is TypeClauseSyntax when typeClause.ReadOnlyManagedModifier != nil ||
                         typeClause.FunctionParameterRefKindTokens.Any(
-                        (token SyntaxToken?) -> token?.ValueText == "in"
-                    ) {
+                            (token SyntaxToken?) -> token?.ValueText == "in"
+                        ) {
                         return true
                     }
                     case iface is InterfaceDeclarationSyntax when iface.IsProtocol {

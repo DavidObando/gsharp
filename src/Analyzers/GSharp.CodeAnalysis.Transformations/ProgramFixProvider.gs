@@ -235,9 +235,9 @@ class ProgramFixProvider : GSharpCodeFixProvider {
                 // A call of a function value (`make()` with a parameter `make () -> C`) has no
                 // symbol either. The callee's name must name only types or type aliases in scope.
                 let callee = call.Identifier
-                return !model.LookupSymbols(call.Span.Start, callee.ValueText, ct).Any(
-                    (s Symbol) -> !(s is TypeSymbol || s is TypeAliasSymbol)
-                )
+                return !model
+                    .LookupSymbols(call.Span.Start, callee.ValueText, ct)
+                    .Any((s Symbol) -> !(s is TypeSymbol || s is TypeAliasSymbol))
             }
             case "typeIs" {
                 return TypeOf(model, node, ct)?.ToString() == rule.Value

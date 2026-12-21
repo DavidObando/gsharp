@@ -511,12 +511,12 @@ Console.WriteLine(Effects.Trace)`, "consumer", executable: true, "/r:" + selecte
                 output.Contains(
                     name +
                         (
-                        if i == 0 {
-                            ".gs(2,20,2,21): error GS0144:"
-                        } else {
-                            ".gs(2,24,2,32): error GS0267:"
-                        }
-                    ),
+                            if i == 0 {
+                                ".gs(2,20,2,21): error GS0144:"
+                            } else {
+                                ".gs(2,24,2,32): error GS0267:"
+                            }
+                        ),
                     StringComparison.Ordinal
                 ),
                 output
@@ -2840,7 +2840,7 @@ func Main() {
     }
 
     shared {
-        private func ExpectedConsoleBytes(lines string)[]uint8 -> System
+        private func ExpectedConsoleBytes(lines string) []uint8 -> System
             .Text
             .Encoding
             .UTF8
@@ -2851,7 +2851,7 @@ func Main() {
             library string,
             libraryName string,
             useReferenceAssembly bool = false
-        )[]uint8 {
+        ) []uint8 {
             using let fixture = NativeSliceLanguageTests.Fixture()
             let reference = Path.Combine(fixture.Directory, "producer.ref.dll")
             let producer = fixture.Compile(library, libraryName, executable: false, "/refout:" + reference)
@@ -2862,12 +2862,12 @@ func Main() {
                 executable: true,
                 "/r:" +
                     (
-                    if useReferenceAssembly {
-                        reference
-                    } else {
-                        producer
-                    }
-                )
+                        if useReferenceAssembly {
+                            reference
+                        } else {
+                            producer
+                        }
+                    )
             )
             IlVerifier.Verify(consumer, []string{producer})
             return fixture.RunBytes(consumer)
@@ -2883,10 +2883,9 @@ func Main() {
                 Assert.NotEqual("<>FieldInitializers", reader.GetString(type.Name))
                 for methodHandle in type.GetMethods() {
                     Assert.False(
-                        reader.GetString(reader.GetMethodDefinition(methodHandle).Name).StartsWith(
-                            "<>fieldInitializer$",
-                            StringComparison.Ordinal
-                        )
+                        reader
+                            .GetString(reader.GetMethodDefinition(methodHandle).Name)
+                            .StartsWith("<>fieldInitializer$", StringComparison.Ordinal)
                     )
                 }
             }
@@ -2900,16 +2899,16 @@ func Main() {
                 .GetMethods()
                 .Select((handle MethodDefinitionHandle) -> reader.GetMethodDefinition(handle))
                 .Where(
-                (method MethodDefinition) -> reader.GetString(method.Name) == ".ctor" &&
-                    (method.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-            )
+                    (method MethodDefinition) -> reader.GetString(method.Name) == ".ctor" &&
+                        (method.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                )
                 .Where(
-                (method MethodDefinition) -> {
-                    var signature = reader.GetBlobReader(method.Signature)
-                    signature.ReadSignatureHeader()
-                    return signature.ReadCompressedInteger() == 0
-                }
-            )
+                    (method MethodDefinition) -> {
+                        var signature = reader.GetBlobReader(method.Signature)
+                        signature.ReadSignatureHeader()
+                        return signature.ReadCompressedInteger() == 0
+                    }
+                )
                 .ToArray()
             Assert.Single(constructors)
         }
@@ -2962,9 +2961,8 @@ func Main() {
             libraryAssemblyName string? = nil,
             useReferenceAssembly bool = false
         ) string {
-            let tempDir = Directory.CreateDirectory(
-                Path.Combine(AppContext.BaseDirectory, "gs_3329_" + Guid.NewGuid().ToString("N"))
-            )
+            let tempDir = Directory
+                .CreateDirectory(Path.Combine(AppContext.BaseDirectory, "gs_3329_" + Guid.NewGuid().ToString("N")))
                 .FullName
             try {
                 let dllPath = BuildExecutable(
@@ -3058,12 +3056,12 @@ stderr:
             return dllPath
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             let result = TryCompile(args)
             Assert.True(result.Code == 0, result.Output)
         }
 
-        private func TryCompile(args[]string)(Code int32, Output string) {
+        private func TryCompile(args []string)(Code int32, Output string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let prevOut = Console.Out

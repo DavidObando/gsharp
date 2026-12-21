@@ -42,7 +42,8 @@ shared class ProcessRunner {
         timeout TimeSpan? = nil,
         environment IReadOnlyDictionary[string, string]? = nil
     ) ProcessRunResult -> RunAsync(fileName, arguments, workingDirectory, timeout, environment: environment)
-        .GetAwaiter().GetResult()
+        .GetAwaiter()
+        .GetResult()
 
     internal func RunWithRemovedEnvironment(
         fileName string,
@@ -59,7 +60,8 @@ shared class ProcessRunner {
         nil,
         removedEnvironment
     )
-        .GetAwaiter().GetResult()
+        .GetAwaiter()
+        .GetResult()
 
     /// The async form of (cref:Run); see its remarks for behavior.
     /// @param fileName The executable to launch (e.g. `dotnet`).
@@ -195,9 +197,9 @@ shared class ProcessRunner {
     /// racing a still-pending read) never produce an unobserved task
     /// exception once we walk away from the tasks (#1817 N2).
     private async func DrainOrObserve(stdoutTask Task[string], stderrTask Task[string]) {
-        await Task.WhenAny(Task.WhenAll(stdoutTask, stderrTask), Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(
-            false
-        )
+        await Task
+            .WhenAny(Task.WhenAll(stdoutTask, stderrTask), Task.Delay(TimeSpan.FromSeconds(10)))
+            .ConfigureAwait(false)
         // Attach a continuation to any still-pending task so its eventual
         // fault (e.g. ObjectDisposedException once `process` is disposed) is
         // observed instead of becoming an unhandled/unobserved task

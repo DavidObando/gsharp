@@ -77,7 +77,11 @@ open class Issue4051UnqualifiedGenericReceiverCascadeTests {
     /// @param expectedIds The exact diagnostic ids the log must carry, in order.
     @Theory
     @MemberData("ConstraintViolations")
-    func AViolatingGenericReceiver_ReportsTheConstraintAndNothingElse(name string, source string, expectedIds[]string) {
+    func AViolatingGenericReceiver_ReportsTheConstraintAndNothingElse(
+        name string,
+        source string,
+        expectedIds []string
+    ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4051_neg_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -125,7 +129,7 @@ Console.WriteLine("x")`
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("SatisfyingShapes")
-    func ASatisfyingGenericReceiver_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func ASatisfyingGenericReceiver_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4051_pos_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -363,15 +367,14 @@ import System.Collections.Generic
 Console.WriteLine(Comparer[List[int32]].Default.GetType().Name)`, []string{"ObjectComparer`1"}}
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4051",

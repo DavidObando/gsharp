@@ -534,9 +534,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         // cascadeSuppressed), and is filtered out when diagnostics are read.
         if memberLookupCascadeDepth > 0 &&
             (
-            diagnostic.Id == DiagnosticDescriptors.UnableToFindMember.Id ||
-                diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id
-        ) {
+                diagnostic.Id == DiagnosticDescriptors.UnableToFindMember.Id ||
+                    diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id
+            ) {
             cascadeSuppressed.Add(diagnostic)
         }
         if duplicateSuppressions.TryPeek(out var frame) {
@@ -644,7 +644,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
-        messageArguments[]object?
+        messageArguments []object?
     ) -> ReportWithSuggestions(
         location,
         descriptor,
@@ -673,7 +673,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         descriptor DiagnosticDescriptor,
         severity DiagnosticSeverity,
         suggestions ImmutableArray[DiagnosticSuggestion],
-        messageArguments[]object?,
+        messageArguments []object?,
         properties ImmutableDictionary[string, string?]? = nil
     ) {
         let created = Diagnostic.CreateReported(
@@ -762,10 +762,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                     let strictFunctionLiteral = HasStrictEnclosingFunctionLiteral(value, span)
                     dependsOnCandidate = !strictFunctionLiteral &&
                         (
-                        (argumentSpan.Start == span.Start && argumentSpan.End == span.End) ||
-                            (value.Span.Start == span.Start && value.Span.End == span.End) ||
-                            PrefixBindingContext.IsBodyTypedByCandidate(value)
-                    )
+                            (argumentSpan.Start == span.Start && argumentSpan.End == span.End) ||
+                                (value.Span.Start == span.Start && value.Span.End == span.End) ||
+                                PrefixBindingContext.IsBodyTypedByCandidate(value)
+                        )
                     break
                 }
             }
@@ -856,11 +856,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
             if PrefixBindingContext.LaterGlobalCanHide(frame.Syntax) &&
                 !(
-                frame.Syntax is CallExpressionSyntax simpleCall && PrefixBindingContext.HasTopLevelFunction(
-                    cut,
-                    simpleCall.Identifier.ValueText
-                )
-            ) {
+                    frame.Syntax is CallExpressionSyntax simpleCall && PrefixBindingContext.HasTopLevelFunction(
+                        cut,
+                        simpleCall.Identifier.ValueText
+                    )
+                ) {
                 return PrefixPremise.LaterOverload
             }
         }
@@ -1290,10 +1290,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             let candidate = contexts[i]
             if candidate.CallText == nil ||
                 (
-                object.ReferenceEquals(candidate.CallText, location.Text) &&
-                    candidate.CallSpan.Start <= location.Span.Start &&
-                    location.Span.End <= candidate.CallSpan.End
-            ) {
+                    object.ReferenceEquals(candidate.CallText, location.Text) &&
+                        candidate.CallSpan.Start <= location.Span.Start &&
+                        location.Span.End <= candidate.CallSpan.End
+                ) {
                 return candidate
             }
         }
@@ -1312,9 +1312,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         let stack List[PrefixPremise]? = premises
         let pushed = (stack == nil || stack.Count == 0) &&
             PushPremiseIf(
-            PrefixBindingContext.LaterConversionCanFollow(fromType, toType),
-            PrefixPremise.LaterDeclaration
-        )
+                PrefixBindingContext.LaterConversionCanFollow(fromType, toType),
+                PrefixPremise.LaterDeclaration
+            )
         Report(location, descriptor, descriptor.Severity, messageArguments)
         PopPremiseIf(pushed)
     }
@@ -1380,9 +1380,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
                 left.AdditionalLocations.SequenceEqual(right.AdditionalLocations) &&
                 left.Properties.Count == right.Properties.Count &&
                 left.Properties.All(
-                (property KeyValuePair[string, string?]) -> right.Properties.TryGetValue(property.Key, out var value) &&
-                    property.Value == value
-            )
+                    (property KeyValuePair[string, string?]) -> right.Properties.TryGetValue(
+                        property.Key,
+                        out var value
+                    ) &&
+                        property.Value == value
+                )
         }
     }
 }

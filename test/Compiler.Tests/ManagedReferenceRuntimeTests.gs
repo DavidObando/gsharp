@@ -106,7 +106,7 @@ class ManagedReferenceRuntimeTests {
 
     @Fact
     func ChecksRejectCovarianceNullAndLengthRatherThanCapacity() {
-        let covariant[]object = cast[[]object]([]string{"value"})
+        let covariant []object = cast[[]object]([]string{"value"})
         Assert.Throws[ArrayTypeMismatchException](
             func () object? {
                 return managed[object].FromArray(covariant, 0)
@@ -207,7 +207,7 @@ class ManagedReferenceRuntimeTests {
         private const OneTimeRuntimeAllowanceBytes int64 = 64 * 1024
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func WarmLocationFactories(owner[]int32) {
+        private func WarmLocationFactories(owner []int32) {
             let _ = managed[int32].FromArray(owner, 0).Borrow()
             let _ = readonly managed[int32].FromArray(owner, 0).Borrow()
             let _ = managed[int32].FromArray(owner, 0).GetLocation()

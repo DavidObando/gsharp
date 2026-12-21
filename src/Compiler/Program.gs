@@ -347,7 +347,7 @@ open class Program {
         /// Entry point to the GSharp compiler.
         /// @param args Command line arguments.
         /// @returns Exit code.
-        func Main(args[]string) int32 {
+        func Main(args []string) int32 {
             if args.Length == 2 && args[0] == "--compiler-worker" {
                 using let cache = WorkerReferenceResolverCache()
                 workerReferenceCache = cache
@@ -435,9 +435,9 @@ open class Program {
             return newThreads > poolGrowth
         }
 
-        internal func RunWorkerRequest(args[]string) int32 -> Compile(args, requireOutput: true)
+        internal func RunWorkerRequest(args []string) int32 -> Compile(args, requireOutput: true)
 
-        private func Compile(args[]string, requireOutput bool) int32 {
+        private func Compile(args []string, requireOutput bool) int32 {
             if args.Length == 0 {
                 Console.Error.WriteLine("Must specify path to a file via arguments.")
                 return Error
@@ -569,11 +569,12 @@ open class Program {
                 parsePhase?.Dispose()
                 let symbolWarnings = ApplySuppressPromote(
                     parsed.InvalidConditionalSymbolNames.Select(
-                        (name string) -> Diagnostic.Create(
-                            DiagnosticDescriptors.InvalidConditionalSymbolName,
-                            syntaxTrees[0].Root.Location,
-                            name
-                        )
+                        (name string) -> Diagnostic
+                            .Create(
+                                DiagnosticDescriptors.InvalidConditionalSymbolName,
+                                syntaxTrees[0].Root.Location,
+                                name
+                            )
                             .WithSeverity(DiagnosticSeverity.Warning)
                     ),
                     parsed
@@ -618,10 +619,10 @@ open class Program {
                 }
                 let runtimeAsync = parsed.RuntimeAsync ||
                     (
-                    !parsed.RuntimeAsyncFlagSeen &&
-                        IsRuntimeAsyncTestModeEnabled() &&
-                        RuntimeAsyncCapabilities.TryProbe(references, parsed.AssemblyName) != nil
-                )
+                        !parsed.RuntimeAsyncFlagSeen &&
+                            IsRuntimeAsyncTestModeEnabled() &&
+                            RuntimeAsyncCapabilities.TryProbe(references, parsed.AssemblyName) != nil
+                    )
                 CompilationMeasurements.SetProperty("runtime-async", runtimeAsync.ToString())
                 try {
                     logger.LogInfo(
@@ -649,12 +650,12 @@ open class Program {
                         EmbeddedResources = parsed
                             .Resources
                             .Select(
-                            (resource(Path string, Name string, IsPublic bool)) -> (
-                                resource.Name,
-                                File.ReadAllBytes(Path.GetFullPath(resource.Path)),
-                                resource.IsPublic
+                                (resource(Path string, Name string, IsPublic bool)) -> (
+                                    resource.Name,
+                                    File.ReadAllBytes(Path.GetFullPath(resource.Path)),
+                                    resource.IsPublic
+                                )
                             )
-                        )
                             .ToImmutableArray(),
                         DebugInformation = {
                             Format = parsed.DebugFormat,
@@ -1095,10 +1096,12 @@ open class Program {
                 mergedDiagnostics = mergedDiagnostics.Concat(analyzerDiagnostics)
                 if inWorker &&
                     (
-                    analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") ||
-                        AnalyzerAssemblyLoader.Shared.RetirementCapabilityLoadCount != retirementCapabilitiesBefore ||
-                        AnalyzerAssemblyLoader.Shared.RequiresWorkerRetirement(args.GsAnalyzerPaths)
-                ) {
+                        analyzerDiagnostics.Any((d Diagnostic) -> d.Id == "GS9300" || d.Id == "GS9301") ||
+                            AnalyzerAssemblyLoader
+                                .Shared
+                                .RetirementCapabilityLoadCount != retirementCapabilitiesBefore ||
+                            AnalyzerAssemblyLoader.Shared.RequiresWorkerRetirement(args.GsAnalyzerPaths)
+                    ) {
                     workerCanReuse = false
                 }
             }
@@ -1113,7 +1116,8 @@ open class Program {
             ) {
                 let entryPointDiagnostics = compilation.GetMissingEntryPointDiagnostics()
                 missingEntryPoint = !entryPointDiagnostics.IsEmpty
-                effectiveDiagnostics = effectiveDiagnostics.Concat(ApplySuppressPromote(entryPointDiagnostics, args))
+                effectiveDiagnostics = effectiveDiagnostics
+                    .Concat(ApplySuppressPromote(entryPointDiagnostics, args))
                     .ToList()
             }
             // Always print diagnostics (errors and warnings).
@@ -1183,7 +1187,8 @@ open class Program {
         private func ApplySuppressPromote(diagnostics IEnumerable[Diagnostic], args CommandLineArgs) IReadOnlyList[
             Diagnostic
         ] -> args
-            .ToSeverityOptions().Apply(diagnostics)
+            .ToSeverityOptions()
+            .Apply(diagnostics)
 
         private func CreateOutput(path string, createdOutputs List[string]) FileStream {
             try {
@@ -1407,7 +1412,7 @@ open class Program {
             Console.WriteLine(CompilerOptions.HelpText())
         }
 
-        internal func ParseCommandLine(args[]string) CommandLineArgs {
+        internal func ParseCommandLine(args []string) CommandLineArgs {
             let result = CommandLineArgs()
             let expanded = ExpandResponseFiles(args)
             for raw in expanded {
@@ -1805,7 +1810,7 @@ open class Program {
             }
         }
 
-        private func ExpandResponseFiles(args[]string) List[string] {
+        private func ExpandResponseFiles(args []string) List[string] {
             let result = List[string](args.Length)
             for arg in args {
                 if arg.Length > 0 && arg[0] == '@' {

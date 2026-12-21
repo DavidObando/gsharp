@@ -578,9 +578,9 @@ func OldApi() { }
             "CancelKeyPress",
             BindingFlags.Public | BindingFlags.Static
         )
-        let writeLine = consoleType.GetMethods(BindingFlags.Public | BindingFlags.Static).First(
-            (m MethodInfo) -> m.Name == "WriteLine" && m.GetParameters().Length == 1
-        )
+        let writeLine = consoleType
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .First((m MethodInfo) -> m.Name == "WriteLine" && m.GetParameters().Length == 1)
         let pi FieldInfo? = mathType.GetField("PI", BindingFlags.Public | BindingFlags.Static)
         let length PropertyInfo? = stringBuilderType.GetProperty("Length", BindingFlags.Public | BindingFlags.Instance)
         Assert.NotNull(title)

@@ -75,12 +75,12 @@ partial class CSharpToGSharpTranslator {
                 case list is ListPatternSyntax {
                     let elementType ITypeSymbol? = mappedListElementType ??
                         (
-                        if receiverType is IArrayTypeSymbol array {
-                            array.ElementType
-                        } else {
-                            this.GetListPatternElementType(list, receiverType)
-                        }
-                    )
+                            if receiverType is IArrayTypeSymbol array {
+                                array.ElementType
+                            } else {
+                                this.GetListPatternElementType(list, receiverType)
+                            }
+                        )
                     for element in list.Patterns {
                         if element is SlicePatternSyntax slice {
                             if slice.Pattern != nil && PatternIntroducesBinding(slice.Pattern) {
@@ -99,15 +99,17 @@ partial class CSharpToGSharpTranslator {
                     if recursive.Type != nil &&
                         receiverType is INamedTypeSymbol projectedReceiver &&
                         this.context.GetRawCSharpExpressionType(
-                        recursive.Type,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    ) is INamedTypeSymbol narrowedType {
-                        effectiveReceiverType = this.GetReceiverTypeHierarchy(projectedReceiver).FirstOrDefault(
-                            (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
-                                candidate,
-                                narrowedType
-                            )
-                        ) ??
+                            recursive.Type,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ) is INamedTypeSymbol narrowedType {
+                        effectiveReceiverType = this
+                            .GetReceiverTypeHierarchy(projectedReceiver)
+                            .FirstOrDefault(
+                                (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                                    candidate,
+                                    narrowedType
+                                )
+                            ) ??
                             narrowedType
                     }
                     if recursive.Designation is SingleVariableDesignationSyntax designation {
@@ -197,12 +199,12 @@ partial class CSharpToGSharpTranslator {
                 case list is ListPatternSyntax {
                     let elementType ITypeSymbol? = mappedListElementType ??
                         (
-                        if receiverType is IArrayTypeSymbol array {
-                            array.ElementType
-                        } else {
-                            this.GetListPatternElementType(list, receiverType)
-                        }
-                    )
+                            if receiverType is IArrayTypeSymbol array {
+                                array.ElementType
+                            } else {
+                                this.GetListPatternElementType(list, receiverType)
+                            }
+                        )
                     for element in list.Patterns {
                         if !element.Span.Contains(targetDesignation.Span) {
                             continue
@@ -226,15 +228,17 @@ partial class CSharpToGSharpTranslator {
                     if recursive.Type != nil &&
                         receiverType is INamedTypeSymbol projectedReceiver &&
                         this.context.GetRawCSharpExpressionType(
-                        recursive.Type,
-                        RawRoslynTypeReason.SyntaxDispatch
-                    ) is INamedTypeSymbol narrowedType {
-                        effectiveReceiverType = this.GetReceiverTypeHierarchy(projectedReceiver).FirstOrDefault(
-                            (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
-                                candidate,
-                                narrowedType
-                            )
-                        ) ??
+                            recursive.Type,
+                            RawRoslynTypeReason.SyntaxDispatch
+                        ) is INamedTypeSymbol narrowedType {
+                        effectiveReceiverType = this
+                            .GetReceiverTypeHierarchy(projectedReceiver)
+                            .FirstOrDefault(
+                                (candidate INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                                    candidate,
+                                    narrowedType
+                                )
+                            ) ??
                             narrowedType
                     }
                     if recursive.Designation == targetDesignation {
@@ -309,11 +313,11 @@ partial class CSharpToGSharpTranslator {
                         mappedListElementType
                     ) ??
                         this.FindProjectedPatternBindingType(
-                        binary.Right,
-                        targetDesignation,
-                        receiverType,
-                        mappedListElementType
-                    )
+                            binary.Right,
+                            targetDesignation,
+                            receiverType,
+                            mappedListElementType
+                        )
                 }
             }
             return nil
@@ -340,12 +344,12 @@ partial class CSharpToGSharpTranslator {
                     }
                     return projectedRightType ??
                         (
-                        if unwrappedRight == nil {
-                            default(ITypeSymbol?)
-                        } else {
-                            this.effectiveTypes.GetExpressionType(unwrappedRight).StructuralProjectedRoslynType
-                        }
-                    )
+                            if unwrappedRight == nil {
+                                default(ITypeSymbol?)
+                            } else {
+                                this.effectiveTypes.GetExpressionType(unwrappedRight).StructuralProjectedRoslynType
+                            }
+                        )
                 }
                 case declaration is DeclarationExpressionSyntax {
                     return this.FindProjectedDeconstructionBindingType(
@@ -432,9 +436,9 @@ partial class CSharpToGSharpTranslator {
                     projectedRightType
                 ) is {} projectedElementType &&
                     CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
-                    projectedElementType,
-                    this.context.Compilation
-                ) {
+                        projectedElementType,
+                        this.context.Compilation
+                    ) {
                     this.effectiveTypes.SetProjectedLocalType(local, projectedElementType)
                 }
             }
@@ -529,9 +533,9 @@ partial class CSharpToGSharpTranslator {
             if symbol is ILocalSymbol local &&
                 effectiveType != nil &&
                 CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
-                effectiveType,
-                this.context.Compilation
-            ) {
+                    effectiveType,
+                    this.context.Compilation
+                ) {
                 this.effectiveTypes.SetProjectedLocalType(local, effectiveType)
             }
         }
@@ -601,8 +605,8 @@ partial class CSharpToGSharpTranslator {
             }
             if receiverType is INamedTypeSymbol projectedReceiver &&
                 (
-                this.context.SemanticModel.GetOperation(recursive) as IRecursivePatternOperation
-            )?.DeconstructSymbol is IMethodSymbol deconstruct &&
+                    this.context.SemanticModel.GetOperation(recursive) as IRecursivePatternOperation
+                )?.DeconstructSymbol is IMethodSymbol deconstruct &&
                 this.GetProjectedMember(projectedReceiver, deconstruct) is IMethodSymbol projectedDeconstruct &&
                 index < projectedDeconstruct.Parameters.Length {
                 return this.SubstituteProjectedContainingTypeParameter(
@@ -694,11 +698,11 @@ partial class CSharpToGSharpTranslator {
                 condition.Parent is WhileStatementSyntax ||
                     condition.Parent is DoStatementSyntax ||
                     (
-                    condition.Parent is ForStatementSyntax forStmt && object.ReferenceEquals(
-                        forStmt.Condition,
-                        condition
+                        condition.Parent is ForStatementSyntax forStmt && object.ReferenceEquals(
+                            forStmt.Condition,
+                            condition
+                        )
                     )
-                )
             ) &&
                 this.ClauseRequiresOutPredeclaration(condition) {
                 this.state.NativePatternConditionCache[condition] = false
@@ -706,11 +710,12 @@ partial class CSharpToGSharpTranslator {
             }
             var any = false
             var all = true
-            for isPattern in condition.DescendantNodesAndSelf(
-                (node SyntaxNode) -> !(
-                    (node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax)
+            for isPattern in condition
+                .DescendantNodesAndSelf(
+                    (node SyntaxNode) -> !(
+                        (node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax)
+                    )
                 )
-            )
                 .OfType[IsPatternExpressionSyntax]() {
                 if !PatternUsesNativeVariableSyntax(isPattern.Pattern) {
                     continue
@@ -744,8 +749,9 @@ partial class CSharpToGSharpTranslator {
             for designation in isPattern.Pattern.DescendantNodesAndSelf().OfType[SingleVariableDesignationSyntax]() {
                 if this.context.GetDeclaredSymbol(designation) is not ILocalSymbol local ||
                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch) == nil ||
-                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
-                    .TypeKind == TypeKind.Error ||
+                    TranslationContext
+                        .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                        .TypeKind == TypeKind.Error ||
                     TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch).IsRefLikeType {
                     return false
                 }
@@ -783,9 +789,9 @@ partial class CSharpToGSharpTranslator {
             )
             let nullableScrutinee = NullabilityImportAdapter.IsDeclaredNullable(declaredType) ||
                 (
-                declaredType is INamedTypeSymbol nullableValue &&
-                    nullableValue.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
-            )
+                    declaredType is INamedTypeSymbol nullableValue &&
+                        nullableValue.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                )
             if !nullableScrutinee || !this.IsSmartCastableScrutinee(isPattern.Expression) ||
                 PatternIntroducesBinding(isPattern.Pattern) ||
                 this.PatternMentionsConditionalAccessType(isPattern.Pattern, out _) ||
@@ -1033,23 +1039,23 @@ partial class CSharpToGSharpTranslator {
 
         private func GetTypeTestNarrowedType(pattern PatternSyntax, underlyingType ITypeSymbol?) ITypeSymbol? -> this
             .TypeTestNarrowing(
-            switch pattern {
-                case typePattern is TypePatternSyntax: this.context.GetRawCSharpExpressionType(
-                    typePattern.Type,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                case declaration is DeclarationPatternSyntax: this.context.GetRawCSharpExpressionType(
-                    declaration.Type,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                case RecursivePatternSyntax{Type: not nil} recursive: this.context.GetRawCSharpExpressionType(
-                    recursive.Type,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                default: default(ITypeSymbol?)
-            },
-            underlyingType
-        )
+                switch pattern {
+                    case typePattern is TypePatternSyntax: this.context.GetRawCSharpExpressionType(
+                        typePattern.Type,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    case declaration is DeclarationPatternSyntax: this.context.GetRawCSharpExpressionType(
+                        declaration.Type,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    case RecursivePatternSyntax{Type: not nil} recursive: this.context.GetRawCSharpExpressionType(
+                        recursive.Type,
+                        RawRoslynTypeReason.SyntaxDispatch
+                    )
+                    default: default(ITypeSymbol?)
+                },
+                underlyingType
+            )
 
         // Whether gsc can see a subclass of a class input: an imported class that is not sealed, or a translated class
         // that cs2gs prints `open` (IsPrintedTypeOpen). A translated class is sealed when its openness is unknown.
@@ -1496,10 +1502,10 @@ partial class CSharpToGSharpTranslator {
                             if whenClause.Parent is CasePatternSwitchLabelSyntax label &&
                                 label.Parent is SwitchSectionSyntax section &&
                                 !(
-                                section.Parent is SwitchStatementSyntax switchStmt && this.HasGotoIntoSwitchSection(
-                                    switchStmt
-                                )
-                            ) &&
+                                    section.Parent is SwitchStatementSyntax switchStmt && this.HasGotoIntoSwitchSection(
+                                        switchStmt
+                                    )
+                                ) &&
                                 object.ReferenceEquals(this.ActiveSwitchSectionLabel(section), label) {
                                 regions.AddRange(section.Statements)
                             } else if whenClause.Parent is SwitchExpressionArmSyntax arm {
@@ -1536,38 +1542,40 @@ partial class CSharpToGSharpTranslator {
             }
             if loop is ForStatementSyntax forLoop &&
                 (
-                (forLoop.Declaration?.Variables.Count ?? 0) > 1 ||
-                    forLoop.Initializers.Count > 1 ||
-                    forLoop.Incrementors.Count > 1 ||
-                    forLoop
-                    .Initializers
-                    .Concat(forLoop.Incrementors)
-                    .Any(
-                    (expr ExpressionSyntax) -> ClauseContainsAssignment(expr) || this.ClauseRequiresOutPredeclaration(
-                        expr
-                    )
-                )
-            ) {
+                    (forLoop.Declaration?.Variables.Count ?? 0) > 1 ||
+                        forLoop.Initializers.Count > 1 ||
+                        forLoop.Incrementors.Count > 1 ||
+                        forLoop
+                            .Initializers
+                            .Concat(forLoop.Incrementors)
+                            .Any(
+                                (expr ExpressionSyntax) -> ClauseContainsAssignment(expr) ||
+                                    this.ClauseRequiresOutPredeclaration(expr)
+                            )
+                ) {
                 return false
             }
             if this.LoopContainsEmittedBreak(loop) {
                 return false
             }
-            let body = loop.Ancestors().FirstOrDefault(
-                (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
-                    node is AccessorDeclarationSyntax ||
-                    node is LocalFunctionStatementSyntax ||
-                    node is AnonymousFunctionExpressionSyntax
-            ) ??
+            let body = loop
+                .Ancestors()
+                .FirstOrDefault(
+                    (node SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                        node is AccessorDeclarationSyntax ||
+                        node is LocalFunctionStatementSyntax ||
+                        node is AnonymousFunctionExpressionSyntax
+                ) ??
                 loop.SyntaxTree.GetRoot()
             if this.GetScopeGotoIndex(body).Jumps.Count > 0 || this.ScopeSynthesizesLoopContinueLabel(body) {
                 return false
             }
-            return !body.DescendantNodes(
-                (node SyntaxNode) -> !(
-                    node is LocalFunctionStatementSyntax || node is AnonymousFunctionExpressionSyntax
+            return !body
+                .DescendantNodes(
+                    (node SyntaxNode) -> !(
+                        node is LocalFunctionStatementSyntax || node is AnonymousFunctionExpressionSyntax
+                    )
                 )
-            )
                 .Any((node SyntaxNode) -> node is LabeledStatementSyntax)
         }
 
@@ -1614,15 +1622,15 @@ partial class CSharpToGSharpTranslator {
             }
             let hasFallbackLoss = condition
                 .DescendantNodesAndSelf(
-                (node SyntaxNode) -> !(
-                    node is LocalFunctionStatementSyntax || node is AnonymousFunctionExpressionSyntax
+                    (node SyntaxNode) -> !(
+                        node is LocalFunctionStatementSyntax || node is AnonymousFunctionExpressionSyntax
+                    )
                 )
-            )
                 .OfType[IsPatternExpressionSyntax]()
                 .Any(
-                (isPattern IsPatternExpressionSyntax) -> PatternUsesNativeVariableSyntax(isPattern.Pattern) &&
-                    this.FallbackPatternBinderLosesHeaderNarrowing(isPattern, condition)
-            )
+                    (isPattern IsPatternExpressionSyntax) -> PatternUsesNativeVariableSyntax(isPattern.Pattern) &&
+                        this.FallbackPatternBinderLosesHeaderNarrowing(isPattern, condition)
+                )
             if hasFallbackLoss && !this.ConditionUsesNativePatternVariables(condition) {
                 return true
             }
@@ -1691,16 +1699,19 @@ partial class CSharpToGSharpTranslator {
         private func LoopContainsEmittedBreak(loop StatementSyntax) bool {
             return loop
                 .DescendantNodes(
-                (child SyntaxNode) -> !(
-                    child is LocalFunctionStatementSyntax ||
-                        child is AnonymousFunctionExpressionSyntax ||
-                        this.IsDroppedStatementOrLoopClause(child)
+                    (child SyntaxNode) -> !(
+                        child is LocalFunctionStatementSyntax ||
+                            child is AnonymousFunctionExpressionSyntax ||
+                            this.IsDroppedStatementOrLoopClause(child)
+                    )
                 )
-            )
                 .OfType[BreakStatementSyntax]()
                 .Any(
-                (breakStatement BreakStatementSyntax) -> object.ReferenceEquals(GetBreakTarget(breakStatement), loop)
-            )
+                    (breakStatement BreakStatementSyntax) -> object.ReferenceEquals(
+                        GetBreakTarget(breakStatement),
+                        loop
+                    )
+                )
         }
 
         shared {
@@ -1721,9 +1732,9 @@ partial class CSharpToGSharpTranslator {
                         recursive.Designation is SingleVariableDesignationSyntax
                     ) ||
                         recursive
-                        .PropertyPatternClause
-                        ?.Subpatterns
-                        .Any((subpattern SubpatternSyntax) -> PatternIntroducesBinding(subpattern.Pattern)) == true
+                            .PropertyPatternClause
+                            ?.Subpatterns
+                            .Any((subpattern SubpatternSyntax) -> PatternIntroducesBinding(subpattern.Pattern)) == true
                     default: true
                 }
             }
@@ -1732,13 +1743,13 @@ partial class CSharpToGSharpTranslator {
                 pattern
             ) ||
                 pattern
-                .DescendantNodesAndSelf()
-                .OfType[VarPatternSyntax]()
-                .Any(
-                (varPattern VarPatternSyntax) -> (
-                    varPattern.Designation is SingleVariableDesignationSyntax or DiscardDesignationSyntax
-                )
-            )
+                    .DescendantNodesAndSelf()
+                    .OfType[VarPatternSyntax]()
+                    .Any(
+                        (varPattern VarPatternSyntax) -> (
+                            varPattern.Designation is SingleVariableDesignationSyntax or DiscardDesignationSyntax
+                        )
+                    )
 
             /// The outermost boolean context an `is` pattern participates in:
             /// the chain of parentheses, `!`, `&&`, and `||`

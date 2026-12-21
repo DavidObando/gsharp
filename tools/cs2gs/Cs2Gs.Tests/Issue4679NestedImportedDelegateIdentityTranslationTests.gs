@@ -162,7 +162,7 @@ class Issue4679NestedImportedDelegateIdentityTranslationTests {
             Assert.DoesNotContain("Second.Callback", printed, StringComparison.Ordinal)
             Assert.Contains("() -> " + renderedType, printed, StringComparison.Ordinal)
             CompileCSharp(callerPath, NativeConsumer(qualifiedType, factory, expected), contractsPath, translatedPath)
-            let assemblies[]string = []string{contractsPath, translatedPath, callerPath}
+            let assemblies []string = []string{contractsPath, translatedPath, callerPath}
             for assembly in assemblies {
                 this.VerifyStrictly(repoRoot, assembly, assemblies)
             }
@@ -192,9 +192,9 @@ class Issue4679NestedImportedDelegateIdentityTranslationTests {
 
     private func VerifyStrictly(repoRoot string, path string, assemblies IReadOnlyList[string]) {
         let arguments = List[string]{"tool", "run", "ilverify", path, "-s", "System.Private.CoreLib", "--verbose"}
-        for reference in Directory.GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll").Concat(
-            assemblies
-        ) {
+        for reference in Directory
+            .GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
+            .Concat(assemblies) {
             arguments.Add("-r")
             arguments.Add(reference)
         }
@@ -404,12 +404,11 @@ public static class NativeConsumer
             let compilation = CSharpCompilation.Create(
                 Path.GetFileNameWithoutExtension(path),
                 []SyntaxTree{CSharpSyntaxTree.ParseText(source, path: "Fixture.cs")},
-                CSharpProjectLoader.RuntimeReferences().Concat(
-                    references.Select((reference string) -> MetadataReference.CreateFromFile(reference))
-                ),
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                    NullableContextOptions.Enable
-                )
+                CSharpProjectLoader
+                    .RuntimeReferences()
+                    .Concat(references.Select((reference string) -> MetadataReference.CreateFromFile(reference))),
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                    .WithNullableContextOptions(NullableContextOptions.Enable)
                     .WithDeterministic(true)
             )
             using let image = File.Create(path)

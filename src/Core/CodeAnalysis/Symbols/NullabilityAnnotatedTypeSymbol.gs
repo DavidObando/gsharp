@@ -155,9 +155,9 @@ class NullabilityAnnotatedTypeSymbol : TypeSymbol {
             let elementType Type? = clr.GetElementType()
             return if elementType != nil &&
                 (
-                elementType == targetClrType ||
-                    (!elementType.IsGenericParameter && elementType.FullName == targetClrType.FullName)
-            ) {
+                    elementType == targetClrType ||
+                        (!elementType.IsGenericParameter && elementType.FullName == targetClrType.FullName)
+                ) {
                 if BaseType is ImportedTypeSymbol{TypeArguments: {Length: 1} symbolicArrayArgs} {
                     NullableFlagsBuilder.MergeDeclarationNullability(
                         symbolicArrayArgs[0],

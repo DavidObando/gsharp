@@ -36,7 +36,7 @@ open class DeterministicEmitTests {
         // the exact P3-7/P3-9 failure mode).
         const Iterations = 5
         let hashes = List[string](Iterations)
-        var firstBytes[]?uint8 = nil
+        var firstBytes []?uint8 = nil
         for var i = 0; i < Iterations; i++ {
             let bytes = CompileDeterministic(RepresentativeSource)
             hashes.Add(Sha256Hex(bytes))
@@ -184,7 +184,7 @@ Console.WriteLine(c3.N)
 Console.WriteLine(label)
 `
 
-        private func CompileDeterministic(source string)[]uint8 {
+        private func CompileDeterministic(source string) []uint8 {
             using let peStream = MemoryStream()
             // Use a fixed assembly name + version so neither contributes
             // run-to-run drift to the produced bytes.
@@ -208,7 +208,7 @@ Console.WriteLine(label)
             return peStream.ToArray()
         }
 
-        private func Sha256Hex(bytes[]uint8) string {
+        private func Sha256Hex(bytes []uint8) string {
             using let sha = SHA256.Create()
             return Convert.ToHexString(sha.ComputeHash(bytes))
         }

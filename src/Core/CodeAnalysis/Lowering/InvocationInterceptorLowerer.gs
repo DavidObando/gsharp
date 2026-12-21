@@ -48,21 +48,21 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
                 !imported.Function.Method.ReturnType.IsByRef &&
                 !HasClrFlowContract(imported.Function.Method) &&
                 (
-                imported.ArgumentRefKinds.IsDefaultOrEmpty || imported.ArgumentRefKinds.All(
-                    (kind RefKind) -> kind == RefKind.None
+                    imported.ArgumentRefKinds.IsDefaultOrEmpty || imported.ArgumentRefKinds.All(
+                        (kind RefKind) -> kind == RefKind.None
+                    )
                 )
-            )
             parameters = imported
                 .Function
                 .Method
                 .GetParameters()
                 .Select(
-                (parameter System.Reflection.ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
-                    parameter,
-                    imported.Function.GetParameterType(index),
-                    "arg"
+                    (parameter System.Reflection.ParameterInfo, index int32) -> RefCapabilities.CreateParameterSymbol(
+                        parameter,
+                        imported.Function.GetParameterType(index),
+                        "arg"
+                    )
                 )
-            )
                 .ToImmutableArray()
             returnType = imported.Function.Type
         } else if call is BoundCallExpression local {
@@ -98,14 +98,17 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
             !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(target.Type, returnType) ||
             !PreservesNullability(target.Type, returnType) ||
             target
-            .Parameters
-            .Where(
-            (parameter ParameterSymbol, index int32) -> parameter.RefKind != RefKind.None ||
-                !parameter.HasSameRefContract(parameters[index]) ||
-                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(parameter.Type, parameters[index].Type) ||
-                !PreservesNullability(parameters[index].Type, parameter.Type)
-        )
-            .Any() {
+                .Parameters
+                .Where(
+                    (parameter ParameterSymbol, index int32) -> parameter.RefKind != RefKind.None ||
+                        !parameter.HasSameRefContract(parameters[index]) ||
+                        !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            parameter.Type,
+                            parameters[index].Type
+                        ) ||
+                        !PreservesNullability(parameters[index].Type, parameter.Type)
+                )
+                .Any() {
             Error(
                 attributes[key],
                 "The interceptor must be a non-generic static method with the compatible target signature, nullability and escape contracts, value parameters, and no unsupported flow contracts."
@@ -133,30 +136,40 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
 
         private func HasFlowContract(attributes ImmutableArray[BoundAttribute]) bool -> !attributes.IsDefaultOrEmpty &&
             attributes.Any(
-            (attribute BoundAttribute) -> IsFlowContract(
-                if attribute.AttributeType is StructSymbol sourceType {
-                    sourceType.PackageName + "." + sourceType.Name
-                } else {
-                    MetadataTypeSymbolQueries.GetFullNameOrName(attribute.AttributeType)
-                }
+                (attribute BoundAttribute) -> IsFlowContract(
+                    if attribute.AttributeType is StructSymbol sourceType {
+                        sourceType.PackageName + "." + sourceType.Name
+                    } else {
+                        MetadataTypeSymbolQueries.GetFullNameOrName(attribute.AttributeType)
+                    }
+                )
             )
-        )
 
         private func HasClrFlowContract(method System.Reflection.MethodInfo) bool ->
-        method.GetCustomAttributesData().Any(
-            (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(attribute.AttributeType.FullName)
-        ) ||
-            method
-            .ReturnParameter
+        method
             .GetCustomAttributesData()
             .Any(
-            (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(attribute.AttributeType.FullName)
-        ) ||
-            method.GetParameters().Any(
-            (parameter System.Reflection.ParameterInfo) -> parameter.GetCustomAttributesData().Any(
                 (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(attribute.AttributeType.FullName)
-            )
-        )
+            ) ||
+            method
+                .ReturnParameter
+                .GetCustomAttributesData()
+                .Any(
+                    (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(
+                        attribute.AttributeType.FullName
+                    )
+                ) ||
+            method
+                .GetParameters()
+                .Any(
+                    (parameter System.Reflection.ParameterInfo) -> parameter
+                        .GetCustomAttributesData()
+                        .Any(
+                            (attribute System.Reflection.CustomAttributeData) -> IsFlowContract(
+                                attribute.AttributeType.FullName
+                            )
+                        )
+                )
 
         private func PreservesNullability(source TypeSymbol, target TypeSymbol) bool {
             let conversion = Conversion.Classify(source, target)
@@ -176,10 +189,10 @@ internal class InvocationInterceptorLowerer : NestedFunctionBodyRewriter {
         internal func CandidateFunctions(functions IEnumerable[FunctionSymbol]) ImmutableArray[FunctionSymbol] ->
         functions
             .Where(
-            (function FunctionSymbol) -> !function.Attributes.IsDefaultOrEmpty && function.Attributes.Any(
-                IsInterceptorAttribute
+                (function FunctionSymbol) -> !function.Attributes.IsDefaultOrEmpty && function.Attributes.Any(
+                    IsInterceptorAttribute
+                )
             )
-        )
             .Distinct()
             .ToImmutableArray()
 

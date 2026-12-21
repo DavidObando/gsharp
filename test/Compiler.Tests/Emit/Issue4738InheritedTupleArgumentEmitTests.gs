@@ -294,9 +294,9 @@ public static class Native
             let compilation = CSharpCompilation.Create(
                 "Issue4738.Contracts",
                 []SyntaxTree{CSharpSyntaxTree.ParseText(ContractSource)},
-                ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-                    (path string) -> MetadataReference.CreateFromFile(path)
-                ),
+                ReferenceResolver
+                    .HostTrustedPlatformAssemblyPaths()
+                    .Select((path string) -> MetadataReference.CreateFromFile(path)),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             let result = compilation.Emit(contractPath)

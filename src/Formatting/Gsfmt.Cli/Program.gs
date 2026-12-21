@@ -31,9 +31,9 @@ internal shared class Program {
         }
     }
 
-    internal func Main(args[]string) int32 -> Run(args, Console.Out, Console.Error)
+    internal func Main(args []string) int32 -> Run(args, Console.Out, Console.Error)
 
-    internal func Run(args[]string, stdout TextWriter, stderr TextWriter) int32 {
+    internal func Run(args []string, stdout TextWriter, stderr TextWriter) int32 {
         if !TryParse(args, stdout, stderr, out var options) {
             return 2
         }
@@ -237,12 +237,12 @@ internal shared class Program {
         return string.Join("\n", lines) + "\n"
     }
 
-    private func SplitLines(text string)[]string -> text
+    private func SplitLines(text string) []string -> text
         .TrimEnd('\r', '\n')
         .Replace("\r\n", "\n", StringComparison.Ordinal)
         .Split('\n')
 
-    private func TryParse(args[]string, stdout TextWriter, stderr TextWriter, out options Options) bool {
+    private func TryParse(args []string, stdout TextWriter, stderr TextWriter, out options Options) bool {
         options = Options()
         options.Out = stdout
         options.Err = stderr

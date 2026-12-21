@@ -77,8 +77,8 @@ shared class ClrNullability {
         internal var NullableFlags RawFlags?
         internal var NullableContext RawFlags?
         internal var ResolvedNullableContext RawFlags?
-        internal var OpenParameters[]?ParameterInfo
-        internal var NotNullIfNotNull[]?string
+        internal var OpenParameters []?ParameterInfo
+        internal var NotNullIfNotNull []?string
         internal var AllowNullState int32
         internal var NotNullWhenState int32
         internal var MaybeNullWhenState int32
@@ -442,7 +442,7 @@ shared class ClrNullability {
         return declaringType == nil || !declaringType.IsGenericType || declaringType.IsGenericTypeDefinition
     }
 
-    private func GetOpenMethodParameters(method MethodBase)[]ParameterInfo {
+    private func GetOpenMethodParameters(method MethodBase) []ParameterInfo {
         if MemberCaches.TryGetValue(method, out var existingEntry) {
             let cached = Volatile.Read(&existingEntry.OpenParameters)
             if cached != nil {
@@ -454,7 +454,7 @@ shared class ClrNullability {
         if definition == nil {
             return Array.Empty[ParameterInfo]()
         }
-        var openCached[]?ParameterInfo = nil
+        var openCached []?ParameterInfo = nil
         if !object.ReferenceEquals(definition, method) && MemberCaches.TryGetValue(definition, out var defEntry) {
             openCached = Volatile.Read(&defEntry.OpenParameters)
         }
@@ -475,7 +475,7 @@ shared class ClrNullability {
         return parameters
     }
 
-    private func GetOpenIndexerParameters(indexer PropertyInfo)[]?ParameterInfo {
+    private func GetOpenIndexerParameters(indexer PropertyInfo) []?ParameterInfo {
         let declaringType Type? = indexer.DeclaringType
         if declaringType == nil || !declaringType.IsGenericType || declaringType.IsGenericTypeDefinition {
             return nil
@@ -491,7 +491,7 @@ shared class ClrNullability {
         if openIndexer == nil {
             return nil
         }
-        var openCached[]?ParameterInfo = nil
+        var openCached []?ParameterInfo = nil
         if MemberCaches.TryGetValue(openIndexer, out var defEntry) {
             openCached = Volatile.Read(&defEntry.OpenParameters)
         }
@@ -648,9 +648,9 @@ shared class ClrNullability {
         let openParameter = GetOpenParameterDefinition(parameter)
         let result = HasAttributeByFullName(openParameter, AllowNullAttributeFullName) ||
             (
-            !object.ReferenceEquals(openParameter, parameter) &&
-                HasAttributeByFullName(parameter, AllowNullAttributeFullName)
-        )
+                !object.ReferenceEquals(openParameter, parameter) &&
+                    HasAttributeByFullName(parameter, AllowNullAttributeFullName)
+            )
         if !MetadataReadFailedSince(mark) {
             Volatile.Write(
                 &GetMemberCacheEntry(parameter).AllowNullState,
@@ -780,16 +780,16 @@ shared class ClrNullability {
         return ClrSignatureMetadata
             .Interfaces(declaration)
             .Select(
-            (row(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])) -> {
-                let flags = NormalizeRelationshipFlags(row.Layout, row.Flags)
-                let symbol = if project is {} projector {
-                    NullableFlagsBuilder.MergeDeclarationNullability(projector(row.Layout), row.Layout, flags)
-                } else {
-                    SymbolFromLayoutFlags(row.Layout, row.Layout, flags)
+                (row(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])) -> {
+                    let flags = NormalizeRelationshipFlags(row.Layout, row.Flags)
+                    let symbol = if project is {} projector {
+                        NullableFlagsBuilder.MergeDeclarationNullability(projector(row.Layout), row.Layout, flags)
+                    } else {
+                        SymbolFromLayoutFlags(row.Layout, row.Layout, flags)
+                    }
+                    return TupleElementNamesReader.ApplyNames(symbol, row.TupleNames, row.Layout)
                 }
-                return TupleElementNamesReader.ApplyNames(symbol, row.TupleNames, row.Layout)
-            }
-        )
+            )
             .ToImmutableArray()
     }
 
@@ -805,15 +805,15 @@ shared class ClrNullability {
         return ClrSignatureMetadata
             .Constraints(parameter)
             .Select(
-            (row(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])) -> {
-                let symbol = if project is {} projector {
-                    NullableFlagsBuilder.MergeDeclarationNullability(projector(row.Layout), row.Layout, row.Flags)
-                } else {
-                    SymbolFromLayoutFlags(row.Layout, row.Layout, row.Flags)
+                (row(Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])) -> {
+                    let symbol = if project is {} projector {
+                        NullableFlagsBuilder.MergeDeclarationNullability(projector(row.Layout), row.Layout, row.Flags)
+                    } else {
+                        SymbolFromLayoutFlags(row.Layout, row.Layout, row.Flags)
+                    }
+                    return TupleElementNamesReader.ApplyNames(symbol, row.TupleNames, row.Layout)
                 }
-                return TupleElementNamesReader.ApplyNames(symbol, row.TupleNames, row.Layout)
-            }
-        )
+            )
             .ToImmutableArray()
     }
 
@@ -1011,12 +1011,12 @@ shared class ClrNullability {
         if type.IsArray {
             return 1 +
                 CountNullabilityBytes(
-                Invariant.Required(
-                    type.GetElementType(),
-                    "an array type has an element type",
-                    expression: "type.GetElementType()"
+                    Invariant.Required(
+                        type.GetElementType(),
+                        "an array type has an element type",
+                        expression: "type.GetElementType()"
+                    )
                 )
-            )
         }
         let isClosedGeneric = type.IsGenericType && !type.IsGenericTypeDefinition
         var count = if !ClrTypeUtilities.SafeIsValueType(type) || isClosedGeneric {
@@ -1451,11 +1451,10 @@ shared class ClrNullability {
         // Function-pointer FullName is nil, so name equality cannot prove matching nullable layouts.
         let projectedFlags = if object.ReferenceEquals(actualType, layoutType) ||
             (
-            !ContainsFunctionPointer(actualType) && !ContainsFunctionPointer(layoutType) && ClrTypeUtilities.AreSame(
-                actualType,
-                layoutType
-            )
-        ) {
+                !ContainsFunctionPointer(actualType) &&
+                    !ContainsFunctionPointer(layoutType) &&
+                    ClrTypeUtilities.AreSame(actualType, layoutType)
+            ) {
             flags
         } else {
             ProjectNullableFlags(actualType, layoutType, flags)
@@ -1768,7 +1767,7 @@ shared class ClrNullability {
         }
     }
 
-    private func ReadNotNullIfNotNullParameters(method MethodInfo)[]string {
+    private func ReadNotNullIfNotNullParameters(method MethodInfo) []string {
         // Prefer the open metadata definition: on a constructed generic the
         // reflected `ReturnParameter` may not surface the attribute data.
         let definition = GetMetadataDefinition(method) as MethodInfo ?? method
@@ -1779,7 +1778,7 @@ shared class ClrNullability {
         return names
     }
 
-    private func ReadNotNullIfNotNullParameters(returnParameter ParameterInfo?)[]string {
+    private func ReadNotNullIfNotNullParameters(returnParameter ParameterInfo?) []string {
         if returnParameter == nil {
             return Array.Empty[string]()
         }
@@ -1912,18 +1911,18 @@ shared class ClrNullability {
         if (
             provider is Type providerType &&
                 (
-                ClrTypeUtilities.IsTypeBuilderInstantiation(providerType) || ClrTypeUtilities.IsUnfinishedEmitType(
-                    providerType
+                    ClrTypeUtilities.IsTypeBuilderInstantiation(providerType) || ClrTypeUtilities.IsUnfinishedEmitType(
+                        providerType
+                    )
                 )
-            )
         ) ||
             (
-            provider is MemberInfo providerMember &&
-                (
-                ClrTypeUtilities.IsTypeBuilderInstantiation(providerMember.DeclaringType) ||
-                    ClrTypeUtilities.IsUnfinishedEmitType(providerMember.DeclaringType)
-            )
-        ) {
+                provider is MemberInfo providerMember &&
+                    (
+                        ClrTypeUtilities.IsTypeBuilderInstantiation(providerMember.DeclaringType) ||
+                            ClrTypeUtilities.IsUnfinishedEmitType(providerMember.DeclaringType)
+                    )
+            ) {
             return Array.Empty[CustomAttributeData]()
         }
         try {

@@ -237,7 +237,7 @@ func WideProgNameU16() string;`
                 using let pe = PEReader(File.OpenRead(outPath))
                 let md = pe.GetMetadataReader()
                 let provider = Issue1504LibraryImportStringReturnEmitTests.NameSignatureProvider(md)
-                var outerIl[]?uint8 = nil
+                var outerIl []?uint8 = nil
                 var foundOuter = false
                 var foundInner = false
                 for h in md.MethodDefinitions {
@@ -293,7 +293,7 @@ func WideProgNameU16() string;`
         /// Tokens that do not resolve to a Marshal MemberRef (e.g. the inner
         /// P/Invoke MethodDef call, or a 0x28 byte that is part of an operand) are
         /// ignored.
-        private func CollectMarshalCalls(il[]?uint8, md MetadataReader) Dictionary[string, int32] {
+        private func CollectMarshalCalls(il []?uint8, md MetadataReader) Dictionary[string, int32] {
             let result = Dictionary[string, int32](StringComparer.Ordinal)
             for var i = 0; i + 4 < il!!.Length; i++ {
                 if il!![i] != uint8(0x28) {

@@ -364,7 +364,7 @@ Console.WriteLine(FirstChar("gsharp"))
             }
         }
 
-        private func ReadUnsafeReferences(image[]uint8)(
+        private func ReadUnsafeReferences(image []uint8)(
             AssemblyRefs IReadOnlyList[string],
             UnsafeScopes IReadOnlyList[string]
         ) {
@@ -373,8 +373,8 @@ Console.WriteLine(FirstChar("gsharp"))
             let assemblyRefs = metadata
                 .AssemblyReferences
                 .Select(
-                (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
-            )
+                    (handle AssemblyReferenceHandle) -> metadata.GetString(metadata.GetAssemblyReference(handle).Name)
+                )
                 .ToList()
             let unsafeScopes = List[string]()
             for handle in metadata.TypeReferences {
@@ -408,10 +408,9 @@ Console.WriteLine(FirstChar("gsharp"))
             if !Directory.Exists(packsRoot) {
                 yield break
             }
-            for versionDirectory in Directory.EnumerateDirectories(packsRoot).OrderBy(
-                (d string) -> d,
-                StringComparer.Ordinal
-            ) {
+            for versionDirectory in Directory
+                .EnumerateDirectories(packsRoot)
+                .OrderBy((d string) -> d, StringComparer.Ordinal) {
                 let refDirectory string? = Directory
                     .EnumerateDirectories(Path.Combine(versionDirectory, "ref"))
                     .OrderBy((d string) -> d, StringComparer.Ordinal)
@@ -437,11 +436,11 @@ Console.WriteLine(FirstChar("gsharp"))
                     .EnumerateDirectories(packRoot)
                     .OrderBy((d string) -> d, StringComparer.Ordinal)
                     .Select(
-                    (version string) -> Directory
-                        .EnumerateDirectories(Path.Combine(version, "ref"))
-                        .OrderBy((d string) -> d, StringComparer.Ordinal)
-                        .LastOrDefault()
-                )
+                        (version string) -> Directory
+                            .EnumerateDirectories(Path.Combine(version, "ref"))
+                            .OrderBy((d string) -> d, StringComparer.Ordinal)
+                            .LastOrDefault()
+                    )
                     .LastOrDefault((d string?) -> d != nil)
             } else {
                 default(string?)

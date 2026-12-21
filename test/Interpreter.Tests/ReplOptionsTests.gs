@@ -34,7 +34,7 @@ class ReplOptionsTests {
         Assert.NotEmpty(ReplOptions.Table.Entries)
         for entry in ReplOptions.Table.Entries {
             for name in entry.Names() {
-                var args[]string
+                var args []string
                 if entry.ValueKind == OptionValueKind.None {
                     args = []string{"/$name"}
                 } else {

@@ -103,7 +103,7 @@ internal shared class MetadataMemberComparison {
 
     // Spells a split line with the nullability of its shape field (the fifth) cut off: after `/n:` for a method or a
     // property, the whole field for a field.
-    private func WithoutNullability(fields[]string) string {
+    private func WithoutNullability(fields []string) string {
         if fields.Length != 6 {
             return string.Join("|", fields)
         }
@@ -279,7 +279,7 @@ internal shared class MetadataMemberComparison {
         ">"
 
     /// The reflection-side twin of (cref:DescribeConstructedMethod(TypeSymbol, MetadataMethodSymbol, ImmutableArray{TypeSymbol})).
-    internal func DescribeConstructedMethod(receiver Type, method MethodInfo, typeArguments[]Type) string {
+    internal func DescribeConstructedMethod(receiver Type, method MethodInfo, typeArguments []Type) string {
         let definition = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
             method.GetGenericMethodDefinition()
         } else {
@@ -291,9 +291,15 @@ internal shared class MetadataMemberComparison {
         } else {
             declaringType
         }
-        return MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(owner) + "." + definition.Name + "#" + Row(
-            definition.MetadataToken
-        ).ToString() + "<" + string.Join(",", typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))) + ">"
+        return MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(owner) +
+            "." +
+            definition.Name +
+            "#" +
+            Row(definition.MetadataToken).ToString() + "<" + string.Join(
+            ",",
+            typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))
+        ) +
+            ">"
     }
 
     internal func DescribeMethod(method MetadataMethodSymbol) string {
@@ -391,9 +397,9 @@ internal shared class MetadataMemberComparison {
         } else {
             MetadataTypeKeys.Of(event_.HandlerType)
         }
-        let accessors = Row(event_.Adder).ToString() + "/" + Row(event_.Remover).ToString() + "/" + Row(
-            event_.Raiser
-        ).ToString()
+        let accessors = Row(event_.Adder).ToString() + "/" + Row(event_.Remover).ToString() +
+            "/" +
+            Row(event_.Raiser).ToString()
         let nullability = if MetadataTypeKeys.ContainsMissing(event_.HandlerType) {
             "n:n/a"
         } else {
@@ -466,12 +472,12 @@ internal shared class MetadataMemberComparison {
                 method
                     .GetParameters()
                     .Select(
-                    (p ParameterInfo) -> Parameter(
-                        p.Name ?? "",
-                        cast[int32](p.Attributes),
-                        MetadataTypeKeys.OfSignature(p.ParameterType) + Modifiers(p)
+                        (p ParameterInfo) -> Parameter(
+                            p.Name ?? "",
+                            cast[int32](p.Attributes),
+                            MetadataTypeKeys.OfSignature(p.ParameterType) + Modifiers(p)
+                        )
                     )
-                )
                     .ToList()
             )
         } catch (ex Exception) when IsLoadFailure(ex) {
@@ -526,13 +532,14 @@ internal shared class MetadataMemberComparison {
                     property.GetRequiredCustomModifiers(),
                     property.GetOptionalCustomModifiers()
                 ),
-                indexParameters.Select(
-                    (p ParameterInfo) -> Parameter(
-                        p.Name ?? "",
-                        cast[int32](p.Attributes),
-                        MetadataTypeKeys.OfSignature(p.ParameterType) + Modifiers(p)
+                indexParameters
+                    .Select(
+                        (p ParameterInfo) -> Parameter(
+                            p.Name ?? "",
+                            cast[int32](p.Attributes),
+                            MetadataTypeKeys.OfSignature(p.ParameterType) + Modifiers(p)
+                        )
                     )
-                )
                     .ToList()
             )
         } catch (ex Exception) when IsLoadFailure(ex) {
@@ -604,7 +611,7 @@ internal shared class MetadataMemberComparison {
     // then reports the accessor's argument as an index parameter, while the property signature in the table declares
     // none. The table is the truth: only as many index parameters as the row declares are kept. A genuine static
     // indexed property declares its parameter in both places and keeps it.
-    private func IndexParameters(property PropertyInfo, declaredParameterCount int32)[]ParameterInfo -> property
+    private func IndexParameters(property PropertyInfo, declaredParameterCount int32) []ParameterInfo -> property
         .GetIndexParameters()
         .Take(declaredParameterCount)
         .ToArray()
@@ -627,10 +634,10 @@ internal shared class MetadataMemberComparison {
         signature.Return.IsDeferred
     ) +
         string.Concat(
-        signature.Parameters.Select(
-            (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+            signature.Parameters.Select(
+                (p MetadataNullablePosition) -> ";" + MetadataNullability.Mark(p.Type, p.IsDeferred)
+            )
         )
-    )
 
     // The legacy side: the same marks from the legacy flag reader (`ClrNullability.ReadNullableFlags`, which reads
     // `CustomAttributeData`), the same classifier and the same decision function. What is compared is therefore the
@@ -1178,14 +1185,14 @@ internal shared class MetadataMemberComparison {
         unsupportedFeature string
     ) string -> string
         .Join(
-        "|",
-        "ext:" + isExtension.ToString(),
-        "ro:" + isReadOnly.ToString(),
-        "dnr:" + isDoesNotReturn.ToString(),
-        "obs:" + FormatObsolete(obsolete),
-        "eb:" + browsable,
-        "cfr:" + unsupportedFeature
-    )
+            "|",
+            "ext:" + isExtension.ToString(),
+            "ro:" + isReadOnly.ToString(),
+            "dnr:" + isDoesNotReturn.ToString(),
+            "obs:" + FormatObsolete(obsolete),
+            "eb:" + browsable,
+            "cfr:" + unsupportedFeature
+        )
 
     private func ReadUnsupportedFeature(
         member MemberInfo

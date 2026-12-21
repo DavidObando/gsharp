@@ -93,8 +93,8 @@ class ImportedTypeSymbol : TypeSymbol {
     prop HasSubstitutableTypeArgument bool -> !TypeArguments.IsDefaultOrEmpty && TypeArguments.Any(
         (a TypeSymbol) -> a.ClrType == nil || TypeSymbol.RequiresSymbolicProjection(a) ||
             (
-            a is ImportedTypeSymbol nested && nested.OpenDefinition != nil && !nested.TypeArguments.IsDefaultOrEmpty
-        ) ||
+                a is ImportedTypeSymbol nested && nested.OpenDefinition != nil && !nested.TypeArguments.IsDefaultOrEmpty
+            ) ||
             a is TupleTypeSymbol &&
             a.HasNames == true
     )
@@ -515,12 +515,12 @@ class ImportedTypeSymbol : TypeSymbol {
             if baseType is not ImportedTypeSymbol imported ||
                 !imported.TypeArguments.IsDefaultOrEmpty ||
                 !TryCreateSemanticAggregate(
-                clrType,
-                references,
-                out var aggregate,
-                consumerAssemblyName,
-                hasExplicitConsumerAssemblyName
-            ) {
+                    clrType,
+                    references,
+                    out var aggregate,
+                    consumerAssemblyName,
+                    hasExplicitConsumerAssemblyName
+                ) {
                 return type
             }
             let normalized TypeSymbol = if !hasAnnotation || !unwrapped.TryGetAnnotatedNullableFlags(out var flags) {
@@ -594,11 +594,11 @@ class ImportedTypeSymbol : TypeSymbol {
                         !field.Name.StartsWith("<", StringComparison.Ordinal)
                     case property is PropertyInfo: property.GetIndexParameters().Length == 0 &&
                         (
-                        property.GetMethod is {} getter &&
-                            IsVisible(getter, GrantsInternalAccess(getter.DeclaringType, consumerAssemblyName)) ||
-                            property.SetMethod is {} setter &&
-                            IsVisible(setter, GrantsInternalAccess(setter.DeclaringType, consumerAssemblyName))
-                    )
+                            property.GetMethod is {} getter &&
+                                IsVisible(getter, GrantsInternalAccess(getter.DeclaringType, consumerAssemblyName)) ||
+                                property.SetMethod is {} setter &&
+                                IsVisible(setter, GrantsInternalAccess(setter.DeclaringType, consumerAssemblyName))
+                        )
                     default: false
                 }
             )
@@ -873,9 +873,10 @@ class ImportedTypeSymbol : TypeSymbol {
                     } else {
                         member = ImportedAssemblySemantics.GetPrimaryConstructorSignatureMember(definition, i)
                     }
-                    if member == nil || !ClrNullability.GetSignatureType(parameters[i]).Equals(
-                        ImportedAssemblySemantics.GetPositionalValueSignatureType(member)
-                    ) {
+                    if member == nil ||
+                        !ClrNullability
+                            .GetSignatureType(parameters[i])
+                            .Equals(ImportedAssemblySemantics.GetPositionalValueSignatureType(member)) {
                         matches = false
                         break
                     }

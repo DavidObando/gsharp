@@ -440,8 +440,8 @@ namespace MetaFeature6331 {
                 .PEHeaders
                 .SectionHeaders
                 .Single(
-                (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
-            )
+                    (item SectionHeader) -> rva >= item.VirtualAddress && rva < item.VirtualAddress + item.SizeOfRawData
+                )
             let rowSize = reader.GetTableRowSize(TableIndex.MemberRef)
             Assert.Equal(6, rowSize)
             let offset = section.PointerToRawData + rva - section.VirtualAddress + reader.GetTableMetadataOffset(

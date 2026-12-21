@@ -578,13 +578,13 @@ shared class TupleElementNamesReader {
         }
         return clrArguments.Length != 8 ||
             TryCollectValueTupleElements(
-            TypeSymbol.FromClrTypeWithoutNullability(clrArguments[7], NullabilityFreeReason.TypeStructure),
-            elementTypes,
-            allowSingleElementRest: true
-        )
+                TypeSymbol.FromClrTypeWithoutNullability(clrArguments[7], NullabilityFreeReason.TypeStructure),
+                elementTypes,
+                allowSingleElementRest: true
+            )
     }
 
-    private func TryGetGenericArguments(type Type?)[]?Type {
+    private func TryGetGenericArguments(type Type?) []?Type {
         if type == nil || !type.IsGenericType {
             return nil
         }
@@ -598,7 +598,7 @@ shared class TupleElementNamesReader {
         }
     }
 
-    private func TryGetTupleElementLayouts(layoutType Type?, arity int32)[]?Type {
+    private func TryGetTupleElementLayouts(layoutType Type?, arity int32) []?Type {
         if layoutType == nil || !layoutType.IsGenericType || arity <= 0 {
             return nil
         }

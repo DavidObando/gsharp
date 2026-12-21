@@ -459,8 +459,8 @@ func Use() { let x = Target() }
             .Diagnostics
             .AddRange(program.Diagnostics)
             .Where(
-            (item Diagnostic) -> item.Id == "GS0204" && item.Location.Span.Start == source.LastIndexOf("Target()")
-        )
+                (item Diagnostic) -> item.Id == "GS0204" && item.Location.Span.Start == source.LastIndexOf("Target()")
+            )
             .ToArray()
         Assert.Contains(reports, (item Diagnostic) -> item.IsError && item.Message.Contains("constructor error"))
     }

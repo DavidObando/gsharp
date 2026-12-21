@@ -225,7 +225,7 @@ open class Issue5124TypeNameIndexTests {
         }
     }
 
-    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool, escapedBeforeCycle bool = false)[]uint8 {
+    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool, escapedBeforeCycle bool = false) []uint8 {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(
             0,
@@ -485,7 +485,7 @@ open class Issue5124TypeNameIndexTests {
             return path
         }
 
-        private func AssertIndexMatchesReflection(paths[]string, cell string) {
+        private func AssertIndexMatchesReflection(paths []string, cell string) {
             using let resolver = ReferenceResolver.WithReferences(paths)
             let index = resolver.ExportMetadataIndex()
             let oracle = Dictionary[string, Type](StringComparer.Ordinal)

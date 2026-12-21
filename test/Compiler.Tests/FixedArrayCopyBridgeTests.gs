@@ -28,15 +28,14 @@ class FixedArrayCopyBridgeTests {
         let referenceDirectory = Path.Combine(fixture.Directory, "ref")
         Directory.CreateDirectory(referenceDirectory)
         let runtimeReference = Path.Combine(referenceDirectory, "Gsharp.Runtime.Values.dll")
-        let runtimeSource = File.ReadAllText(
-            Path.Combine(root, "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.V1.gs")
-        )
+        let runtimeSource = File
+            .ReadAllText(Path.Combine(root, "src", "Sdk", "Gsharp.Runtime.Values", "FixedArrays.V1.gs"))
             .Replace(
-            "@assembly: AssemblyMetadata",
-            "@assembly: AssemblyVersion(\"" + FixedArrayAbi.ExpectedOwnerVersion.ToString() +
-                "\")\n@assembly: AssemblyMetadata",
-            StringComparison.Ordinal
-        )
+                "@assembly: AssemblyMetadata",
+                "@assembly: AssemblyVersion(\"" + FixedArrayAbi.ExpectedOwnerVersion.ToString() +
+                    "\")\n@assembly: AssemblyMetadata",
+                StringComparison.Ordinal
+            )
         let runtime = fixture.Compile(
             runtimeSource,
             "Gsharp.Runtime.Values",

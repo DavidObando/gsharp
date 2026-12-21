@@ -271,9 +271,8 @@ shared class GeneratorRunner {
             StubAssemblyName,
             []SyntaxTree{stubTree},
             references,
-            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Enable
-            )
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithAllowUnsafe(true)
         )
         // ADR-0145 §C / issue #2223: forward the project's non-source inputs

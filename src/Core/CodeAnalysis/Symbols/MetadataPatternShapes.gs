@@ -439,14 +439,14 @@ internal shared class MetadataPatternShapes {
             )
             if moveNextAsync == nil ||
                 !TryResolveCurrentMember(
-                set,
-                enumeratorType,
-                out currentProp,
-                out currentField,
-                out currentDeclaring,
-                out elementType,
-                context
-            ) {
+                    set,
+                    enumeratorType,
+                    out currentProp,
+                    out currentField,
+                    out currentDeclaring,
+                    out elementType,
+                    context
+                ) {
                 return false
             }
         } else {
@@ -481,9 +481,9 @@ internal shared class MetadataPatternShapes {
             if !TryResolveAwaitableShape(set, moveNextReturn, out var moveNextAwaitable, context) ||
                 moveNextAwaitable == nil ||
                 MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                MetadataModifiers.Strip(moveNextAwaitable.ResultType)
-            ) != SpecialType.Boolean {
+                    set,
+                    MetadataModifiers.Strip(moveNextAwaitable.ResultType)
+                ) != SpecialType.Boolean {
                 return false
             }
             if !TryResolveCurrentMember(
@@ -989,11 +989,11 @@ internal shared class MetadataPatternShapes {
             let disposeAsync = FindPublicInstanceMethodOnTypeOnly(set, asyncDispIface, "DisposeAsync", 0, context)
             if disposeAsync != nil &&
                 IsNamedNonGenericType(
-                set,
-                MetadataModifiers.Strip(disposeAsync.GetSubstitutedSignature(set, context: context).ReturnType),
-                ValueTaskFullName,
-                context
-            ) {
+                    set,
+                    MetadataModifiers.Strip(disposeAsync.GetSubstitutedSignature(set, context: context).ReturnType),
+                    ValueTaskFullName,
+                    context
+                ) {
                 shape = MetadataDisposableShape(normType, disposeAsync, isAsync: true, isPatternBased: false)
                 return true
             }
@@ -1002,11 +1002,11 @@ internal shared class MetadataPatternShapes {
         let patternDisposeAsync = FindPublicInstanceMethodIncludingInterfaces(set, normType, "DisposeAsync", 0, context)
         if patternDisposeAsync != nil &&
             IsNamedNonGenericType(
-            set,
-            MetadataModifiers.Strip(patternDisposeAsync.GetSubstitutedSignature(set, context: context).ReturnType),
-            ValueTaskFullName,
-            context
-        ) {
+                set,
+                MetadataModifiers.Strip(patternDisposeAsync.GetSubstitutedSignature(set, context: context).ReturnType),
+                ValueTaskFullName,
+                context
+            ) {
             shape = MetadataDisposableShape(normType, patternDisposeAsync, isAsync: true, isPatternBased: true)
             return true
         }
@@ -1241,11 +1241,11 @@ internal shared class MetadataPatternShapes {
         )
         let hasResultArg = kind == AsyncMethodBuilderKind.GenericTask ||
             (
-            kind == AsyncMethodBuilderKind.Custom && MetadataTypeSubstitution.TryGetSpecialType(
-                set,
-                resultType
-            ) != SpecialType.Void
-        )
+                kind == AsyncMethodBuilderKind.Custom && MetadataTypeSubstitution.TryGetSpecialType(
+                    set,
+                    resultType
+                ) != SpecialType.Void
+            )
         let setResult = if hasResultArg {
             FindSingleParamMethodMatchingType(set, builderType, "SetResult", resultType, context)
         } else {
@@ -2197,11 +2197,11 @@ internal shared class MetadataPatternShapes {
                 )
                 if sig.Parameters.Length == 1 &&
                     IsNamedNonGenericType(
-                    set,
-                    MetadataModifiers.Strip(sig.Parameters[0].Type),
-                    expectedParamFullName,
-                    context
-                ) {
+                        set,
+                        MetadataModifiers.Strip(sig.Parameters[0].Type),
+                        expectedParamFullName,
+                        context
+                    ) {
                     return MetadataMethodInType(level.Owner, method)
                 }
             }

@@ -620,15 +620,13 @@ struct Buffer : IValueProperty {
         {
             using let resolver = ReferenceResolver.WithReferences(contracts.Paths)
             Assert.True(resolver.TryResolveType("Issue4292.ScopedIdentity.IRuntimeScoped", out var runtimeScoped))
-            let attributeType Type? = Assert.Single(
-                runtimeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData()
-            )
+            let attributeType Type? = Assert
+                .Single(runtimeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData())
                 .AttributeType
             Assert.True(KnownAttributes.IsScopedRef(attributeType), attributeType!!.AssemblyQualifiedName)
             Assert.True(resolver.TryResolveType("Issue4292.ScopedIdentity.ILookalikeScoped", out var lookalikeScoped))
-            let lookalikeAttributeType Type? = Assert.Single(
-                lookalikeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData()
-            )
+            let lookalikeAttributeType Type? = Assert
+                .Single(lookalikeScoped.GetMethod("Store")!!.GetParameters()[0].GetCustomAttributesData())
                 .AttributeType
             Assert.Equal("System.Runtime.CompilerServices.ScopedRefAttribute", lookalikeAttributeType!!.FullName)
             Assert.False(
@@ -1442,11 +1440,11 @@ interface IContract {
 open class Base : IContract {
     IMPLEMENTATION
 }
-class Derived : Base, IContract { }`.Replace("INTERFACE_MEMBER", interfaceMember, StringComparison.Ordinal).Replace(
-            "IMPLEMENTATION",
-            implementation,
-            StringComparison.Ordinal
-        )
+class Derived : Base, IContract { }`.Replace(
+                "INTERFACE_MEMBER",
+                interfaceMember,
+                StringComparison.Ordinal
+            ).Replace("IMPLEMENTATION", implementation, StringComparison.Ordinal)
         Assert.Empty(Bind(source))
     }
 
@@ -1555,7 +1553,7 @@ contract.Value`, []string{contractPath})
             Diagnostic
         ] -> BindWithReferences(source, []string{contracts.Path})
 
-        private func BindWithReferences(source string, references[]string) ImmutableArray[Diagnostic] {
+        private func BindWithReferences(source string, references []string) ImmutableArray[Diagnostic] {
             using let resolver = ReferenceResolver.WithReferences(references)
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let globalScope = GSharp

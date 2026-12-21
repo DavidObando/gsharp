@@ -892,7 +892,7 @@ internal shared class MetadataStructLayout {
         return false
     }
 
-    private let BuiltInSpecialTypes[]SpecialType = []SpecialType{
+    private let BuiltInSpecialTypes []SpecialType = []SpecialType{
         SpecialType.Boolean,
         SpecialType.Char,
         SpecialType.SByte,
@@ -1397,10 +1397,10 @@ internal shared class MetadataStructLayout {
                 )
             ) ||
                 (
-                MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var attrClr) && attrClr.IsSameAs(
-                    typeof(InlineArrayAttribute)
+                    MetadataTypeSymbolQueries.TryGetLegacyClrType(attrType, out var attrClr) && attrClr.IsSameAs(
+                        typeof(InlineArrayAttribute)
+                    )
                 )
-            )
             if !isInlineArray {
                 continue
             }
@@ -2022,9 +2022,9 @@ internal shared class MetadataStructLayout {
                 }
                 if callback &&
                     ClassifyUnmanagedCallbackSourceField(
-                    field,
-                    KnownAttributes.GetSourceStructCharSet(structSym)
-                ) is {} fieldResult {
+                        field,
+                        KnownAttributes.GetSourceStructCharSet(structSym)
+                    ) is {} fieldResult {
                     if !fieldResult {
                         return false
                     }
@@ -2032,15 +2032,15 @@ internal shared class MetadataStructLayout {
                 }
                 if field.Type is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(
-                    field.Type,
-                    visiting,
-                    memo,
-                    unmanaged,
-                    callback,
-                    context,
-                    depth + 1,
-                    &hitDepthLimit
-                ) {
+                        field.Type,
+                        visiting,
+                        memo,
+                        unmanaged,
+                        callback,
+                        context,
+                        depth + 1,
+                        &hitDepthLimit
+                    ) {
                     return false
                 }
             }
@@ -2076,15 +2076,15 @@ internal shared class MetadataStructLayout {
                         }
                         if property.Type is StructSymbol{IsClass: true} ||
                             !ClassifyBlittableCore(
-                            property.Type,
-                            visiting,
-                            memo,
-                            unmanaged,
-                            callback,
-                            context,
-                            depth + 1,
-                            &hitDepthLimit
-                        ) {
+                                property.Type,
+                                visiting,
+                                memo,
+                                unmanaged,
+                                callback,
+                                context,
+                                depth + 1,
+                                &hitDepthLimit
+                            ) {
                             return false
                         }
                     }
@@ -2239,15 +2239,15 @@ internal shared class MetadataStructLayout {
                 }
                 if fieldType is StructSymbol{IsClass: true} ||
                     !ClassifyBlittableCore(
-                    fieldType,
-                    visiting,
-                    memo,
-                    unmanaged,
-                    callback,
-                    effectiveContext,
-                    depth + 1,
-                    &hitDepthLimit
-                ) {
+                        fieldType,
+                        visiting,
+                        memo,
+                        unmanaged,
+                        callback,
+                        effectiveContext,
+                        depth + 1,
+                        &hitDepthLimit
+                    ) {
                     return false
                 }
             }

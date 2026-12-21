@@ -101,7 +101,8 @@ open class IlVerifyRunner {
             }
             if kept.Any((e IlVerifyError) -> string.Equals(e.Code, "BadTypeSpec", StringComparison.Ordinal)) {
                 unmanagedConstraintRule ??= IlVerifyUnmanagedConstraintRule.Load(assemblyPath, references)
-                let filtered = kept.Where((e IlVerifyError) -> !unmanagedConstraintRule!!.Matches(e.Code, e.RawLine))
+                let filtered = kept
+                    .Where((e IlVerifyError) -> !unmanagedConstraintRule!!.Matches(e.Code, e.RawLine))
                     .ToList()
                 if filtered.Count < kept.Count {
                     droppedUnmanagedConstraint = true
@@ -240,8 +241,8 @@ open class IlVerifyRunner {
             available = probeExit == 0
             if !available && HasLocalToolManifest(this.RepoRoot) {
                 let (restoreExit, _) = this.RunDotnet([]string{"tool", "restore"})
-                available = restoreExit == 0 && this.RunDotnet([]string{"tool", "run", "ilverify", "--version"})
-                    .Exit == 0
+                available = restoreExit == 0 &&
+                    this.RunDotnet([]string{"tool", "run", "ilverify", "--version"}).Exit == 0
             }
             if !available {
                 available = !string.IsNullOrEmpty(this.ResolveGlobalToolExecutable())
@@ -329,11 +330,8 @@ open class IlVerifyRunner {
                 dotnetArgs.AddRange(shadowVerifierArgs)
                 shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
             }
-            shadowOutput = (rawShadowOutput ?? string.Empty).Replace(
-                Path.GetFullPath(shadowAssemblyPath),
-                assemblyPath,
-                StringComparison.Ordinal
-            )
+            shadowOutput = (rawShadowOutput ?? string.Empty)
+                .Replace(Path.GetFullPath(shadowAssemblyPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowAssemblyPath, assemblyPath, StringComparison.Ordinal)
             let parsed = ParseErrors(shadowOutput)
             var kept IReadOnlyList[IlVerifyError] = FilterIgnored(parsed).ToList()
@@ -428,11 +426,8 @@ open class IlVerifyRunner {
                 dotnetArgs.AddRange(shadowVerifierArgs)
                 shadowExit, rawShadowOutput = this.RunDotnet(dotnetArgs)
             }
-            shadowOutput = (rawShadowOutput ?? string.Empty).Replace(
-                Path.GetFullPath(shadowPath),
-                assemblyPath,
-                StringComparison.Ordinal
-            )
+            shadowOutput = (rawShadowOutput ?? string.Empty)
+                .Replace(Path.GetFullPath(shadowPath), assemblyPath, StringComparison.Ordinal)
                 .Replace(shadowPath, assemblyPath, StringComparison.Ordinal)
             let parsed = ParseErrors(shadowOutput)
             let kept = FilterIgnored(parsed).ToList()
@@ -449,7 +444,8 @@ open class IlVerifyRunner {
                         references,
                         excludedUnmanagedModules
                     )
-                    let afterUnmanaged = kept.Where((e IlVerifyError) -> !unmanagedRule.Matches(e.Code, e.RawLine))
+                    let afterUnmanaged = kept
+                        .Where((e IlVerifyError) -> !unmanagedRule.Matches(e.Code, e.RawLine))
                         .ToList()
                     if afterUnmanaged.Count < kept.Count {
                         return this.VerifyShadowUnmanagedConstraint(
@@ -607,11 +603,12 @@ open class IlVerifyRunner {
                 return Array.Empty[IlVerifyError]()
             }
             let ignored = HashSet[string](KnownIlVerifyFalsePositives, StringComparer.OrdinalIgnoreCase)
-            return errors.Where(
-                (e IlVerifyError) -> (e.Code == nil || !ignored.Contains(e.Code)) &&
-                    !IsAvaloniaXamlCompilerFalsePositive(e) &&
-                    !IsAvaloniaXamlDelegateCtorFalsePositive(e)
-            )
+            return errors
+                .Where(
+                    (e IlVerifyError) -> (e.Code == nil || !ignored.Contains(e.Code)) &&
+                        !IsAvaloniaXamlCompilerFalsePositive(e) &&
+                        !IsAvaloniaXamlDelegateCtorFalsePositive(e)
+                )
                 .ToList()
         }
 
@@ -631,9 +628,8 @@ open class IlVerifyRunner {
         internal func FilterKnownFalsePositives(
             filterInFinally IlVerifyFilterInFinallyRule?,
             errors IEnumerable[IlVerifyError]
-        ) IReadOnlyList[IlVerifyError] -> FilterIgnored(errors).Where(
-            (e IlVerifyError) -> !filterInFinally!!.Matches(e.Code, e.RawLine)
-        )
+        ) IReadOnlyList[IlVerifyError] -> FilterIgnored(errors)
+            .Where((e IlVerifyError) -> !filterInFinally!!.Matches(e.Code, e.RawLine))
             .ToList()
 
         private func ReadSummaryErrorCount(output string) int32? {
@@ -748,7 +744,8 @@ open class IlVerifyRunner {
             }
             let outputDirectory string? = Path.GetDirectoryName(fullAssembly)
             if !string.IsNullOrEmpty(outputDirectory) && Directory.Exists(outputDirectory) {
-                for reference in Directory.EnumerateFiles(outputDirectory, "*.dll", SearchOption.TopDirectoryOnly)
+                for reference in Directory
+                    .EnumerateFiles(outputDirectory, "*.dll", SearchOption.TopDirectoryOnly)
                     .OrderBy((path string) -> path, StringComparer.Ordinal) {
                     Add(reference)
                 }
@@ -847,9 +844,9 @@ open class IlVerifyRunner {
                 StringComparison.OrdinalIgnoreCase
             ) ||
                 output.Contains(
-                "Run a \"dotnet tool restore\" to make the \"ilverify\" command available",
-                StringComparison.OrdinalIgnoreCase
-            )
+                    "Run a \"dotnet tool restore\" to make the \"ilverify\" command available",
+                    StringComparison.OrdinalIgnoreCase
+                )
         }
 
         internal func ResolveGlobalToolExecutableOnDisk(

@@ -354,9 +354,9 @@ func F(
         Assert.Empty(agreeComp.GetDiagnostics().Where((d Diagnostic) -> d.IsError))
         Assert.Equal(
             NullableTypeSymbol.Get(TypeSymbol.String),
-            agreeComp.GetSemanticModel(agreeTree).GetExpectedType(
-                agreeCtorSource.IndexOf("\"ok\"", StringComparison.Ordinal)
-            )
+            agreeComp
+                .GetSemanticModel(agreeTree)
+                .GetExpectedType(agreeCtorSource.IndexOf("\"ok\"", StringComparison.Ordinal))
         )
 
         // Disagreeing oblivious vs stated non-null overload returns null.

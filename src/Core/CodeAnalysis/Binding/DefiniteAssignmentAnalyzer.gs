@@ -359,10 +359,9 @@ internal shared class DefiniteAssignmentAnalyzer {
         protected override func VisitClrPropertyAssignmentExpression(node BoundClrPropertyAssignmentExpression) {
             if node.Receiver != nil &&
                 !(
-                node.Member is System.Reflection.FieldInfo && DefiniteAssignmentAnalyzer.IsValueTypeFieldReceiverChain(
-                    node.Receiver
-                )
-            ) {
+                    node.Member is System.Reflection.FieldInfo &&
+                        DefiniteAssignmentAnalyzer.IsValueTypeFieldReceiverChain(node.Receiver)
+                ) {
                 VisitExpression(node.Receiver)
             }
             VisitExpression(node.Value)
@@ -849,11 +848,11 @@ internal shared class DefiniteAssignmentAnalyzer {
             }
             let exitsFunction = lastStatement?.Kind == BoundNodeKind.ReturnStatement ||
                 (
-                lastStatement is BoundGotoStatement gotoStatement && object.ReferenceEquals(
-                    gotoStatement.Label,
-                    methodExitLabel
+                    lastStatement is BoundGotoStatement gotoStatement && object.ReferenceEquals(
+                        gotoStatement.Label,
+                        methodExitLabel
+                    )
                 )
-            )
             if exitsFunction {
                 if diagnostics != nil && !outParams.IsDefaultOrEmpty {
                     for op in outParams {
@@ -2496,10 +2495,15 @@ internal shared class DefiniteAssignmentAnalyzer {
         }
         pointerAliases.Clear()
         for pair in branchAliases[0] {
-            if branchAliases.Skip(1).All(
-                (aliases Dictionary[VariableSymbol, VariableSymbol]) -> aliases.TryGetValue(pair.Key, out var target) &&
-                    object.ReferenceEquals(target, pair.Value)
-            ) {
+            if branchAliases
+                .Skip(1)
+                .All(
+                    (aliases Dictionary[VariableSymbol, VariableSymbol]) -> aliases.TryGetValue(
+                        pair.Key,
+                        out var target
+                    ) &&
+                        object.ReferenceEquals(target, pair.Value)
+                ) {
                 pointerAliases.Add(pair.Key, pair.Value)
             }
         }
@@ -2663,9 +2667,9 @@ internal shared class DefiniteAssignmentAnalyzer {
         // let the emitter push a value where the callee expects an address.
         if refKind != RefKind.None &&
             (
-            ConversionClassifier.IsPlainValueArgument(argument) ||
-                ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
-        ) {
+                ConversionClassifier.IsPlainValueArgument(argument) ||
+                    ClrOverloadResolution.IsUnresolvedMethodGroupArgument(argument)
+            ) {
             diagnostics?.ReportArgumentMustBePassedByRef(
                 argument.Syntax?.Location ?? callSyntax?.Location ?? default(TextLocation),
                 argumentNumber,

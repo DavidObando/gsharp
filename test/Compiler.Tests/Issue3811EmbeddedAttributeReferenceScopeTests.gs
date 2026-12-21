@@ -180,18 +180,19 @@ Console.WriteLine(h.Get("hello"))
                 .Select((dir string) -> Path.Combine(dir, "ref"))
                 .Where(Directory.Exists)
                 .SelectMany(
-                func (refDir string) IEnumerable[string] {
-                    return Directory.GetDirectories(refDir).OrderByDescending((d string) -> d, StringComparer.Ordinal)
-                }
-            )
+                    func (refDir string) IEnumerable[string] {
+                        return Directory
+                            .GetDirectories(refDir)
+                            .OrderByDescending((d string) -> d, StringComparer.Ordinal)
+                    }
+                )
                 .FirstOrDefault((tfmDir string) -> File.Exists(Path.Combine(tfmDir, "System.Runtime.dll")))
         }
 
         private func AssertNoForeignEmbeddableAttributeReference(assemblyPath string) {
             let coreLibraryName string? = typeof(object).Assembly.GetName().Name
-            let foreign = EmbeddableAttributeReferenceScopes(assemblyPath).Where(
-                ($scope string) -> !string.Equals($scope, coreLibraryName, StringComparison.Ordinal)
-            )
+            let foreign = EmbeddableAttributeReferenceScopes(assemblyPath)
+                .Where(($scope string) -> !string.Equals($scope, coreLibraryName, StringComparison.Ordinal))
                 .ToArray()
             Assert.True(
                 foreign.Length == 0,
@@ -231,7 +232,7 @@ Console.WriteLine(h.Get("hello"))
             outPath string,
             tempDir string,
             target string,
-            extraReferences[]string,
+            extraReferences []string,
             referenceSet IEnumerable[string]? = nil
         ) {
             let srcPath = Path.Combine(tempDir, name + ".gs")

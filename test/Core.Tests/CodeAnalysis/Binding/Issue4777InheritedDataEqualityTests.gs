@@ -94,10 +94,10 @@ public func Compare(receiver Owner[int32].Root[string],
             let compare = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
-                }
-            )
+                    func (type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                    }
+                )
                 .Single((method MethodInfo) -> method.Name == "Compare")
             Assert.Equal(true, compare.Invoke(nil, []object? {first, same, different}))
         } finally {
@@ -280,7 +280,8 @@ public class Plain {
             // method still implements nothing.
             Assert.Equal([]Type{typeof(IEquatable[_]).MakeGenericType(root!!)}, root!!.GetInterfaces())
             Assert.Equal(
-                []Type{root!!, middle!!, leaf!!}.Select((type Type) -> typeof(IEquatable[_]).MakeGenericType(type))
+                []Type{root!!, middle!!, leaf!!}
+                    .Select((type Type) -> typeof(IEquatable[_]).MakeGenericType(type))
                     .ToHashSet(),
                 leaf!!.GetInterfaces().ToHashSet()
             )

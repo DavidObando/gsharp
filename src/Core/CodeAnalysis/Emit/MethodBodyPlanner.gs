@@ -114,12 +114,12 @@ internal class MethodBodyPlanner {
         }
         return entryPointPackage ??
             (
-            if packages.IsDefaultOrEmpty {
-                default(PackageSymbol?)
-            } else {
-                packages[0]
-            }
-        )
+                if packages.IsDefaultOrEmpty {
+                    default(PackageSymbol?)
+                } else {
+                    packages[0]
+                }
+            )
     }
 
     /// Issue #502: when an async kickoff method is declared as an instance or
@@ -696,9 +696,9 @@ internal class MethodBodyPlanner {
         // a separate bool cannot carry the fact that it is present.
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
             (
-            elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
-        ) {
+                elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                    EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
+            ) {
             default(Type?)
         } else {
             MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(elementType)
@@ -764,9 +764,9 @@ internal class MethodBodyPlanner {
         // type rather than a `needs symbolic` flag.
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
             (
-            elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
-                EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
-        ) {
+                elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                    EmitMetadataHelpers.IsImportedOrBuiltInValueType(elemUnderlying)
+            ) {
             default(Type?)
         } else {
             MetadataTypeSymbolQueries.GetLegacyClrTypeOrNull(elementType)

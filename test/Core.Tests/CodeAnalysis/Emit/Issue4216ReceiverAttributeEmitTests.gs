@@ -32,10 +32,10 @@ func (@NotNullWhen(false) value string?) IsMissing4216() bool {
         let method = assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MethodInfo] {
-                return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-            }
-        )
+                func (type Type) IEnumerable[MethodInfo] {
+                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                }
+            )
             .Single((candidate MethodInfo) -> candidate.Name == "IsMissing4216")
         let receiver = Assert.Single(method.GetParameters())
         let attribute = Assert.Single(receiver.GetCustomAttributes[NotNullWhenAttribute]())

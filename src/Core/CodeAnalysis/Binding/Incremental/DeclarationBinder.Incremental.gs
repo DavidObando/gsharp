@@ -311,22 +311,22 @@ partial class DeclarationBinder {
                 let methodParameters = parameters.ToImmutable()
                 let methodIsAsync = methodSyntax.IsAsync ||
                     (
-                    isAsyncIteratorReturnType(returnType) &&
-                        methodSyntax.Body is {} methodBody &&
-                        IteratorDetection.ContainsActiveYield(methodBody, $scope.ConditionalCompilation)
-                )
+                        isAsyncIteratorReturnType(returnType) &&
+                            methodSyntax.Body is {} methodBody &&
+                            IteratorDetection.ContainsActiveYield(methodBody, $scope.ConditionalCompilation)
+                    )
                 if structSymbol.IsData {
                     if !isStatic &&
                         methodName == "ToString" &&
                         !IsCompatibleDataToStringOverride(
-                        methodSyntax.Parameters.Count,
-                        returnType,
-                        methodReturnRefKind,
-                        methodIsAsync,
-                        methodSyntax.IsUnsafe,
-                        methodTypeParameters,
-                        methodAccessibility
-                    ) {
+                            methodSyntax.Parameters.Count,
+                            returnType,
+                            methodReturnRefKind,
+                            methodIsAsync,
+                            methodSyntax.IsUnsafe,
+                            methodTypeParameters,
+                            methodAccessibility
+                        ) {
                         Diagnostics.ReportIncompatibleDataToStringOverride(
                             methodSyntax.Identifier.Location,
                             structSymbol.Name,
@@ -340,18 +340,18 @@ partial class DeclarationBinder {
                         methodParameters
                     ) &&
                         (
-                        isStatic ||
-                            !IsCompatibleDataPrintMembers(
-                            structSymbol,
-                            returnType,
-                            methodReturnRefKind,
-                            methodIsAsync,
-                            methodSyntax.IsSuspend,
-                            methodSyntax.IsOverride,
-                            methodTypeParameters,
-                            methodAccessibility
-                        )
-                    ) {
+                            isStatic ||
+                                !IsCompatibleDataPrintMembers(
+                                    structSymbol,
+                                    returnType,
+                                    methodReturnRefKind,
+                                    methodIsAsync,
+                                    methodSyntax.IsSuspend,
+                                    methodSyntax.IsOverride,
+                                    methodTypeParameters,
+                                    methodAccessibility
+                                )
+                        ) {
                         Diagnostics.ReportIncompatibleDataPrintMembers(
                             methodSyntax.Identifier.Location,
                             structSymbol.Name,

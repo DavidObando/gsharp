@@ -51,7 +51,7 @@ open class Issue4400ImplicitInArgumentTests {
     func SourceDeclaredInParameter_OmittedModifier_CompilesVerifiesAndRuns(
         name string,
         source string,
-        expectedLines[]string
+        expectedLines []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4400_").FullName
         try {
@@ -679,9 +679,9 @@ u[b] = 1`, Path.Combine(tempDir, "AmbigSetOnlyIface.dll"), "/target:library", "/
             let ambigMethodLog = Compile(tempDir, `package P
 import InIdxReviewLib
 let _ = MixedInOverloads.M(1, 2)`, Path.Combine(
-                    tempDir,
-                    "AmbigMethod.dll"
-                ), "/target:library", "/reference:" + csLibPath)
+                        tempDir,
+                        "AmbigMethod.dll"
+                    ), "/target:library", "/reference:" + csLibPath)
             Assert.Contains("GS0160", ambigMethodLog, StringComparison.Ordinal)
         } finally {
             Directory.Delete(tempDir, recursive: true)
@@ -1467,7 +1467,7 @@ func G[U](q Q, u U) {
 let r = C().F((x int32) -> x + 1, 2)`, "GS0235"}
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

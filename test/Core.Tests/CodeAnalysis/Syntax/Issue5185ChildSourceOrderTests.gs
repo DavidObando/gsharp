@@ -152,11 +152,13 @@ open class Issue5185ChildSourceOrderTests {
         var checkedTypes = 0
         for type in Issue1675SyntaxNodeChildEnumerationTests.GetConcreteNodeTypes() {
             let properties = SyntaxNode.GetChildPropertiesInEnumerationOrder(type)
-            let annotations = properties.ToList().FindIndex(
-                (p System.Reflection.PropertyInfo) -> p.PropertyType == typeof(
-                    System.Collections.Immutable.ImmutableArray[AnnotationSyntax]
+            let annotations = properties
+                .ToList()
+                .FindIndex(
+                    (p System.Reflection.PropertyInfo) -> p.PropertyType == typeof(
+                        System.Collections.Immutable.ImmutableArray[AnnotationSyntax]
+                    )
                 )
-            )
             if annotations < 0 {
                 continue
             }

@@ -239,10 +239,8 @@ partial class SemanticModel {
         let memberReceiverType TypeSymbol? = if isMemberCall &&
             call.Parent is AccessorExpressionSyntax parentAccessor &&
             !(GetSymbolInfo(parentAccessor.LeftPart, cancellationToken).Symbol is TypeSymbol) {
-            GetReceiverTypeInfo(parentAccessor.LeftPart, cancellationToken).Type ?? GetTypeInfo(
-                parentAccessor.LeftPart,
-                cancellationToken
-            ).Type
+            GetReceiverTypeInfo(parentAccessor.LeftPart, cancellationToken).Type ??
+                GetTypeInfo(parentAccessor.LeftPart, cancellationToken).Type
         } else {
             default(TypeSymbol?)
         }
@@ -951,7 +949,7 @@ partial class SemanticModel {
         return true
     }
 
-    private func FindClrCallableParameterIndex(parameters[]ParameterInfo, parameterOffset int32, name string) int32 {
+    private func FindClrCallableParameterIndex(parameters []ParameterInfo, parameterOffset int32, name string) int32 {
         let allNames = parameters.Select((parameter ParameterInfo) -> parameter.Name ?? string.Empty).ToArray()
         for var i = parameterOffset; i < parameters.Length; i++ {
             if parameters[i].Name is {} parameterName && OverloadResolver.ClrParameterNameMatches(

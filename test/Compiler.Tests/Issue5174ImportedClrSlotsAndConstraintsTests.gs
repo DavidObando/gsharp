@@ -199,14 +199,12 @@ public class IfaceRunner {
         let dualBox = slotsAsm.GetType("Slots5174.DualBox", true)!!
         let dualTag = dualBox.GetMethod("Tag", Type.EmptyTypes)!!
         let openIBox = slotsAsm.GetType("Slots5174.IBox`1", true)!!
-        let iBoxIntTag = openIBox.MakeGenericType(core.GetType("System.Int32", true)!!).GetMethod(
-            "Tag",
-            Type.EmptyTypes
-        )!!
-        let iBoxStrTag = openIBox.MakeGenericType(core.GetType("System.String", true)!!).GetMethod(
-            "Tag",
-            Type.EmptyTypes
-        )!!
+        let iBoxIntTag = openIBox
+            .MakeGenericType(core.GetType("System.Int32", true)!!)
+            .GetMethod("Tag", Type.EmptyTypes)!!
+        let iBoxStrTag = openIBox
+            .MakeGenericType(core.GetType("System.String", true)!!)
+            .GetMethod("Tag", Type.EmptyTypes)!!
         Assert.False(ExpressionBinder.HasExplicitClrInterfaceImplementation(dualBox, dualTag, iBoxIntTag))
         Assert.True(ExpressionBinder.HasExplicitClrInterfaceImplementation(dualBox, dualTag, iBoxStrTag))
 
@@ -544,9 +542,8 @@ public class PreserveRunner {
         // MemberRef MethodImpl check: ModOptGenericMid : ModOptGenericBase<int> maps ImplPlain -> plain M(int32).
         let genMid = asm.GetType("ModOpt5174.ModOptGenericMid", true)!!
         let genBaseOpen = asm.GetType("ModOpt5174.ModOptGenericBase`1", true)!!
-        let genBasePlain = genBaseOpen.GetMethods(
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )
+        let genBasePlain = genBaseOpen
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single((m MethodInfo) -> m.Name == "M" && m.GetParameters()[0].GetOptionalCustomModifiers().Length == 0)
         Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(genMid, out var genRows))
         let resolvedRow = Assert.Single(genRows)
@@ -592,9 +589,8 @@ public class PreserveRunner {
             []MetadataReference{refA, refB},
             assemblyName: "HomonymBase5174"
         )
-        let references = RuntimeReferences().Concat(
-            []string{asmA.AssemblyPath, asmB.AssemblyPath, baseLib.AssemblyPath}
-        )
+        let references = RuntimeReferences()
+            .Concat([]string{asmA.AssemblyPath, asmB.AssemblyPath, baseLib.AssemblyPath})
             .ToArray()
 
         using let mlc = MetadataLoadContext(
@@ -650,9 +646,8 @@ public class PreserveRunner {
             []MetadataReference{refA, refB},
             assemblyName: "HomonymIfaceImpl5174"
         )
-        let allRefs = RuntimeReferences().Concat(
-            []string{ifaceA.AssemblyPath, ifaceB.AssemblyPath, implLib.AssemblyPath}
-        )
+        let allRefs = RuntimeReferences()
+            .Concat([]string{ifaceA.AssemblyPath, ifaceB.AssemblyPath, implLib.AssemblyPath})
             .ToArray()
 
         using let mlc = MetadataLoadContext(PathAssemblyResolver(allRefs), coreAssemblyName: "System.Private.CoreLib")
@@ -1035,9 +1030,8 @@ public class NonSealedNarrowRunner {
             (m MethodInfo) -> m.Name == "M" && (m.CallingConvention & CallingConventions.VarArgs) != 0
         )
         let reuseMid = asm.GetType("VarArgs5174.VarArgsReuseMid", true)!!
-        let reuseMidVarArgs = reuseMid.GetMethods(
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )
+        let reuseMidVarArgs = reuseMid
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single((m MethodInfo) -> m.Name == "M")
 
         Assert.False(ExpressionBinder.SameClrMethodSlot(reuseMidVarArgs, reuseBaseStd))
@@ -1045,7 +1039,8 @@ public class NonSealedNarrowRunner {
 
         // Part 2: MemberRef MethodImpl targeting M(int32, __arglist) must resolve to the VarArgs overload.
         let genBase = asm.GetType("VarArgs5174.VarArgsGenericBase`1", true)!!
-        let genBaseVarArgs = genBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let genBaseVarArgs = genBase
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single((m MethodInfo) -> m.Name == "M" && (m.CallingConvention & CallingConventions.VarArgs) != 0)
         let genMid = asm.GetType("VarArgs5174.VarArgsGenericMid", true)!!
         Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(genMid, out var rows, out var hasUnresolved))
@@ -1382,15 +1377,16 @@ public class PrivateVirtualRunner {
         let closedDerived = asm.GetType("Collision5174.GenericCollisionDerived`1", true)!!.MakeGenericType(intType)
         let baseMethods = closedBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
         let openBase = asm.GetType("Collision5174.GenericCollisionBase`1", true)!!
-        let openBaseInt = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let openBaseInt = openBase
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single((m MethodInfo) -> m.Name == "M" && !m.GetParameters()[0].ParameterType.IsGenericParameter)
-        let openBaseT = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let openBaseT = openBase
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single((m MethodInfo) -> m.Name == "M" && m.GetParameters()[0].ParameterType.IsGenericParameter)
         let closedBaseInt = baseMethods.Single((m MethodInfo) -> m.MetadataToken == openBaseInt.MetadataToken)
         let closedBaseT = baseMethods.Single((m MethodInfo) -> m.MetadataToken == openBaseT.MetadataToken)
-        let closedDerivedOverride = closedDerived.GetMethods(
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
-        )
+        let closedDerivedOverride = closedDerived
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Single((m MethodInfo) -> m.Name == "M")
 
         Assert.False(ExpressionBinder.SameClrMethodSlot(closedDerivedOverride, closedBaseInt))
@@ -3040,11 +3036,9 @@ namespace HomonymIfaceImpl5174
 
             // Closed base TypeSpec: TwoModBase`1<int32>
             let closedBaseSpecSig = BlobBuilder()
-            let instEncoder = BlobEncoder(closedBaseSpecSig).TypeSpecificationSignature().GenericInstantiation(
-                baseTypeDef,
-                1,
-                isValueType: false
-            )
+            let instEncoder = BlobEncoder(closedBaseSpecSig)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(baseTypeDef, 1, isValueType: false)
             instEncoder.AddArgument().Int32()
             let closedBaseSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(closedBaseSpecSig))
 
@@ -3867,11 +3861,13 @@ namespace CovariantGenRet5174
             let stringNoArgsBlob = metadata.GetOrAddBlob(stringNoArgsSig)
 
             let rootGenMSig = BlobBuilder()
-            BlobEncoder(rootGenMSig).MethodSignature(isInstanceMethod: true).Parameters(
-                1,
-                (r ReturnTypeEncoder) -> r.Type().String(),
-                (p ParametersEncoder) -> p.AddParameter().Type().GenericTypeParameter(0)
-            )
+            BlobEncoder(rootGenMSig)
+                .MethodSignature(isInstanceMethod: true)
+                .Parameters(
+                    1,
+                    (r ReturnTypeEncoder) -> r.Type().String(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().GenericTypeParameter(0)
+                )
             let rootGenMBlob = metadata.GetOrAddBlob(rootGenMSig)
 
             let midGenMSig = BlobBuilder()
@@ -3932,11 +3928,9 @@ namespace CovariantGenRet5174
             metadata.AddGenericParameter(genRootDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
 
             let genRootOfListSig = BlobBuilder()
-            let genRootInst = BlobEncoder(genRootOfListSig).TypeSpecificationSignature().GenericInstantiation(
-                genRootDef,
-                1,
-                isValueType: false
-            )
+            let genRootInst = BlobEncoder(genRootOfListSig)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(genRootDef, 1, isValueType: false)
             let listOfUSig = genRootInst.AddArgument().GenericInstantiation(listRef, 1, isValueType: false)
             listOfUSig.AddArgument().GenericTypeParameter(0)
             let genRootOfListSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(genRootOfListSig))
@@ -3952,11 +3946,9 @@ namespace CovariantGenRet5174
             metadata.AddGenericParameter(genMidDef, GenericParameterAttributes.None, metadata.GetOrAddString("U"), 0)
 
             let genMidOfVSig = BlobBuilder()
-            let genMidInst = BlobEncoder(genMidOfVSig).TypeSpecificationSignature().GenericInstantiation(
-                genMidDef,
-                1,
-                isValueType: false
-            )
+            let genMidInst = BlobEncoder(genMidOfVSig)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(genMidDef, 1, isValueType: false)
             genMidInst.AddArgument().GenericTypeParameter(0)
             let genMidOfVSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(genMidOfVSig))
 
@@ -4324,25 +4316,25 @@ namespace CovariantGenRet5174
             return path
         }
 
-        private func RuntimeReferences()[]string {
+        private func RuntimeReferences() []string {
             let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? string.Empty
             let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
             let paths = tpa
                 .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
                 .Where(
-                (path string) -> string.Equals(
-                    Path.GetDirectoryName(path),
-                    runtimeDir,
-                    StringComparison.OrdinalIgnoreCase
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtimeDir,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
                 .OrderBy((path string) -> path, StringComparer.Ordinal)
                 .ToArray()
             Assert.NotEmpty(paths)
             return paths
         }
 
-        private func CompileSource(directory string, fileName string, sourceText string, references[]string)(
+        private func CompileSource(directory string, fileName string, sourceText string, references []string)(
             ExitCode int32,
             Output string,
             AssemblyPath string
@@ -4373,7 +4365,7 @@ namespace CovariantGenRet5174
             assemblyPath string,
             typeName string,
             methodName string,
-            dependencyPaths[]string
+            dependencyPaths []string
         ) string {
             let alc = Issue5174FixtureLoadContext(dependencyPaths)
             try {
@@ -4408,7 +4400,7 @@ namespace CovariantGenRet5174
 private class Issue5174FixtureLoadContext : AssemblyLoadContext {
     private let dependencyMap Dictionary[string, string]
 
-    init(dependencyPaths[]string) : base(true) {
+    init(dependencyPaths []string) : base(true) {
         dependencyMap = Dictionary[string, string](StringComparer.OrdinalIgnoreCase)
         for path in dependencyPaths {
             dependencyMap[Path.GetFileNameWithoutExtension(path)] = path

@@ -116,10 +116,10 @@ internal shared class InitializationPlanner {
                     type.NeedsSynthesizedValueStructDefaultCtor
             ) &&
                 (
-                type.UsesConstructorOwnedDataConstruction ||
-                    type.NeedsSynthesizedValueStructDefaultCtor ||
-                    HasRequest(fields.Concat(primary))
-            ) {
+                    type.UsesConstructorOwnedDataConstruction ||
+                        type.NeedsSynthesizedValueStructDefaultCtor ||
+                        HasRequest(fields.Concat(primary))
+                ) {
                 let function = OwnerFunction(program, type, type.PrimaryConstructorParameters, isStatic: false)
                 plans[(type, false)] = InstancePlan(type, function, primary, Empty(), primaryStores: true)
             }
@@ -194,38 +194,39 @@ internal shared class InitializationPlanner {
                 .ConstFields
                 .Where((f FieldSymbol) -> ConstantFieldMetadataEmitter.RequiresRuntimeInitialization(f.ConstantValue))
                 .Select(
-                (field FieldSymbol) -> cast[BoundStatement](
-                    BoundExpressionStatement(
-                        nil,
-                        BoundFieldAssignmentExpression(
-                            nil,
-                            field,
-                            type,
-                            BoundLiteralExpression(nil, field.ConstantValue, field.Type)
-                        )
-                    )
-                )
-            )
-            let statements = constants.Concat(
-                type
-                    .StaticFields
-                    .Where((field FieldSymbol) -> type.StaticFieldInitializers.ContainsKey(field))
-                    .Select(
                     (field FieldSymbol) -> cast[BoundStatement](
-                        Lowerer.Lower(
-                            BoundExpressionStatement(
-                                type.StaticFieldInitializers[field].Syntax,
-                                BoundFieldAssignmentExpression(
-                                    type.StaticFieldInitializers[field].Syntax,
-                                    field,
-                                    type,
-                                    type.StaticFieldInitializers[field]
-                                )
+                        BoundExpressionStatement(
+                            nil,
+                            BoundFieldAssignmentExpression(
+                                nil,
+                                field,
+                                type,
+                                BoundLiteralExpression(nil, field.ConstantValue, field.Type)
                             )
                         )
                     )
                 )
-            )
+            let statements = constants
+                .Concat(
+                    type
+                        .StaticFields
+                        .Where((field FieldSymbol) -> type.StaticFieldInitializers.ContainsKey(field))
+                        .Select(
+                            (field FieldSymbol) -> cast[BoundStatement](
+                                Lowerer.Lower(
+                                    BoundExpressionStatement(
+                                        type.StaticFieldInitializers[field].Syntax,
+                                        BoundFieldAssignmentExpression(
+                                            type.StaticFieldInitializers[field].Syntax,
+                                            field,
+                                            type,
+                                            type.StaticFieldInitializers[field]
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                )
                 .ToImmutableArray()
             plans[(type, true)] = BoundInitializationPlan(
                 function,
@@ -278,16 +279,16 @@ internal shared class InitializationPlanner {
             for field in owner.Fields {
                 if field.Declaration is FieldDeclarationSyntax{Initializer: not nil} ||
                     (
-                    primaryStores && owner.PrimaryConstructorParameters.Any(
-                        (parameter ParameterSymbol) ->
-                        ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(
-                            owner,
-                            parameter.Name,
-                            out var primaryField
-                        ) &&
-                            primaryField == field
-                    )
-                ) {
+                        primaryStores && owner.PrimaryConstructorParameters.Any(
+                            (parameter ParameterSymbol) ->
+                            ReflectionMetadataEmitter.TryGetPrimaryCtorTargetField(
+                                owner,
+                                parameter.Name,
+                                out var primaryField
+                            ) &&
+                                primaryField == field
+                        )
+                    ) {
                     continue
                 }
                 if MagicCollectionZeroValue.TrySynthesizeInTypeZeroField(field.Declaration, owner, field) is {} zero {

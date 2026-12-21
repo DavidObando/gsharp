@@ -78,7 +78,7 @@ open class UnscopedRefEmitTests {
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
         )
         Assert.NotNull(slot)
-        let il[]?uint8 = slot!!.GetMethodBody()?.GetILAsByteArray()
+        let il []?uint8 = slot!!.GetMethodBody()?.GetILAsByteArray()
         Assert.NotNull(il)
         Assert.NotEmpty(il!!)
         Assert.Equal(Ldarg0, il!![0])
@@ -107,12 +107,12 @@ func Forward(ref a Acc) ref int32 {
         let forward = assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MethodInfo] {
-                return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-            }
-        )
+                func (type Type) IEnumerable[MethodInfo] {
+                    return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                }
+            )
             .Single((method MethodInfo) -> method.Name == "Forward")
-        let il[]?uint8 = forward.GetMethodBody()?.GetILAsByteArray()
+        let il []?uint8 = forward.GetMethodBody()?.GetILAsByteArray()
         Assert.NotNull(il)
         Assert.NotEmpty(il!!)
         // arg0 is already `ref Acc`; forwarding it is a straight load.
@@ -190,7 +190,7 @@ public class Harness {
             let counterType = assembly.GetTypes().Single((t Type) -> t.Name == "Counter")
             let bumpMethod = counterType.GetMethod("BumpViaRef", BindingFlags.Public | BindingFlags.Instance)
             Assert.NotNull(bumpMethod)
-            let il[]?uint8 = bumpMethod!!.GetMethodBody()?.GetILAsByteArray()
+            let il []?uint8 = bumpMethod!!.GetMethodBody()?.GetILAsByteArray()
             Assert.NotNull(il)
             Assert.NotEmpty(il!!)
             Assert.Equal(Ldarg0, il!![0])
@@ -247,7 +247,7 @@ struct Acc {
         private const Ldobj uint8 = uint8(0x71)
 
         /// Opcodes `stloc.0`–`stloc.3`, `stloc.s` and `stloc`'s prefix.
-        private let StoreLocalOpcodes[]uint8 = []uint8{0x0A, 0x0B, 0x0C, 0x0D, 0x13, 0xFE}
+        private let StoreLocalOpcodes []uint8 = []uint8{0x0A, 0x0B, 0x0C, 0x0D, 0x13, 0xFE}
 
         private func Carries(attributes IList[CustomAttributeData]) bool -> attributes.Any(
             (attribute CustomAttributeData) -> attribute.AttributeType.FullName == UnscopedRefAttributeFullName

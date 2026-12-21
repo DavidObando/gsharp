@@ -24,13 +24,13 @@ class Adr0193NullabilityImportAdapterMembersTests {
             .Assembly
             .GetTypes()
             .SelectMany(
-            func (type Type) IEnumerable[MemberInfo] {
-                return type.GetMembers(All)
-            }
-        )
+                func (type Type) IEnumerable[MemberInfo] {
+                    return type.GetMembers(All)
+                }
+            )
             .Where(
-            (member MemberInfo) -> member.IsDefined(typeof(NullabilityImportAdapterMemberAttribute), inherit: false)
-        )
+                (member MemberInfo) -> member.IsDefined(typeof(NullabilityImportAdapterMemberAttribute), inherit: false)
+            )
             .ToArray()
         Assert.NotEmpty(members)
         for member in members {
@@ -59,7 +59,7 @@ class Adr0193NullabilityImportAdapterMembersTests {
     }
 
     shared {
-        private let Expected[]string = []string{
+        private let Expected []string = []string{
             "NullabilityImportAdapter.ApplyToDeclaration(GTypeReference, ITypeSymbol)",
             "NullabilityImportAdapter.ApplyToOpenSlot(GTypeReference, ITypeParameterSymbol, ITypeSymbol)",
             "NullabilityImportAdapter.Classify(NullableAnnotation)",

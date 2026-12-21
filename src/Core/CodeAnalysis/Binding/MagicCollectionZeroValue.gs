@@ -172,12 +172,12 @@ internal shared class MagicCollectionZeroValue {
         var type = parameterType ?? parameter.Type
         let primaryCtor = constructor ??
             (
-            if owner.UsesConstructorOwnedDataConstruction {
-                owner.GetDataConstructionConstructor()
-            } else {
-                default(ConstructorInfo?)
-            }
-        )
+                if owner.UsesConstructorOwnedDataConstruction {
+                    owner.GetDataConstructionConstructor()
+                } else {
+                    default(ConstructorInfo?)
+                }
+            )
         if primaryCtor != nil && MetadataTypeSymbolQueries.HasLegacyClrType(owner) &&
             type.TryGetStatedNullableUnderlying(out var liftedNullableUnderlying) {
             let indexForDefault = owner.PrimaryConstructorParameters.IndexOf(parameter)
@@ -190,11 +190,11 @@ internal shared class MagicCollectionZeroValue {
                     receiverType ?? owner
                 ) is {} importedReceiver &&
                     MemberLookup.TryGetSymbolicDeclaringContext(
-                    importedReceiver,
-                    primaryCtor.DeclaringType,
-                    out _,
-                    out var symbolicArguments
-                ) {
+                        importedReceiver,
+                        primaryCtor.DeclaringType,
+                        out _,
+                        out var symbolicArguments
+                    ) {
                     declaringTypeArguments = symbolicArguments
                 }
                 let substitutedArgIsNullable = openParameterType.IsGenericParameter &&
@@ -249,10 +249,10 @@ internal shared class MagicCollectionZeroValue {
                 let declaredType = declaration.GetParameters()[index].ParameterType
                 let collectionShape = declaredType.IsArray || MapTypeSymbol.TryGetMapShape(type, out _, out _) ||
                     SequenceTypeSymbol.TryGetEnumerableInterfaceShape(
-                    type.StripToBareShape(),
-                    out var definition,
-                    out _
-                ) &&
+                        type.StripToBareShape(),
+                        out var definition,
+                        out _
+                    ) &&
                     definition.IsSameAs(typeof(IEnumerable[_]))
                 if !declaredType.IsGenericParameter && collectionShape {
                     missingDeclarationShape = true
@@ -766,27 +766,27 @@ internal shared class MagicCollectionZeroValue {
         return if visitKey.ValueStructDefaultCtorIsZeroInitialization {
             structType.GetDefinitionField(field) is {} definitionField &&
                 (
-                object.ReferenceEquals(definitionField.Type, field.Type) ||
-                    (
-                    if needsZeroCache.TryGetValue(definitionField.Type, out var needsZero) {
-                        needsZero
-                    } else {
-                        TrySynthesizeEmptyInstanceCore(
-                            syntax,
-                            definitionField.Type,
-                            visiting,
-                            needsZeroCache,
-                            out _
-                        ) != nil
-                    }
+                    object.ReferenceEquals(definitionField.Type, field.Type) ||
+                        (
+                            if needsZeroCache.TryGetValue(definitionField.Type, out var needsZero) {
+                                needsZero
+                            } else {
+                                TrySynthesizeEmptyInstanceCore(
+                                    syntax,
+                                    definitionField.Type,
+                                    visiting,
+                                    needsZeroCache,
+                                    out _
+                                ) != nil
+                            }
+                        )
                 )
-            )
         } else {
             structType.GetDefinitionField(field) is {} declaredField &&
                 (
-                visitKey.InstanceFieldInitializers.ContainsKey(declaredField) ||
-                    declaredField.Declaration is FieldDeclarationSyntax{Initializer: not nil}
-            )
+                    visitKey.InstanceFieldInitializers.ContainsKey(declaredField) ||
+                        declaredField.Declaration is FieldDeclarationSyntax{Initializer: not nil}
+                )
         }
     }
 

@@ -107,12 +107,12 @@ internal struct EffectiveType {
     /// (without mutating imports or anonymous-type registration state).
     prop EmittedGSharpType GTypeReference? -> this.materializedGSharpType ??
         (
-        if this.EffectiveRoslynType != nil {
-            this.inspectionMapper?.MapTypeForInspection(this.EffectiveRoslynType)
-        } else {
-            default(GTypeReference?)
-        }
-    )
+            if this.EffectiveRoslynType != nil {
+                this.inspectionMapper?.MapTypeForInspection(this.EffectiveRoslynType)
+            } else {
+                default(GTypeReference?)
+            }
+        )
 
     /// Gets the bitmask of every projection family that actually changed the type
     /// relative to (cref:BaselineRoslynType).
@@ -675,7 +675,7 @@ internal class EpochTrackedHashSet[T] {
         }
     }
 
-    func CopyTo(array[]T, arrayIndex int32) -> this.inner.CopyTo(array, arrayIndex)
+    func CopyTo(array []T, arrayIndex int32) -> this.inner.CopyTo(array, arrayIndex)
 
     func ExceptWith(other IEnumerable[T]) {
         let before = this.inner.Count

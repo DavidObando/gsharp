@@ -90,6 +90,6 @@ Console.WriteLine(identity(Item{ Value: 33 }).Value)`, `11
 `)
         }
 
-        private func Case(source string, expectedOutput string)[]object -> []object{source, expectedOutput}
+        private func Case(source string, expectedOutput string) []object -> []object{source, expectedOutput}
     }
 }

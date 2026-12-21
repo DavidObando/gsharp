@@ -78,7 +78,7 @@ open class Issue4042ImportedGenericLiteralOverSourceTypeTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("BindingLiterals")
-    func AnImportedGenericLiteral_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AnImportedGenericLiteral_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4042_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -598,9 +598,8 @@ Console.WriteLine(viaOpen[SchemeOptions]())`, "GS0580"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib2",

@@ -180,8 +180,10 @@ namespace Native {
             return current <= 42;
         }
     }
-}`.Replace("CURRENT_MEMBER", member)
-                .Replace(
+}`.Replace(
+                    "CURRENT_MEMBER",
+                    member
+                ).Replace(
                 "FIELD_UPDATE",
                 if kind == "field" {
                     "Current = current;"
@@ -233,13 +235,13 @@ namespace Native {
                 }
             )
                 .Replace(
-                "FIELD_UPDATE",
-                if field {
-                    "Current = index == 1 ? null : value;"
-                } else {
-                    ""
-                }
-            ))
+                    "FIELD_UPDATE",
+                    if field {
+                        "Current = index == 1 ? null : value;"
+                    } else {
+                        ""
+                    }
+                ))
         AssertOutput(`package NullableCurrent
 import System
 import Native
@@ -330,7 +332,7 @@ func Main() {
             }
         }
 
-        private func Snapshot(output MemoryStream)[]uint8 {
+        private func Snapshot(output MemoryStream) []uint8 {
             lock output {
                 return output.ToArray()
             }

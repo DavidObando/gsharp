@@ -320,9 +320,9 @@ internal shared class CrossAssemblyDefinitionResolver {
     private func EnumerateProjectSources(projectDirectory string) sequence[string] {
         var files IEnumerable[string]
         try {
-            files = Directory.EnumerateFiles(projectDirectory, "*.cs", SearchOption.AllDirectories).Concat(
-                Directory.EnumerateFiles(projectDirectory, "*.gs", SearchOption.AllDirectories)
-            )
+            files = Directory
+                .EnumerateFiles(projectDirectory, "*.cs", SearchOption.AllDirectories)
+                .Concat(Directory.EnumerateFiles(projectDirectory, "*.gs", SearchOption.AllDirectories))
         } catch (IOException) {
             yield break
         } catch (UnauthorizedAccessException) {
@@ -335,9 +335,9 @@ internal shared class CrossAssemblyDefinitionResolver {
                 StringComparison.OrdinalIgnoreCase
             ) ||
                 file.Contains(
-                "${Path.DirectorySeparatorChar}bin${Path.DirectorySeparatorChar}",
-                StringComparison.OrdinalIgnoreCase
-            ) {
+                    "${Path.DirectorySeparatorChar}bin${Path.DirectorySeparatorChar}",
+                    StringComparison.OrdinalIgnoreCase
+                ) {
                 continue
             }
             yield file
@@ -410,12 +410,12 @@ internal shared class CrossAssemblyDefinitionResolver {
                 .Methods
                 .Concat(structSymbol.StaticMethods)
                 .Where(
-                (fs FunctionSymbol) -> fs.Declaration != nil && string.Equals(
-                    fs.Name,
-                    methodName,
-                    StringComparison.Ordinal
+                    (fs FunctionSymbol) -> fs.Declaration != nil && string.Equals(
+                        fs.Name,
+                        methodName,
+                        StringComparison.Ordinal
+                    )
                 )
-            )
                 .ToArray()
             let best = SelectMatchingMethod(candidates, parameterCount) ?? candidates.FirstOrDefault()
             if best?.Declaration != nil {
@@ -459,8 +459,12 @@ internal shared class CrossAssemblyDefinitionResolver {
             .Properties
             .Concat(structSymbol.StaticProperties)
             .FirstOrDefault(
-            (p PropertySymbol) -> p.Declaration != nil && string.Equals(p.Name, propertyName, StringComparison.Ordinal)
-        )
+                (p PropertySymbol) -> p.Declaration != nil && string.Equals(
+                    p.Name,
+                    propertyName,
+                    StringComparison.Ordinal
+                )
+            )
         if property?.Declaration != nil {
             location = ToLocation(property.Declaration!!.Identifier)
             return location != nil
@@ -513,8 +517,8 @@ internal shared class CrossAssemblyDefinitionResolver {
             .Events
             .Concat(structSymbol.StaticEvents)
             .FirstOrDefault(
-            (e EventSymbol) -> e.Declaration != nil && string.Equals(e.Name, eventName, StringComparison.Ordinal)
-        )
+                (e EventSymbol) -> e.Declaration != nil && string.Equals(e.Name, eventName, StringComparison.Ordinal)
+            )
         if match?.Declaration != nil {
             location = ToLocation(match.Declaration!!.Identifier)
             return location != nil
@@ -525,7 +529,7 @@ internal shared class CrossAssemblyDefinitionResolver {
     /// When several G# methods match a CLR method by name (overloads), pick the
     /// one whose parameter arity equals the CLR method's. Best-effort; the
     /// caller will fall back to the first match when nothing better is found.
-    private func SelectMatchingMethod(candidates[]FunctionSymbol, parameterCount int32) FunctionSymbol? {
+    private func SelectMatchingMethod(candidates []FunctionSymbol, parameterCount int32) FunctionSymbol? {
         if candidates.Length <= 1 {
             return candidates.FirstOrDefault()
         }

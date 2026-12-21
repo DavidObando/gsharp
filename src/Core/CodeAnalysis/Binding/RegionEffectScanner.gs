@@ -397,7 +397,7 @@ internal sealed class RegionEffectScanner {
         }
     }
 
-    private func VisitList(nodes[]SyntaxNode) {
+    private func VisitList(nodes []SyntaxNode) {
         for node in nodes {
             Visit(node)
         }
@@ -458,11 +458,11 @@ internal sealed class RegionEffectScanner {
                 if isElidedConditionalCall != nil &&
                     IsCandidateConditionalCallExpression(expr) &&
                     isElidedConditionalCall(
-                    expr,
-                    BuildConditionalEffectsContext(),
-                    IsDeclaredInRegionOrEnclosing,
-                    enclosingHasConditionCall || currentHasConditionCall
-                ) {
+                        expr,
+                        BuildConditionalEffectsContext(),
+                        IsDeclaredInRegionOrEnclosing,
+                        enclosingHasConditionCall || currentHasConditionCall
+                    ) {
                     return
                 }
                 Visit(expr)
@@ -472,11 +472,11 @@ internal sealed class RegionEffectScanner {
                 if isElidedConditionalCall != nil &&
                     IsCandidateConditionalCallExpression(expr) &&
                     isElidedConditionalCall(
-                    expr,
-                    BuildConditionalEffectsContext(),
-                    IsDeclaredInRegionOrEnclosing,
-                    enclosingHasConditionCall || currentHasConditionCall
-                ) {
+                        expr,
+                        BuildConditionalEffectsContext(),
+                        IsDeclaredInRegionOrEnclosing,
+                        enclosingHasConditionCall || currentHasConditionCall
+                    ) {
                     return
                 }
                 Visit(expr)
@@ -914,9 +914,9 @@ internal sealed class RegionEffectScanner {
                     RecordOperator(binary.OperatorToken.Kind, binary.Left, binary.Right)
                 } else if Active() &&
                     (
-                    binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
-                        binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
-                ) {
+                        binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                            binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
+                    ) {
                     // A comparison with `nil` is a null test unless the other operand is a non-nullable value type.
                     let other = if IsNilLiteral(binary.Left) {
                         binary.Right
@@ -1485,10 +1485,10 @@ internal sealed class RegionEffectScanner {
                     IsDeclared(write.ConstructedTypeName)
             ) ||
                 (
-                write.Proof == RegionWriteProof.NullAssertion &&
-                    write.RightSideName != nil &&
-                    IsDeclared(write.RightSideName)
-            )
+                    write.Proof == RegionWriteProof.NullAssertion &&
+                        write.RightSideName != nil &&
+                        IsDeclared(write.RightSideName)
+                )
             PlaceWrite(
                 write.Name,
                 write.Position,
@@ -1502,12 +1502,12 @@ internal sealed class RegionEffectScanner {
                 // A nested scan does not see a pattern variable of the enclosing region (Q4).
                 write.RightSideDeclaration ??
                     (
-                    if write.RightSideName is {} rightName {
-                        DeclarationKind(rightName)
-                    } else {
-                        default(string?)
-                    }
-                ),
+                        if write.RightSideName is {} rightName {
+                            DeclarationKind(rightName)
+                        } else {
+                            default(string?)
+                        }
+                    ),
                 write.ViaCallArgument,
                 write.FollowedByExit
             )

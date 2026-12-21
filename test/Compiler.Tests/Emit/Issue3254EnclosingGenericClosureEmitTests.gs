@@ -164,9 +164,10 @@ right
 
     shared {
         private func AssertCompilesAndRuns(source string, expectedOutput string, testName string) {
-            let directory = Directory.CreateDirectory(
-                Path.Combine(AppContext.BaseDirectory, "issue3254", testName + "-" + Guid.NewGuid().ToString("N"))
-            )
+            let directory = Directory
+                .CreateDirectory(
+                    Path.Combine(AppContext.BaseDirectory, "issue3254", testName + "-" + Guid.NewGuid().ToString("N"))
+                )
                 .FullName
             try {
                 let sourcePath = Path.Combine(directory, "Probe.gs")

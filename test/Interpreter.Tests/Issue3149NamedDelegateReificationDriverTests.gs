@@ -525,14 +525,14 @@ Probe.Run()`)
         private func RunCompiler(
             arguments ...string
         ) Issue3149NamedDelegateReificationDriverTests.DriverResult -> Issue3149NamedDelegateReificationDriverTests.Capture(
-            () -> GSharp.Compiler.Program.Main(arguments)
-        )
+                () -> GSharp.Compiler.Program.Main(arguments)
+            )
 
         private func RunScriptDriver(
             sourcePath string
         ) Issue3149NamedDelegateReificationDriverTests.DriverResult -> Issue3149NamedDelegateReificationDriverTests.Capture(
-            () -> GSharp.Repl.Program.Main([]string{sourcePath})
-        )
+                () -> GSharp.Repl.Program.Main([]string{sourcePath})
+            )
 
         private func Capture(action() -> int32) Issue3149NamedDelegateReificationDriverTests.DriverResult {
             using let stdout = StringWriter()

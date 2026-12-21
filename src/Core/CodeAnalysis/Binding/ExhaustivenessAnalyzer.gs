@@ -182,9 +182,9 @@ shared class ExhaustivenessAnalyzer {
     ) {
         if TryGetMissingVariants(
             discriminantType,
-            arms.Where((a BoundSwitchExpressionArm) -> a.Guard == nil).Select(
-                (a BoundSwitchExpressionArm) -> a.Pattern
-            ),
+            arms
+                .Where((a BoundSwitchExpressionArm) -> a.Guard == nil)
+                .Select((a BoundSwitchExpressionArm) -> a.Pattern),
             structs,
             consumerAssemblyName,
             canAccessProtected,
@@ -330,22 +330,24 @@ shared class ExhaustivenessAnalyzer {
                 (pattern ClosedTypeArg) -> IsClosedArgAssignableTo(originalArg, pattern, depth: 0)
             )
             if !coversOriginal {
-                let implementors = structs.Where(
-                    (s StructSymbol) -> string.Equals(
-                        s.PackageName ?? string.Empty,
-                        sealedInterface.PackageName ?? string.Empty,
-                        StringComparison.Ordinal
-                    ) &&
-                        s.Interfaces.Any((i InterfaceSymbol) -> SameInterface(i, sealedInterface))
-                )
+                let implementors = structs
+                    .Where(
+                        (s StructSymbol) -> string.Equals(
+                            s.PackageName ?? string.Empty,
+                            sealedInterface.PackageName ?? string.Empty,
+                            StringComparison.Ordinal
+                        ) &&
+                            s.Interfaces.Any((i InterfaceSymbol) -> SameInterface(i, sealedInterface))
+                    )
                     .ToImmutableArray()
                 let coveredTypes = HashSet[StructSymbol]()
                 for pattern in nonNullPatterns {
                     for leaf in FlattenDisjunction(pattern) {
                         if leaf is BoundTypePattern typePattern &&
                             (
-                            typePattern.PropertyPattern == nil || typePattern.PropertyPattern.Fields.IsDefaultOrEmpty
-                        ) &&
+                                typePattern.PropertyPattern == nil ||
+                                    typePattern.PropertyPattern.Fields.IsDefaultOrEmpty
+                            ) &&
                             typePattern.TargetType is StructSymbol structSymbol &&
                             structSymbol.Interfaces.Any((i InterfaceSymbol) -> SameInterface(i, sealedInterface)) {
                             coveredTypes.Add(structSymbol)
@@ -377,14 +379,15 @@ shared class ExhaustivenessAnalyzer {
                 (pattern ClosedTypeArg) -> IsClosedArgAssignableTo(originalArg, pattern, depth: 0)
             )
             if !coversOriginal {
-                let subclasses = structs.Where(
-                    (s StructSymbol) -> s.IsClass && string.Equals(
-                        s.PackageName ?? string.Empty,
-                        sealedBaseClass.PackageName ?? string.Empty,
-                        StringComparison.Ordinal
-                    ) &&
-                        IsSubclassOf(s, sealedBaseClass)
-                )
+                let subclasses = structs
+                    .Where(
+                        (s StructSymbol) -> s.IsClass && string.Equals(
+                            s.PackageName ?? string.Empty,
+                            sealedBaseClass.PackageName ?? string.Empty,
+                            StringComparison.Ordinal
+                        ) &&
+                            IsSubclassOf(s, sealedBaseClass)
+                    )
                     .ToImmutableArray()
                 let coveredSubclasses = HashSet[StructSymbol]()
                 let baseArg = BuildClosedTypeArgFromSymbol(sealedBaseClass)
@@ -393,8 +396,9 @@ shared class ExhaustivenessAnalyzer {
                     for leaf in FlattenDisjunction(pattern) {
                         if leaf is BoundTypePattern typePattern &&
                             (
-                            typePattern.PropertyPattern == nil || typePattern.PropertyPattern.Fields.IsDefaultOrEmpty
-                        ) {
+                                typePattern.PropertyPattern == nil ||
+                                    typePattern.PropertyPattern.Fields.IsDefaultOrEmpty
+                            ) {
                             let target = UnwrapClosedPatternType(typePattern.TargetType)
                             if target is StructSymbol structSymbol {
                                 if baseArg.EqualsArg(BuildClosedTypeArgFromSymbol(structSymbol)) {
@@ -531,7 +535,7 @@ shared class ExhaustivenessAnalyzer {
         return false
     }
 
-    private func CollectCoveredUnionPatterns(patterns[]BoundPattern, expectUnwrapped bool) List[ClosedTypeArg] {
+    private func CollectCoveredUnionPatterns(patterns []BoundPattern, expectUnwrapped bool) List[ClosedTypeArg] {
         let covered = List[ClosedTypeArg]()
         for pattern in patterns {
             for leaf in FlattenDisjunction(pattern) {
@@ -551,7 +555,7 @@ shared class ExhaustivenessAnalyzer {
         return covered
     }
 
-    private func CoversBothBoolConstants(patterns[]BoundPattern) bool {
+    private func CoversBothBoolConstants(patterns []BoundPattern) bool {
         var hasTrue = false
         var hasFalse = false
         for pattern in patterns {
@@ -733,7 +737,7 @@ shared class ExhaustivenessAnalyzer {
         return true
     }
 
-    private func CollectCoveredMetadataClosedTypes(patterns[]BoundPattern) List[TypeSymbol] {
+    private func CollectCoveredMetadataClosedTypes(patterns []BoundPattern) List[TypeSymbol] {
         let covered = List[TypeSymbol]()
         for pattern in patterns {
             for leaf in FlattenDisjunction(pattern) {
@@ -749,7 +753,7 @@ shared class ExhaustivenessAnalyzer {
         return covered
     }
 
-    private func CollectCoveredClosedPatterns(patterns[]BoundPattern) List[ClosedTypeArg] {
+    private func CollectCoveredClosedPatterns(patterns []BoundPattern) List[ClosedTypeArg] {
         let covered = List[ClosedTypeArg]()
         for pattern in patterns {
             for leaf in FlattenDisjunction(pattern) {
@@ -1192,7 +1196,7 @@ shared class ExhaustivenessAnalyzer {
     private func UnifyClosedArg(
         pattern ClosedTypeArg,
         actual ClosedTypeArg,
-        bindings[]ClosedTypeArg?
+        bindings []ClosedTypeArg?
     ) ClosedUnifyStatus {
         if pattern.Kind == ClosedTypeArgKind.CandidateParam {
             let ordinal = pattern.CandidateParamOrdinal
@@ -1739,12 +1743,12 @@ shared class ExhaustivenessAnalyzer {
                 }
                 return prefix +
                     (
-                    if arg.Element is {} elem {
-                        FormatClosedArgName(elem)
-                    } else {
-                        "?"
-                    }
-                )
+                        if arg.Element is {} elem {
+                            FormatClosedArgName(elem)
+                        } else {
+                            "?"
+                        }
+                    )
             }
             case ClosedTypeArgKind.NamedClr {
                 let name = if arg.ClrDefinition is {} clrDef {

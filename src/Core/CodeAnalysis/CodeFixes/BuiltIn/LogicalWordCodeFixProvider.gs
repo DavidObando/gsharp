@@ -63,9 +63,9 @@ internal class LogicalWordCodeFixProvider : GSharpCodeFixProvider {
                 let before SyntaxToken? = FixSyntax.PreviousRealToken(tree, token)
                 if !StartsOperand(next) ||
                     (
-                    before != nil && FixSyntax.SameLine(tree.Text, before.Span.Start, token.Span.Start) &&
-                        EndsOperand(before)
-                ) {
+                        before != nil && FixSyntax.SameLine(tree.Text, before.Span.Start, token.Span.Start) &&
+                            EndsOperand(before)
+                    ) {
                     return
                 }
                 let following = next

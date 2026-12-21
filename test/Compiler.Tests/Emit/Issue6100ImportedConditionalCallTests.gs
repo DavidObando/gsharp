@@ -59,12 +59,12 @@ namespace ConditionalNarrowing6100 {
             let enabled = symbol.Length != 0
             let nativeSource = "#nullable enable\n" +
                 (
-                if enabled {
-                    "#define " + symbol + "\n"
-                } else {
-                    ""
-                }
-            ) +
+                    if enabled {
+                        "#define " + symbol + "\n"
+                    } else {
+                        ""
+                    }
+                ) +
                 `using ConditionalNarrowing6100;
 public static class Consumer {
     public static int Effects;
@@ -152,12 +152,12 @@ Recorder.Trace += "O"; return Recorder.Trace; } }`,
             let expected = Encoding.UTF8.GetBytes(
                 ":" +
                     (
-                    if symbol.Length == 0 {
-                        "O"
-                    } else {
-                        enabledOutput
-                    }
-                )
+                        if symbol.Length == 0 {
+                            "O"
+                        } else {
+                            enabledOutput
+                        }
+                    )
             )
             Assert.Equal(expected, Run(EmittedFixture.Load(nativePath)))
             let source = "import System.Linq.Expressions\n" +
@@ -230,10 +230,9 @@ shared class Consumer {
 }
 Consumer.Run()`
         if asyncCaller {
-            source = source.Replace("func Run()", "async func Run()").Replace(
-                "Consumer.Run()",
-                "Consumer.Run().GetAwaiter().GetResult()"
-            )
+            source = source
+                .Replace("func Run()", "async func Run()")
+                .Replace("Consumer.Run()", "Consumer.Run().GetAwaiter().GetResult()")
         }
         for enabled in[]bool{false, true} {
             using let references = ReferenceResolver.WithReferences(referencePaths)
@@ -441,7 +440,7 @@ return Recorder.Trace
     }
 
     shared {
-        private func Run(assembly Assembly)[]uint8 -> Encoding.UTF8.GetBytes(
+        private func Run(assembly Assembly) []uint8 -> Encoding.UTF8.GetBytes(
             cast[string](
                 assembly.GetTypes().Single((t Type) -> t.Name == "Consumer").GetMethod("Run")!!.Invoke(nil, nil)
             )

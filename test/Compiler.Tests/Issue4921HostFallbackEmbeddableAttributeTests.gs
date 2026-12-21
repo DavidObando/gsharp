@@ -554,16 +554,18 @@ public class Box {
                             .ReturnParameter
                             .GetCustomAttributesData()
                             .Any(
-                            (a CustomAttributeData) -> a.AttributeType.FullName ==
-                            "System.Runtime.CompilerServices.IsReadOnlyAttribute"
-                        ) {
-                            foundReadOnlyStamp = true
-                        }
-                        for param in method.GetParameters() {
-                            if param.GetCustomAttributesData().Any(
                                 (a CustomAttributeData) -> a.AttributeType.FullName ==
                                 "System.Runtime.CompilerServices.IsReadOnlyAttribute"
                             ) {
+                            foundReadOnlyStamp = true
+                        }
+                        for param in method.GetParameters() {
+                            if param
+                                .GetCustomAttributesData()
+                                .Any(
+                                    (a CustomAttributeData) -> a.AttributeType.FullName ==
+                                    "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+                                ) {
                                 foundReadOnlyStamp = true
                             }
                         }
@@ -976,11 +978,11 @@ Console.WriteLine("${r1 == r2 && r1.GetHashCode() == r2.GetHashCode()} ${r1 == r
                     let packaged string? = Directory
                         .GetFiles(packageRoot, "netstandard.dll", SearchOption.AllDirectories)
                         .Where(
-                        (p string) -> p.Contains(
-                            Path.Combine("build", "netstandard2.0", "ref"),
-                            StringComparison.Ordinal
+                            (p string) -> p.Contains(
+                                Path.Combine("build", "netstandard2.0", "ref"),
+                                StringComparison.Ordinal
+                            )
                         )
-                    )
                         .OrderByDescending((p string) -> p, StringComparer.Ordinal)
                         .FirstOrDefault()
                     if packaged != nil {

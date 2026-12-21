@@ -199,7 +199,7 @@ Printed:
             )
         }
 
-        private func Render(source string, additionalReferences[]?MetadataReference = nil) string {
+        private func Render(source string, additionalReferences []?MetadataReference = nil) string {
             let references IReadOnlyList[MetadataReference]? = if additionalReferences == nil {
                 default(List[MetadataReference]?)
             } else {

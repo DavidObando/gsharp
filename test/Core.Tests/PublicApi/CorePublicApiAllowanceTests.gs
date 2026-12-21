@@ -162,7 +162,7 @@ data class Pair(A int32)
             CorePublicApiAllowance.AllowanceFileName
         )
         let entries = CorePublicApiAllowance.Parse(File.ReadAllText(path))
-        let expected[]string = []string{
+        let expected []string = []string{
             "GSharp.Core.CodeAnalysis.Binding.BoundAttributeArgument",
             "GSharp.Core.CodeAnalysis.Binding.BoundBinaryOperator",
             "GSharp.Core.CodeAnalysis.Binding.BoundCatchClause",
@@ -338,7 +338,7 @@ data class Pair(A int32)
     shared {
         private const Record string = "Demo.Pair"
         private const Deconstruct string = "  method public Void Deconstruct(out Int32 A, out Int32 B)"
-        private func NativeSurface()[]string -> []string{
+        private func NativeSurface() []string -> []string{
             "type sealed class Demo.Other : System.Object",
             "  method public Demo.Other <Clone>$$()",
             "type sealed class Demo.Pair : System.Object",
@@ -353,7 +353,7 @@ data class Pair(A int32)
             CorePublicApiAllowance.Entry
         ] -> []CorePublicApiAllowance.Entry{CorePublicApiAllowance.Entry(type, memberLine)}
 
-        private func WithMember(lines[]string, member string, type string = "Demo.Pair")[]string {
+        private func WithMember(lines []string, member string, type string = "Demo.Pair") []string {
             let result = List[string](lines)
             let header = result.FindIndex(
                 (line string) -> line.StartsWith("type ", StringComparison.Ordinal) && line.Contains(

@@ -81,12 +81,12 @@ async func consume() int32 {
             let hasField = asm
                 .GetTypes()
                 .SelectMany(
-                func (t Type) IEnumerable[FieldInfo] {
-                    return t.GetFields(
-                        BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
-                    )
-                }
-            )
+                    func (t Type) IEnumerable[FieldInfo] {
+                        return t.GetFields(
+                            BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
+                        )
+                    }
+                )
                 .Any((f FieldInfo) -> f.FieldType == typeof(IAsyncEnumerable[int32]))
             Assert.True(
                 hasField,

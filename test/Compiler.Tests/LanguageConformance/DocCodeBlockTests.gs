@@ -155,7 +155,7 @@ open class DocCodeBlockTests {
 
     shared {
         private const MinimumBlockCount int32 = 285
-        private let ExemptPages[]string = []string{"ref/diagnostics.md", "tooling/sdk-projects.md"}
+        private let ExemptPages []string = []string{"ref/diagnostics.md", "tooling/sdk-projects.md"}
         private let ErrorDiagnostic Regex = Regex(": error (GS\\d{4}):")
 
         func SourceBlocks() sequence[[]object] {
@@ -177,7 +177,7 @@ open class DocCodeBlockTests {
             return (packRoot, refDir)
         }
 
-        private func Net10RefPackAssemblies(refDir string)[]string -> Directory
+        private func Net10RefPackAssemblies(refDir string) []string -> Directory
             .EnumerateFiles(refDir, "*.dll")
             .OrderBy((path string) -> path, StringComparer.Ordinal)
             .ToArray()
@@ -244,6 +244,6 @@ open class DocCodeBlockTests {
 }
 
 /// The outcome of one in-process `gsc` run over a documentation block.
-internal data class DocCompileResult(ExitCode int32, DiagnosticIds[]string, Output string) : IEquatable[
+internal data class DocCompileResult(ExitCode int32, DiagnosticIds []string, Output string) : IEquatable[
     DocCompileResult
 ] { }

@@ -236,12 +236,12 @@ class SubmissionImports {
             .GlobalScope
             .Functions
             .Any(
-            (f FunctionSymbol) -> !f.IsSpecialName && !f.IsTopLevelEntryPoint && string.Equals(
-                f.Name,
-                name,
-                StringComparison.Ordinal
+                (f FunctionSymbol) -> !f.IsSpecialName && !f.IsTopLevelEntryPoint && string.Equals(
+                    f.Name,
+                    name,
+                    StringComparison.Ordinal
+                )
             )
-        )
 
         private func DeclaresGlobal(submission SubmissionReference, name string) bool -> FindGlobal(
             submission,
@@ -259,10 +259,10 @@ class SubmissionImports {
                 .GlobalScope
                 .Variables
                 .FirstOrDefault(
-                (v VariableSymbol) -> v is GlobalVariableSymbol gv &&
-                    !gv.RequiresEntryPointLocalStorage &&
-                    string.Equals(v.Name, name, StringComparison.Ordinal)
-            )
+                    (v VariableSymbol) -> v is GlobalVariableSymbol gv &&
+                        !gv.RequiresEntryPointLocalStorage &&
+                        string.Equals(v.Name, name, StringComparison.Ordinal)
+                )
         }
 
         // Returns the declared generic arity of the newest matching type in this
@@ -276,42 +276,42 @@ class SubmissionImports {
                 .Structs
                 .Where((s StructSymbol) -> string.Equals(s.Name, name, StringComparison.Ordinal))
                 .Select(
-                (s StructSymbol) -> if s.TypeParameters.IsDefaultOrEmpty {
-                    0
-                } else {
-                    s.TypeParameters.Length
-                }
-            )
-                .Concat(
-                scope_
-                    .Interfaces
-                    .Where((i InterfaceSymbol) -> string.Equals(i.Name, name, StringComparison.Ordinal))
-                    .Select(
-                    (i InterfaceSymbol) -> if i.TypeParameters.IsDefaultOrEmpty {
+                    (s StructSymbol) -> if s.TypeParameters.IsDefaultOrEmpty {
                         0
                     } else {
-                        i.TypeParameters.Length
+                        s.TypeParameters.Length
                     }
                 )
-            )
                 .Concat(
-                scope_
-                    .Enums
-                    .Where((e EnumSymbol) -> string.Equals(e.Name, name, StringComparison.Ordinal))
-                    .Select((_ EnumSymbol) -> 0)
-            )
-                .Concat(
-                scope_
-                    .Delegates
-                    .Where((d DelegateTypeSymbol) -> string.Equals(d.Name, name, StringComparison.Ordinal))
-                    .Select(
-                    (d DelegateTypeSymbol) -> if d.TypeParameters.IsDefaultOrEmpty {
-                        0
-                    } else {
-                        d.TypeParameters.Length
-                    }
+                    scope_
+                        .Interfaces
+                        .Where((i InterfaceSymbol) -> string.Equals(i.Name, name, StringComparison.Ordinal))
+                        .Select(
+                            (i InterfaceSymbol) -> if i.TypeParameters.IsDefaultOrEmpty {
+                                0
+                            } else {
+                                i.TypeParameters.Length
+                            }
+                        )
                 )
-            )
+                .Concat(
+                    scope_
+                        .Enums
+                        .Where((e EnumSymbol) -> string.Equals(e.Name, name, StringComparison.Ordinal))
+                        .Select((_ EnumSymbol) -> 0)
+                )
+                .Concat(
+                    scope_
+                        .Delegates
+                        .Where((d DelegateTypeSymbol) -> string.Equals(d.Name, name, StringComparison.Ordinal))
+                        .Select(
+                            (d DelegateTypeSymbol) -> if d.TypeParameters.IsDefaultOrEmpty {
+                                0
+                            } else {
+                                d.TypeParameters.Length
+                            }
+                        )
+                )
                 .ToArray()
             if arities.Length == 0 {
                 return -1
@@ -343,11 +343,11 @@ class SubmissionImports {
             out programType Type?
         ) bool -> references
             .TryResolveTypeInAssembly(
-            submission.AssemblyName,
-            GetProgramTypeName(submission.PackageName),
-            consumerAssemblyName,
-            out programType
-        )
+                submission.AssemblyName,
+                GetProgramTypeName(submission.PackageName),
+                consumerAssemblyName,
+                out programType
+            )
     }
 }
 

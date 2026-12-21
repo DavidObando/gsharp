@@ -86,16 +86,16 @@ open class Issue3065MethodSpecRemapKeyTests {
         let emptyMethodSpecs = Enumerable
             .Range(1, metadata.GetTableRowCount(TableIndex.MethodSpec))
             .Select(
-            (row int32) -> {
-                let handle = MetadataTokens.MethodSpecificationHandle(row)
-                return metadata.GetMethodSpecification(handle)
-            }
-        )
+                (row int32) -> {
+                    let handle = MetadataTokens.MethodSpecificationHandle(row)
+                    return metadata.GetMethodSpecification(handle)
+                }
+            )
             .Count(
-            (spec MethodSpecification) -> spec.Method.Kind == HandleKind.MemberReference && metadata.GetString(
-                metadata.GetMemberReference(MemberReferenceHandle(spec.Method)).Name
-            ) == "Empty"
-        )
+                (spec MethodSpecification) -> spec.Method.Kind == HandleKind.MemberReference && metadata.GetString(
+                    metadata.GetMemberReference(MemberReferenceHandle(spec.Method)).Name
+                ) == "Empty"
+            )
         Assert.Equal(2, emptyMethodSpecs)
     }
 
@@ -143,7 +143,7 @@ func Remap[A, B](first A, value B) B {
 }
 
 Console.WriteLine(Remap[int32, int32](0, 11))
-Console.WriteLine(Remap[int32, int32](0, 22))`)[]uint8 {
+Console.WriteLine(Remap[int32, int32](0, 22))`) []uint8 {
             using let peStream = MemoryStream()
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source)))
             let emitResult = compilation.Emit(peStream)

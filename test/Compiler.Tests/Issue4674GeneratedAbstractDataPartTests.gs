@@ -127,11 +127,11 @@ public sealed class DataGenerator : IIncrementalGenerator
                 .Split(Path.PathSeparator)
                 .Select((assembly string) -> MetadataReference.CreateFromFile(assembly))
                 .Concat(
-                []PortableExecutableReference{
-                    MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
-                    MetadataReference.CreateFromFile(typeof(CSharpCompilation).Assembly.Location)
-                }
-            )
+                    []PortableExecutableReference{
+                        MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
+                        MetadataReference.CreateFromFile(typeof(CSharpCompilation).Assembly.Location)
+                    }
+                )
                 .GroupBy((reference PortableExecutableReference) -> reference.Display!!)
                 .Select((group IGrouping[string, PortableExecutableReference]) -> group.First())
             let compilation = CSharpCompilation.Create(

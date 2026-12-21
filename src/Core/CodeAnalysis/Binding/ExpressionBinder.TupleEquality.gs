@@ -103,9 +103,8 @@ internal partial class ExpressionBinder {
         tupleType TupleTypeSymbol,
         statements ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
-        let tempName = "$$tupeq" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-            CultureInfo.InvariantCulture
-        )
+        let tempName = "$$tupeq" +
+            Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
         let temp = LocalVariableSymbol(tempName, isReadOnly: true, tupleType)
         $scope.TryDeclareVariable(temp)
         statements.Add(BoundVariableDeclaration(syntax, temp, operand))

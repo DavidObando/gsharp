@@ -437,11 +437,11 @@ internal class LambdaBinder {
         )
         let isAsync = syntax.IsAsync ||
             (
-            isAsyncIteratorReturnType(returnType) && IteratorDetection.ContainsActiveYield(
-                syntax.Body,
-                Scope.ConditionalCompilation
+                isAsyncIteratorReturnType(returnType) && IteratorDetection.ContainsActiveYield(
+                    syntax.Body,
+                    Scope.ConditionalCompilation
+                )
             )
-        )
         // Issue #1918 / #3907: an `async func` may spell its return-type clause
         // as the explicit `Task` / `Task[T]` / `ValueTask` / `ValueTask[T]`
         // wrapper instead of the bare awaited result. DeclarationBinder has
@@ -457,10 +457,10 @@ internal class LambdaBinder {
         if syntax.IsAsync &&
             !isAsyncIteratorReturnType(returnType) &&
             AsyncReturnTypeNormalizer.TryUnwrapTaskReturnType(
-            returnType,
-            out var awaitedReturnType,
-            out var declaredValueTask
-        ) {
+                returnType,
+                out var awaitedReturnType,
+                out var declaredValueTask
+            ) {
             returnType = awaitedReturnType
             asyncReturnsValueTask = declaredValueTask
         }
@@ -494,11 +494,8 @@ internal class LambdaBinder {
         synthetic.IsAsyncVoid = isAsyncVoid
         synthetic.AsyncReturnsValueTask = asyncReturnsValueTask
         synthetic.ReturnRefKind = ValidateFunctionLiteralReturnRefKind(syntax, returnType!!, allowRefReturn)
-        let fnType = FunctionTypeSymbol.Get(
-            parameterTypes.MoveToImmutable(),
-            BuildVariadicFlagsIfAny(parameterSymbols),
-            observableReturnType
-        )
+        let fnType = FunctionTypeSymbol
+            .Get(parameterTypes.MoveToImmutable(), BuildVariadicFlagsIfAny(parameterSymbols), observableReturnType)
             .WithParameters(synthetic.Parameters)
         return (synthetic, fnType)
     }
@@ -731,9 +728,9 @@ internal class LambdaBinder {
             literal.CapturedVariables.Length > 0 ||
             binderCtx.CurrentTypeParameters is not{Count: > 0} enclosingTypeParametersInScope ||
             (
-            function.LexicalEnclosingType is StructSymbol enclosingStruct &&
-                enclosingStruct.TypeParameters.IsDefaultOrEmpty
-        ) {
+                function.LexicalEnclosingType is StructSymbol enclosingStruct &&
+                    enclosingStruct.TypeParameters.IsDefaultOrEmpty
+            ) {
             return
         }
         let walker = EnclosingTypeParameterReferenceWalker(
@@ -1234,21 +1231,21 @@ internal class LambdaBinder {
             parameterType is FunctionTypeSymbol writtenFunctionType &&
             !(targetParameterType is FunctionTypeSymbol) &&
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-            targetParameterType,
-            out var targetDelegateFunctionType
-        ) &&
+                targetParameterType,
+                out var targetDelegateFunctionType
+            ) &&
             Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
         let compatible = runtimeEquivalent ||
             structurallyCompatibleDelegate ||
             (
-            refKind == RefKind.None &&
-                (
-                conversion.IsImplicit || conversions.HasUserDefinedImplicitConversion(
-                    targetParameterType,
-                    parameterType
-                )
+                refKind == RefKind.None &&
+                    (
+                        conversion.IsImplicit || conversions.HasUserDefinedImplicitConversion(
+                            targetParameterType,
+                            parameterType
+                        )
+                    )
             )
-        )
         if !compatible {
             requiresAdapter = false
             let parameterMark = Diagnostics.Count
@@ -1361,10 +1358,10 @@ internal class LambdaBinder {
         let naturalTypeAvailable = acceptsNaturalType != nil && syntax.Parameters.All(
             (parameter ParameterSyntax) -> parameter.Type != nil ||
                 (
-                parameter.DeconstructionPattern is {} written && written.Elements.All(
-                    (element ParameterSyntax) -> element.Type != nil
+                    parameter.DeconstructionPattern is {} written && written.Elements.All(
+                        (element ParameterSyntax) -> element.Type != nil
+                    )
                 )
-            )
         )
         if naturalTypeAvailable && targetFunctionType != nil && !arityMatchesTarget {
             let arityMark = Diagnostics.Count
@@ -1454,12 +1451,15 @@ internal class LambdaBinder {
                 // type must convert implicitly TO, exactly like an ordinary
                 // explicitly-typed parameter below — a destructured
                 // parameter's written type is its built tuple type.
-                if arityMatchesTarget && tupleParameterType != TypeSymbol.Error && Invariant.Required(
-                    targetFunctionType,
-                    "an explicitly typed lambda with a target has a target function type",
-                    expression: "targetFunctionType"
-                )
-                    .ParameterTypes[i] is TypeSymbol targetParameterTypeForPattern &&
+                if arityMatchesTarget &&
+                    tupleParameterType != TypeSymbol.Error &&
+                    Invariant
+                        .Required(
+                            targetFunctionType,
+                            "an explicitly typed lambda with a target has a target function type",
+                            expression: "targetFunctionType"
+                        )
+                        .ParameterTypes[i] is TypeSymbol targetParameterTypeForPattern &&
                     targetParameterTypeForPattern != TypeSymbol.Error {
                     let parameterMark = Diagnostics.Count
                     if !CheckExplicitParameterAgainstTarget(
@@ -1546,11 +1546,12 @@ internal class LambdaBinder {
                 // ADR-0076 / issue #716: target-typed parameter inference —
                 // an omitted parameter type is filled in from the target's
                 // corresponding slot.
-                ptype = Invariant.Required(
-                    targetFunctionType,
-                    "a target-typed lambda has a target function type",
-                    expression: "targetFunctionType"
-                )
+                ptype = Invariant
+                    .Required(
+                        targetFunctionType,
+                        "a target-typed lambda has a target function type",
+                        expression: "targetFunctionType"
+                    )
                     .ParameterTypes[i] ??
                     TypeSymbol.Error
             } else {
@@ -1599,12 +1600,16 @@ internal class LambdaBinder {
             // runtime-identical type because a value conversion cannot preserve
             // aliasing. Reference nullability and named-delegate/function
             // pairs retain their existing runtime-compatible behavior.
-            if p.Type != nil && arityMatchesTarget && parameterType != TypeSymbol.Error && Invariant.Required(
-                targetFunctionType,
-                "an explicitly typed lambda with a target has a target function type",
-                expression: "targetFunctionType"
-            )
-                .ParameterTypes[i] is TypeSymbol targetParameterType &&
+            if p.Type != nil &&
+                arityMatchesTarget &&
+                parameterType != TypeSymbol.Error &&
+                Invariant
+                    .Required(
+                        targetFunctionType,
+                        "an explicitly typed lambda with a target has a target function type",
+                        expression: "targetFunctionType"
+                    )
+                    .ParameterTypes[i] is TypeSymbol targetParameterType &&
                 targetParameterType != TypeSymbol.Error {
                 let parameterMark = Diagnostics.Count
                 if !CheckExplicitParameterAgainstTarget(
@@ -1892,13 +1897,10 @@ internal class LambdaBinder {
             }
             if naturalReturnType != TypeSymbol.Error && !Diagnostics.HasErrorSince(startMark) &&
                 acceptsNaturalType!!(
-                FunctionTypeSymbol.Get(
-                    parameterTypes.ToImmutable(),
-                    BuildVariadicFlagsIfAny(parameterSymbols),
-                    naturalReturnType
-                )
-                    .WithParameters(placeholder.Parameters)
-            ) {
+                    FunctionTypeSymbol
+                        .Get(parameterTypes.ToImmutable(), BuildVariadicFlagsIfAny(parameterSymbols), naturalReturnType)
+                        .WithParameters(placeholder.Parameters)
+                ) {
                 keptNaturalType = true
                 discardedTargetDiagnostics?.Add(targetDiagnostics)
                 Diagnostics.AddRange(deferredReturns.NaturalDiagnostics())
@@ -1992,8 +1994,8 @@ internal class LambdaBinder {
             if returnType != TypeSymbol.Void &&
                 returnType != TypeSymbol.Error &&
                 boundBody is BoundBlockExpression{
-                Expression: BoundVariableExpression{Variable: LocalVariableSymbol cleanupResultLocal}
-            } cleanupBlock &&
+                    Expression: BoundVariableExpression{Variable: LocalVariableSymbol cleanupResultLocal}
+                } cleanupBlock &&
                 cleanupResultLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) &&
                 cleanupBlock.Type != returnType {
                 boundBody = conversions.BindConversion(syntax.Body.Location, cleanupBlock, returnType)
@@ -2025,11 +2027,8 @@ internal class LambdaBinder {
         if !hasInvalidGoto {
             CheckAllPathsReturn(bodyBlock, returnType, syntax.Body.Location)
         }
-        let fnType = FunctionTypeSymbol.Get(
-            parameterTypes.MoveToImmutable(),
-            BuildVariadicFlagsIfAny(parameterSymbols),
-            observableReturnType
-        )
+        let fnType = FunctionTypeSymbol
+            .Get(parameterTypes.MoveToImmutable(), BuildVariadicFlagsIfAny(parameterSymbols), observableReturnType)
             .WithParameters(synthetic.Parameters)
         let captured = CollectCapturedVariables(bodyBlock, synthetic)
         // Issue #367 / ADR-0058: by-ref-like or managed-pointer locals cannot
@@ -2178,12 +2177,14 @@ internal class LambdaBinder {
                 (original.RefKind == RefKind.None && nestedCaptures.Contains(original))
             if bindConvertedLocal {
                 let converted = conversions.BindConversion(
-                    original.DeclaringSyntax?.Location ?? Invariant.Required(
-                        literal.Syntax,
-                        "an adapted function literal has syntax",
-                        expression: "literal.Syntax"
-                    )
-                        .Location,
+                    original.DeclaringSyntax?.Location ??
+                        Invariant
+                            .Required(
+                                literal.Syntax,
+                                "an adapted function literal has syntax",
+                                expression: "literal.Syntax"
+                            )
+                            .Location,
                     adapterRead,
                     original.Type,
                     allowExplicit: paramConversion.RequiresPlatformNilCheck && paramConversion.IsExplicit
@@ -2247,11 +2248,12 @@ internal class LambdaBinder {
         // flag shape through the erased adapter so call-site dispatch keeps
         // its pack / pass-through semantics.
         let builtObservableParams = observableParameters.ToImmutable()
-        let adapterFunctionType = FunctionTypeSymbol.Get(
-            builtObservableParams.Select((p ParameterSymbol) -> p.Type).ToImmutableArray(),
-            targetFunctionType.IsVariadic,
-            adapterDelegateReturnType
-        )
+        let adapterFunctionType = FunctionTypeSymbol
+            .Get(
+                builtObservableParams.Select((p ParameterSymbol) -> p.Type).ToImmutableArray(),
+                targetFunctionType.IsVariadic,
+                adapterDelegateReturnType
+            )
             .WithParameters(builtObservableParams)
         let adapterFunction = FunctionSymbol(
             "<lambda_erased${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
@@ -2389,8 +2391,8 @@ internal class LambdaBinder {
                     allTransparent = false
                     break
                 }
-                let extra = emitNilChecks && Conversion.Classify(builtObservableParams[i].Type, srcParamType)
-                    .RequiresPlatformNilCheck
+                let extra = emitNilChecks &&
+                    Conversion.Classify(builtObservableParams[i].Type, srcParamType).RequiresPlatformNilCheck
                 anyExtraNilCheck |= extra
                 extraFlags.Add(
                     if extra {
@@ -2577,7 +2579,8 @@ internal class LambdaBinder {
         var requiresPlatformNilCheck = false
         if closesStaticReceiver && group.Receiver is {} staticReceiver && methodParameters.Length > 0 {
             let receiverTargetType = GetAdaptedParameterType(0, methodParameters[0])
-            requiresPlatformNilCheck |= Conversion.Classify(staticReceiver.Type, receiverTargetType)
+            requiresPlatformNilCheck |= Conversion
+                .Classify(staticReceiver.Type, receiverTargetType)
                 .RequiresPlatformNilCheck
         }
         for var i = 0; !requiresPlatformNilCheck && i < targetFunctionType.ParameterTypes.Length; i++ {
@@ -2586,7 +2589,8 @@ internal class LambdaBinder {
                     i + parameterOffset,
                     methodParameters[i + parameterOffset]
                 )
-                requiresPlatformNilCheck |= Conversion.Classify(targetFunctionType.ParameterTypes[i], paramTargetType)
+                requiresPlatformNilCheck |= Conversion
+                    .Classify(targetFunctionType.ParameterTypes[i], paramTargetType)
                     .RequiresPlatformNilCheck
             }
         }
@@ -2594,7 +2598,8 @@ internal class LambdaBinder {
             methodReturnType != TypeSymbol.Void &&
             returnRefKind == RefKind.None &&
             targetFunctionType.ReturnType != TypeSymbol.Void {
-            requiresPlatformNilCheck = Conversion.Classify(methodReturnType, targetFunctionType.ReturnType)
+            requiresPlatformNilCheck = Conversion
+                .Classify(methodReturnType, targetFunctionType.ReturnType)
                 .RequiresPlatformNilCheck
         }
         // CLR `Delegate.CreateDelegate(Type, object firstArgument, MethodInfo)` only supports
@@ -2605,9 +2610,9 @@ internal class LambdaBinder {
             let firstParamType = GetAdaptedParameterType(0, methodParameters[0])
             !ReflectionMetadataEmitter.IsValueTypeSymbol(firstParamType) &&
                 !(
-                firstParamType.StripToBareShape() is TypeParameterSymbol firstTp &&
-                    !Binder.IsReferenceTypeForConstraint(firstTp)
-            )
+                    firstParamType.StripToBareShape() is TypeParameterSymbol firstTp &&
+                        !Binder.IsReferenceTypeForConstraint(firstTp)
+                )
         } else {
             true
         }
@@ -2727,11 +2732,11 @@ internal class LambdaBinder {
                             .RootScope
                             .GetSynthesizedRefDelegateCache()
                             .GetOrCreate(
-                            refParams.MoveToImmutable(),
-                            methodReturnType,
-                            getCurrentFunction()?.Package?.Name,
-                            preferGenericShape: true
-                        )
+                                refParams.MoveToImmutable(),
+                                methodReturnType,
+                                getCurrentFunction()?.Package?.Name,
+                                preferGenericShape: true
+                            )
                     )
                 } else {
                     cast[TypeSymbol](fnShape)
@@ -2765,11 +2770,8 @@ internal class LambdaBinder {
                 GetAdaptedParameterType(0, methodParameters[0])
             } else if adapterNeedsLexicalOwner &&
                 adapterLexicalOwner != nil &&
-                !ReflectionMetadataEmitter.IsValueTypeSymbol(adapterLexicalOwner) && Conversion.Classify(
-                groupReceiver.Type,
-                adapterLexicalOwner
-            )
-                .IsImplicit {
+                !ReflectionMetadataEmitter.IsValueTypeSymbol(adapterLexicalOwner) &&
+                Conversion.Classify(groupReceiver.Type, adapterLexicalOwner).IsImplicit {
                 adapterLexicalOwner
             } else {
                 groupReceiver.Type
@@ -2785,9 +2787,9 @@ internal class LambdaBinder {
                 lexicalOwnerSupportsStaticHost &&
                 !ReflectionMetadataEmitter.IsValueTypeSymbol(capturedReceiverType) &&
                 !(
-                capturedReceiverType.StripToBareShape() is TypeParameterSymbol capturedTp &&
-                    !Binder.IsReferenceTypeForConstraint(capturedTp)
-            ) &&
+                    capturedReceiverType.StripToBareShape() is TypeParameterSymbol capturedTp &&
+                        !Binder.IsReferenceTypeForConstraint(capturedTp)
+                ) &&
                 !(closesStaticReceiver && methodRefKinds.Length > 0 && methodRefKinds[0] != RefKind.None)
             if canUseClosedFirstArg {
                 let recvParam = ParameterSymbol("recv", capturedReceiverType, declaringSyntax: group.Syntax)
@@ -3061,11 +3063,14 @@ internal class LambdaBinder {
             let paramNilChecks = List[string](targetFunctionType.ParameterTypes.Length)
             for var i = 0; i < targetFunctionType.ParameterTypes.Length; i++ {
                 let pRefKind = methodRefKinds[i + parameterOffset]
-                let pNeedsCheck = emitNilChecks && pRefKind == RefKind.None && Conversion.Classify(
-                    targetFunctionType.ParameterTypes[i],
-                    GetAdaptedParameterType(i + parameterOffset, methodParameters[i + parameterOffset])
-                )
-                    .RequiresPlatformNilCheck
+                let pNeedsCheck = emitNilChecks &&
+                    pRefKind == RefKind.None &&
+                    Conversion
+                        .Classify(
+                            targetFunctionType.ParameterTypes[i],
+                            GetAdaptedParameterType(i + parameterOffset, methodParameters[i + parameterOffset])
+                        )
+                        .RequiresPlatformNilCheck
                 paramNilChecks.Add("$pRefKind:${if pNeedsCheck { "1" } else { "0" }}")
             }
             let contractSlots = "R:$returnRefKind:$retNilCheck|P:${string.Join(",", paramNilChecks)}"
@@ -3136,12 +3141,12 @@ internal class LambdaBinder {
         let needsValueTypeExtensionAdapter = function.IsExtension &&
             receiver != nil &&
             (
-            ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) ||
-                (
-                receiver.Type.StripToBareShape() is TypeParameterSymbol receiverTp &&
-                    !IsKnownReferenceTypeParameter(receiverTp)
+                ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) ||
+                    (
+                        receiver.Type.StripToBareShape() is TypeParameterSymbol receiverTp &&
+                            !IsKnownReferenceTypeParameter(receiverTp)
+                    )
             )
-        )
         if function.HiddenContextParameter == nil &&
             function.SuspendingKind != SuspendingKind.Inferred &&
             !needsValueTypeExtensionAdapter {
@@ -3162,20 +3167,22 @@ internal class LambdaBinder {
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](
             functionType.ParameterTypes.Length +
                 (
-                if function.IsExtension && adapterReceiver != nil {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if function.IsExtension && adapterReceiver != nil {
+                        1
+                    } else {
+                        0
+                    }
+                )
         )
         if function.IsExtension && adapterReceiver != nil {
             var receiverArgument BoundExpression = adapterReceiver
             if !function.Parameters.IsDefaultOrEmpty {
                 var receiverParameterType = if group.StaticOwnerType != nil &&
                     function.StaticOwnerType is StructSymbol declaredOwner {
-                    TypeMemberModel.ResolveStaticMemberOwner(group.StaticOwnerType, declaredOwner)
-                        ?.SubstituteMemberType(function.Parameters[0].Type) ?? function.Parameters[0].Type
+                    TypeMemberModel
+                        .ResolveStaticMemberOwner(group.StaticOwnerType, declaredOwner)
+                        ?.SubstituteMemberType(function.Parameters[0].Type) ??
+                        function.Parameters[0].Type
                 } else {
                     function.Parameters[0].Type
                 }
@@ -3204,12 +3211,12 @@ internal class LambdaBinder {
         for var i = 0; i < functionType.ParameterTypes.Length; i++ {
             let sourceParameterIndex = i +
                 (
-                if function.IsExtension && adapterReceiver != nil {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if function.IsExtension && adapterReceiver != nil {
+                        1
+                    } else {
+                        0
+                    }
+                )
             let sourceParameter = function.Parameters[sourceParameterIndex]
             let parameter = ParameterSymbol(
                 sourceParameter,
@@ -3281,7 +3288,8 @@ internal class LambdaBinder {
             $package: getCurrentFunction()?.Package
         ){
             LexicalEnclosingFunction = getCurrentFunction(),
-            LexicalEnclosingType = getCurrentFunction()?.LexicalEnclosingType ?? getCurrentFunction()?.ReceiverType ??
+            LexicalEnclosingType = getCurrentFunction()?.LexicalEnclosingType ??
+                getCurrentFunction()?.ReceiverType ??
                 getCurrentFunction()?.StaticOwnerType
         }
         let captured = CollectCapturedVariables(body, adapterFunction)
@@ -3388,11 +3396,11 @@ internal class LambdaBinder {
             let projectedArgClr Type? = if !TypeSymbol.ContainsTypeParameter(element) &&
                 !TypeSymbol.ContainsSameCompilationUserType(element) &&
                 CallBindingHandleQueries.TryResolveGenericArgReflectionType(
-                element,
-                resolveClrTypeForGenericArg,
-                Scope.References,
-                out var resolvedDirect
-            ) {
+                    element,
+                    resolveClrTypeForGenericArg,
+                    Scope.References,
+                    out var resolvedDirect
+                ) {
                 resolvedDirect
             } else {
                 default(Type?)
@@ -3600,11 +3608,12 @@ internal class LambdaBinder {
             trailing
         } else {
             conversions.BindConversion(
-                Invariant.Required(
-                    trailingStatement.Syntax,
-                    "a bound trailing expression statement has syntax",
-                    expression: "trailingStatement.Syntax"
-                )
+                Invariant
+                    .Required(
+                        trailingStatement.Syntax,
+                        "a bound trailing expression statement has syntax",
+                        expression: "trailingStatement.Syntax"
+                    )
                     .Location,
                 trailing,
                 returnType
@@ -3673,17 +3682,17 @@ internal class LambdaBinder {
         } else if (
             trailing.Type is TupleTypeSymbol ||
                 (
-                trailing.Type.TryGetStatedNullableUnderlying(out var trailingUnderlying) &&
-                    trailingUnderlying is TupleTypeSymbol
-            )
+                    trailing.Type.TryGetStatedNullableUnderlying(out var trailingUnderlying) &&
+                        trailingUnderlying is TupleTypeSymbol
+                )
         ) &&
             (
-            returnType is TupleTypeSymbol ||
-                (
-                returnType.TryGetStatedNullableUnderlying(out var returnUnderlying) &&
-                    returnUnderlying is TupleTypeSymbol
-            )
-        ) &&
+                returnType is TupleTypeSymbol ||
+                    (
+                        returnType.TryGetStatedNullableUnderlying(out var returnUnderlying) &&
+                            returnUnderlying is TupleTypeSymbol
+                    )
+            ) &&
             ConversionClassifier.HasReferenceNullabilityReturnMismatch(trailing.Type, returnType) {
             conversions.BindLambdaReturnTupleConversion(trailingLocation, trailing, returnType)
         } else {
@@ -4217,13 +4226,13 @@ internal class LambdaBinder {
     internal sealed class DeferredReturnSnapshot {
         internal let OperandCount int32
         internal let ConversionCount int32
-        internal let AddedOperands[]?(
+        internal let AddedOperands []?(
             Syntax SyntaxNode,
             Value BoundExpression,
             Diagnostics ImmutableArray[Diagnostic],
             NaturalDiagnostics ImmutableArray[Diagnostic]
         )
-        internal let AddedConversions[]?(
+        internal let AddedConversions []?(
             Source BoundExpression,
             Value BoundExpression,
             Diagnostics ImmutableArray[Diagnostic]
@@ -4232,13 +4241,13 @@ internal class LambdaBinder {
         init(
             operandCount int32,
             conversionCount int32,
-            addedOperands[]?(
+            addedOperands []?(
                 Syntax SyntaxNode,
                 Value BoundExpression,
                 Diagnostics ImmutableArray[Diagnostic],
                 NaturalDiagnostics ImmutableArray[Diagnostic]
             ),
-            addedConversions[]?(Source BoundExpression, Value BoundExpression, Diagnostics ImmutableArray[Diagnostic])
+            addedConversions []?(Source BoundExpression, Value BoundExpression, Diagnostics ImmutableArray[Diagnostic])
         ) {
             OperandCount = operandCount
             ConversionCount = conversionCount
@@ -4384,7 +4393,11 @@ internal class LambdaBinder {
             get;
         }
 
-        prop UserGotoBlockRegions[](LabelName string, Location TextLocation, SourceRegions ImmutableArray[SyntaxNode]) {
+        prop UserGotoBlockRegions [](
+            LabelName string,
+            Location TextLocation,
+            SourceRegions ImmutableArray[SyntaxNode]
+        ) {
             get;
         }
 
@@ -4392,7 +4405,7 @@ internal class LambdaBinder {
             get;
         }
 
-        prop LoopStack[](LabelName string?, BreakLabel BoundLabel, ContinueLabel BoundLabel?) {
+        prop LoopStack [](LabelName string?, BreakLabel BoundLabel, ContinueLabel BoundLabel?) {
             get;
         }
 
@@ -6414,15 +6427,15 @@ internal class LambdaBinder {
                     for candidate in candidates {
                         if candidate != TypeSymbol.Error &&
                             (
-                            ConversionClassifier.HasReferenceNullabilityReturnMismatch(candidate, targetReturn) ||
-                                (
-                                !Conversion.Classify(candidate, targetReturn).IsImplicit &&
-                                    !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
-                                    candidate,
-                                    targetReturn
-                                )
-                            )
-                        ) {
+                                ConversionClassifier.HasReferenceNullabilityReturnMismatch(candidate, targetReturn) ||
+                                    (
+                                        !Conversion.Classify(candidate, targetReturn).IsImplicit &&
+                                            !ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                                                candidate,
+                                                targetReturn
+                                            )
+                                    )
+                            ) {
                             allCandidatesConvert = false
                             break
                         }
@@ -6654,8 +6667,8 @@ internal class LambdaBinder {
             }
             if statements[^1] is BoundReturnStatement{Expression: {} returnExpression} &&
                 UnwrapConversions(returnExpression) is BoundVariableExpression{
-                Variable: LocalVariableSymbol returnLocal
-            } &&
+                    Variable: LocalVariableSymbol returnLocal
+                } &&
                 returnLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) {
                 return returnLocal
             }
@@ -6663,8 +6676,8 @@ internal class LambdaBinder {
                 statements[^1] is BoundReturnStatement{Expression: nil} &&
                 statements[^2] is BoundExpressionStatement{Expression: {} discardedExpression} &&
                 UnwrapConversions(discardedExpression) is BoundVariableExpression{
-                Variable: LocalVariableSymbol discardedLocal
-            } &&
+                    Variable: LocalVariableSymbol discardedLocal
+                } &&
                 discardedLocal.Name.StartsWith("<blockResult", StringComparison.Ordinal) {
                 return discardedLocal
             }

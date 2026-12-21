@@ -49,7 +49,8 @@ open partial class Parser {
     }
 
     private func ParseAssignmentExpressionCore() ExpressionSyntax {
-        if Peek(0).Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
+        if Peek(0).Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.OpenSquareBracketToken &&
             TryFindMatchingCloseBracketFollowedByEquals(out var equalsOffset) {
             let identifierToken = NextToken()
             let openBracket = MatchToken(SyntaxKind.OpenSquareBracketToken)
@@ -70,9 +71,9 @@ open partial class Parser {
                 value
             )
         }
-        if Peek(0).Kind == SyntaxKind.IdentifierToken && Peek(1).Kind == SyntaxKind.DotToken && Peek(
-            2
-        ).Kind == SyntaxKind.IdentifierToken &&
+        if Peek(0).Kind == SyntaxKind.IdentifierToken &&
+            Peek(1).Kind == SyntaxKind.DotToken &&
+            Peek(2).Kind == SyntaxKind.IdentifierToken &&
             Peek(3).Kind == SyntaxKind.EqualsToken {
             let identifierToken = NextToken()
             let dotToken = MatchToken(SyntaxKind.DotToken)
@@ -519,8 +520,9 @@ open partial class Parser {
                 // `!(left is T)` — the same bound tree the binder would produce
                 // for the parenthesised form — so every downstream pass
                 // (classification, narrowing, emit) handles it identically.
-                if parentPrecedence < 3 && Current.Kind == SyntaxKind.BangToken && Peek(1).Kind == SyntaxKind
-                    .IsKeyword {
+                if parentPrecedence < 3 &&
+                    Current.Kind == SyntaxKind.BangToken &&
+                    Peek(1).Kind == SyntaxKind.IsKeyword {
                     let bangToken = NextToken()
                     let isKeyword = NextToken()
                     let context = if suppressStructLiteral > 0 {
@@ -540,8 +542,9 @@ open partial class Parser {
             left = BinaryExpressionSyntax(syntaxTree, left, operatorToken, right)
         }
         if parentPrecedence == 0 {
-            while Current.Kind == SyntaxKind.IdentifierToken && Current.Text == "with" && Peek(1).Kind == SyntaxKind
-                .OpenBraceToken {
+            while Current.Kind == SyntaxKind.IdentifierToken &&
+                Current.Text == "with" &&
+                Peek(1).Kind == SyntaxKind.OpenBraceToken {
                 let withToken = MatchToken(SyntaxKind.IdentifierToken)
                 let openBrace = MatchToken(SyntaxKind.OpenBraceToken)
                 let initializers = ParseFieldEqualsInitializers()
@@ -690,8 +693,8 @@ open partial class Parser {
                 // so reaching here always means an expression context.
                 return ParseThrowExpression()
             }
-            case SyntaxKind.IdentifierToken when Current.Text == "stackalloc" && Peek(1).Kind == SyntaxKind
-                .OpenSquareBracketToken {
+            case SyntaxKind.IdentifierToken when Current.Text == "stackalloc" &&
+                Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
                 // ADR-0124 / issues #1024, #1057: `stackalloc [n]T` is a
                 // stack-allocation expression in G#-style array grammar (the
                 // bracketed count first, then the element type). `stackalloc`
@@ -701,8 +704,8 @@ open partial class Parser {
                 // plain identifier.
                 return ParsePostfixChain(ParseStackAllocExpression())
             }
-            case SyntaxKind.IdentifierToken when Current.Text == "base" && Peek(1).Kind == SyntaxKind
-                .OpenSquareBracketToken {
+            case SyntaxKind.IdentifierToken when Current.Text == "base" &&
+                Peek(1).Kind == SyntaxKind.OpenSquareBracketToken {
                 // ADR-0091 / issue #757: explicit-base interface call
                 // `base[IFoo].M(args)`. `base` is recognized as a contextual
                 // keyword only when followed by `[`; every other position
@@ -804,9 +807,9 @@ open partial class Parser {
                     current is NameExpressionSyntax{IdentifierToken: {Text: "base"}} baseName &&
                     Current.Kind == SyntaxKind.IdentifierToken &&
                     (
-                    Peek(1).Kind == SyntaxKind.OpenParenthesisToken ||
-                        (Peek(1).Kind == SyntaxKind.OpenSquareBracketToken && LooksLikeGenericCallSite(1))
-                ) {
+                        Peek(1).Kind == SyntaxKind.OpenParenthesisToken ||
+                            (Peek(1).Kind == SyntaxKind.OpenSquareBracketToken && LooksLikeGenericCallSite(1))
+                    ) {
                     let baseCall = cast[CallExpressionSyntax](
                         (
                             if Peek(1).Kind == SyntaxKind.OpenParenthesisToken {
@@ -869,10 +872,11 @@ open partial class Parser {
             } else if (
                 Current.Kind == SyntaxKind.OpenParenthesisToken ||
                     (
-                    Current.Kind == SyntaxKind.QuestionToken && Peek(1).Kind == SyntaxKind.OpenParenthesisToken &&
-                        Current.Position == current.Span.End &&
-                        Peek(1).Position == Current.Span.End
-                )
+                        Current.Kind == SyntaxKind.QuestionToken &&
+                            Peek(1).Kind == SyntaxKind.OpenParenthesisToken &&
+                            Current.Position == current.Span.End &&
+                            Peek(1).Position == Current.Span.End
+                    )
             ) &&
                 !IsCurrentOnNewLineAfter(current) {
                 if stopBeforeIndirectInvocation {
@@ -1017,12 +1021,12 @@ open partial class Parser {
             }
             if token.Kind != SyntaxKind.NumberToken || string.IsNullOrEmpty(text) ||
                 (
-                if includesDot {
-                    text[0] != '.'
-                } else {
-                    text[0] == '.'
-                }
-            ) {
+                    if includesDot {
+                        text[0] != '.'
+                    } else {
+                        text[0] == '.'
+                    }
+                ) {
                 return false
             }
             for var i = digitStart; i < text.Length; i++ {

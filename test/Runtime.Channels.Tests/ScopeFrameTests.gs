@@ -200,7 +200,8 @@ open class ScopeFrameTests {
     }
 
     shared {
-        private func Spawn(frame ScopeFrame, body() -> ValueTask) -> ScopeFrameTests.DelegateWorkItem(frame, body)
+        private func Spawn(frame ScopeFrame, body() -> ValueTask) -> ScopeFrameTests
+            .DelegateWorkItem(frame, body)
             .Start()
     }
 }

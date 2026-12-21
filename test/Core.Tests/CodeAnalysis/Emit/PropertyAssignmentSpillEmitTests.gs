@@ -245,7 +245,7 @@ Console.WriteLine(box.raw[0])
     }
 
     shared {
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .ReplaceLineEndings(Environment.NewLine)
             .TrimEnd(Environment.NewLine.ToCharArray())
             .Split(Environment.NewLine)

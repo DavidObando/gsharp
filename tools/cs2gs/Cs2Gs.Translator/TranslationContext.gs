@@ -77,7 +77,8 @@ class TranslationContext {
     internal prop HasNonstandardSemanticModel bool -> this.specialModelDomain != nil
     internal prop SuppliedNonstandardModel SemanticModel? -> this.specialModelDomain?.Model
     // Output ownership must outlive contexts without retaining compilations or model domains.
-    internal prop DeclarationIdentity object -> SourceOwnershipByCompilation.GetOrCreateValue(this.Compilation)
+    internal prop DeclarationIdentity object -> SourceOwnershipByCompilation
+        .GetOrCreateValue(this.Compilation)
         .Declarations
 
     // Special supplied models cannot share facts derived from normal binding.
@@ -306,7 +307,8 @@ class TranslationContext {
                     default(CSharpCompilation?)
                 }
             ) ??
-                this.SourceOwners(false).UniqueTreeOwner(tree) ?? this.SourceOwners(true).UniqueTreeOwner(tree) ??
+                this.SourceOwners(false).UniqueTreeOwner(tree) ??
+                this.SourceOwners(true).UniqueTreeOwner(tree) ??
                 throw InvalidOperationException("A source tree requires an explicit compilation owner.")
         }
         let key(Owner Compilation, Tree SyntaxTree) = (ownerCompilation, tree)
@@ -363,12 +365,15 @@ class TranslationContext {
         }
         return if owner == nil ||
             (
-            !owner.ContainsSyntaxTree(tree) &&
-                !(
-                this.SuppliedNonstandardModel is {} supplied && object.ReferenceEquals(supplied.Compilation, owner) &&
-                    object.ReferenceEquals(supplied.SyntaxTree, tree)
-            )
-        ) {
+                !owner.ContainsSyntaxTree(tree) &&
+                    !(
+                        this.SuppliedNonstandardModel is {} supplied && object.ReferenceEquals(
+                            supplied.Compilation,
+                            owner
+                        ) &&
+                            object.ReferenceEquals(supplied.SyntaxTree, tree)
+                    )
+            ) {
             nil
         } else {
             this.UseSemanticModelFor(tree, owner)
@@ -1219,10 +1224,11 @@ class TranslationContext {
                 if object.ReferenceEquals(root, overlay.Original.Body) {
                     return Enumerable.Empty[SyntaxNode]()
                 }
-                return root.DescendantNodes(
-                    (node SyntaxNode) -> !object.ReferenceEquals(node, overlay.Original.Body) &&
-                        (object.ReferenceEquals(node, root) || descendIntoChildren(node))
-                )
+                return root
+                    .DescendantNodes(
+                        (node SyntaxNode) -> !object.ReferenceEquals(node, overlay.Original.Body) &&
+                            (object.ReferenceEquals(node, root) || descendIntoChildren(node))
+                    )
                     .Where((node SyntaxNode) -> !object.ReferenceEquals(node, overlay.Original.Body))
             }
             return root.DescendantNodes(

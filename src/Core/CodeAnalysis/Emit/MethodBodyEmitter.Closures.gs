@@ -169,9 +169,9 @@ internal partial class MethodBodyEmitter {
                 ) &&
                     targetIsNaturalShape &&
                     this
-                    .outer
-                    .memberRefs
-                    .TryGetSymbolicAsyncDelegateShape(literal.FunctionType, planKey, out var asyncFn) {
+                        .outer
+                        .memberRefs
+                        .TryGetSymbolicAsyncDelegateShape(literal.FunctionType, planKey, out var asyncFn) {
                     this.EmitFunctionLiteral(
                         literal,
                         overrideDelegateType: nil,
@@ -255,12 +255,12 @@ internal partial class MethodBodyEmitter {
         }
         let ctorRef = symbolicTargetCtorRef ??
             (
-            if constructSymbolicNaturalShape {
-                this.ResolveFunctionDelegateCtorRef(sourceFn)
-            } else {
-                EntityHandle(this.outer.memberRefs.GetDelegateCtorReference(targetDelegateType))
-            }
-        )
+                if constructSymbolicNaturalShape {
+                    this.ResolveFunctionDelegateCtorRef(sourceFn)
+                } else {
+                    EntityHandle(this.outer.memberRefs.GetDelegateCtorReference(targetDelegateType))
+                }
+            )
         this.EmitNullGuardedDelegateToDelegateAdaptation(source, invokeRef, ctorRef)
     }
 
@@ -429,11 +429,11 @@ internal partial class MethodBodyEmitter {
             let useCachedField = literal.CapturedVariables.IsEmpty &&
                 closure.CachedDelegateField is {Type: DelegateTypeSymbol} cachedField &&
                 this.TryResolveCachedDelegateFieldToken(
-                constructedClosure,
-                closureIsGeneric,
-                cachedField,
-                out cachedFieldToken
-            )
+                    constructedClosure,
+                    closureIsGeneric,
+                    cachedField,
+                    out cachedFieldToken
+                )
             if useCachedField {
                 hitLabel = this.il.DefineLabel()
                 this.il.OpCode(ILOpCode.Ldsfld)
@@ -508,11 +508,11 @@ internal partial class MethodBodyEmitter {
             .outer
             .userTokens
             .ResolveFunctionLiteralFtnToken(
-            targetFunction,
-            literal.CanonicalAdapterMethodTypeArguments,
-            isCanonicalized: literal.CanonicalAdapterKey != nil,
-            out var staticHostDeclaringHandle
-        )
+                targetFunction,
+                literal.CanonicalAdapterMethodTypeArguments,
+                isCanonicalized: literal.CanonicalAdapterKey != nil,
+                out var staticHostDeclaringHandle
+            )
         if literal.ClosedFirstArgument is {} closedReceiver {
             this.EmitClosedStaticMethodGroup(
                 closedReceiver,
@@ -943,17 +943,17 @@ internal partial class MethodBodyEmitter {
             let useCachedField = literal.CapturedVariables.IsEmpty &&
                 closure.CachedDelegateField is {} cachedField &&
                 this.CachedDelegateMatchesTarget(
-                literal,
-                cachedField.Type,
-                overrideDelegateType,
-                symbolicDelegateCtorRef
-            ) &&
+                    literal,
+                    cachedField.Type,
+                    overrideDelegateType,
+                    symbolicDelegateCtorRef
+                ) &&
                 this.TryResolveCachedDelegateFieldToken(
-                constructedClosure,
-                closureIsGeneric,
-                cachedField,
-                out cachedFieldToken
-            )
+                    constructedClosure,
+                    closureIsGeneric,
+                    cachedField,
+                    out cachedFieldToken
+                )
             if useCachedField {
                 hitLabel = this.il.DefineLabel()
                 this.il.OpCode(ILOpCode.Ldsfld)
@@ -1042,11 +1042,11 @@ internal partial class MethodBodyEmitter {
             .outer
             .userTokens
             .ResolveFunctionLiteralFtnToken(
-            targetFunction,
-            literal.CanonicalAdapterMethodTypeArguments,
-            isCanonicalized: literal.CanonicalAdapterKey != nil,
-            out var staticHostDeclaringHandle
-        )
+                targetFunction,
+                literal.CanonicalAdapterMethodTypeArguments,
+                isCanonicalized: literal.CanonicalAdapterKey != nil,
+                out var staticHostDeclaringHandle
+            )
         let resolvedDelegateTypeHandle EntityHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
             explicitDelegateTypeHandle
         } else if overrideDelegateType == nil && this.FunctionTypeRequiresSymbolicDelegate(literal.FunctionType) {
@@ -1095,10 +1095,10 @@ internal partial class MethodBodyEmitter {
                     .outer
                     .memberRefs
                     .GetMethodEntityHandle(
-                    staticMethod,
-                    literal.RuntimeInternStaticMethodTypeArguments,
-                    normalizedStaticOwner
-                )
+                        staticMethod,
+                        literal.RuntimeInternStaticMethodTypeArguments,
+                        normalizedStaticOwner
+                    )
                 this.EmitMethodInfoLiteral(staticMethod, normalizedStaticOwner, staticMethodRef)
             } else {
                 this.il.OpCode(ILOpCode.Ldnull)
@@ -1206,12 +1206,12 @@ internal partial class MethodBodyEmitter {
     private func EmitClrMethodGroup(methodGroup BoundClrMethodGroupExpression) {
         let method = methodGroup.ResolvedMethod ??
             throw InvalidOperationException(
-            "CLR method group '${methodGroup.MethodName}' reached emit without overload resolution."
-        )
+                "CLR method group '${methodGroup.MethodName}' reached emit without overload resolution."
+            )
         let delegateTypeSymbol = methodGroup.DelegateType ??
             throw InvalidOperationException(
-            "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
-        )
+                "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
+            )
         let bareDelegateTypeSymbol = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(delegateTypeSymbol) ??
             delegateTypeSymbol
         if bareDelegateTypeSymbol is FunctionPointerTypeSymbol {

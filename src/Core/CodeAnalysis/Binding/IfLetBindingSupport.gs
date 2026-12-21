@@ -157,12 +157,12 @@ internal shared class IfLetBindingSupport {
             }
             let errorVarType = declaredUnderlying ??
                 (
-                if TypeSymbol.ContainsNeverType(initializerType) {
-                    TypeSymbol.Error
-                } else {
-                    initializerType
-                }
-            )
+                    if TypeSymbol.ContainsNeverType(initializerType) {
+                        TypeSymbol.Error
+                    } else {
+                        initializerType
+                    }
+                )
             let errorVar = declareLocal(binding.Identifier, true, errorVarType)
             return BoundIfLetBinding(errorVar, nil, initializerExpr)
         }
@@ -373,11 +373,11 @@ internal shared class IfLetBindingSupport {
                 for child in source.GetChildren() {
                     if child is SyntaxToken token &&
                         (
-                        token.Kind == SyntaxKind.EqualsToken || SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
-                            token.Kind,
-                            out _
-                        )
-                    ) {
+                            token.Kind == SyntaxKind.EqualsToken || SyntaxFacts.TryGetCompoundAssignmentBaseOperator(
+                                token.Kind,
+                                out _
+                            )
+                        ) {
                         isAssignment = true
                     } else if child is ExpressionSyntax operand {
                         nextSource = operand
@@ -462,7 +462,8 @@ internal shared class IfLetBindingSupport {
                     while left.ImplicitConversionOperand is BoundExpression originalLeft {
                         left = originalLeft
                     }
-                    if BoundBinaryOperator.Bind(SyntaxKind.QuestionQuestionToken, left.Type, TypeSymbol.Bool)
+                    if BoundBinaryOperator
+                        .Bind(SyntaxKind.QuestionQuestionToken, left.Type, TypeSymbol.Bool)
                         ?.Type != TypeSymbol.Bool {
                         return false
                     }

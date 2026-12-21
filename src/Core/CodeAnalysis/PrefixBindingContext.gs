@@ -934,9 +934,9 @@ internal shared class PrefixBindingContext {
         for child in syntax.GetChildren() {
             if child is not SyntaxToken &&
                 (
-                cut.ContainsProvisional(child.Location) ||
-                    StatementUsesProvisionalCore(cut, syntax.SyntaxTree, child.Span, skipSubtree: nil)
-            ) {
+                    cut.ContainsProvisional(child.Location) ||
+                        StatementUsesProvisionalCore(cut, syntax.SyntaxTree, child.Span, skipSubtree: nil)
+                ) {
                 return true
             }
         }
@@ -1065,20 +1065,20 @@ internal shared class PrefixBindingContext {
                 fixedCallSpan
             ) ||
                 (
-                cut.LaterOverloadsPossible &&
-                    HeaderContainsUnproven(cut, currentStatement, currentStatement, inExpression, span, skipSubtree)
-            ) ||
+                    cut.LaterOverloadsPossible &&
+                        HeaderContainsUnproven(cut, currentStatement, currentStatement, inExpression, span, skipSubtree)
+                ) ||
                 HeaderUsesProvisionalName(
-                cut,
-                tree,
-                currentStatement,
-                4,
-                HashSet[object](ReferenceEqualityComparer.Instance),
-                skipSubtree,
-                span,
-                excludeCallLambdas,
-                fixedCallSpan
-            ) {
+                    cut,
+                    tree,
+                    currentStatement,
+                    4,
+                    HashSet[object](ReferenceEqualityComparer.Instance),
+                    skipSubtree,
+                    span,
+                    excludeCallLambdas,
+                    fixedCallSpan
+                ) {
                 return true
             }
         }
@@ -1118,13 +1118,13 @@ internal shared class PrefixBindingContext {
                     fixedCallSpan: enclosingFixedSpan
                 ) ||
                     StatementUsesProvisionalCore(
-                    cut,
-                    tree,
-                    enclosingCall.Span,
-                    skipSubtree: lambda,
-                    excludeCallLambdas: true,
-                    fixedCallSpan: enclosingFixedSpan
-                )
+                        cut,
+                        tree,
+                        enclosingCall.Span,
+                        skipSubtree: lambda,
+                        excludeCallLambdas: true,
+                        fixedCallSpan: enclosingFixedSpan
+                    )
             }
             if EnclosingAssignmentWithTarget(tree, lambda) is {} assignment {
                 return StatementUsesProvisionalCore(
@@ -1409,14 +1409,20 @@ internal shared class PrefixBindingContext {
         }
         if parent is IfExpressionSyntax ifExpr &&
             (
-            object.ReferenceEquals(ifExpr.ThenBlock, current) || object.ReferenceEquals(ifExpr.ElseExpression, current)
-        ) {
+                object.ReferenceEquals(ifExpr.ThenBlock, current) || object.ReferenceEquals(
+                    ifExpr.ElseExpression,
+                    current
+                )
+            ) {
             return parent
         }
         if parent is IfLetExpressionSyntax ifLet &&
             (
-            object.ReferenceEquals(ifLet.ThenBlock, current) || object.ReferenceEquals(ifLet.ElseExpression, current)
-        ) {
+                object.ReferenceEquals(ifLet.ThenBlock, current) || object.ReferenceEquals(
+                    ifLet.ElseExpression,
+                    current
+                )
+            ) {
             return parent
         }
         if parent is SwitchExpressionArmSyntax arm && object.ReferenceEquals(arm.Result, current) {
@@ -1445,22 +1451,31 @@ internal shared class PrefixBindingContext {
             }
             if (parent is IndexAssignmentExpressionSyntax idx && object.ReferenceEquals(idx.Value, current)) ||
                 (
-                parent is MemberIndexAssignmentExpressionSyntax memIdx && object.ReferenceEquals(memIdx.Value, current)
-            ) ||
+                    parent is MemberIndexAssignmentExpressionSyntax memIdx && object.ReferenceEquals(
+                        memIdx.Value,
+                        current
+                    )
+                ) ||
                 (parent is FieldAssignmentExpressionSyntax fld && object.ReferenceEquals(fld.Value, current)) ||
                 (
-                parent is MemberFieldAssignmentExpressionSyntax memFld && object.ReferenceEquals(memFld.Value, current)
-            ) ||
+                    parent is MemberFieldAssignmentExpressionSyntax memFld && object.ReferenceEquals(
+                        memFld.Value,
+                        current
+                    )
+                ) ||
                 (parent is AssignmentExpressionSyntax assign && object.ReferenceEquals(assign.Expression, current)) ||
                 (
-                parent is NullCoalescingAssignmentExpressionSyntax nullAssign && object.ReferenceEquals(
-                    nullAssign.Value,
-                    current
-                )
-            ) ||
+                    parent is NullCoalescingAssignmentExpressionSyntax nullAssign && object.ReferenceEquals(
+                        nullAssign.Value,
+                        current
+                    )
+                ) ||
                 (
-                parent is EventSubscriptionExpressionSyntax eventSub && object.ReferenceEquals(eventSub.Value, current)
-            ) {
+                    parent is EventSubscriptionExpressionSyntax eventSub && object.ReferenceEquals(
+                        eventSub.Value,
+                        current
+                    )
+                ) {
                 return parent
             }
             if parent is PropertyInitializerSyntax propInit && object.ReferenceEquals(propInit.Value, current) &&
@@ -2232,14 +2247,14 @@ internal shared class PrefixBindingContext {
         // and can drive use-site diagnostics (`GS0204`) (#6247).
         if statement is VariableDeclarationSyntax varDeclStmt &&
             !AnnotationsAreIndependent(
-            varDeclStmt.Annotations,
-            context.TypeParameters,
-            nil,
-            context.EnclosingType,
-            context.PackageName,
-            context.Index,
-            depth - 1
-        ) {
+                varDeclStmt.Annotations,
+                context.TypeParameters,
+                nil,
+                context.EnclosingType,
+                context.PackageName,
+                context.Index,
+                depth - 1
+            ) {
             return false
         }
         // Implicit disposal lookup (`Dispose` / `DisposeAsync`) walks the resource type's declared
@@ -3002,13 +3017,8 @@ internal shared class PrefixBindingContext {
                 ) {
                     return LaterTypeShape.Dependent
                 }
-                if arm.Guard is {} armGuard && ResolveExpressionShape(
-                    armGuard,
-                    statement,
-                    context,
-                    depth,
-                    visited
-                ).Kind ==
+                if arm.Guard is {} armGuard &&
+                    ResolveExpressionShape(armGuard, statement, context, depth, visited).Kind ==
                 LaterTypeKind.Dependent {
                     return LaterTypeShape.Dependent
                 }
@@ -3198,14 +3208,14 @@ internal shared class PrefixBindingContext {
                 preferTypeNames
             ) &&
                 PatternIsIndependent(
-                binPattern.Right,
-                statement,
-                context,
-                depth,
-                visited,
-                requireKeywordTypes,
-                preferTypeNames
-            )
+                    binPattern.Right,
+                    statement,
+                    context,
+                    depth,
+                    visited,
+                    requireKeywordTypes,
+                    preferTypeNames
+                )
         }
         if pattern is ParenthesizedPatternSyntax parenPattern {
             return PatternIsIndependent(
@@ -3710,13 +3720,13 @@ internal shared class PrefixBindingContext {
         if rightPart is NameExpressionSyntax memberName {
             if receiverShape.Kind == LaterTypeKind.SourceStruct &&
                 FlowNarrowsSubjectToNonKeyword(
-                memberName.IdentifierToken.ValueText,
-                statement,
-                memberName.Span.Start,
-                context,
-                depth,
-                visited
-            ) {
+                    memberName.IdentifierToken.ValueText,
+                    statement,
+                    memberName.Span.Start,
+                    context,
+                    depth,
+                    visited
+                ) {
                 return LaterTypeShape.Dependent
             }
             return ResolveSingleMember(
@@ -3945,14 +3955,14 @@ internal shared class PrefixBindingContext {
                         for accessor in propDecl.Accessors {
                             if context.ActiveCode.IsActive(accessor) &&
                                 !AnnotationsAreIndependent(
-                                accessor.Annotations,
-                                partTypeParams,
-                                typeArgMap,
-                                part,
-                                declPkg,
-                                context.Index,
-                                depth - 1
-                            ) {
+                                    accessor.Annotations,
+                                    partTypeParams,
+                                    typeArgMap,
+                                    part,
+                                    declPkg,
+                                    context.Index,
+                                    depth - 1
+                                ) {
                                 return MemberLookupOutcome.Found
                             }
                         }
@@ -4158,9 +4168,9 @@ internal shared class PrefixBindingContext {
         let compoundName = OperatorNames.TryGetCompoundAssignmentName(opKind)
         if compoundName != nil &&
             (
-            index.UnsafeOperatorNames.Contains(compoundName) ||
-                (targetIsSourceStruct && index.AllOperatorNames.Contains(compoundName))
-        ) {
+                index.UnsafeOperatorNames.Contains(compoundName) ||
+                    (targetIsSourceStruct && index.AllOperatorNames.Contains(compoundName))
+            ) {
             return true
         }
         let binaryKind = TryGetCompoundFallbackBinaryKind(opKind)
@@ -4168,9 +4178,9 @@ internal shared class PrefixBindingContext {
             let binaryName = OperatorNames.TryGetBinaryName(binaryKind)
             if binaryName != nil &&
                 (
-                index.UnsafeOperatorNames.Contains(binaryName) ||
-                    (targetIsSourceStruct && index.AllOperatorNames.Contains(binaryName))
-            ) {
+                    index.UnsafeOperatorNames.Contains(binaryName) ||
+                        (targetIsSourceStruct && index.AllOperatorNames.Contains(binaryName))
+                ) {
                 return true
             }
         }
@@ -4212,12 +4222,12 @@ internal shared class PrefixBindingContext {
         if name == "this" &&
             context.EnclosingThisType is {} thisType &&
             TypeHasUnprovedMethodAnnotations(
-            thisType,
-            nil,
-            context,
-            depth - 1,
-            HashSet[object](ReferenceEqualityComparer.Instance)
-        ) {
+                thisType,
+                nil,
+                context,
+                depth - 1,
+                HashSet[object](ReferenceEqualityComparer.Instance)
+            ) {
             return true
         }
         if CurrentHeaderNarrowsBeforePosition(statement, name, readPosition, context, depth - 1) {
@@ -5114,18 +5124,18 @@ internal shared class PrefixBindingContext {
         }
         if node is BinaryExpressionSyntax binary &&
             (
-            binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
-                binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
-        ) &&
+                binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                    binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
+            ) &&
             MentionsName(binary, name, activeCode) {
             return true
         }
         if node is UnaryExpressionSyntax unary &&
             (
-            unary.OperatorToken.Kind == SyntaxKind.BangToken ||
-                unary.OperatorToken.Kind == SyntaxKind.BangBangToken ||
-                unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
-        ) &&
+                unary.OperatorToken.Kind == SyntaxKind.BangToken ||
+                    unary.OperatorToken.Kind == SyntaxKind.BangBangToken ||
+                    unary.OperatorToken.Kind == SyntaxKind.AmpersandToken
+            ) &&
             MentionsName(unary, name, activeCode) {
             return true
         }
@@ -5305,15 +5315,16 @@ internal shared class PrefixBindingContext {
             ) {
                 return false
             }
-            if parameter.Type is not{} type || ResolveTypeClause(
-                type,
-                context.TypeParameters,
-                nil,
-                context.EnclosingType,
-                context.PackageName,
-                context.Index,
-                depth
-            ).Kind != LaterTypeKind.Keyword {
+            if parameter.Type is not{} type ||
+                ResolveTypeClause(
+                    type,
+                    context.TypeParameters,
+                    nil,
+                    context.EnclosingType,
+                    context.PackageName,
+                    context.Index,
+                    depth
+                ).Kind != LaterTypeKind.Keyword {
                 return false
             }
             if parameter.DefaultValue is {} defaultValue &&
@@ -5358,15 +5369,8 @@ internal shared class PrefixBindingContext {
                     }
                 }
             }
-            if clause.ReturnTypeClause is {} retType && ResolveTypeClause(
-                retType,
-                typeParams,
-                typeArgMap,
-                enclosingType,
-                packageName,
-                index,
-                depth - 1
-            ).Kind !=
+            if clause.ReturnTypeClause is {} retType &&
+                ResolveTypeClause(retType, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind !=
             LaterTypeKind.Keyword {
                 return LaterTypeShape.Dependent
             }
@@ -5405,15 +5409,8 @@ internal shared class PrefixBindingContext {
             }
         }
         if clause.IsSequence {
-            return if clause.SequenceElementType is {} seqElem && ResolveTypeClause(
-                seqElem,
-                typeParams,
-                typeArgMap,
-                enclosingType,
-                packageName,
-                index,
-                depth - 1
-            ).Kind ==
+            return if clause.SequenceElementType is {} seqElem &&
+                ResolveTypeClause(seqElem, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
             LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
@@ -5421,15 +5418,16 @@ internal shared class PrefixBindingContext {
             }
         }
         if clause.IsChannel {
-            return if clause.ChanElementType is {} chanElem && ResolveTypeClause(
-                chanElem,
-                typeParams,
-                typeArgMap,
-                enclosingType,
-                packageName,
-                index,
-                depth - 1
-            ).Kind ==
+            return if clause.ChanElementType is {} chanElem &&
+                ResolveTypeClause(
+                    chanElem,
+                    typeParams,
+                    typeArgMap,
+                    enclosingType,
+                    packageName,
+                    index,
+                    depth - 1
+                ).Kind ==
             LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
@@ -5437,15 +5435,8 @@ internal shared class PrefixBindingContext {
             }
         }
         if clause.IsPointer {
-            return if clause.PointerPointeeType is {} pointee && ResolveTypeClause(
-                pointee,
-                typeParams,
-                typeArgMap,
-                enclosingType,
-                packageName,
-                index,
-                depth - 1
-            ).Kind ==
+            return if clause.PointerPointeeType is {} pointee &&
+                ResolveTypeClause(pointee, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
             LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
@@ -5453,15 +5444,8 @@ internal shared class PrefixBindingContext {
             }
         }
         if clause.HasNestedArrayElement {
-            return if clause.ArrayElementType is {} arrElem && ResolveTypeClause(
-                arrElem,
-                typeParams,
-                typeArgMap,
-                enclosingType,
-                packageName,
-                index,
-                depth - 1
-            ).Kind ==
+            return if clause.ArrayElementType is {} arrElem &&
+                ResolveTypeClause(arrElem, typeParams, typeArgMap, enclosingType, packageName, index, depth - 1).Kind ==
             LaterTypeKind.Keyword {
                 LaterTypeShape.Keyword
             } else {
@@ -6379,16 +6363,16 @@ internal shared class PrefixBindingContext {
                 if lambdaChild.Body is BlockExpressionSyntax block {
                     if block.Expression is {} tail &&
                         HeaderContainsProvisional(
-                        cut,
-                        statement,
-                        tail,
-                        true,
-                        anyCall,
-                        report,
-                        skipSubtree,
-                        excludeCallLambdas,
-                        fixedCallSpan
-                    ) {
+                            cut,
+                            statement,
+                            tail,
+                            true,
+                            anyCall,
+                            report,
+                            skipSubtree,
+                            excludeCallLambdas,
+                            fixedCallSpan
+                        ) {
                         return true
                     }
                     let blockReturns = List[ReturnStatementSyntax]()
@@ -7413,11 +7397,11 @@ internal sealed class LaterTypeIndex {
                     param.Type is not{} paramType ||
                     !PrefixBindingContext.IsPlainKeywordTypeClause(paramType) ||
                     (
-                    param.DefaultValue is {} defaultValue && !PrefixBindingContext.IsPureConstantExpression(
-                        defaultValue,
-                        activeCode
-                    )
-                ) {
+                        param.DefaultValue is {} defaultValue && !PrefixBindingContext.IsPureConstantExpression(
+                            defaultValue,
+                            activeCode
+                        )
+                    ) {
                     return false
                 }
             }

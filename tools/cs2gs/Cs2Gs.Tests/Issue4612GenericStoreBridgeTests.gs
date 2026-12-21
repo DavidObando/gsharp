@@ -56,9 +56,9 @@ open class Issue4612GenericStoreBridgeTests {
                     .Compilation
                     .GetDiagnostics()
                     .Where(
-                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
-                        DiagnosticSeverity.Warning
-                )
+                        (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                            DiagnosticSeverity.Warning
+                    )
             )
             let tree = native.Compilation.SyntaxTrees.Single((candidate SyntaxTree) -> candidate.FilePath == "Input.cs")
             let model = native.Compilation.GetSemanticModel(tree)
@@ -180,8 +180,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         let (printed, sites) = Translate(source)
         Assert.Contains("Observe(captured)", printed)
@@ -216,8 +217,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         let (printed, sites) = Translate(source)
         Assert.Contains("IsNull[T, Marker](captured!!,", printed)
@@ -236,9 +238,9 @@ static class P {
     func SiblingTypeParameterConstraints_KeepRequiredGenericInputAssertion() {
         let source = ExplicitNullableCapture.Replace("static string IsNull<T>(T value) => (value is null).ToString();", `static string IsNull<A, B>(A value, B marker) where B : System.Collections.Generic.List<A> =>
             (value is null).ToString();`).Replace(
-            "IsNull(captured)",
-            "IsNull(captured, new System.Collections.Generic.List<T>())"
-        ).Replace("pair = (default(T), 0);", "").Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
+                "IsNull(captured)",
+                "IsNull(captured, new System.Collections.Generic.List<T>())"
+            ).Replace("pair = (default(T), 0);", "").Replace("public static string Run<T>", `public static void Main() => System.Console.Write(Run("value"));
         public static string Run<T>`)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
@@ -249,8 +251,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         let (printed, sites) = Translate(source)
         Assert.Contains("IsNull(captured!!,", printed)
@@ -302,12 +305,12 @@ static class P {
     }
     public static void Main() => Run<TYPES>("value");
 }`.Replace(
-            "OUTER",
-            outerArguments
-        ).Replace(
-            "LOCAL",
-            localArguments
-        ).Replace("MARKER", markerParameter).Replace("ARGUMENT", markerArgument).Replace("TYPES", typeArguments)
+                "OUTER",
+                outerArguments
+            ).Replace(
+                "LOCAL",
+                localArguments
+            ).Replace("MARKER", markerParameter).Replace("ARGUMENT", markerArgument).Replace("TYPES", typeArguments)
         let native = CSharpProjectLoader.LoadInMemory(
             [](string, string){("Probe.cs", source)},
             outputKind: OutputKind.ConsoleApplication
@@ -317,8 +320,9 @@ static class P {
                 .Compilation
                 .GetDiagnostics()
                 .Where(
-                (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning
-            )
+                    (diagnostic Diagnostic) -> diagnostic.Severity is DiagnosticSeverity.Error or
+                        DiagnosticSeverity.Warning
+                )
         )
         LiteralConstructionRuntimeParity.AssertMatches(
             source,
@@ -379,18 +383,17 @@ static class P {
         Assert.NotEmpty(sites)
         Assert.All(sites, (site TranslationDiagnostic) -> Assert.Equal(TranslationSeverity.Warning, site.Severity))
         Assert.Equal(4, sites.Count)
-        let dependent = ExplicitNullableCapture.Replace(
-            "static string IsNull<T>(T value) => (value is null).ToString();",
-            "static T Identity<T>(T value) => value;"
-        )
+        let dependent = ExplicitNullableCapture
+            .Replace(
+                "static string IsNull<T>(T value) => (value is null).ToString();",
+                "static T Identity<T>(T value) => value;"
+            )
             .Replace("IsNull(captured)", "(Identity(captured) is null).ToString()")
         let (dependentPrinted, dependentSites) = Translate(dependent)
         Assert.Contains("Identity(captured!!)", dependentPrinted)
         Assert.Contains("result-depends-on-slot=yes", Assert.Single(dependentSites).Message)
-        let fixedByOtherInput = ExplicitNullableCapture.Replace(
-            "IsNull<T>(T value)",
-            "IsNull<T>(T value, System.Collections.Generic.List<T> fixedValues)"
-        )
+        let fixedByOtherInput = ExplicitNullableCapture
+            .Replace("IsNull<T>(T value)", "IsNull<T>(T value, System.Collections.Generic.List<T> fixedValues)")
             .Replace("IsNull(captured)", "IsNull(captured, new System.Collections.Generic.List<T>())")
         let (fixedPrinted, fixedSites) = Translate(fixedByOtherInput)
         Assert.Contains("IsNull(captured!!,", fixedPrinted)
@@ -2561,8 +2564,9 @@ public class Box<T> where T : class
                     0,
                     site.Message!!.IndexOf(" | target=", StringComparison.Ordinal)
                 ) +
-                    site.Message!!.Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
-                    .Split(" (")[0]
+                    site.Message!!
+                        .Substring(site.Message!!.IndexOf(" | slot-type=", StringComparison.Ordinal))
+                        .Split(" (")[0]
             )
         )
     }
@@ -2705,7 +2709,7 @@ public static class C
     }
 }`)
         let (printed, sites) = Translate(source, nullableContext: NullableContextOptions.Enable)
-        let reported[]string = []string{
+        let reported []string = []string{
             "argument",
             "expanded",
             "array",
@@ -3244,10 +3248,8 @@ namespace Demo
 
         private func AssertStrictIl(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            let references = Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .ToArray()
             Assert.NotEmpty(references)
             for reference in references {
@@ -3257,7 +3259,7 @@ namespace Demo
             AssertProcess(ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot))
         }
 
-        private func RunOutputBytes(assembly string)[]uint8 {
+        private func RunOutputBytes(assembly string) []uint8 {
             let start = System
                 .Diagnostics
                 .ProcessStartInfo("dotnet"){
@@ -3310,8 +3312,10 @@ namespace Demo
             let sites = context
                 .Diagnostics
                 .Where(
-                (d TranslationDiagnostic) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-            )
+                    (
+                        d TranslationDiagnostic
+                    ) -> d.DiagnosticId == CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                )
                 .ToList()
             return (printed, sites)
         }

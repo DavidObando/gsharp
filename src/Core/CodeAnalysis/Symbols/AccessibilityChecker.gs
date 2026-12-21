@@ -51,9 +51,9 @@ internal shared class AccessibilityChecker {
             if accessibility == Accessibility.Private {
                 return SameDeclaringInterface(enclosingInterface, declaringInterface)
             }
-            return enclosingInterface?.SelfAndAllBaseInterfaces().Any(
-                (candidate InterfaceSymbol) -> SameDeclaringInterface(candidate, declaringInterface)
-            ) == true
+            return enclosingInterface
+                ?.SelfAndAllBaseInterfaces()
+                .Any((candidate InterfaceSymbol) -> SameDeclaringInterface(candidate, declaringInterface)) == true
         }
         let bareDeclaring = MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(declaringType)
         if bareDeclaring is {} nonNullDeclaring &&
@@ -399,11 +399,11 @@ internal shared class AccessibilityChecker {
         let rightDefinition = right.Definition
         return object.ReferenceEquals(leftDefinition, rightDefinition) ||
             (
-            leftDefinition!!.Declaration != nil && object.ReferenceEquals(
-                leftDefinition!!.Declaration,
-                rightDefinition!!.Declaration
+                leftDefinition!!.Declaration != nil && object.ReferenceEquals(
+                    leftDefinition!!.Declaration,
+                    rightDefinition!!.Declaration
+                )
             )
-        )
     }
 
     /// The class a receiver of [`type`](paramref) is statically known to
@@ -530,11 +530,11 @@ internal shared class AccessibilityChecker {
             rightDefinition.Declaration
         ) ||
             (
-            string.Equals(leftDefinition.Name, rightDefinition.Name, StringComparison.Ordinal) && string.Equals(
-                leftDefinition.PackageName,
-                rightDefinition.PackageName,
-                StringComparison.Ordinal
+                string.Equals(leftDefinition.Name, rightDefinition.Name, StringComparison.Ordinal) && string.Equals(
+                    leftDefinition.PackageName,
+                    rightDefinition.PackageName,
+                    StringComparison.Ordinal
+                )
             )
-        )
     }
 }

@@ -283,7 +283,8 @@ public static class Tool
         )
         Assert.Contains(
             toolingProject.Descendants().Where((e XElement) -> e.Name.LocalName == "PackageReference"),
-            (p XElement) -> p.Attribute(XName?("Include")!!)
+            (p XElement) -> p
+                .Attribute(XName?("Include")!!)
                 ?.Value == "Microsoft.CodeAnalysis.CSharp.Analyzer.Testing.XUnit"
         )
         let tests = Load(
@@ -448,7 +449,7 @@ public sealed class SampleAnalyzerTests
         )
 
         private func Load(
-            sources[](FileName string, Source string),
+            sources [](FileName string, Source string),
             references IReadOnlyList[MetadataReference]?
         ) LoadedCSharpProject {
             let project = CSharpProjectLoader.LoadInMemory(sources, references)
@@ -500,7 +501,7 @@ public sealed class SampleAnalyzerTests
 ` +
                     printed
             )
-            let referencePaths[]string = []string{
+            let referencePaths []string = []string{
                 typeof(GSharp.Core.CodeAnalysis.Diagnostic).Assembly.Location,
                 typeof(GSharp.CodeAnalysis.Analyzers.Testing.GSharpAnalyzerVerifier).Assembly.Location
             }

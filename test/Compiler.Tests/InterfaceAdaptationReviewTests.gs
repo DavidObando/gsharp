@@ -38,10 +38,11 @@ func Main() {
         Issue6040GenericNullableReturnDriverTests.CheckRejectedAnnotations(source, []string{"T"}, 1)
         let start = source.IndexOf("func values[T]", StringComparison.Ordinal)
         let body = source.Substring(start, source.IndexOf("func Main()", StringComparison.Ordinal) - start)
-        let supported = source.Replace(
-            body,
-            body.Replace("values[T]", "values[T struct]") + body.Replace("values[T]", "references[T class?]")
-        )
+        let supported = source
+            .Replace(
+                body,
+                body.Replace("values[T]", "values[T struct]") + body.Replace("values[T]", "references[T class?]")
+            )
             .Replace("values[string]", "references[string]")
         let dll = fixture.Compile(supported, "rich-nullable-sequence-specializations", executable: true)
         IlVerifier.Verify(dll)
@@ -1582,9 +1583,9 @@ func Bad() {
             if unscoped {
                 let constructor ConstructorInfo? = typeof(UnscopedRefAttribute).GetConstructor(Type.EmptyTypes)
                 Assert.NotNull(constructor)
-                getter.DefineParameter(0, ParameterAttributes.Retval, nil).SetCustomAttribute(
-                    CustomAttributeBuilder(constructor!!, Array.Empty[object?]())
-                )
+                getter
+                    .DefineParameter(0, ParameterAttributes.Retval, nil)
+                    .SetCustomAttribute(CustomAttributeBuilder(constructor!!, Array.Empty[object?]()))
             }
             let property = type.DefineProperty("RefValue", PropertyAttributes.None, byRefInt, Type.EmptyTypes)
             property.SetGetMethod(getter)

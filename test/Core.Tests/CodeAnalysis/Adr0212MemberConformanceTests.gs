@@ -32,10 +32,9 @@ open class Adr0212MemberConformanceTests {
         ExtensionsCompared = 0
         ExtensionGroupsCompared = 0
         RowsCompared.Clear()
-        for file in Directory.GetFiles(Path.Combine(RepositoryRoot(), "samples"), "*.gs").OrderBy(
-            (f string) -> f,
-            StringComparer.Ordinal
-        ) {
+        for file in Directory
+            .GetFiles(Path.Combine(RepositoryRoot(), "samples"), "*.gs")
+            .OrderBy((f string) -> f, StringComparer.Ordinal) {
             let tree = SyntaxTree.Parse(SourceText.From(File.ReadAllText(file), file))
             compared += CompareCompilation(Recording(Compilation(tree)), mismatches)
         }
@@ -159,18 +158,18 @@ open class Adr0212MemberConformanceTests {
                 call
             ) &&
                 (
-                model.GetReceiverTypeInfo(accessor.LeftPart).Type ??
-                    (model.GetSymbolInfo(accessor.LeftPart).Symbol as TypeParameterSymbol)
-            ) is {} receiverType {
+                    model.GetReceiverTypeInfo(accessor.LeftPart).Type ??
+                        (model.GetSymbolInfo(accessor.LeftPart).Symbol as TypeParameterSymbol)
+                ) is {} receiverType {
                 ExtensionGroupsCompared++
                 let members = model.LookupMembers(token.Span.Start, receiverType, token.ValueText)
                 if !group.All(
                     (g Symbol) -> IsExtension(g) &&
                         (
-                        g is not ImportedFunctionSymbol imported ||
-                            !imported.Method.IsGenericMethod ||
-                            imported.Method.IsGenericMethodDefinition
-                    ) &&
+                            g is not ImportedFunctionSymbol imported ||
+                                !imported.Method.IsGenericMethod ||
+                                imported.Method.IsGenericMethodDefinition
+                        ) &&
                         members.Any((m Symbol) -> Matches(m, g))
                 ) {
                     mismatches.Add(

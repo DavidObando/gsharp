@@ -114,18 +114,18 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
         }
         let offenders = []string{"test", "tools", "src"}
             .SelectMany(
-            func (d string) IEnumerable[string] {
-                return Directory.EnumerateFiles(Path.Combine(repo, d), "*.*", SearchOption.AllDirectories)
-            }
-        )
-            .Where(
-            (f string) -> (
-                f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".gs", StringComparison.Ordinal)
-            ) &&
-                !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(
-                Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar
+                func (d string) IEnumerable[string] {
+                    return Directory.EnumerateFiles(Path.Combine(repo, d), "*.*", SearchOption.AllDirectories)
+                }
             )
-        )
+            .Where(
+                (f string) -> (
+                    f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".gs", StringComparison.Ordinal)
+                ) &&
+                    !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.Contains(
+                    Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar
+                )
+            )
             .Where((f string) -> !allowed.Contains(RepoRelativeWithoutExtension(repo, f)))
             .Where((f string) -> literal.IsMatch(File.ReadAllText(f)))
             .Select((f string) -> Path.GetRelativePath(repo, f))
@@ -145,7 +145,7 @@ class Issue4861RepositoryRootMarkerTests : IDisposable {
     @Fact
     func LinkedMarker_PinsItsOwnNullableContext() {
         let repo = LocateRepoRoot()
-        let copies[]string = []string{
+        let copies []string = []string{
             Path.Combine(repo, "test", "Shared", "RepositoryRootMarker"),
             Path.Combine(repo, "src", "vs-gsharp", "test", "VsGsharp.UnitTests", "RepositoryRootMarker")
         }

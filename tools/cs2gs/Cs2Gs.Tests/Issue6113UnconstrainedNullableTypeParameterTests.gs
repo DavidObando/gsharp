@@ -949,9 +949,9 @@ public static class Probe
                 context.Diagnostics.Where(
                     (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported ||
                         (
-                        d.Severity == TranslationSeverity.Warning &&
-                            d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
-                    )
+                            d.Severity == TranslationSeverity.Warning &&
+                                d.DiagnosticId != CSharpToGSharpTranslator.GenericStoreBridgeDiagnosticId
+                        )
                 )
             )
             let printed = GSharpPrinter.Print(unit)

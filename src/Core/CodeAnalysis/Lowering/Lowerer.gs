@@ -713,19 +713,20 @@ class Lowerer : BoundTreeRewriter {
             patternImp.OpenDefinition != nil &&
             !patternImp.TypeArguments.IsDefaultOrEmpty &&
             MemberLookup.TryResolveClrPatternAsyncEnumerator(
-            patternImp.OpenDefinition,
-            out var openGetAsyncEnumerator,
-            out _,
-            out var openCurrentMember
-        ) {
+                patternImp.OpenDefinition,
+                out var openGetAsyncEnumerator,
+                out _,
+                out var openCurrentMember
+            ) {
             // ADR-0193 Phase 2: the lowered locals take the bare enumerator
             // shape; the Current read takes the merged element the binder
             // gave the loop variable (MemberLookup.TryGetAsyncEnumerableElementType).
-            enumeratorType = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                openGetAsyncEnumerator,
-                patternImp.OpenDefinition,
-                patternImp.TypeArguments
-            )
+            enumeratorType = MemberLookup
+                .GetClrOpenMethodReturnTypeSymbol(
+                    openGetAsyncEnumerator,
+                    patternImp.OpenDefinition,
+                    patternImp.TypeArguments
+                )
                 .StripToBareShape()
             currentType = if (openCurrentMember is PropertyInfo or FieldInfo) {
                 MemberLookup.GetClrMemberValueTypeSymbol(
@@ -737,7 +738,8 @@ class Lowerer : BoundTreeRewriter {
                 valueVariable.Type
             }
         } else if ConversionMetadataHelpers.IsHandleBackedType(stream.Type) {
-            enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(stream.Type, getAsyncEnumerator)
+            enumeratorType = MemberLookup
+                .GetClrMethodReturnTypeSymbol(stream.Type, getAsyncEnumerator)
                 .StripToBareShape()
             currentType = switch currentMember {
                 case property is PropertyInfo: MemberLookup.GetClrPropertyTypeSymbol(enumeratorType, property)
@@ -1402,7 +1404,8 @@ class Lowerer : BoundTreeRewriter {
             ) {
                 let getEnumerator MethodInfo? = MemberLookup.ResolveGetEnumerator(clrType, out _)
                 if getEnumerator != nil {
-                    enumeratorType = MemberLookup.GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
+                    enumeratorType = MemberLookup
+                        .GetClrMethodReturnTypeSymbol(collection.Type, getEnumerator)
                         .StripToBareShape()
                     getEnumeratorCall = BoundImportedInstanceCallExpression(
                         nil,
@@ -1498,13 +1501,13 @@ class Lowerer : BoundTreeRewriter {
             // enumerator on every loop.
             if collectionType is ImportedTypeSymbol structEnumeratorReceiver &&
                 TryBuildSymbolicStructGetEnumeratorCall(
-                collection,
-                structEnumeratorReceiver,
-                openDef,
-                typeArguments,
-                out getEnumeratorCall,
-                out enumeratorType
-            ) {
+                    collection,
+                    structEnumeratorReceiver,
+                    openDef,
+                    typeArguments,
+                    out getEnumeratorCall,
+                    out enumeratorType
+                ) {
                 return true
             }
             // Determine the IEnumerable<X> element CLR type from the open
@@ -1757,7 +1760,8 @@ class Lowerer : BoundTreeRewriter {
         /// (Span<T>.Enumerator's `Current` is `ref T`) reads as a
         /// (cref:ByRefTypeSymbol), so ADR-0056 §1 auto-dereference sees a
         /// managed pointer and inserts the load-indirect.
-        private func GetClrMemberType(member MemberInfo) TypeSymbol -> MemberLookup.GetClrMemberValueTypeSymbol(member)
+        private func GetClrMemberType(member MemberInfo) TypeSymbol -> MemberLookup
+            .GetClrMemberValueTypeSymbol(member)
             .StripToBareShape()
 
         /// Issue #737: returns `true` when control flow falling

@@ -66,12 +66,12 @@ internal shared class NormalizedIlDump {
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType +
             (
-            if isRequired {
-                " modreq("
-            } else {
-                " modopt("
-            }
-        ) +
+                if isRequired {
+                    " modreq("
+                } else {
+                    " modopt("
+                }
+            ) +
             modifier +
             ")"
 
@@ -101,7 +101,8 @@ internal shared class NormalizedIlDump {
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> metadataReader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
     }
 
     private let OpCodesByValue Dictionary[int16, OpCode] = typeof(OpCodes)
@@ -212,7 +213,7 @@ internal shared class NormalizedIlDump {
         }
     }
 
-    private func ReadInstructions(il[]?uint8, reader MetadataReader, provider NameTypeProvider) IEnumerable[string] {
+    private func ReadInstructions(il []?uint8, reader MetadataReader, provider NameTypeProvider) IEnumerable[string] {
         let lines = List[string]()
         var offset = 0
         while offset < il!!.Length {
@@ -308,10 +309,10 @@ internal shared class NormalizedIlDump {
             let literal = SafeDecode(() -> reader.GetUserString(MetadataTokens.UserStringHandle(token)), "<bad-string>")
             return "\"" +
                 literal
-                .Replace("\\", "\\\\", StringComparison.Ordinal)
-                .Replace("\"", "\\\"", StringComparison.Ordinal)
-                .Replace("\n", "\\n", StringComparison.Ordinal)
-                .Replace("\r", "\\r", StringComparison.Ordinal) +
+                    .Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("\"", "\\\"", StringComparison.Ordinal)
+                    .Replace("\n", "\\n", StringComparison.Ordinal)
+                    .Replace("\r", "\\r", StringComparison.Ordinal) +
                 "\""
         }
         return RenderHandle(reader, provider, MetadataTokens.EntityHandle(token))

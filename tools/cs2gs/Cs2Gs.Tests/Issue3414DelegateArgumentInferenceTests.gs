@@ -284,22 +284,22 @@ public sealed class Diagnostic
 {
 }`
 
-        private func Translate(sources ...(Path string, Source string))[]string {
+        private func Translate(sources ...(Path string, Source string)) []string {
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
             return project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let translated = CSharpToGSharpTranslator().TranslateDocument(document, context)
-                    Assert.DoesNotContain(
-                        context.Diagnostics,
-                        (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
-                    )
-                    return GSharpPrinter.Print(translated)
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let translated = CSharpToGSharpTranslator().TranslateDocument(document, context)
+                        Assert.DoesNotContain(
+                            context.Diagnostics,
+                            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+                        )
+                        return GSharpPrinter.Print(translated)
+                    }
+                )
                 .ToArray()
         }
 

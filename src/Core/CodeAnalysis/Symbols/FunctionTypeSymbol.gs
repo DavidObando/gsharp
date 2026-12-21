@@ -87,9 +87,9 @@ class FunctionTypeSymbol : TypeSymbol {
             let supplied = source.Parameters[i]
             if target.HasExplicitDefaultValue != supplied.HasExplicitDefaultValue ||
                 (
-                target.HasExplicitDefaultValue &&
-                    !DefaultValuesEqual(target.ExplicitDefaultValue, supplied.ExplicitDefaultValue)
-            ) {
+                    target.HasExplicitDefaultValue &&
+                        !DefaultValuesEqual(target.ExplicitDefaultValue, supplied.ExplicitDefaultValue)
+                ) {
                 return false
             }
         }

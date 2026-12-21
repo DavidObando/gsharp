@@ -539,11 +539,11 @@ partial class SemanticModel {
         if sourceType is StructSymbol owner {
             if read is BoundPropertyAccessExpression{Receiver: nil, Property: {IsStatic: true}} property &&
                 TypeMemberModel.TryGetStaticPropertyIncludingInherited(
-                owner,
-                name,
-                out var expectedProperty,
-                out var propertyOwner
-            ) {
+                    owner,
+                    name,
+                    out var expectedProperty,
+                    out var propertyOwner
+                ) {
                 return object.ReferenceEquals(property.Property, expectedProperty) && object.ReferenceEquals(
                     property.StructType,
                     propertyOwner
@@ -587,9 +587,9 @@ partial class SemanticModel {
                     interfaceOwner
                 )
             }
-            if !TypeMemberModel.GetMethods(sourceType, name, MemberQuery.InheritedStatic(MemberKinds.Method)).Any(
-                (candidate FunctionSymbol) -> object.ReferenceEquals(candidate, call.Function)
-            ) {
+            if !TypeMemberModel
+                .GetMethods(sourceType, name, MemberQuery.InheritedStatic(MemberKinds.Method))
+                .Any((candidate FunctionSymbol) -> object.ReferenceEquals(candidate, call.Function)) {
                 return false
             }
             let declaredOwner = call.Function.StaticOwnerType ?? call.Function.ContainingType
@@ -603,12 +603,14 @@ partial class SemanticModel {
             }
             if sourceType is InterfaceSymbol contract {
                 let selectedOwner = call.StaticGenericInterfaceOwnerType ?? declaredOwner
-                return contract.SelfAndAllBaseInterfaces().Any(
-                    (candidate InterfaceSymbol) -> object.ReferenceEquals(candidate, selectedOwner) &&
-                        TypeMemberModel.GetMethods(candidate, name, MemberQuery.Static(MemberKinds.Method)).Any(
-                        (method FunctionSymbol) -> object.ReferenceEquals(method, call.Function)
+                return contract
+                    .SelfAndAllBaseInterfaces()
+                    .Any(
+                        (candidate InterfaceSymbol) -> object.ReferenceEquals(candidate, selectedOwner) &&
+                            TypeMemberModel
+                                .GetMethods(candidate, name, MemberQuery.Static(MemberKinds.Method))
+                                .Any((method FunctionSymbol) -> object.ReferenceEquals(method, call.Function))
                     )
-                )
             }
         }
         let effectiveType = if sourceType is StructSymbol inherited &&
@@ -694,12 +696,10 @@ partial class SemanticModel {
                 TryGetStaticGetterProperty(contract, name, out var selectedProperty, out _) {
                 return object.ReferenceEquals(selectedProperty!!.GetterSymbol, selected)
             }
-            return member is CallExpressionSyntax && TypeMemberModel.GetMethods(
-                contract,
-                name,
-                MemberQuery.Static(MemberKinds.Method)
-            )
-                .Any((candidate FunctionSymbol) -> object.ReferenceEquals(candidate, selected))
+            return member is CallExpressionSyntax &&
+                TypeMemberModel
+                    .GetMethods(contract, name, MemberQuery.Static(MemberKinds.Method))
+                    .Any((candidate FunctionSymbol) -> object.ReferenceEquals(candidate, selected))
         }
         if call.ClrMethod is {} imported && object.ReferenceEquals(call.ConstrainedInterfaceType, owner) &&
             imported.IsStatic {
@@ -808,9 +808,9 @@ partial class SemanticModel {
         const sourceCapturePrefix = "$$slice_src"
         if !block.Statements.IsDefaultOrEmpty &&
             block.Statements[0] is BoundVariableDeclaration{
-            Variable: LocalVariableSymbol{DeclaringSyntax: nil, IsReadOnly: true} capture,
-            Initializer: {} target
-        } &&
+                Variable: LocalVariableSymbol{DeclaringSyntax: nil, IsReadOnly: true} capture,
+                Initializer: {} target
+            } &&
             capture.Name.StartsWith(sourceCapturePrefix, StringComparison.Ordinal) && int32.TryParse(
             capture.Name.Substring(sourceCapturePrefix.Length),
             out _
@@ -909,10 +909,12 @@ partial class SemanticModel {
             return false
         }
         try {
-            return method.GetCustomAttributesData().Any(
-                (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
-                "System.Runtime.CompilerServices.ExtensionAttribute"
-            )
+            return method
+                .GetCustomAttributesData()
+                .Any(
+                    (attribute CustomAttributeData) -> attribute.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.ExtensionAttribute"
+                )
         } catch (Exception) {
             // Metadata that cannot be read is treated as a plain static call.
             return false
@@ -1021,20 +1023,20 @@ partial class SemanticModel {
     ) bool -> (
         wrapper is BoundConversionExpression && object.ReferenceEquals(wrapper.ImplicitConversionOperand, inner) &&
             (
-            expression == nil ||
-                (
-                inner.Syntax is ExpressionSyntax syntax && object.ReferenceEquals(
-                    AssignmentTargetSyntaxFacts.UnwrapParentheses(syntax),
-                    expression
-                )
+                expression == nil ||
+                    (
+                        inner.Syntax is ExpressionSyntax syntax && object.ReferenceEquals(
+                            AssignmentTargetSyntaxFacts.UnwrapParentheses(syntax),
+                            expression
+                        )
+                    )
             )
-        )
     ) ||
         wrapper.Syntax == nil ||
         (
-        wrapper.Syntax is AccessorExpressionSyntax &&
-            (expression == nil || object.ReferenceEquals(inner.Syntax, expression))
-    ) ||
+            wrapper.Syntax is AccessorExpressionSyntax &&
+                (expression == nil || object.ReferenceEquals(inner.Syntax, expression))
+        ) ||
         object.ReferenceEquals(wrapper.Syntax, inner.Syntax)
 
     /// Gets the symbol a bound read or call refers to, whatever its origin.
@@ -1166,18 +1168,18 @@ partial class SemanticModel {
         )
         case clrCall is BoundImportedInstanceCallExpression when clrCall.AssociatedProperty is {} associatedProperty &&
             clrCall
-            .Method
-            .Name
-            .StartsWith("set_", StringComparison.Ordinal): ImportedMemberSymbol(
-            clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
-            associatedProperty
-        )
+                .Method
+                .Name
+                .StartsWith("set_", StringComparison.Ordinal): ImportedMemberSymbol(
+                clrCall.ConstrainedInterfaceType ?? clrCall.NonVirtualBaseTargetType ?? clrCall.Receiver.Type,
+                associatedProperty
+            )
         case block is BoundBlockExpression when block.Statements.Length > 0 &&
             block.Statements[^1] is BoundExpressionStatement{Expression: BoundImportedCallExpression extSetter} &&
             (
-            extSetter.Function.AssociatedExtensionProperty != nil ||
-                extSetter.Function.AssociatedExtensionIndexer != nil
-        ): ReferencedImportedSymbol(extSetter)
+                extSetter.Function.AssociatedExtensionProperty != nil ||
+                    extSetter.Function.AssociatedExtensionIndexer != nil
+            ): ReferencedImportedSymbol(extSetter)
         case block is BoundBlockExpression when block.Syntax is not BlockExpressionSyntax &&
             block.Statements.Length > 0 &&
             block.Statements[^1] is BoundExpressionStatement{Expression: BoundUserInstanceCallExpression userSetter} &&
@@ -1191,16 +1193,16 @@ partial class SemanticModel {
         ReferencedImportedSymbol(capturedRefGetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundImportedCallExpression extRefGetter &&
             (
-            extRefGetter.Function.AssociatedExtensionProperty != nil ||
-                extRefGetter.Function.AssociatedExtensionIndexer != nil
-        ): ReferencedImportedSymbol(extRefGetter)
+                extRefGetter.Function.AssociatedExtensionProperty != nil ||
+                    extRefGetter.Function.AssociatedExtensionIndexer != nil
+            ): ReferencedImportedSymbol(extRefGetter)
         case indirect is BoundIndirectAssignmentExpression when indirect.Pointer is BoundBlockExpression{
             Expression: BoundImportedCallExpression extRefGetterBlock
         } &&
             (
-            extRefGetterBlock.Function.AssociatedExtensionProperty != nil ||
-                extRefGetterBlock.Function.AssociatedExtensionIndexer != nil
-        ): ReferencedImportedSymbol(extRefGetterBlock)
+                extRefGetterBlock.Function.AssociatedExtensionProperty != nil ||
+                    extRefGetterBlock.Function.AssociatedExtensionIndexer != nil
+            ): ReferencedImportedSymbol(extRefGetterBlock)
         default: default(Symbol?)
     }
 
@@ -1214,9 +1216,9 @@ partial class SemanticModel {
                     (initializer as BoundBlockExpression)?.Expression as BoundImportedCallExpression
                 if candidate != nil &&
                     (
-                    candidate.Function.AssociatedExtensionProperty != nil ||
-                        candidate.Function.AssociatedExtensionIndexer != nil
-                ) {
+                        candidate.Function.AssociatedExtensionProperty != nil ||
+                            candidate.Function.AssociatedExtensionIndexer != nil
+                    ) {
                     return candidate
                 }
             }

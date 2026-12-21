@@ -25,9 +25,9 @@ shared class NerdbankGitVersioningPolicy {
         private let major int32
         private let minor int32
         private let patch int32
-        private let prerelease[]string
+        private let prerelease []string
 
-        private init(major int32, minor int32, patch int32, prerelease[]string) {
+        private init(major int32, minor int32, patch int32, prerelease []string) {
             this.major = major
             this.minor = minor
             this.patch = patch
@@ -106,7 +106,7 @@ shared class NerdbankGitVersioningPolicy {
                 return ComparePrerelease(a.prerelease, b.prerelease)
             }
 
-            private func ComparePrerelease(a[]string, b[]string) int32 {
+            private func ComparePrerelease(a []string, b []string) int32 {
                 let count = Math.Min(a.Length, b.Length)
                 for var i = 0; i < count; i++ {
                     let aNum = int32.TryParse(a[i], NumberStyles.None, CultureInfo.InvariantCulture, out var an)

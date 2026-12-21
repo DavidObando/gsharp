@@ -411,9 +411,12 @@ internal partial class StatementBinder {
             // user still sees diagnostics, but no synthetic if-shape leaks.
             return BoundBlockStatement(
                 syntax,
-                clauses.Select(
-                    (clause IfLetBindingSupport.BoundIfLetClause) -> cast[BoundStatement](DeclareIfLetClause(clause))
-                )
+                clauses
+                    .Select(
+                        (clause IfLetBindingSupport.BoundIfLetClause) -> cast[BoundStatement](
+                            DeclareIfLetClause(clause)
+                        )
+                    )
                     .ToImmutableArray()
             )
         }
@@ -852,11 +855,11 @@ internal partial class StatementBinder {
             for kv in guardThenNarrow {
                 if elseCollector != nil &&
                     StatementKillsPath(
-                    elseCollector,
-                    kv.Key,
-                    elseDropAllMemberPaths,
-                    elseCollector.MayWriteStorageOf(kv.Key)
-                ) {
+                        elseCollector,
+                        kv.Key,
+                        elseDropAllMemberPaths,
+                        elseCollector.MayWriteStorageOf(kv.Key)
+                    ) {
                     continue
                 }
                 SetPersistentNarrowing(persistentFrame, kv.Key, kv.Value)
@@ -1967,12 +1970,12 @@ internal partial class StatementBinder {
             case field is BoundFieldAssignmentExpression {
                 let fieldReceiver = field.ReceiverExpression ??
                     (
-                    if field.Receiver == nil {
-                        default(BoundVariableExpression?)
-                    } else {
-                        BoundVariableExpression(nil, field.Receiver)
-                    }
-                )
+                        if field.Receiver == nil {
+                            default(BoundVariableExpression?)
+                        } else {
+                            BoundVariableExpression(nil, field.Receiver)
+                        }
+                    )
                 var fieldAccess BoundFieldAccessExpression
                 if field.InterfaceType != nil {
                     fieldAccess = BoundFieldAccessExpression(targetSyntax, field.Field, field.InterfaceType)
@@ -2036,9 +2039,9 @@ internal partial class StatementBinder {
             case index is BoundIndexAssignmentExpression {
                 let indexTarget = index.TargetExpression ??
                     BoundVariableExpression(
-                    nil,
-                    Invariant.Required(index.Target, "an index assignment has a target", expression: "index.Target")
-                )
+                        nil,
+                        Invariant.Required(index.Target, "an index assignment has a target", expression: "index.Target")
+                    )
                 if indexTarget.Type is MapTypeSymbol {
                     let capturedTarget = CaptureMultiAssignmentValue(indexTarget, targetSyntax, captures)
                     let capturedIndex = CaptureMultiAssignmentValue(index.Index, targetSyntax, captures)
@@ -2063,13 +2066,13 @@ internal partial class StatementBinder {
             case clrIndex is BoundClrIndexAssignmentExpression {
                 let clrIndexTarget = clrIndex.TargetExpression ??
                     BoundVariableExpression(
-                    nil,
-                    Invariant.Required(
-                        clrIndex.Target,
-                        "a CLR index assignment has a target",
-                        expression: "clrIndex.Target"
+                        nil,
+                        Invariant.Required(
+                            clrIndex.Target,
+                            "a CLR index assignment has a target",
+                            expression: "clrIndex.Target"
+                        )
                     )
-                )
                 let capturedClrTarget = CaptureMultiAssignmentReceiver(clrIndexTarget, targetSyntax, captures)
                 let capturedArguments = ImmutableArray.CreateBuilder[BoundExpression](clrIndex.Arguments.Length)
                 for argument in clrIndex.Arguments {
@@ -2398,9 +2401,9 @@ internal partial class StatementBinder {
             bindings List[(Variable VariableSymbol, Underlying TypeSymbol)]
         ) BoundExpression? -> IfLetBindingSupport
             .BuildNilCheckChain(
-            syntax,
-            bindings.Select((b(Variable VariableSymbol, Underlying TypeSymbol)) -> b.Variable)
-        )
+                syntax,
+                bindings.Select((b(Variable VariableSymbol, Underlying TypeSymbol)) -> b.Variable)
+            )
 
         internal func MergeNarrowingFrames(
             a Dictionary[AccessPath, TypeSymbol]?,
@@ -3106,14 +3109,14 @@ internal partial class StatementBinder {
             let receiver = call.Receiver
             if SmartCastStability.TryGetStablePath(receiver) is not{} receiverPath ||
                 !PreservesReceiverPath(
-                call,
-                call.Arguments,
-                receiverPath,
-                receiver.Type,
-                callableAliases,
-                clearAssignedRoots,
-                evolveAliases
-            ) {
+                    call,
+                    call.Arguments,
+                    receiverPath,
+                    receiver.Type,
+                    callableAliases,
+                    clearAssignedRoots,
+                    evolveAliases
+                ) {
                 return
             }
             let narrowThen = returnValue != negate
@@ -3233,31 +3236,31 @@ internal partial class StatementBinder {
                 resolvedField != nil &&
                 resolvedOwner != nil &&
                 object.ReferenceEquals(
-                resolvedOwner.Definition ?? resolvedOwner,
-                fieldVar.StructType.Definition ?? fieldVar.StructType
-            ) &&
+                    resolvedOwner.Definition ?? resolvedOwner,
+                    fieldVar.StructType.Definition ?? fieldVar.StructType
+                ) &&
                 fieldVar.Type.TryGetStatedNullableUnderlying(out var fieldVarUnderlying) &&
                 PreservesReceiverPath(
-                call,
-                call.Arguments,
-                AccessPath.ForVariable(fieldVar.Receiver),
-                fieldVar.Receiver.Type,
-                callableAliases,
-                clearAssignedRoots,
-                evolveAliases
-            ) {
+                    call,
+                    call.Arguments,
+                    AccessPath.ForVariable(fieldVar.Receiver),
+                    fieldVar.Receiver.Type,
+                    callableAliases,
+                    clearAssignedRoots,
+                    evolveAliases
+                ) {
                 frame[fieldVar] = fieldVarUnderlying
             }
             if SmartCastStability.TryGetStablePath(receiver) is {} receiverPath &&
                 PreservesReceiverPath(
-                call,
-                call.Arguments,
-                receiverPath,
-                receiver.Type,
-                callableAliases,
-                clearAssignedRoots,
-                evolveAliases
-            ) {
+                    call,
+                    call.Arguments,
+                    receiverPath,
+                    receiver.Type,
+                    callableAliases,
+                    clearAssignedRoots,
+                    evolveAliases
+                ) {
                 if resolvedField != nil && SmartCastStability.IsStableField(resolvedField) &&
                     resolvedField.Type.TryGetStatedNullableUnderlying(out var fldUnderlying) {
                     frame[receiverPath.Append(resolvedField)] = fldUnderlying
@@ -3334,11 +3337,10 @@ internal partial class StatementBinder {
                     memberName,
                     flags
                 ) is {} ifaceProp {
-                    if SmartCastStability.IsStableClrMember(ifaceProp) && MemberLookup.GetClrPropertyTypeSymbol(
-                        unwrappedType,
-                        ifaceProp
-                    )
-                        .TryGetStatedNullableUnderlying(out var ifacePropUnderlying) {
+                    if SmartCastStability.IsStableClrMember(ifaceProp) &&
+                        MemberLookup
+                            .GetClrPropertyTypeSymbol(unwrappedType, ifaceProp)
+                            .TryGetStatedNullableUnderlying(out var ifacePropUnderlying) {
                         frame[receiverPath.Append(ifaceProp)] = ifacePropUnderlying
                     }
                     return
@@ -3348,11 +3350,10 @@ internal partial class StatementBinder {
                     memberName,
                     flags
                 ) is {} ifaceField {
-                    if SmartCastStability.IsStableClrMember(ifaceField) && MemberLookup.GetClrFieldTypeSymbol(
-                        unwrappedType,
-                        ifaceField
-                    )
-                        .TryGetStatedNullableUnderlying(out var ifaceFieldUnderlying) {
+                    if SmartCastStability.IsStableClrMember(ifaceField) &&
+                        MemberLookup
+                            .GetClrFieldTypeSymbol(unwrappedType, ifaceField)
+                            .TryGetStatedNullableUnderlying(out var ifaceFieldUnderlying) {
                         frame[receiverPath.Append(ifaceField)] = ifaceFieldUnderlying
                     }
                 }
@@ -3361,21 +3362,19 @@ internal partial class StatementBinder {
             let declaredFlags = BindingFlags.DeclaredOnly | flags
             for var current Type? = declaringClrType; current != nil; current = current?.BaseType {
                 if ClrTypeUtilities.SafeGetField(current, memberName, declaredFlags) is {} clrField {
-                    if SmartCastStability.IsStableClrMember(clrField) && MemberLookup.GetClrFieldTypeSymbol(
-                        unwrappedType,
-                        clrField
-                    )
-                        .TryGetStatedNullableUnderlying(out var clrFieldUnderlying) {
+                    if SmartCastStability.IsStableClrMember(clrField) &&
+                        MemberLookup
+                            .GetClrFieldTypeSymbol(unwrappedType, clrField)
+                            .TryGetStatedNullableUnderlying(out var clrFieldUnderlying) {
                         frame[receiverPath.Append(clrField)] = clrFieldUnderlying
                     }
                     return
                 }
                 if ClrTypeUtilities.SafeGetProperty(current, memberName, declaredFlags) is {} clrProp {
-                    if SmartCastStability.IsStableClrMember(clrProp) && MemberLookup.GetClrPropertyTypeSymbol(
-                        unwrappedType,
-                        clrProp
-                    )
-                        .TryGetStatedNullableUnderlying(out var clrPropUnderlying) {
+                    if SmartCastStability.IsStableClrMember(clrProp) &&
+                        MemberLookup
+                            .GetClrPropertyTypeSymbol(unwrappedType, clrProp)
+                            .TryGetStatedNullableUnderlying(out var clrPropUnderlying) {
                         frame[receiverPath.Append(clrProp)] = clrPropUnderlying
                     }
                     return
@@ -3430,7 +3429,7 @@ internal partial class StatementBinder {
 
         private func ClassifyImportedMethodBoolCallNarrowing(
             call BoundExpression,
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             negate bool,
             restrictBareVariableToLocalsAndParams bool,
@@ -3495,22 +3494,22 @@ internal partial class StatementBinder {
                 }
                 if !ClrNullability.TryGetNotNullWhen(parameter, out var returnValue) ||
                     !TryGetNullableNarrowingTarget(
-                    arguments[i],
-                    restrictBareVariableToLocalsAndParams,
-                    out var target,
-                    out var underlying
-                ) ||
+                        arguments[i],
+                        restrictBareVariableToLocalsAndParams,
+                        out var target,
+                        out var underlying
+                    ) ||
                     !PreservesArgumentTarget(
-                    call,
-                    arguments,
-                    i,
-                    isByRef,
-                    target,
-                    underlying,
-                    callableAliases,
-                    clearAssignedRoots,
-                    evolveAliases
-                ) {
+                        call,
+                        arguments,
+                        i,
+                        isByRef,
+                        target,
+                        underlying,
+                        callableAliases,
+                        clearAssignedRoots,
+                        evolveAliases
+                    ) {
                     continue
                 }
                 let narrowThen = returnValue != negate
@@ -3622,22 +3621,22 @@ internal partial class StatementBinder {
                 // non-nullable type on the arm where the call returns rv.
                 if (notNullWhenReturnValue != nil) &&
                     TryGetNullableNarrowingTarget(
-                    argExpr,
-                    restrictBareVariableToLocalsAndParams,
-                    out var target,
-                    out var underlying
-                ) &&
+                        argExpr,
+                        restrictBareVariableToLocalsAndParams,
+                        out var target,
+                        out var underlying
+                    ) &&
                     PreservesArgumentTarget(
-                    call,
-                    arguments,
-                    i,
-                    isByRef,
-                    target,
-                    underlying,
-                    callableAliases,
-                    clearAssignedRoots,
-                    evolveAliases
-                ) {
+                        call,
+                        arguments,
+                        i,
+                        isByRef,
+                        target,
+                        underlying,
+                        callableAliases,
+                        clearAssignedRoots,
+                        evolveAliases
+                    ) {
                     let narrowThen = notNullWhenReturnValue != negate
                     let frame = if narrowThen {
                         (
@@ -3993,7 +3992,7 @@ internal partial class StatementBinder {
 
         private func BuildCompetingImportedRefWritesShell(
             arguments ImmutableArray[BoundExpression],
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             excludeArgumentIndex int32
         ) BoundExpression? {
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -4154,7 +4153,7 @@ internal partial class StatementBinder {
 
         private func BuildFilteredImportedRefArguments(
             arguments ImmutableArray[BoundExpression],
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             excludeArgumentIndex int32,
             includeCallBody bool,
             out hasRefArgs bool
@@ -4195,7 +4194,7 @@ internal partial class StatementBinder {
 
         private func IsNullOrEmptyCompatibilityCandidate(
             name string,
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundExpression]
         ) bool -> IsNullOrEmptyCompatibilityShape(name, parameters.Length, arguments.Length) &&
             ClrNullability.GetParameterTypeSymbol(parameters[0]).IsStatedNullable &&
@@ -4219,11 +4218,11 @@ internal partial class StatementBinder {
 
         private func IsNullOrEmptyReceiverType(receiverType Type) bool -> !receiverType.IsGenericParameter &&
             (
-            ClrTypeUtilities.AreSame(receiverType, typeof(string)) || ClrLoadContext.Satisfies(
-                receiverType,
-                typeof(IEnumerable)
+                ClrTypeUtilities.AreSame(receiverType, typeof(string)) || ClrLoadContext.Satisfies(
+                    receiverType,
+                    typeof(IEnumerable)
+                )
             )
-        )
 
         private func HasClrNullabilityContract(parameter ParameterInfo?) bool -> parameter != nil &&
             (ClrNullability.TryGetNotNullWhen(parameter, out _) || ClrNullability.TryGetMaybeNullWhen(parameter, out _))
@@ -4377,12 +4376,12 @@ internal partial class StatementBinder {
             var discriminantPath AccessPath
             if discriminant is BoundVariableExpression variableExpression &&
                 (
-                if allowReadOnlyGlobals {
-                    IsStableNarrowableVariable(variableExpression.Variable)
-                } else {
-                    (variableExpression.Variable is LocalVariableSymbol or ParameterSymbol)
-                }
-            ) {
+                    if allowReadOnlyGlobals {
+                        IsStableNarrowableVariable(variableExpression.Variable)
+                    } else {
+                        (variableExpression.Variable is LocalVariableSymbol or ParameterSymbol)
+                    }
+                ) {
                 discriminantPath = variableExpression.Variable
             } else {
                 var memberPath AccessPath?

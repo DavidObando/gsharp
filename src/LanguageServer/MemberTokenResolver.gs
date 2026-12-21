@@ -100,7 +100,8 @@ internal shared class MemberTokenResolver {
             overloadCount = Math.Max(1, BoundSemantics.GetMemberGroup(compilation, token).Length)
             return true
         }
-        for context in FindAccessorMemberContexts(tree, token).Concat(FindFieldAssignmentMemberContexts(tree, token))
+        for context in FindAccessorMemberContexts(tree, token)
+            .Concat(FindFieldAssignmentMemberContexts(tree, token))
             .Concat(FindObjectInitializerMemberContexts(tree, token)) {
             var receiver ResolvedReceiver? = nil
             if token.Parent?.Parent is MemberCollectionElementSyntax {
@@ -189,14 +190,16 @@ internal shared class MemberTokenResolver {
         let ofNearest = if nearest == nil {
             candidates
         } else {
-            candidates.Where((c Symbol) -> c.ContainingType == nil || object.ReferenceEquals(c.ContainingType, nearest))
+            candidates
+                .Where((c Symbol) -> c.ContainingType == nil || object.ReferenceEquals(c.ContainingType, nearest))
                 .ToImmutableArray()
         }
         // An extension is called on a value, never on the type name.
-        let usable = ofNearest.Where(
-            (c Symbol) -> (!BoundSemantics.IsImportedMember(c) || IsStatic(c, receiver) == staticMembers) &&
-                !(staticMembers && BoundSemantics.IsReceiverExtension(c, receiver))
-        )
+        let usable = ofNearest
+            .Where(
+                (c Symbol) -> (!BoundSemantics.IsImportedMember(c) || IsStatic(c, receiver) == staticMembers) &&
+                    !(staticMembers && BoundSemantics.IsReceiverExtension(c, receiver))
+            )
             .ToList()
         let preferred = usable.Where((c Symbol) -> IsStatic(c, receiver) == staticMembers).ToList()
         let pool = if preferred.Count > 0 {
@@ -354,10 +357,11 @@ internal shared class MemberTokenResolver {
         if token == nil || token.Kind != SyntaxKind.IdentifierToken {
             yield break
         }
-        for accessor in FindNodes[AccessorExpressionSyntax](tree.Root).Where(
-            (a AccessorExpressionSyntax) -> a.RightPart.Span.Start <= token.Span.Start &&
-                token.Span.End <= a.RightPart.Span.End
-        )
+        for accessor in FindNodes[AccessorExpressionSyntax](tree.Root)
+            .Where(
+                (a AccessorExpressionSyntax) -> a.RightPart.Span.Start <= token.Span.Start &&
+                    token.Span.End <= a.RightPart.Span.End
+            )
             .OrderBy((a AccessorExpressionSyntax) -> a.Span.Length) {
             if TryResolveAccessorMemberContext(
                 tree,
@@ -600,12 +604,12 @@ internal shared class MemberTokenResolver {
     private func MatchesToken(candidate SyntaxToken?, token SyntaxToken?) bool {
         return object.ReferenceEquals(candidate, token) ||
             (
-            candidate != nil &&
-                token != nil &&
-                candidate.Span.Start == token.Span.Start &&
-                candidate.Span.End == token.Span.End &&
-                string.Equals(candidate.Text, token.Text, StringComparison.Ordinal)
-        )
+                candidate != nil &&
+                    token != nil &&
+                    candidate.Span.Start == token.Span.Start &&
+                    candidate.Span.End == token.Span.End &&
+                    string.Equals(candidate.Text, token.Text, StringComparison.Ordinal)
+            )
     }
 
     private func IsAnnotationNameToken(root SyntaxNode, token SyntaxToken?) bool {

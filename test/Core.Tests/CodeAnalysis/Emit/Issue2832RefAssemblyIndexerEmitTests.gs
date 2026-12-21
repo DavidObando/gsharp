@@ -107,7 +107,7 @@ public class Grid {
             return (peStream, refStream)
         }
 
-        private func SignatureOf(assembly MemoryStream, methodName string)[]uint8 {
+        private func SignatureOf(assembly MemoryStream, methodName string) []uint8 {
             assembly.Position = 0
             using let pe = PEReader(assembly, PEStreamOptions.LeaveOpen)
             let md = pe.GetMetadataReader()

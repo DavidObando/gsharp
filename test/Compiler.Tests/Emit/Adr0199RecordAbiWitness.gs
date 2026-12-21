@@ -39,9 +39,9 @@ internal shared class Adr0199RecordAbiWitness {
     /// @param source The C# source.
     /// @returns The loaded assembly.
     func CompileCSharp(source string) Assembly {
-        let references = ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
-            (path string) -> MetadataReference.CreateFromFile(path)
-        )
+        let references = ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Select((path string) -> MetadataReference.CreateFromFile(path))
         let compilation = CSharpCompilation.Create(
             "RoslynWitness" + Guid.NewGuid().ToString("N"),
             []SyntaxTree{CSharpSyntaxTree.ParseText(source)},
@@ -183,12 +183,12 @@ stderr:
     func Invoke(assembly Assembly, name string) object? -> assembly
         .GetTypes()
         .SelectMany(
-        func (t Type) IEnumerable[MethodInfo] {
-            return t.GetMethods(
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
-            )
-        }
-    )
+            func (t Type) IEnumerable[MethodInfo] {
+                return t.GetMethods(
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+                )
+            }
+        )
         .Single((m MethodInfo) -> m.Name == name && m.GetParameters().Length == 0)
         .Invoke(nil, nil)
 
@@ -202,19 +202,19 @@ stderr:
                 type.Name +
                 " " +
                 (
-                if type.IsSealed {
-                    "sealed"
-                } else {
-                    "open"
-                }
-            ) +
+                    if type.IsSealed {
+                        "sealed"
+                    } else {
+                        "open"
+                    }
+                ) +
                 (
-                if type.IsValueType {
-                    " struct"
-                } else {
-                    " class"
-                }
-            )
+                    if type.IsValueType {
+                        " struct"
+                    } else {
+                        " class"
+                    }
+                )
         )
         for iface in type.GetInterfaces().Select(DescribeType).OrderBy((n string) -> n, StringComparer.Ordinal) {
             lines.Add("  interface " + iface)

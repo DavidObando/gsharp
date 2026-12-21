@@ -462,7 +462,7 @@ internal shared class UnionTypeMetadata {
 
     private func TryGetReflectionPropertyGetterOnType(
         owner Type,
-        ownerArgs[]Type,
+        ownerArgs []Type,
         propertyName string,
         expectBool bool,
         flags BindingFlags,
@@ -514,12 +514,12 @@ internal shared class UnionTypeMetadata {
             let dedupKey = key +
                 "|" +
                 (
-                if isIn {
-                    "in"
-                } else {
-                    "val"
-                }
-            )
+                    if isIn {
+                        "in"
+                    } else {
+                        "val"
+                    }
+                )
             if seen.Add(dedupKey) {
                 collected.Add(ReflectionUnionCreationMember(ctor, definition, param, isIn, key))
             }
@@ -581,12 +581,12 @@ internal shared class UnionTypeMetadata {
                 let dedupKey = key +
                     "|" +
                     (
-                    if isIn {
-                        "in"
-                    } else {
-                        "val"
-                    }
-                )
+                        if isIn {
+                            "in"
+                        } else {
+                            "val"
+                        }
+                    )
                 if seen.Add(dedupKey) {
                     collected.Add(ReflectionUnionCreationMember(method, current, param, isIn, key))
                 }
@@ -675,7 +675,7 @@ internal shared class UnionTypeMetadata {
         ownerDef Type,
         constructedOwner Type,
         declaringIface Type?,
-        ownerArgs[]Type,
+        ownerArgs []Type,
         flags BindingFlags,
         seen HashSet[string],
         collected List[ReflectionUnionTryGetMethod]
@@ -711,7 +711,7 @@ internal shared class UnionTypeMetadata {
         }
     }
 
-    private func SubstituteReflectionTypeInUnionContext(type Type, ownerArgs[]Type) Type {
+    private func SubstituteReflectionTypeInUnionContext(type Type, ownerArgs []Type) Type {
         if ownerArgs.Length == 0 {
             return type
         }
@@ -1102,12 +1102,12 @@ internal shared class UnionTypeMetadata {
             let dedupKey = key +
                 "|" +
                 (
-                if isIn {
-                    "in"
-                } else {
-                    "val"
-                }
-            )
+                    if isIn {
+                        "in"
+                    } else {
+                        "val"
+                    }
+                )
             if seen.Add(dedupKey) {
                 collected.Add(MetadataUnionCreationMember(method, isIn, key))
             }
@@ -1157,12 +1157,12 @@ internal shared class UnionTypeMetadata {
                 let dedupKey = key +
                     "|" +
                     (
-                    if isIn {
-                        "in"
-                    } else {
-                        "val"
-                    }
-                )
+                        if isIn {
+                            "in"
+                        } else {
+                            "val"
+                        }
+                    )
                 if seen.Add(dedupKey) {
                     collected.Add(MetadataUnionCreationMember(method, isIn, key))
                 }
@@ -1465,7 +1465,7 @@ internal shared class UnionTypeMetadata {
         return sigReader.ReadCompressedInteger() == 2
     }
 
-    private func IsObsoleteErrorBlob(blob[]uint8) bool {
+    private func IsObsoleteErrorBlob(blob []uint8) bool {
         if blob.Length < 5 || blob[0] != 1 || blob[1] != 0 {
             return false
         }
@@ -1476,7 +1476,7 @@ internal shared class UnionTypeMetadata {
         return pos < blob.Length && blob[pos] != 0
     }
 
-    private func SkipSerString(blob[]uint8, ref pos int32) bool {
+    private func SkipSerString(blob []uint8, ref pos int32) bool {
         if pos >= blob.Length {
             return false
         }

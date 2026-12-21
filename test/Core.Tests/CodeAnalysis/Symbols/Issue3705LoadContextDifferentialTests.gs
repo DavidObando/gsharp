@@ -202,32 +202,35 @@ open class Issue3705LoadContextDifferentialTests {
         }
 
         private func Ask(query Issue3705LoadContextDifferentialTests.Query, type Type?) string -> switch query {
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIDisposable: ClrLoadContext.Satisfies(
-                type,
-                typeof(IDisposable)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIDisposable: ClrLoadContext
+                .Satisfies(type, typeof(IDisposable))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIEnumerable: ClrLoadContext.Satisfies(
-                type,
-                typeof(IEnumerable)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIEnumerable: ClrLoadContext
+                .Satisfies(type, typeof(IEnumerable))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIList: ClrLoadContext.Satisfies(
-                type,
-                typeof(IList)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIList: ClrLoadContext
+                .Satisfies(type, typeof(IList))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesIDictionary: ClrLoadContext.Satisfies(
-                type,
-                typeof(IDictionary)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesIDictionary: ClrLoadContext
+                .Satisfies(type, typeof(IDictionary))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.SatisfiesObject: ClrLoadContext.Satisfies(
-                type,
-                typeof(object)
-            )
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .SatisfiesObject: ClrLoadContext
+                .Satisfies(type, typeof(object))
                 .ToString()
-            case Issue3705LoadContextDifferentialTests.Query.IsDelegate: ClrTypeUtilities.IsDelegateType(type)
+            case Issue3705LoadContextDifferentialTests
+                .Query
+                .IsDelegate: ClrTypeUtilities
+                .IsDelegateType(type)
                 .ToString()
             case Issue3705LoadContextDifferentialTests
                 .Query

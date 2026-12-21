@@ -86,8 +86,8 @@ internal shared class SolutionGenerator {
                 .Load(solutionPath)
                 .Descendants()
                 .Where(
-                (element XElement) -> element.Name.LocalName.Equals("Project", StringComparison.OrdinalIgnoreCase)
-            )
+                    (element XElement) -> element.Name.LocalName.Equals("Project", StringComparison.OrdinalIgnoreCase)
+                )
                 .Select((element XElement) -> element.Attribute(XName?("Path")!!)?.Value)
                 .Where((path string) -> !string.IsNullOrEmpty(path))
                 .Select((path string) -> Path.GetFullPath(Path.Combine(directory!!, path)))
@@ -100,10 +100,10 @@ internal shared class SolutionGenerator {
             .Select((match Match) -> match.Groups["path"].Value)
             .Where((path string) -> Path.GetExtension(path).EndsWith("proj", StringComparison.OrdinalIgnoreCase))
             .Select(
-            (path string) -> Path.GetFullPath(
-                Path.Combine(directory!!, path.Replace('\\', Path.DirectorySeparatorChar))
+                (path string) -> Path.GetFullPath(
+                    Path.Combine(directory!!, path.Replace('\\', Path.DirectorySeparatorChar))
+                )
             )
-        )
             .ToList()
     }
 

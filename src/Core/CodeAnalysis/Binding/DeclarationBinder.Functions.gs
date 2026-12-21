@@ -283,14 +283,14 @@ internal partial class DeclarationBinder {
             if methodReceiverStruct.IsData &&
                 methodName == "ToString" &&
                 !IsCompatibleDataToStringOverride(
-                syntax.Parameters.Count,
-                type,
-                returnRefKind,
-                syntax.IsAsync,
-                syntax.IsUnsafe,
-                typeParameters,
-                accessibility
-            ) {
+                    syntax.Parameters.Count,
+                    type,
+                    returnRefKind,
+                    syntax.IsAsync,
+                    syntax.IsUnsafe,
+                    typeParameters,
+                    accessibility
+                ) {
                 Diagnostics.ReportIncompatibleDataToStringOverride(
                     syntax.Identifier.Location,
                     methodReceiverStruct.Name,
@@ -381,10 +381,10 @@ internal partial class DeclarationBinder {
             function.TypeParameters = typeParameters
             function.IsAsync = syntax.IsAsync ||
                 (
-                isAsyncIteratorReturnType(type) &&
-                    syntax.Body is {} functionBody &&
-                    IteratorDetection.ContainsActiveYield(functionBody, $scope.ConditionalCompilation)
-            )
+                    isAsyncIteratorReturnType(type) &&
+                        syntax.Body is {} functionBody &&
+                        IteratorDetection.ContainsActiveYield(functionBody, $scope.ConditionalCompilation)
+                )
             function.IsAsyncVoid = isAsyncVoid
             function.SuspendingKind = if syntax.IsSuspend {
                 SuspendingKind.Declared
@@ -435,11 +435,11 @@ internal partial class DeclarationBinder {
         function.TypeParameters = typeParameters
         function.IsAsync = syntax.IsAsync ||
             (
-            isAsyncIteratorReturnType(type) && syntax.Body is {} body && IteratorDetection.ContainsActiveYield(
-                body,
-                $scope.ConditionalCompilation
+                isAsyncIteratorReturnType(type) && syntax.Body is {} body && IteratorDetection.ContainsActiveYield(
+                    body,
+                    $scope.ConditionalCompilation
+                )
             )
-        )
         function.IsAsyncVoid = isAsyncVoid
         function.SuspendingKind = if syntax.IsSuspend {
             SuspendingKind.Declared
@@ -653,7 +653,7 @@ internal partial class DeclarationBinder {
         syntax FunctionDeclarationSyntax,
         parameters ImmutableArray[ParameterSymbol].Builder,
         seenParameterNames HashSet[string]
-    )[]ParameterSymbol {
+    ) []ParameterSymbol {
         // Tracks the bound ParameterSymbol corresponding to each parameter
         // syntax position (null for duplicates) so per-parameter annotations
         // can be attached to the right symbol below.
@@ -721,7 +721,7 @@ internal partial class DeclarationBinder {
 
     private func BindFunctionReturn(
         syntax FunctionDeclarationSyntax,
-        parameterSymbolBySyntax[]ParameterSymbol
+        parameterSymbolBySyntax []ParameterSymbol
     ) FunctionReturnBindingResult {
         // ADR-0041: bind the return type with async-aware alias resolution.
         var type = BindIteratorReturnType(syntax)
@@ -951,7 +951,7 @@ internal partial class DeclarationBinder {
     private func BindFunctionParameterAttributes(
         syntax FunctionDeclarationSyntax,
         receiverParameter ParameterSymbol?,
-        parameterSymbolBySyntax[]ParameterSymbol,
+        parameterSymbolBySyntax []ParameterSymbol,
         type TypeSymbol
     ) {
         if syntax.Receiver != nil && receiverParameter != nil {
@@ -1570,16 +1570,16 @@ internal partial class DeclarationBinder {
         // optional generic-argument list (the `[T IAdd[T]]` shape).
         let constraintClause = p.ConstraintType ??
             TypeClauseSyntax(
-            p.SyntaxTree,
-            openBracketToken: nil,
-            lengthToken: nil,
-            closeBracketToken: nil,
-            identifier: p.Constraint ?? p.Identifier,
-            typeArgumentOpenBracketToken: p.ConstraintTypeArgumentOpenBracketToken,
-            typeArguments: p.ConstraintTypeArguments,
-            typeArgumentCloseBracketToken: p.ConstraintTypeArgumentCloseBracketToken,
-            questionToken: nil
-        )
+                p.SyntaxTree,
+                openBracketToken: nil,
+                lengthToken: nil,
+                closeBracketToken: nil,
+                identifier: p.Constraint ?? p.Identifier,
+                typeArgumentOpenBracketToken: p.ConstraintTypeArgumentOpenBracketToken,
+                typeArguments: p.ConstraintTypeArguments,
+                typeArgumentCloseBracketToken: p.ConstraintTypeArgumentCloseBracketToken,
+                questionToken: nil
+            )
         let resolved TypeSymbol? = bindTypeClause(constraintClause)
         if resolved == nil || object.ReferenceEquals(resolved, TypeSymbol.Error) {
             // bindTypeClause already reported the failure (e.g. undefined type).
@@ -1681,22 +1681,23 @@ internal partial class DeclarationBinder {
                 let typeArguments = richType
                     .TypeParameters
                     .Select(
-                    (parameter TypeParameterSymbol) -> if binderCtx.CurrentTypeParameters!!.TryGetValue(
-                        parameter.Name,
-                        out var argument
-                    ) {
-                        cast[TypeSymbol](argument)
-                    } else {
-                        cast[TypeSymbol](parameter)
-                    }
-                )
-                    .ToImmutableArray()
-                if !typeArguments.Where(
-                    (argument TypeSymbol, index int32) -> object.ReferenceEquals(
-                        argument,
-                        richType.TypeParameters[index]
+                        (parameter TypeParameterSymbol) -> if binderCtx.CurrentTypeParameters!!.TryGetValue(
+                            parameter.Name,
+                            out var argument
+                        ) {
+                            cast[TypeSymbol](argument)
+                        } else {
+                            cast[TypeSymbol](parameter)
+                        }
                     )
-                )
+                    .ToImmutableArray()
+                if !typeArguments
+                    .Where(
+                        (argument TypeSymbol, index int32) -> object.ReferenceEquals(
+                            argument,
+                            richType.TypeParameters[index]
+                        )
+                    )
                     .Any() {
                     return StructSymbol.Construct(richType, typeArguments, $scope.References!!.MapClrTypeToReferences)!!
                 }
@@ -1736,16 +1737,17 @@ internal partial class DeclarationBinder {
                 (structSymbol.Properties.IsDefaultOrEmpty || !HasAnyExplicitInterfaceClause(structSymbol.Properties)) &&
                 (structSymbol.Events.IsDefaultOrEmpty || !HasAnyExplicitInterfaceClause(structSymbol.Events)) &&
                 (
-                structSymbol.StaticMethods.IsDefaultOrEmpty ||
-                    !HasAnyExplicitInterfaceClause(structSymbol.StaticMethods)
-            ) &&
+                    structSymbol.StaticMethods.IsDefaultOrEmpty ||
+                        !HasAnyExplicitInterfaceClause(structSymbol.StaticMethods)
+                ) &&
                 (
-                structSymbol.StaticProperties.IsDefaultOrEmpty ||
-                    !HasAnyExplicitInterfaceClause(structSymbol.StaticProperties)
-            ) &&
+                    structSymbol.StaticProperties.IsDefaultOrEmpty ||
+                        !HasAnyExplicitInterfaceClause(structSymbol.StaticProperties)
+                ) &&
                 (
-                structSymbol.StaticEvents.IsDefaultOrEmpty || !HasAnyExplicitInterfaceClause(structSymbol.StaticEvents)
-            ) {
+                    structSymbol.StaticEvents.IsDefaultOrEmpty ||
+                        !HasAnyExplicitInterfaceClause(structSymbol.StaticEvents)
+                ) {
                 continue
             }
             let savedTypeParameters = binderCtx.CurrentTypeParameters
@@ -2355,10 +2357,10 @@ internal partial class DeclarationBinder {
                     x.HasNullableInterfaceConstraint != y.HasNullableInterfaceConstraint ||
                     !TypeSignaturesEquivalent(x.ConstraintInterfaceType, y.ConstraintInterfaceType, typeParameterMap) ||
                     !TypeSignaturesEquivalent(
-                    x.EffectiveClassConstraint,
-                    y.EffectiveClassConstraint,
-                    typeParameterMap
-                ) ||
+                        x.EffectiveClassConstraint,
+                        y.EffectiveClassConstraint,
+                        typeParameterMap
+                    ) ||
                     !TypeSignaturesEquivalent(x.TypeParameterBound, y.TypeParameterBound, typeParameterMap) {
                     return false
                 }
@@ -3250,14 +3252,14 @@ internal partial class DeclarationBinder {
             interfaceEvent != nil &&
             implementation != nil &&
             ConformanceSignaturesEquivalent(
-            interfaceEvent.Type,
-            if declaringType != nil {
-                DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(declaringType, implementation.Type)
-            } else {
-                implementation.Type
-            },
-            BuildInterfaceTypeParameterMap(iface)
-        )
+                interfaceEvent.Type,
+                if declaringType != nil {
+                    DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(declaringType, implementation.Type)
+                } else {
+                    implementation.Type
+                },
+                BuildInterfaceTypeParameterMap(iface)
+            )
 
         internal func TypeSignaturesEquivalent(
             a TypeSymbol?,
@@ -3293,11 +3295,11 @@ internal partial class DeclarationBinder {
             // applies the same reading to nested positions.
             if conformanceMatchingDepth > 0 &&
                 (
-                a?.ReferenceNullability == ReferenceNullabilityKind.Platform ||
-                    b?.ReferenceNullability == ReferenceNullabilityKind.Platform ||
-                    a?.HasNullabilityAnnotation == true ||
-                    b?.HasNullabilityAnnotation == true
-            ) {
+                    a?.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        b?.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        a?.HasNullabilityAnnotation == true ||
+                        b?.HasNullabilityAnnotation == true
+                ) {
                 a = a?.StripReferenceNullability(deep: false)
                 b = b?.StripReferenceNullability(deep: false)
             }
@@ -3332,10 +3334,10 @@ internal partial class DeclarationBinder {
                 return a is ByRefTypeSymbol leftByRef &&
                     b is ByRefTypeSymbol rightByRef &&
                     TypeSignaturesEquivalent(
-                    MetadataModifiers.Strip(leftByRef.PointeeType),
-                    MetadataModifiers.Strip(rightByRef.PointeeType),
-                    typeParamMap
-                )
+                        MetadataModifiers.Strip(leftByRef.PointeeType),
+                        MetadataModifiers.Strip(rightByRef.PointeeType),
+                        typeParamMap
+                    )
             }
             if a is FunctionPointerTypeSymbol ||
                 b is FunctionPointerTypeSymbol ||
@@ -3379,9 +3381,9 @@ internal partial class DeclarationBinder {
                 }
                 if (a is ChannelTypeSymbol || b is ChannelTypeSymbol) &&
                     (
-                    MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var chSetA) ||
-                        MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var chSetB)
-                ) {
+                        MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var chSetA) ||
+                            MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var chSetB)
+                    ) {
                     let chSet = if MetadataTypeSymbolQueries.TryGetOwnerImageSet(a, out var saSet) {
                         saSet
                     } else if MetadataTypeSymbolQueries.TryGetOwnerImageSet(b, out var sbSet) {
@@ -3441,10 +3443,10 @@ internal partial class DeclarationBinder {
             if a is StructSymbol sa && b is StructSymbol sb {
                 return object.ReferenceEquals(sa.Definition ?? sa, sb.Definition ?? sb) &&
                     TypeArgumentsEquivalent(
-                    Conversion.GetEffectiveStructTypeArguments(sa),
-                    Conversion.GetEffectiveStructTypeArguments(sb),
-                    typeParamMap
-                )
+                        Conversion.GetEffectiveStructTypeArguments(sa),
+                        Conversion.GetEffectiveStructTypeArguments(sb),
+                        typeParamMap
+                    )
             }
             if a is EnumSymbol ea && b is EnumSymbol eb {
                 return object.ReferenceEquals(ea.Definition ?? ea, eb.Definition ?? eb) &&
@@ -3453,10 +3455,10 @@ internal partial class DeclarationBinder {
             if a is InterfaceSymbol ia && b is InterfaceSymbol ib {
                 return object.ReferenceEquals(ia.Definition ?? ia, ib.Definition ?? ib) &&
                     TypeArgumentsEquivalent(
-                    Conversion.GetEffectiveInterfaceTypeArguments(ia),
-                    Conversion.GetEffectiveInterfaceTypeArguments(ib),
-                    typeParamMap
-                )
+                        Conversion.GetEffectiveInterfaceTypeArguments(ia),
+                        Conversion.GetEffectiveInterfaceTypeArguments(ib),
+                        typeParamMap
+                    )
             }
             // Issue #2340 follow-up: a named delegate constructed over a
             // *method-level* generic parameter (e.g. an interface method
@@ -3575,9 +3577,9 @@ internal partial class DeclarationBinder {
                     paClr?.ContainsGenericParameters != true &&
                     pbClr?.ContainsGenericParameters != true &&
                     (
-                    conformanceMatchingDepth == 0 ||
-                        (!TypeSymbol.ContainsFixedLengthArray(pa) && !TypeSymbol.ContainsFixedLengthArray(pb))
-                ) {
+                        conformanceMatchingDepth == 0 ||
+                            (!TypeSymbol.ContainsFixedLengthArray(pa) && !TypeSymbol.ContainsFixedLengthArray(pb))
+                    ) {
                     return paClr != nil && pbClr != nil && ClrTypeUtilities.AreSame(paClr, pbClr)
                 }
                 return false
@@ -3629,12 +3631,12 @@ internal partial class DeclarationBinder {
             if !imported.TypeArguments.IsDefaultOrEmpty {
                 openDefinition = imported.OpenDefinition ??
                     (
-                    if importedClr is {IsGenericType: true, IsGenericTypeDefinition: false} closedType {
-                        closedType.GetGenericTypeDefinition()
-                    } else {
-                        default(Type?)
-                    }
-                )
+                        if importedClr is {IsGenericType: true, IsGenericTypeDefinition: false} closedType {
+                            closedType.GetGenericTypeDefinition()
+                        } else {
+                            default(Type?)
+                        }
+                    )
                 if openDefinition != nil {
                     typeArguments = imported.TypeArguments
                     return true
@@ -3643,10 +3645,10 @@ internal partial class DeclarationBinder {
             if imported.OpenDefinition == nil &&
                 imported.TypeArguments.IsDefaultOrEmpty &&
                 importedClr is {
-                IsGenericType: true,
-                IsGenericTypeDefinition: false,
-                ContainsGenericParameters: false
-            } closedGeneric {
+                    IsGenericType: true,
+                    IsGenericTypeDefinition: false,
+                    ContainsGenericParameters: false
+                } closedGeneric {
                 openDefinition = closedGeneric.GetGenericTypeDefinition()
                 let clrArgs = closedGeneric.GetGenericArguments()
                 let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)

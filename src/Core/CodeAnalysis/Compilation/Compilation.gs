@@ -838,15 +838,15 @@ open class Compilation : IDisposable {
             let reusedBase = Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
             var baseProgram BoundProgram? = forkBase ??
                 (
-                if reusedBase != nil && Volatile.Read[BindingOptionsSnapshot?](
-                    &this.reusedBaseProgramOptions
-                ) is {} reusedProgOpts &&
-                    reusedProgOpts.Matches(this) {
-                    reusedBase
-                } else {
-                    default(BoundProgram?)
-                }
-            )
+                    if reusedBase != nil && Volatile.Read[BindingOptionsSnapshot?](
+                        &this.reusedBaseProgramOptions
+                    ) is {} reusedProgOpts &&
+                        reusedProgOpts.Matches(this) {
+                        reusedBase
+                    } else {
+                        default(BoundProgram?)
+                    }
+                )
             if isForkCompilation && Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
                 if baseProgram != nil {
                     if !baseComp.MatchesBoundProgramOptions(this) {
@@ -953,12 +953,12 @@ open class Compilation : IDisposable {
             ReusedGlobalScope is {} candidate &&
             !candidate.HasNativeProtocols &&
             (
-            !candidate.HasExplicitConsumerAssemblyName || string.Equals(
-                candidate.ConsumerAssemblyName,
-                EffectiveConsumerAssemblyName,
-                StringComparison.Ordinal
-            )
-        ) {
+                !candidate.HasExplicitConsumerAssemblyName || string.Equals(
+                    candidate.ConsumerAssemblyName,
+                    EffectiveConsumerAssemblyName,
+                    StringComparison.Ordinal
+                )
+            ) {
             candidate
         } else {
             default(BoundGlobalScope?)
@@ -1233,13 +1233,15 @@ open class Compilation : IDisposable {
         if bound.EntryPoint != nil {
             return ImmutableArray[Diagnostic].Empty
         }
-        let nearMiss FunctionSymbol? = Binder.GetEntryPointCandidates(bound.Functions, bound.Structs).FirstOrDefault(
-            (f FunctionSymbol) -> f.Declaration != nil && f.Name != "Main" && string.Equals(
-                f.Name,
-                "Main",
-                StringComparison.OrdinalIgnoreCase
+        let nearMiss FunctionSymbol? = Binder
+            .GetEntryPointCandidates(bound.Functions, bound.Structs)
+            .FirstOrDefault(
+                (f FunctionSymbol) -> f.Declaration != nil && f.Name != "Main" && string.Equals(
+                    f.Name,
+                    "Main",
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
-        )
         let location = if nearMiss?.Declaration is {} declaration {
             declaration.Identifier.Location
         } else {
@@ -1362,12 +1364,12 @@ open class Compilation : IDisposable {
                 // A predecessor that was itself re-pointed holds the shared scope as ReusedGlobalScope until its first query.
                 var declarations BoundGlobalScope? = globalScope ??
                     (
-                    if ReusedGlobalScope is {} pendingScope && !pendingScope.HasNativeProtocols {
-                        pendingScope
-                    } else {
-                        default(BoundGlobalScope?)
-                    }
-                )
+                        if ReusedGlobalScope is {} pendingScope && !pendingScope.HasNativeProtocols {
+                            pendingScope
+                        } else {
+                            default(BoundGlobalScope?)
+                        }
+                    )
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
@@ -1375,11 +1377,11 @@ open class Compilation : IDisposable {
                     !sharedWithForks &&
                     CanReuseBoundStateFor(successor) &&
                     IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
-                    declarations,
-                    oldTree,
-                    newTree,
-                    allowPartialTypes: allowPartialInPlaceRepoint
-                ) {
+                        declarations,
+                        oldTree,
+                        newTree,
+                        allowPartialTypes: allowPartialInPlaceRepoint
+                    ) {
                     successor.ReusedGlobalScope = declarations
                     // The successor shares this compilation's mutable symbols, so one gate must order
                     // every build and re-point over them, whichever compilation starts it.
@@ -1570,12 +1572,12 @@ open class Compilation : IDisposable {
             } else {
                 declarations = globalScope ??
                     (
-                    if ReusedGlobalScope is {} pendingScope && !pendingScope.HasNativeProtocols {
-                        pendingScope
-                    } else {
-                        default(BoundGlobalScope?)
-                    }
-                )
+                        if ReusedGlobalScope is {} pendingScope && !pendingScope.HasNativeProtocols {
+                            pendingScope
+                        } else {
+                            default(BoundGlobalScope?)
+                        }
+                    )
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     try {
                         declarations = BuildGlobalScope_Locked()
@@ -2092,12 +2094,12 @@ open class Compilation : IDisposable {
             // intermediate fork's forkBaseProgram whose bodies may diverge from originOldTree (#6442).
             let originProgram = originComp.PublishedBoundProgram ??
                 (
-                if object.ReferenceEquals(Volatile.Read[Compilation?](&this.forkBaseCompilation), originComp) {
-                    Volatile.Read[BoundProgram?](&this.forkBaseProgram)
-                } else {
-                    default(BoundProgram?)
-                }
-            )
+                    if object.ReferenceEquals(Volatile.Read[Compilation?](&this.forkBaseCompilation), originComp) {
+                        Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+                    } else {
+                        default(BoundProgram?)
+                    }
+                )
             if originProgram != nil &&
                 (!RecordMemberGroups || originProgram.RecordedMemberGroups) &&
                 originComp.MatchesBoundProgramOptions(this) {
@@ -2336,12 +2338,12 @@ open class Compilation : IDisposable {
             }
             if allowFastLookup &&
                 TryLookupOpenConstructSymbolFast(
-                prefixCompilation,
-                prefixTree,
-                parent,
-                cancellationToken,
-                out var fastParentSymbol
-            ) {
+                    prefixCompilation,
+                    prefixTree,
+                    parent,
+                    cancellationToken,
+                    out var fastParentSymbol
+                ) {
                 if fastParentSymbol != nil {
                     let parentExpectedType = if fastParentSymbol is FunctionSymbol parentFn {
                         parentFn.Type
@@ -2362,12 +2364,12 @@ open class Compilation : IDisposable {
         var symbol Symbol?
         if allowFastLookup &&
             TryLookupOpenConstructSymbolFast(
-            prefixCompilation,
-            prefixTree,
-            owner,
-            cancellationToken,
-            out var fastOwnerSymbol
-        ) {
+                prefixCompilation,
+                prefixTree,
+                owner,
+                cancellationToken,
+                out var fastOwnerSymbol
+            ) {
             symbol = fastOwnerSymbol
         } else {
             symbol = getModel().GetDeclaredSymbol(owner, cancellationToken)
@@ -2427,11 +2429,11 @@ open class Compilation : IDisposable {
             for s in members.Structs {
                 if s.Declaration is {} decl &&
                     (
-                    object.ReferenceEquals(decl, structDecl) || object.ReferenceEquals(
-                        decl.Identifier,
-                        structDecl.Identifier
-                    )
-                ) {
+                        object.ReferenceEquals(decl, structDecl) || object.ReferenceEquals(
+                            decl.Identifier,
+                            structDecl.Identifier
+                        )
+                    ) {
                     symbol = prefixCompilation.MaterializeSymbolForCaller(s)
                     return true
                 }

@@ -161,9 +161,9 @@ internal shared class EmitMetadataHelpers {
             if iface is ConstructedMetadataTypeSymbol candidate &&
                 candidate.TypeArguments.Length == 1 &&
                 MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                candidate.Definition,
-                expectedInterfaceFullName
-            ) {
+                    candidate.Definition,
+                    expectedInterfaceFullName
+                ) {
                 elementType = candidate.TypeArguments[0]
                 return true
             }

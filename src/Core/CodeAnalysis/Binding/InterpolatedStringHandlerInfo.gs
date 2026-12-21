@@ -170,7 +170,7 @@ class InterpolatedStringHandlerInfo {
         internal func CanBindHandler(
             handlerClrType Type?,
             parameter ParameterInfo,
-            parameters[]?ParameterInfo,
+            parameters []?ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             receiver BoundExpression?,
             parameterMapping ImmutableArray[int32],
@@ -271,7 +271,7 @@ class InterpolatedStringHandlerInfo {
         func TryCreate(
             handlerClrType Type,
             parameter ParameterInfo,
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             receiver BoundExpression?,
             out failure string?
@@ -290,7 +290,7 @@ class InterpolatedStringHandlerInfo {
         internal func TryCreate(
             handlerClrType Type,
             parameter ParameterInfo,
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             arguments ImmutableArray[BoundExpression],
             receiver BoundExpression?,
             parameterMapping ImmutableArray[int32],
@@ -426,12 +426,12 @@ class InterpolatedStringHandlerInfo {
                 }
             ) +
                 (
-                if wantFormat {
-                    1
-                } else {
-                    0
-                }
-            )
+                    if wantFormat {
+                        1
+                    } else {
+                        0
+                    }
+                )
             let contextType = FindCoreContextType(handlerType)
             let intType = ClrTypeUtilities.RemapHostCoreTypeToContext(typeof(int32), contextType)
             let stringType = ClrTypeUtilities.RemapHostCoreTypeToContext(typeof(string), contextType)
@@ -872,22 +872,22 @@ class InterpolatedStringHandlerInfo {
                             .ImplicitConversionKind
                             .None &&
                             !(
-                            !argType.ContainsGenericParameters &&
-                                !paramType.ContainsGenericParameters &&
-                                ClrTypeUtilities.IsDelegateType(argType) && ClrTypeUtilities.IsDelegateType(
-                                paramType
-                            ) &&
-                                IsSameOpenGenericVarianceConvertible(paramType, argType)
-                        ) {
+                                !argType.ContainsGenericParameters &&
+                                    !paramType.ContainsGenericParameters &&
+                                    ClrTypeUtilities.IsDelegateType(argType) && ClrTypeUtilities.IsDelegateType(
+                                    paramType
+                                ) &&
+                                    IsSameOpenGenericVarianceConvertible(paramType, argType)
+                            ) {
                             ok = false
                             break
                         }
                     } else if argSymbol != nil && MemberLookupHandleQueries.ContainsHandleBackedSymbol(argSymbol) &&
                         !BindingAuxHandleQueries.IsHandleBackedForwardedArgumentCompatible(
-                        argSymbol,
-                        parameter,
-                        parameterRefKind
-                    ) {
+                            argSymbol,
+                            parameter,
+                            parameterRefKind
+                        ) {
                         ok = false
                         break
                     }

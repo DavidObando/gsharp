@@ -406,11 +406,9 @@ public static class Api
             )
             metadata.AddGenericParameter(loopTypeDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
             let specBlob = BlobBuilder()
-            let outerGi = BlobEncoder(specBlob).TypeSpecificationSignature().GenericInstantiation(
-                loopTypeDef,
-                1,
-                isValueType: false
-            )
+            let outerGi = BlobEncoder(specBlob)
+                .TypeSpecificationSignature()
+                .GenericInstantiation(loopTypeDef, 1, isValueType: false)
             if expanding {
                 let innerGi = outerGi.AddArgument().GenericInstantiation(listTypeRef, 1, isValueType: false)
                 innerGi.AddArgument().GenericTypeParameter(0)
@@ -491,11 +489,9 @@ public static class Api
 
             let MakeSpec = func (targetDef TypeDefinitionHandle) TypeSpecificationHandle {
                 let blob = BlobBuilder()
-                let gi = BlobEncoder(blob).TypeSpecificationSignature().GenericInstantiation(
-                    targetDef,
-                    1,
-                    isValueType: false
-                )
+                let gi = BlobEncoder(blob)
+                    .TypeSpecificationSignature()
+                    .GenericInstantiation(targetDef, 1, isValueType: false)
                 gi.AddArgument().GenericTypeParameter(0)
                 return metadata.AddTypeSpecification(metadata.GetOrAddBlob(blob))
             }

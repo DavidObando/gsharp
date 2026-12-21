@@ -55,7 +55,7 @@ internal shared class IlVerifier {
         /// https://github.com/dotnet/runtime/issues/129030 and
         /// drop this bundle once a newer ilverify release distinguishes
         /// permanent-home returns from raw byref returns.
-        let RefStruct[]string = []string{"ReturnPtrToStack"}
+        let RefStruct []string = []string{"ReturnPtrToStack"}
 
         /// ADR-0089 / issue #755: `constrained.` + `call` on a
         /// static-virtual interface slot trips
@@ -74,7 +74,7 @@ internal shared class IlVerifier {
         /// https://github.com/dotnet/runtime/issues/132820 (fixed upstream
         /// by #132944) and drop this bundle once a stable ilverify release
         /// recognises the static-virtual pattern.
-        let StaticVirtualInterface[]string = []string{"CallAbstract", "Constrained"}
+        let StaticVirtualInterface []string = []string{"CallAbstract", "Constrained"}
     }
 
     private const SkipEnvVar string = "GSHARP_SKIP_ILVERIFY"

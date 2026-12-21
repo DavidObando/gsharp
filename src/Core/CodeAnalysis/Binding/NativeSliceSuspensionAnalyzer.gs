@@ -23,9 +23,9 @@ internal class NativeSliceSuspensionAnalyzer : BoundTreeWalker {
         if node.Initializer != nil &&
             IsNativeLocation(node.Initializer) &&
             (
-            node.Variable.Type is ByRefTypeSymbol ||
-                (node.Variable is LocalVariableSymbol and {RefKind: not RefKind.None})
-        ) {
+                node.Variable.Type is ByRefTypeSymbol ||
+                    (node.Variable is LocalVariableSymbol and {RefKind: not RefKind.None})
+            ) {
             nativeLocations.Add(node.Variable)
         }
         base.VisitVariableDeclaration(node)

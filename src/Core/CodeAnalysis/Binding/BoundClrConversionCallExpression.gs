@@ -139,12 +139,9 @@ class BoundClrConversionCallExpression : BoundExpression {
 
         internal func CanLiftImplicitlyTo(target TypeSymbol) bool -> CanLiftTo(target) &&
             (
-            ConversionMetadataHelpers.IsValueTypeNullable(target) || Conversion.ClassifyNonStructural(
-                NullableTypeSymbol.Get(target),
-                target
+                ConversionMetadataHelpers.IsValueTypeNullable(target) ||
+                    Conversion.ClassifyNonStructural(NullableTypeSymbol.Get(target), target).IsImplicit
             )
-                .IsImplicit
-        )
 
         internal func CanApplyImplicitClrConversion(source TypeSymbol, target TypeSymbol, method MethodInfo) bool {
             let effectiveSource = GetEffectiveOperandType(source, method)
@@ -182,10 +179,11 @@ class BoundClrConversionCallExpression : BoundExpression {
                 return Conversion.ClassifyNonStructural(operandType, declaredParameter).IsImplicit &&
                     Conversion.ClassifyNonStructural(resultType, target).IsImplicit
             }
-            return Conversion.ClassifyNonStructural(
-                GetEffectiveResultType(source, effectiveSource, target, method, isLifted),
-                target
-            )
+            return Conversion
+                .ClassifyNonStructural(
+                    GetEffectiveResultType(source, effectiveSource, target, method, isLifted),
+                    target
+                )
                 .IsImplicit
         }
 
@@ -352,11 +350,14 @@ class BoundClrConversionCallExpression : BoundExpression {
             expectedTarget TypeSymbol,
             rawTarget TypeSymbol
         ) bool {
-            let mappedParam = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(parameter, openDeclaring, ownerArgs)
+            let mappedParam = MemberLookup
+                .GetClrOpenParameterPointeeTypeSymbol(parameter, openDeclaring, ownerArgs)
                 .StripToBareShape()
-            let mappedReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, ownerArgs)
+            let mappedReturn = MemberLookup
+                .GetClrOpenMethodReturnTypeSymbol(method, openDeclaring, ownerArgs)
                 .StripToBareShape()
-            let paramMatches = Conversion.ClassifyNonStructural(expectedSource.StripToBareShape(), mappedParam)
+            let paramMatches = Conversion
+                .ClassifyNonStructural(expectedSource.StripToBareShape(), mappedParam)
                 .IsIdentity ||
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(expectedSource, mappedParam)
             if !paramMatches {
@@ -372,10 +373,14 @@ class BoundClrConversionCallExpression : BoundExpression {
                 out var rawTargetValueUnderlying
             ) &&
                 (
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, rawTargetValueUnderlying) ||
-                    Conversion.ClassifyNonStructural(mappedReturn, rawTargetValueUnderlying.StripToBareShape())
-                    .IsIdentity
-            )
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        mappedReturn,
+                        rawTargetValueUnderlying
+                    ) ||
+                        Conversion
+                            .ClassifyNonStructural(mappedReturn, rawTargetValueUnderlying.StripToBareShape())
+                            .IsIdentity
+                )
         }
 
         private func TryFindMatchingOpenOwnerTypeArguments(
@@ -560,11 +565,8 @@ class BoundClrConversionCallExpression : BoundExpression {
                 out var openParameter,
                 out var openOwnerArgs
             ) {
-                let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                    openParameter,
-                    openDeclaring,
-                    openOwnerArgs
-                )
+                let mappedParameter = MemberLookup
+                    .GetClrOpenParameterPointeeTypeSymbol(openParameter, openDeclaring, openOwnerArgs)
                     .StripToBareShape()
                 if !Conversion.ClassifyNonStructural(source, mappedParameter).IsIdentity {
                     return false
@@ -611,9 +613,9 @@ class BoundClrConversionCallExpression : BoundExpression {
                 let resultType = functionOwnerType?.SubstituteMemberType(function.Type) ?? function.Type
                 return Conversion.ClassifyNonStructural(sourceUnderlying, parameterType).IsIdentity &&
                     (
-                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, target) ||
-                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, conversionType)
-                )
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, target) ||
+                            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, conversionType)
+                    )
             }
             let parameters = method?.GetParameters()
             if parameters == nil ||
@@ -633,34 +635,28 @@ class BoundClrConversionCallExpression : BoundExpression {
                 out var openParameter,
                 out var openOwnerArgs
             ) {
-                let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                    openParameter,
-                    openDeclaring,
-                    openOwnerArgs
-                )
+                let mappedParameter = MemberLookup
+                    .GetClrOpenParameterPointeeTypeSymbol(openParameter, openDeclaring, openOwnerArgs)
                     .StripToBareShape()
-                let mappedReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                    openMethod,
-                    openDeclaring,
-                    openOwnerArgs
-                )
+                let mappedReturn = MemberLookup
+                    .GetClrOpenMethodReturnTypeSymbol(openMethod, openDeclaring, openOwnerArgs)
                     .StripToBareShape()
                 return Conversion.ClassifyNonStructural(sourceUnderlying, mappedParameter).IsIdentity &&
                     (
-                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, target) ||
-                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, conversionType) ||
-                        Conversion.ClassifyNonStructural(mappedReturn, target).IsIdentity ||
-                        Conversion.ClassifyNonStructural(mappedReturn, conversionType).IsIdentity
-                )
+                        TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, target) ||
+                            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(mappedReturn, conversionType) ||
+                            Conversion.ClassifyNonStructural(mappedReturn, target).IsIdentity ||
+                            Conversion.ClassifyNonStructural(mappedReturn, conversionType).IsIdentity
+                    )
             }
             return ConversionMetadataHelpers.SymbolMatchesReflectionType(
                 sourceUnderlying,
                 parameters[0].ParameterType
             ) &&
                 (
-                ConversionMetadataHelpers.SymbolMatchesReflectionType(target, method.ReturnType) ||
-                    ConversionMetadataHelpers.SymbolMatchesReflectionType(conversionType, method.ReturnType)
-            )
+                    ConversionMetadataHelpers.SymbolMatchesReflectionType(target, method.ReturnType) ||
+                        ConversionMetadataHelpers.SymbolMatchesReflectionType(conversionType, method.ReturnType)
+                )
         }
     }
 }

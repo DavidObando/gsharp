@@ -606,10 +606,10 @@ internal shared class DeclarationBinderHandleQueries {
         return MetadataTypeSymbolQueries.TryGetLegacyClrType(current, out var clr) && !clr.IsSameAs(typeof(nint)) &&
             !clr.IsSameAs(typeof(nuint)) &&
             (
-            clr.IsPrimitive || clr.IsSameAs(typeof(string)) || clr.IsSameAs(typeof(Type)) || clr.IsSameAs(
-                typeof(object)
+                clr.IsPrimitive || clr.IsSameAs(typeof(string)) || clr.IsSameAs(typeof(Type)) || clr.IsSameAs(
+                    typeof(object)
+                )
             )
-        )
     }
 
     /// Maps an attribute array element type onto a runtime (cref:Type) suitable for `Array.CreateInstance`.
@@ -1068,7 +1068,7 @@ internal shared class DeclarationBinderHandleQueries {
         internal init(
             method MetadataMethodSymbol,
             form AttrCtorArgForm,
-            conversions[]AttrArgConvKind,
+            conversions []AttrArgConvKind,
             parameterCount int32,
             invalidParameter MetadataParameter?
         ) {
@@ -1081,7 +1081,7 @@ internal shared class DeclarationBinderHandleQueries {
 
         internal prop Method MetadataMethodSymbol
         internal prop Form AttrCtorArgForm
-        internal prop Conversions[]AttrArgConvKind
+        internal prop Conversions []AttrArgConvKind
         internal prop ParameterCount int32
         internal prop InvalidParameter MetadataParameter?
     }
@@ -1150,11 +1150,11 @@ internal shared class DeclarationBinderHandleQueries {
             }
             if TryFindPublicInstanceMetadataProperty(imageSet, attrType, memberName, context, out var attrProp) &&
                 CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataPropertyFeature(
-                attrProp,
-                checkGetter: false,
-                checkSetter: true,
-                out var unsupportedAttrProp
-            ) {
+                    attrProp,
+                    checkGetter: false,
+                    checkSetter: true,
+                    out var unsupportedAttrProp
+                ) {
                 diagnostics.ReportUnsupportedCompilerFeatureRequired(
                     namedArg.Syntax?.Location ?? attrLocation,
                     unsupportedAttrProp.SymbolName,
@@ -1162,9 +1162,9 @@ internal shared class DeclarationBinderHandleQueries {
                 )
             } else if TryFindPublicInstanceMetadataField(imageSet, attrType, memberName, context, out var attrField) &&
                 CompilerFeatureRequiredMetadata.TryGetUnsupportedMetadataFieldFeature(
-                attrField,
-                out var unsupportedAttrField
-            ) {
+                    attrField,
+                    out var unsupportedAttrField
+                ) {
                 diagnostics.ReportUnsupportedCompilerFeatureRequired(
                     namedArg.Syntax?.Location ?? attrLocation,
                     unsupportedAttrField.SymbolName,
@@ -1326,7 +1326,7 @@ internal shared class DeclarationBinderHandleQueries {
         parameters ImmutableArray[MetadataParameter],
         arguments ImmutableArray[BoundAttributeArgument],
         desiredForm AttrCtorArgForm,
-        out conversions[]AttrArgConvKind,
+        out conversions []AttrArgConvKind,
         out hasDuplicateOrConflict bool,
         out isSlotMatch bool
     ) bool {
@@ -2317,10 +2317,10 @@ internal shared class DeclarationBinderHandleQueries {
                             (addMethod.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
                     ) ||
                         (
-                        removeMethod != nil &&
-                            (removeMethod.Flags & MethodAttributes.Static) == 0 &&
-                            (removeMethod.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-                    )
+                            removeMethod != nil &&
+                                (removeMethod.Flags & MethodAttributes.Static) == 0 &&
+                                (removeMethod.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                        )
                     if isPublicInstance {
                         yield MetadataNullability.ApplyEventHandlerType(ev, curArgs, context)
                     }
@@ -2803,9 +2803,9 @@ internal shared class DeclarationBinderHandleQueries {
                 candidateToken.AsSpan().SequenceEqual(expectedToken)
         ) ||
             (
-            IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
-                IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
-        )
+                IsPlatformAssemblyIdentity(candidateAssembly.Name, candidateToken) &&
+                    IsPlatformAssemblyIdentity(expectedAssembly.Name, expectedToken)
+            )
     }
 
     private func IsPlatformAssemblyName(assemblyName AssemblyName) bool -> IsPlatformAssemblyIdentity(

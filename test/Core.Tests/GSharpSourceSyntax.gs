@@ -59,9 +59,9 @@ internal shared class GSharpSourceSyntax {
     /// Whether a node sits inside `nameof(...)`, which names a member without using it.
     /// @param node The node.
     /// @returns `true` inside `nameof`.
-    internal func IsInNameOf(node SyntaxNode) bool -> node.Ancestors().Any(
-        (ancestor SyntaxNode) -> ancestor is NameOfExpressionSyntax
-    )
+    internal func IsInNameOf(node SyntaxNode) bool -> node
+        .Ancestors()
+        .Any((ancestor SyntaxNode) -> ancestor is NameOfExpressionSyntax)
 
     /// The simple name an expression ends in: the called name of a call, the
     /// right part of a member access, or a plain name. Empty otherwise.

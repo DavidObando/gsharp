@@ -227,12 +227,12 @@ internal class IlVerifyFilterInFinallyRule {
                                     IsFilterStartInsideFinallyOrFault(regions, region.FilterOffset) &&
                                     PopsExactlyOne(il, region.FilterOffset) &&
                                     CanPatchAndVerifyFilterRegion(
-                                    reader,
-                                    il,
-                                    region.FilterOffset,
-                                    region.HandlerOffset,
-                                    body.MaxStack
-                                ) {
+                                        reader,
+                                        il,
+                                        region.FilterOffset,
+                                        region.HandlerOffset,
+                                        body.MaxStack
+                                    ) {
                                     offsets.Add(region.FilterOffset)
                                 }
                             }
@@ -291,7 +291,7 @@ internal class IlVerifyFilterInFinallyRule {
             }
         }
 
-        internal func TryPatchAssemblyBytes(bytes[]uint8, out patched[]uint8) bool {
+        internal func TryPatchAssemblyBytes(bytes []uint8, out patched []uint8) bool {
             patched = cast[[]uint8](bytes.Clone())
             using let pe = PEReader(MemoryStream(bytes, writable: false))
             if !pe.HasMetadata {
@@ -383,7 +383,7 @@ internal class IlVerifyFilterInFinallyRule {
             return patchedAny
         }
 
-        private func GetMethodCodeOffset(pe PEReader, bytes[]uint8, rva int32) int32 {
+        private func GetMethodCodeOffset(pe PEReader, bytes []uint8, rva int32) int32 {
             for section in pe.PEHeaders.SectionHeaders {
                 if rva >= section.VirtualAddress && rva < section.VirtualAddress + section.SizeOfRawData {
                     let headerOffset = rva - section.VirtualAddress + section.PointerToRawData
@@ -417,7 +417,7 @@ internal class IlVerifyFilterInFinallyRule {
         /// CLR's 1-item exception stack.
         private func CanPatchAndVerifyFilterRegion(
             reader MetadataReader,
-            il[]uint8,
+            il []uint8,
             filterOffset int32,
             handlerOffset int32,
             maxStack int32
@@ -427,7 +427,7 @@ internal class IlVerifyFilterInFinallyRule {
 
         private func GetFilterPreludePatchLength(
             reader MetadataReader,
-            il[]uint8,
+            il []uint8,
             filterOffset int32,
             handlerOffset int32,
             maxStack int32
@@ -536,7 +536,7 @@ internal class IlVerifyFilterInFinallyRule {
 
         private func MatchFilterEntryPrelude(
             reader MetadataReader,
-            il[]uint8,
+            il []uint8,
             filterOffset int32,
             handlerOffset int32,
             allBranchTargets HashSet[int32]
@@ -622,7 +622,7 @@ internal class IlVerifyFilterInFinallyRule {
             }
         }
 
-        internal func DecodeInstruction(il[]uint8, offset int32, limit int32)(
+        internal func DecodeInstruction(il []uint8, offset int32, limit int32)(
             Decoded bool,
             OpCode OpCode,
             NextOffset int32,
@@ -821,12 +821,12 @@ internal class IlVerifyFilterInFinallyRule {
                 let popThis = !isNewobj && header.IsInstance && !header.HasExplicitThis
                 pops = paramCount +
                     (
-                    if popThis {
-                        1
-                    } else {
-                        0
-                    }
-                )
+                        if popThis {
+                            1
+                        } else {
+                            0
+                        }
+                    )
                 // Skip custom modifiers on return type (`ELEMENT_TYPE_CMOD_REQD` 0x1F, `ELEMENT_TYPE_CMOD_OPT` 0x20).
                 while blob.RemainingBytes > 0 {
                     let b = blob.ReadByte()
@@ -860,7 +860,7 @@ internal class IlVerifyFilterInFinallyRule {
         /// @param il The method body's IL bytes.
         /// @param offset The instruction offset.
         /// @returns `true` for a known one-pop opcode.
-        func PopsExactlyOne(il[]uint8, offset int32) bool {
+        func PopsExactlyOne(il []uint8, offset int32) bool {
             if offset < 0 || offset >= il.Length {
                 return false
             }
@@ -904,9 +904,9 @@ internal class IlVerifyFilterInFinallyRule {
             return isFilterStart &&
                 innermostHandler != nil &&
                 (
-                innermostHandler.Kind == ExceptionRegionKind.Finally ||
-                    innermostHandler.Kind == ExceptionRegionKind.Fault
-            )
+                    innermostHandler.Kind == ExceptionRegionKind.Finally ||
+                        innermostHandler.Kind == ExceptionRegionKind.Fault
+                )
         }
 
         /// Splits an ilverify error line into its declaring type,
@@ -1004,10 +1004,10 @@ internal class IlVerifyFilterInFinallyRule {
             StringComparison.Ordinal
         ) ||
             (
-            rendered.StartsWith(metadataName, StringComparison.Ordinal) &&
-                rendered.Length > metadataName.Length &&
-                rendered[metadataName.Length] == '<'
-        )
+                rendered.StartsWith(metadataName, StringComparison.Ordinal) &&
+                    rendered.Length > metadataName.Length &&
+                    rendered[metadataName.Length] == '<'
+            )
 
         private func IdentityKey(reader MetadataReader, method MethodDefinition) string -> GetTypeName(
             reader,

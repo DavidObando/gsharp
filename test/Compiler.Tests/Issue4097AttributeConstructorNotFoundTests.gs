@@ -117,7 +117,7 @@ Log:
     func AnAttributeMatchingAConstructor_StillCompilesAndIsEmitted(
         name string,
         annotation string,
-        expectedAttributes[]string
+        expectedAttributes []string
     ) {
         let tempDir = Directory.CreateTempSubdirectory("gs_4097_ok_").FullName
         try {
@@ -283,13 +283,13 @@ Console.WriteLine("ok")`
                 ids.Contains("GS0585", StringComparer.Ordinal),
                 "must report GS0585 on the declaration — the 'Holder'-typed overload is ill-formed " +
                     (
-                    `regardless of whether it is ever chosen at a use site. Reported: [` +
-                        "${string.Join(", ", ids)}" +
-                        `]
+                        `regardless of whether it is ever chosen at a use site. Reported: [` +
+                            "${string.Join(", ", ids)}" +
+                            `]
 Log:
 ` +
-                        "$log"
-                )
+                            "$log"
+                    )
             )
             Assert.DoesNotContain("GS0584", ids)
             Assert.DoesNotContain("GS0583", ids)
@@ -624,9 +624,8 @@ class Filled {
             Assert.Equal("Cases", filled[0])
             Assert.Equal(
                 []object{1, 2},
-                (cast[IEnumerable[CustomAttributeTypedArgument]](filled[1])).Select(
-                    (a CustomAttributeTypedArgument) -> a.Value!!
-                )
+                (cast[IEnumerable[CustomAttributeTypedArgument]](filled[1]))
+                    .Select((a CustomAttributeTypedArgument) -> a.Value!!)
                     .ToArray()
             )
         } finally {
@@ -1333,36 +1332,38 @@ class NoteAttribute(Text string) : Attribute {
         /// @param libPath The referenced helper library.
         /// @param typeName The annotated type's simple name.
         /// @returns The argument values, in parameter order.
-        private func ConstructorArguments(assemblyPath string, libPath string, typeName string)[]object? {
+        private func ConstructorArguments(assemblyPath string, libPath string, typeName string) []object? {
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
             // Same predicate as EmittedAttributeNames: a same-compilation user
             // attribute lives in the compilation's own package, not the helper lib.
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate
-                    .AttributeType
-                    .Namespace
-                    ?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true ||
-                    candidate.AttributeType.Name == "NoteAttribute" ||
-                    candidate.AttributeType.Name == "StampAttribute"
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single(
+                    (candidate CustomAttributeData) -> candidate
+                        .AttributeType
+                        .Namespace
+                        ?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true ||
+                        candidate.AttributeType.Name == "NoteAttribute" ||
+                        candidate.AttributeType.Name == "StampAttribute"
+                )
             // Projected to a name WHILE the context is alive: a reflection `Type`
             // read after the load context is disposed throws.
             return attribute
                 .ConstructorArguments
                 .Select(
-                (argument CustomAttributeTypedArgument) -> if argument.Value is Type type {
-                    object((type.FullName ?? type.Name))
-                } else {
-                    argument.Value
-                }
-            )
+                    (argument CustomAttributeTypedArgument) -> if argument.Value is Type type {
+                        object((type.FullName ?? type.Name))
+                    } else {
+                        argument.Value
+                    }
+                )
                 .ToArray()
         }
 
-        private func NamedMemberArguments(assemblyPath string, libPath string, typeName string)[](
+        private func NamedMemberArguments(assemblyPath string, libPath string, typeName string) [](
             string,
             object?,
             bool
@@ -1371,18 +1372,18 @@ class NoteAttribute(Text string) : Attribute {
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType.Name == "StampAttribute"
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single((candidate CustomAttributeData) -> candidate.AttributeType.Name == "StampAttribute")
             return attribute
                 .NamedArguments
                 .Select(
-                (argument CustomAttributeNamedArgument) -> (
-                    argument.MemberName,
-                    argument.TypedValue.Value,
-                    argument.IsField
+                    (argument CustomAttributeNamedArgument) -> (
+                        argument.MemberName,
+                        argument.TypedValue.Value,
+                        argument.IsField
+                    )
                 )
-            )
                 .ToArray()
         }
 
@@ -1391,21 +1392,23 @@ class NoteAttribute(Text string) : Attribute {
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
-                    candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single(
+                    (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
+                        candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
+                )
             if attribute.AttributeType.IsGenericType {
                 let loadContext = System.Runtime.Loader.AssemblyLoadContext(nil, isCollectible: true)
                 try {
                     using let stream = MemoryStream(File.ReadAllBytes(assemblyPath))
                     let runtimeAssembly = loadContext.LoadFromStream(stream)
-                    let runtimeTarget = runtimeAssembly.GetTypes().Single(
-                        (candidate Type) -> candidate.Name == typeName
-                    )
-                    let runtimeAttribute = runtimeTarget.GetCustomAttributesData().Single(
-                        (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P"
-                    )
+                    let runtimeTarget = runtimeAssembly
+                        .GetTypes()
+                        .Single((candidate Type) -> candidate.Name == typeName)
+                    let runtimeAttribute = runtimeTarget
+                        .GetCustomAttributesData()
+                        .Single((candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P")
                     let runtimeParameter = Assert.Single(runtimeAttribute.Constructor.GetParameters())
                     return runtimeParameter.ParameterType.ToString()
                 } finally {
@@ -1425,10 +1428,12 @@ class NoteAttribute(Text string) : Attribute {
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
-                    candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single(
+                    (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
+                        candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
+                )
             let parameter = Assert.Single(attribute.Constructor.GetParameters())
             let argument = Assert.Single(attribute.ConstructorArguments)
             return (
@@ -1443,10 +1448,12 @@ class NoteAttribute(Text string) : Attribute {
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
-                    candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single(
+                    (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
+                        candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
+                )
             return attribute.Constructor.GetParameters().Length
         }
 
@@ -1454,26 +1461,29 @@ class NoteAttribute(Text string) : Attribute {
             assemblyPath string,
             libPath string,
             typeName string
-        )[]string {
+        ) []string {
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
-                    candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single(
+                    (candidate CustomAttributeData) -> candidate.AttributeType.Namespace == "P" ||
+                        candidate.AttributeType.Namespace?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true
+                )
             let outer = Assert.Single(attribute.ConstructorArguments)
             let elements = cast[IEnumerable[CustomAttributeTypedArgument]](outer.Value!!).ToArray()
             Assert.NotEmpty(elements)
             Assert.All(elements, (element CustomAttributeTypedArgument) -> Assert.Null(element.Value))
-            return elements.Select(
-                (element CustomAttributeTypedArgument) -> element.ArgumentType.FullName ?? element.ArgumentType.Name
-            )
+            return elements
+                .Select(
+                    (element CustomAttributeTypedArgument) -> element.ArgumentType.FullName ?? element.ArgumentType.Name
+                )
                 .ToArray()
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .Distinct(StringComparer.Ordinal)
@@ -1485,7 +1495,7 @@ class NoteAttribute(Text string) : Attribute {
         /// @param libPath The referenced helper library.
         /// @param typeName The annotated type's simple name.
         /// @returns The attribute type names, in metadata order.
-        private func EmittedAttributeNames(assemblyPath string, libPath string, typeName string)[]string {
+        private func EmittedAttributeNames(assemblyPath string, libPath string, typeName string) []string {
             let paths = List[string](TrustedPlatformAssemblies()){assemblyPath, libPath}
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
@@ -1493,21 +1503,20 @@ class NoteAttribute(Text string) : Attribute {
             return target
                 .GetCustomAttributesData()
                 .Where(
-                (attribute CustomAttributeData) -> attribute
-                    .AttributeType
-                    .Namespace
-                    ?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true ||
-                    attribute.AttributeType.Name == "NoteAttribute" ||
-                    attribute.AttributeType.Name == "StampAttribute"
-            )
+                    (attribute CustomAttributeData) -> attribute
+                        .AttributeType
+                        .Namespace
+                        ?.StartsWith("HelperLib4097", StringComparison.Ordinal) == true ||
+                        attribute.AttributeType.Name == "NoteAttribute" ||
+                        attribute.AttributeType.Name == "StampAttribute"
+                )
                 .Select((attribute CustomAttributeData) -> attribute.AttributeType.Name)
                 .ToArray()
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "HelperLib4097",

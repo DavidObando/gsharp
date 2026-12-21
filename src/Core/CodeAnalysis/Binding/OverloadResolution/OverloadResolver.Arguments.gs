@@ -48,7 +48,7 @@ internal partial class OverloadResolver {
     /// packed array.
     func ExpandParamsArguments(
         arguments ImmutableArray[BoundExpression],
-        parameters[]ParameterInfo,
+        parameters []ParameterInfo,
         callSyntax CallExpressionSyntax,
         receiverArgCount int32 = 0,
         parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
@@ -95,27 +95,27 @@ internal partial class OverloadResolver {
         let resolvedParamsElement = paramsElementTypeOverride ??
             PeelParamsSliceElement(overrideParamType) ??
             (
-            if method != nil {
-                PeelParamsSliceElement(
-                    MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
-                        receiverType,
-                        method,
-                        paramsIndex,
-                        symbolicMethodTypeArgs
+                if method != nil {
+                    PeelParamsSliceElement(
+                        MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
+                            receiverType,
+                            method,
+                            paramsIndex,
+                            symbolicMethodTypeArgs
+                        )
                     )
-                )
-            } else {
-                default(TypeSymbol?)
-            }
-        )
+                } else {
+                    default(TypeSymbol?)
+                }
+            )
         var elementTypeSymbol = resolvedParamsElement ??
             (
-            if elementClrType == nil {
-                TypeSymbol.Object
-            } else {
-                GetParamsElementTypeSymbol(parameters[paramsIndex], elementClrType)
-            }
-        )
+                if elementClrType == nil {
+                    TypeSymbol.Object
+                } else {
+                    GetParamsElementTypeSymbol(parameters[paramsIndex], elementClrType)
+                }
+            )
         if resolvedParamsElement == nil &&
             !symbolicMethodTypeArgs.IsDefaultOrEmpty &&
             parameters[paramsIndex].Member is MethodInfo paramsMethod &&
@@ -142,12 +142,12 @@ internal partial class OverloadResolver {
                 )
                 if PeelParamsSliceElement(openParamsType) is {} symbolicElementType &&
                     (
-                    TypeSymbol.RequiresSymbolicProjection(symbolicElementType) || TypeSymbol.ContainsTupleType(
-                        symbolicElementType
-                    ) ||
-                        TypeSymbol.ContainsSourceArrayShape(symbolicElementType) ||
-                        symbolicElementType.ReferenceNullability == ReferenceNullabilityKind.Platform
-                ) {
+                        TypeSymbol.RequiresSymbolicProjection(symbolicElementType) || TypeSymbol.ContainsTupleType(
+                            symbolicElementType
+                        ) ||
+                            TypeSymbol.ContainsSourceArrayShape(symbolicElementType) ||
+                            symbolicElementType.ReferenceNullability == ReferenceNullabilityKind.Platform
+                    ) {
                     elementTypeSymbol = symbolicElementType
                 }
             }
@@ -533,27 +533,28 @@ internal partial class OverloadResolver {
             argument.Type != nil &&
             argument.Type != TypeSymbol.Error &&
             argument.Type != expectedType &&
-            !Conversion.Classify(
-            argument.Type,
-            Invariant.Required(
-                expectedType,
-                "a usable branchy argument target type is non-null",
-                expression: "expectedType"
-            )
-        )
-            .IsImplicit &&
+            !Conversion
+                .Classify(
+                    argument.Type,
+                    Invariant.Required(
+                        expectedType,
+                        "a usable branchy argument target type is non-null",
+                        expression: "expectedType"
+                    )
+                )
+                .IsImplicit &&
             !conversions.CanApplyUserDefinedImplicitArgumentConversion(argument, expectedType) &&
             (
-            !requireConvertibleUnifiedRebind || ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
-                argument,
-                Invariant.Required(
-                    expectedType,
-                    "a usable branchy argument target type is non-null",
-                    expression: "expectedType"
-                ),
-                conversions
-            )
-        ) {
+                !requireConvertibleUnifiedRebind || ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+                    argument,
+                    Invariant.Required(
+                        expectedType,
+                        "a usable branchy argument target type is non-null",
+                        expression: "expectedType"
+                    ),
+                    conversions
+                )
+            ) {
             var inner ExpressionSyntax? = if argumentSyntax != nil {
                 UnwrapNamedArgumentValue(argumentSyntax)
             } else {
@@ -602,7 +603,7 @@ internal partial class OverloadResolver {
         }
         var ok = true
         var seenNames HashSet[string]? = nil
-        var names[]?string = nil
+        var names []?string = nil
         for var i = 0; i < arguments.Count; i++ {
             if arguments[i] is NamedArgumentExpressionSyntax named {
                 names ??= [arguments.Count]string
@@ -779,7 +780,7 @@ internal partial class OverloadResolver {
         parameterCount int32,
         parameterNameAt(int32) -> string,
         calleeName string,
-        out permutedSyntax[]ExpressionSyntax?,
+        out permutedSyntax []ExpressionSyntax?,
         out permutedBound ImmutableArray[BoundExpression]
     ) bool -> TryReorderUserCallArguments(
         sourceArguments,
@@ -803,7 +804,7 @@ internal partial class OverloadResolver {
         parameterNameAt(int32) -> string,
         isOptionalAt((int32) -> bool)?,
         calleeName string,
-        out permutedSyntax[]ExpressionSyntax?,
+        out permutedSyntax []ExpressionSyntax?,
         out permutedBound ImmutableArray[BoundExpression]
     ) bool {
         permutedSyntax = [parameterCount]ExpressionSyntax?
@@ -1031,7 +1032,7 @@ internal partial class OverloadResolver {
         refKinds ImmutableArray[RefKind],
         methodName string,
         callLocation TextLocation,
-        parameters[]?ParameterInfo = nil
+        parameters []?ParameterInfo = nil
     ) {
         if refKinds.IsDefault || refKinds.Length == 0 {
             return
@@ -1612,7 +1613,7 @@ internal partial class OverloadResolver {
         func BuildOrderedCallArguments(
             suppliedArguments ImmutableArray[BoundExpression],
             parameterMapping ImmutableArray[int32],
-            parameters[]ParameterInfo,
+            parameters []ParameterInfo,
             method MethodInfo? = nil,
             receiverType TypeSymbol? = nil,
             symbolicMethodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
@@ -1771,8 +1772,8 @@ internal partial class OverloadResolver {
                 reordered |= parameterIndex != sourceIndex
                 if !hasHandlerSourceForwarding &&
                     (
-                    parameterOrderedArguments[slot] is BoundAddressOfExpression or BoundConditionalAddressExpression
-                ) &&
+                        parameterOrderedArguments[slot] is BoundAddressOfExpression or BoundConditionalAddressExpression
+                    ) &&
                     !RefCapabilities.IsReadOnlyStorage(parameterOrderedArguments[slot]) &&
                     !IsFixedStorageAddress(parameterOrderedArguments[slot]) &&
                     !TryGetAddressInputs(parameterOrderedArguments[slot], out _, out _) {

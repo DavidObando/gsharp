@@ -331,7 +331,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
         }
     }
 
-    private func CreateResolver(paths[]string) ReferenceResolver {
+    private func CreateResolver(paths []string) ReferenceResolver {
         // ADR-0223 D4: keep the bundled runtime order of gsi (Program.SdkToolsDirectory).
         let runtimeDirectory = Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
         if paths.Length > 0 || targetingPacks.Count > 0 {
@@ -418,11 +418,11 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
                     .Core
                     .CodeAnalysis
                     .Diagnostic(
-                    default(TextLocation),
-                    "GSI001",
-                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error,
-                    "Evaluation error: ${ex.Message}"
-                )
+                        default(TextLocation),
+                        "GSI001",
+                        GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error,
+                        "Evaluation error: ${ex.Message}"
+                    )
                 cell = Cell(
                     index,
                     text,
@@ -491,8 +491,8 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
                         chainSnapshot
                             .Submissions
                             .Select(
-                            (s SubmissionState) -> SubmissionReference(s.AssemblyName, s.PackageName, s.GlobalScope)
-                        )
+                                (s SubmissionState) -> SubmissionReference(s.AssemblyName, s.PackageName, s.GlobalScope)
+                            )
                             .ToImmutableArray()
                     ),
                     DefaultPackageName: packageName,
@@ -545,11 +545,11 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
                     .Core
                     .CodeAnalysis
                     .Diagnostic(
-                    default(TextLocation),
-                    "GSI002",
-                    GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error,
-                    "Unhandled exception. ${ex.GetType().Name}: ${ex.Message}"
-                )
+                        default(TextLocation),
+                        "GSI002",
+                        GSharp.Core.CodeAnalysis.DiagnosticSeverity.Error,
+                        "Unhandled exception. ${ex.GetType().Name}: ${ex.Message}"
+                    )
                 cancellationToken.ThrowIfCancellationRequested()
                 return Cell(
                     index,
@@ -624,8 +624,8 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
 
     private func ReleaseCompilations() {
         var oldResolver ReferenceResolver? = nil
-        var oldSubmissions[]SubmissionState = Array.Empty[SubmissionState]()
-        var oldDiscarded[]ReferenceResolver = Array.Empty[ReferenceResolver]()
+        var oldSubmissions []SubmissionState = Array.Empty[SubmissionState]()
+        var oldDiscarded []ReferenceResolver = Array.Empty[ReferenceResolver]()
         lock sessionGate {
             oldResolver = analysisResolver
             analysisResolver = nil

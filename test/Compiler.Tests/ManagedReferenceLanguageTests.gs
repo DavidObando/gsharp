@@ -34,10 +34,9 @@ class ManagedReferenceLanguageTests {
             .Create(dll)
             .Split("method ")
             .Where(
-            (body string) -> body.Split('\n')[0].Contains("<>__ManagedLocation") && body.Split('\n')[0].Contains(
-                "::Borrow"
+                (body string) -> body.Split('\n')[0].Contains("<>__ManagedLocation") &&
+                    body.Split('\n')[0].Contains("::Borrow")
             )
-        )
             .ToArray()
         Assert.NotEmpty(borrows)
         Assert.All(

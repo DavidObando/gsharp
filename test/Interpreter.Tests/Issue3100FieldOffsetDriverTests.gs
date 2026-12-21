@@ -101,17 +101,18 @@ Console.WriteLine(value)`
         let source = string.Join(
             "\n",
             []string{"package Issue3115MisalignedReference", "import System", "import System.Runtime.InteropServices"}
-                .Concat(Enumerable.Repeat("// padding", paddingLines)).Concat(
-                []string{
-                    "@StructLayout(LayoutKind.Explicit, Size: 16)",
-                    "struct Bad {",
-                    "    @FieldOffset(4) var Text string",
-                    "    @FieldOffset(12) var Bits int32",
-                    "}",
-                    "var value = Bad{Text: \"x\", Bits: 11}",
-                    "Console.WriteLine(value.Bits)"
-                }
-            )
+                .Concat(Enumerable.Repeat("// padding", paddingLines))
+                .Concat(
+                    []string{
+                        "@StructLayout(LayoutKind.Explicit, Size: 16)",
+                        "struct Bad {",
+                        "    @FieldOffset(4) var Text string",
+                        "    @FieldOffset(12) var Bits int32",
+                        "}",
+                        "var value = Bad{Text: \"x\", Bits: 11}",
+                        "Console.WriteLine(value.Bits)"
+                    }
+                )
         )
         AssertGs0518AcrossEmittedDrivers(
             source,

@@ -30,9 +30,9 @@ func LambdaHost() int32 {
     return first(2) + second(3)
 }
 `
-        var implementation[]uint8 = Array.Empty[uint8]()
-        var reference[]uint8 = Array.Empty[uint8]()
-        var symbols[]uint8 = Array.Empty[uint8]()
+        var implementation []uint8 = Array.Empty[uint8]()
+        var reference []uint8 = Array.Empty[uint8]()
+        var symbols []uint8 = Array.Empty[uint8]()
         for workers in[]int32{1, 2, 4, 8, 4, 2} {
             let compilation = Create(source)
             let _ = compilation.BoundProgram
@@ -114,9 +114,9 @@ func Run() int32 {
     finally { total += 10 }
 }
 ` + IndependentFunctions()
-        var implementation[]uint8 = Array.Empty[uint8]()
-        var reference[]uint8 = Array.Empty[uint8]()
-        var symbols[]uint8 = Array.Empty[uint8]()
+        var implementation []uint8 = Array.Empty[uint8]()
+        var reference []uint8 = Array.Empty[uint8]()
+        var symbols []uint8 = Array.Empty[uint8]()
         for workers in[]int32{1, 2, 4, 8} {
             let compilation = Create(source, format)
             compilation.WorkBudget = CompilationWorkBudget(workers)
@@ -215,7 +215,8 @@ func Run() int32 {
         let baseline = Create(source)
         baseline.WorkBudget = CompilationWorkBudget(4)
         Assert.True(
-            baseline.Emit(expectedPe, expectedPdb, expectedReference, expectedDocumentation, assemblyName: "AtomicEmit")
+            baseline
+                .Emit(expectedPe, expectedPdb, expectedReference, expectedDocumentation, assemblyName: "AtomicEmit")
                 .Success
         )
         using let cancellation = CancellationTokenSource()
@@ -245,7 +246,7 @@ func Run() int32 {
             this.cancellation = cancellation
         }
 
-        override func Write(buffer[]uint8, offset int32, count int32) {
+        override func Write(buffer []uint8, offset int32, count int32) {
             base.Write(buffer, offset, count)
             this.cancellation.Cancel()
         }
@@ -260,25 +261,31 @@ func Run() int32 {
         }
 
         private func IndependentFunctions() string -> string.Concat(
-            Enumerable.Range(0, 64).Select(
-                (index int32) -> "func F$index(x int32) int32 {\nvar result = x\n" + string.Concat(
-                    Enumerable.Range(0, 96).Select((_ int32) -> "result = result + $index\n")
-                ) +
-                    "return result\n}\n"
-            )
+            Enumerable
+                .Range(0, 64)
+                .Select(
+                    (index int32) -> "func F$index(x int32) int32 {\nvar result = x\n" + string.Concat(
+                        Enumerable.Range(0, 96).Select((_ int32) -> "result = result + $index\n")
+                    ) +
+                        "return result\n}\n"
+                )
         )
 
         private func IndependentLambdas() string -> "func LoweringHost() {\n" + string.Concat(
-            Enumerable.Range(0, 32).Select(
-                (index int32) ->
-                "let f$index = func(x int32) int32 {\n" + string.Concat(
-                    Enumerable.Range(0, 64).Select(
-                        (value int32) ->
-                        "if x < -$value { return $value }\n"
-                    )
-                ) +
-                    "return x\n}\n"
-            )
+            Enumerable
+                .Range(0, 32)
+                .Select(
+                    (index int32) ->
+                    "let f$index = func(x int32) int32 {\n" + string.Concat(
+                        Enumerable
+                            .Range(0, 64)
+                            .Select(
+                                (value int32) ->
+                                "if x < -$value { return $value }\n"
+                            )
+                    ) +
+                        "return x\n}\n"
+                )
         ) +
             "}\n"
     }

@@ -20,12 +20,12 @@ class Issue6231ScopedSymbolsTests {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System.Diagnostics\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"A\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `class Sink { @Conditional("A") unsafe func Log(pointer *func(int32) int32) {} }
 unsafe func Run(sink Sink) {
     var outer = 41
@@ -56,12 +56,12 @@ unsafe func Run(sink Sink) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System\nimport System.Diagnostics\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"A\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `class Sink {
     @Conditional("A") unsafe func Log(pointer *func(int32) int32) {
         Console.Write("l")
@@ -157,12 +157,12 @@ Consumer.Run()`
         let frozen = File.ReadAllBytes(library)
         let source = "import System.Diagnostics\nimport Protected6231\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"A\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `@Conditional("A") func (self int32) KeepExtension(value int32) {}
 @Conditional("A") func KeepFree(value int32) {}
 class Calls { shared {
@@ -237,12 +237,12 @@ public class GenericCalls<T> {
             .CSharpParseOptions
             .Default
             .WithPreprocessorSymbols(
-            if enabled {
-                []string{"A"}
-            } else {
-                []string{}
-            }
-        )
+                if enabled {
+                    []string{"A"}
+                } else {
+                    []string{}
+                }
+            )
         let tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source, parseOptions)
         let references = cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)
             .Split(Path.PathSeparator)
@@ -253,18 +253,23 @@ public class GenericCalls<T> {
             .CSharp
             .CSharpCompilation
             .Create(
-            "ProtectedBaseline6231",
-            []Microsoft.CodeAnalysis.SyntaxTree{tree},
-            references,
-            Microsoft
-                .CodeAnalysis
-                .CSharp
-                .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
-        )
-        let diagnostic = Assert.Single(
-            compilation.GetDiagnostics().Where(
-                (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error
+                "ProtectedBaseline6231",
+                []Microsoft.CodeAnalysis.SyntaxTree{tree},
+                references,
+                Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary)
             )
+        let diagnostic = Assert.Single(
+            compilation
+                .GetDiagnostics()
+                .Where(
+                    (d Microsoft.CodeAnalysis.Diagnostic) -> d.Severity == Microsoft
+                        .CodeAnalysis
+                        .DiagnosticSeverity
+                        .Error
+                )
         )
         Assert.Equal("CS1540", diagnostic.Id)
         Assert.Equal(source.LastIndexOf(member + "(", StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start)
@@ -284,12 +289,12 @@ public class GenericCalls<T> {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System\nimport System.Diagnostics\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"A\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `@Conditional("A") func (self int32) KeepCapture(action () -> void) { action() }
 @Conditional("A") func (self slice[int32]) KeepSlice(action () -> void) { action() }
 class C { @Conditional("A") func Keep(action () -> void) { action() } }
@@ -363,12 +368,12 @@ Consumer.Run()`
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System\nimport System.Diagnostics\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"A\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `struct Cell {
     var Value int32
     @Conditional("A") func Increment() { this.Value++ }
@@ -447,12 +452,12 @@ Console.Write(typeof(State).GetField("Limit")!!.IsDefined(typeof(ObsoleteAttribu
         let library = CompileProtectedParent(fixture)
         let source = "import Protected6231\n" +
             (
-            if enabled {
-                "@file:DefineSymbol(\"A\")\n"
-            } else {
-                ""
-            }
-        ) +
+                if enabled {
+                    "@file:DefineSymbol(\"A\")\n"
+                } else {
+                    ""
+                }
+            ) +
             `class Child : Parent {
     func Bad(other Parent) { other.Ping(1) }
 }`
@@ -482,16 +487,16 @@ Console.Write(typeof(State).GetField("Limit")!!.IsDefined(typeof(ObsoleteAttribu
         }
         let source = "import System\n" +
             (
-            if imported {
-                "import Protected6231\n"
-            } else {
-                `import System.Diagnostics
+                if imported {
+                    "import Protected6231\n"
+                } else {
+                    `import System.Diagnostics
 open class Parent {
     @Conditional("A") protected func Ping(value int32) { Console.Write("m") }
 }
 `
-            }
-        ) +
+                }
+            ) +
             `class Child : Parent {
     func Run() {
         Receiver().Ping(Argument())

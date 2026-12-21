@@ -78,30 +78,30 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "default([]?object?)",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "default([]?object?)",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "[]object?{",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "[]object?{",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "let arguments = if",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let arguments = if",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "let identitySyntax = [source.Length]Expr?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let identitySyntax = [source.Length]Expr?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "let paddedSyntax = [count]Expr?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let paddedSyntax = [count]Expr?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -217,10 +217,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Enumerable.ToArray[string?](segments)",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "Enumerable.ToArray[string?](segments)",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -332,15 +332,15 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "var definedTypes IEnumerable[Type?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var definedTypes IEnumerable[Type?]",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "ToArray",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "ToArray",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -431,10 +431,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "ImmutableArray[Node?].CastUp[Node](explicitSymbols).ToArray()",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "ImmutableArray[Node?].CastUp[Node](explicitSymbols).ToArray()",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -515,15 +515,15 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "var items IEnumerable[object?] = first",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var items IEnumerable[object?] = first",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "cast[[]object?]",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "cast[[]object?]",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -550,10 +550,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Pack[string?]((\"x\", 0))",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "Pack[string?]((\"x\", 0))",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 
@@ -651,10 +651,10 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Make[string?](input)",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "Make[string?](input)",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, verifyAssembly: VerifyStrictIL)
     }
 

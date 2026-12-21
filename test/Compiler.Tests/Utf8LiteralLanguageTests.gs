@@ -32,11 +32,11 @@ public static class RuntimeHelpers {
             .TypeDefinitions
             .Select((handle TypeDefinitionHandle) -> coreReader.GetTypeDefinition(handle))
             .Single(
-            (definition TypeDefinition) ->
-            coreReader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" && coreReader.GetString(
-                definition.Name
-            ) == "RuntimeHelpers"
-        )
+                (definition TypeDefinition) ->
+                coreReader.GetString(definition.Namespace) == "System.Runtime.CompilerServices" && coreReader.GetString(
+                    definition.Name
+                ) == "RuntimeHelpers"
+            )
         // Keep the real span/core identities, but relocate only the helper name in this metadata-only target.
         let offset = corePe.PEHeaders.MetadataStartOffset + coreReader.GetHeapMetadataOffset(HeapIndex.String) +
             MetadataTokens.GetHeapOffset(helperDefinition.Name)
@@ -186,9 +186,9 @@ func Take(ch chan[int32]) int32 -> <-ch
 func Consume(value readonly span[byte], extra int32) int32 -> value.Length + extra
 DECLARATION
 `.Replace("DECLARATION", declaration.Replace("LAMBDA", lambda))
-        let expectedLine = source.Substring(0, source.IndexOf("return Consume", StringComparison.Ordinal)).Count(
-            (character char) -> character == '\n'
-        ) +
+        let expectedLine = source
+            .Substring(0, source.IndexOf("return Consume", StringComparison.Ordinal))
+            .Count((character char) -> character == '\n') +
             1
         let (code, output) = fixture.TryCompile(source, "Utf8InitializerRoots", executable: true)
         Assert.NotEqual(0, code)
@@ -2254,9 +2254,8 @@ namespace Utf8ImportContracts {
     }
 }`, "Utf8UpdatedContracts")
         let legacyPath = Path.Combine(fixture.Directory, "Utf8LegacyContracts.dll")
-        let legacyReferences = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!)).Split(
-            Path.PathSeparator
-        )
+        let legacyReferences = (cast[string](AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!!))
+            .Split(Path.PathSeparator)
             .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
         let legacyParse = CSharpParseOptions(LanguageVersion.CSharp11).WithFeatures(
             []KeyValuePair[string, string]{KeyValuePair[string, string]("noRefSafetyRulesAttribute", "true")}

@@ -23,19 +23,19 @@ class Adr0179NewlineSiteCoverageTests {
             .SourceFilesMatching("Parser*", SearchOption.TopDirectoryOnly, "src/Core/CodeAnalysis/Syntax")
             .Where((path string) -> Path.GetFileNameWithoutExtension(path) != "Parser")
             .SelectMany(
-            func (path string) IEnumerable[string] {
-                return (
-                    if TestSource.IsGSharp {
-                        GSharpSites(path)
-                    } else {
-                        CSharpSites(path)
-                    }
-                ).Select((site string) -> (Path.GetFileNameWithoutExtension(path) + ": " + site))
-            }
-        )
+                func (path string) IEnumerable[string] {
+                    return (
+                        if TestSource.IsGSharp {
+                            GSharpSites(path)
+                        } else {
+                            CSharpSites(path)
+                        }
+                    ).Select((site string) -> (Path.GetFileNameWithoutExtension(path) + ": " + site))
+                }
+            )
             .OrderBy((site string) -> site, StringComparer.Ordinal)
             .ToArray()
-        let expected[]string = []string{
+        let expected []string = []string{
             "Parser.Expressions.Creation: !IsTokenOnNewLineAfter(Current, call.CloseParenthesisToken)",
             "Parser.Expressions.Creation: !IsTokenOnNewLineAfter(Peek(1), Current)",
             "Parser.Expressions.Creation: !IsTokenOnNewLineAfter(Peek(1), Current)",
@@ -92,13 +92,13 @@ class Adr0179NewlineSiteCoverageTests {
                         .ArgumentList
                         .Arguments
                         .Select(
-                        (argument ArgumentSyntax) -> FromTokens(
-                            argument
-                                .DescendantTokens()
-                                .Select((token Microsoft.CodeAnalysis.SyntaxToken) -> (token.Text, token.SpanStart))
-                                .ToList()
+                            (argument ArgumentSyntax) -> FromTokens(
+                                argument
+                                    .DescendantTokens()
+                                    .Select((token Microsoft.CodeAnalysis.SyntaxToken) -> (token.Text, token.SpanStart))
+                                    .ToList()
+                            )
                         )
-                    )
                 )
                 // Built first: G# reads `yield (` as a call to `yield` unless a
                 // tuple follows, so a yielded expression must not open with a
@@ -137,9 +137,13 @@ class Adr0179NewlineSiteCoverageTests {
                     ", ",
                     call.Arguments.Select(
                         (argument GSharp.Core.CodeAnalysis.Syntax.ExpressionSyntax) -> FromTokens(
-                            Tokens(argument).Select(
-                                (token GSharp.Core.CodeAnalysis.Syntax.SyntaxToken) -> (token.Text, token.Span.Start)
-                            )
+                            Tokens(argument)
+                                .Select(
+                                    (token GSharp.Core.CodeAnalysis.Syntax.SyntaxToken) -> (
+                                        token.Text,
+                                        token.Span.Start
+                                    )
+                                )
                                 .ToList()
                         )
                     )

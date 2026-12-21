@@ -84,7 +84,8 @@ class BoundStructLiteralExpression : BoundExpression {
         IsZeroInitialization = isZeroInitialization
         ResultType = resultType
         let explicitInitializers = if CallsDataConstructor || CallsPrimaryConstructor {
-            initializers.Where((initializer BoundFieldInitializer) -> !initializer.IsDeclarationInitializer)
+            initializers
+                .Where((initializer BoundFieldInitializer) -> !initializer.IsDeclarationInitializer)
                 .ToImmutableArray()
         } else {
             initializers
@@ -163,10 +164,10 @@ class BoundStructLiteralExpression : BoundExpression {
             let defaultConstructor = imported.GetConstructor(Type.EmptyTypes)
             if ReflectionMetadataEmitter.IsUserGenericTypeReference(StructType) ||
                 (
-                defaultConstructor != nil && !Initializers.Any(
-                    (initializer BoundFieldInitializer) -> initializer.Property is {HasSetter: false}
-                )
-            ) {
+                    defaultConstructor != nil && !Initializers.Any(
+                        (initializer BoundFieldInitializer) -> initializer.Property is {HasSetter: false}
+                    )
+                ) {
                 return defaultConstructor
             }
             return ResolveImportedPositionalConstructor(imported, StructType.PrimaryConstructorParameters.Length)
@@ -203,9 +204,9 @@ class BoundStructLiteralExpression : BoundExpression {
                 CanWriteInitializerField(initializer.FieldDeclaringType ?? StructType, field) ||
                 IsInTypeZeroInitializer(initializer) ||
                 (
-                IsZeroInitialization && !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
-                    StructType.GetDefinitionField(field) != nil
-            ) ||
+                    IsZeroInitialization && !MetadataTypeSymbolQueries.IsImportedAggregate(StructType) &&
+                        StructType.GetDefinitionField(field) != nil
+                ) ||
                 (CallsPrimaryConstructor && GetPrimaryMember(StructType, field.Name) == field) {
                 continue
             }
@@ -214,8 +215,8 @@ class BoundStructLiteralExpression : BoundExpression {
                 literal
                     .Initializers
                     .FirstOrDefault(
-                    (candidate FieldInitializerSyntax) -> candidate.FieldIdentifier.ValueText == field.Name
-                )
+                        (candidate FieldInitializerSyntax) -> candidate.FieldIdentifier.ValueText == field.Name
+                    )
                     ?.FieldIdentifier
                     .Location ??
                     literal.TypeIdentifier.Location
@@ -337,13 +338,14 @@ class BoundStructLiteralExpression : BoundExpression {
                 } else {
                     !ImportedAssemblySemantics.TryGetTypeSemantics(imported, out _) &&
                         !type.HasDataConstructionPrimary &&
-                        !ClrTypeUtilities.SafeGetConstructors(
-                        imported,
-                        System.Reflection.BindingFlags.Instance |
-                        System.Reflection.BindingFlags.Public |
-                        System.Reflection.BindingFlags.NonPublic
-                    )
-                        .Any((candidate System.Reflection.ConstructorInfo) -> candidate.GetParameters().Length == 0)
+                        !ClrTypeUtilities
+                            .SafeGetConstructors(
+                                imported,
+                                System.Reflection.BindingFlags.Instance |
+                                System.Reflection.BindingFlags.Public |
+                                System.Reflection.BindingFlags.NonPublic
+                            )
+                            .Any((candidate System.Reflection.ConstructorInfo) -> candidate.GetParameters().Length == 0)
                 }
             } else if !UsesPrimaryConstructor(type) {
                 let constructor = type.EffectiveExplicitConstructors.FirstOrDefault(
@@ -360,14 +362,14 @@ class BoundStructLiteralExpression : BoundExpression {
                 (suppliedPrimaryInputs != nil || syntax is StructLiteralExpressionSyntax) {
                 let suppliedNames = suppliedPrimaryInputs ??
                     (
-                    cast[StructLiteralExpressionSyntax](syntax)
-                        .Initializers
-                        .Where(
-                        (initializer FieldInitializerSyntax) ->
-                        initializer.Value is not CollectionInitializerExpressionSyntax{Target: nil}
+                        cast[StructLiteralExpressionSyntax](syntax)
+                            .Initializers
+                            .Where(
+                                (initializer FieldInitializerSyntax) ->
+                                initializer.Value is not CollectionInitializerExpressionSyntax{Target: nil}
+                            )
+                            .Select((initializer FieldInitializerSyntax) -> initializer.FieldIdentifier.ValueText)
                     )
-                        .Select((initializer FieldInitializerSyntax) -> initializer.FieldIdentifier.ValueText)
-                )
                 for parameter in type.PrimaryConstructorParameters {
                     if suppliedNames.Contains(parameter.Name) {
                         continue

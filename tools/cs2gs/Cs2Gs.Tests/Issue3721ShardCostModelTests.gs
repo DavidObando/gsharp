@@ -47,7 +47,7 @@ open class Issue3721ShardCostModelTests {
         }
         let shards = RunGenerator(runDir, shards: 4, costs)
         let scheduled = shards.SelectMany(
-            func (shard[]string) IEnumerable[string] {
+            func (shard []string) IEnumerable[string] {
                 return shard
             }
         )
@@ -80,7 +80,7 @@ open class Issue3721ShardCostModelTests {
             }
         )
         let shards = RunGenerator(runDir, shards: 2, costs)
-        let heavyShard = shards.Single((shard[]string) -> shard.Contains("src/Heavy/Heavy.csproj"))
+        let heavyShard = shards.Single((shard []string) -> shard.Contains("src/Heavy/Heavy.csproj"))
         Assert.Equal([]string{"src/Heavy/Heavy.csproj"}, heavyShard)
     }
 
@@ -102,7 +102,7 @@ open class Issue3721ShardCostModelTests {
         Assert.Equal(
             TranslatedApps.OrderBy((a string) -> a, StringComparer.Ordinal),
             shards.SelectMany(
-                func (shard[]string) IEnumerable[string] {
+                func (shard []string) IEnumerable[string] {
                     return shard
                 }
             )
@@ -152,7 +152,7 @@ open class Issue3721ShardCostModelTests {
     }
 
     shared {
-        private let TranslatedApps[]string = []string{
+        private let TranslatedApps []string = []string{
             "src/Heavy/Heavy.csproj",
             "src/Medium/Medium.csproj",
             "src/Small1/Small1.csproj",
@@ -245,10 +245,10 @@ open class Issue3721ShardCostModelTests {
                 .GetProperty("include")
                 .EnumerateArray()
                 .Select(
-                func (entry JsonElement)[]string {
-                    return entry.GetProperty("apps").GetString()!!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                }
-            )
+                    func (entry JsonElement) []string {
+                        return entry.GetProperty("apps").GetString()!!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    }
+                )
                 .ToList()
         }
 

@@ -517,10 +517,10 @@ internal shared class IncrementalForkPlanner {
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Structs, newScan.Structs, out var structMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Interfaces, newScan.Interfaces, out var interfaceMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(
-                oldScan.Constructors,
-                newScan.Constructors,
-                out var constructorMap
-            ) ||
+                    oldScan.Constructors,
+                    newScan.Constructors,
+                    out var constructorMap
+                ) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Deinits, newScan.Deinits, out var deinitMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Fields, newScan.Fields, out var fieldMap) ||
                 !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Properties, newScan.Properties, out var propertyMap) ||
@@ -1094,10 +1094,10 @@ internal shared class IncrementalForkPlanner {
                     .Root
                     .DescendantNodesAndSelf()
                     .Any(
-                    (node SyntaxNode) -> (node is FieldDeclarationSyntax field && field.Initializer != nil) ||
-                        (node is ConstructorDeclarationSyntax constructor && constructor.HasBaseInitializer) ||
-                        (node is StructDeclarationSyntax aggregate && aggregate.HasBaseConstructorArguments)
-                ) {
+                        (node SyntaxNode) -> (node is FieldDeclarationSyntax field && field.Initializer != nil) ||
+                            (node is ConstructorDeclarationSyntax constructor && constructor.HasBaseInitializer) ||
+                            (node is StructDeclarationSyntax aggregate && aggregate.HasBaseConstructorArguments)
+                    ) {
                     return Miss(
                         IncrementalReuseMissReason.MemberChangeRequiresFullRebind,
                         "Interceptor mapping changed while declaration initializers exist.",
@@ -3133,15 +3133,15 @@ internal shared class IncrementalForkPlanner {
                 if oldPart.PrimaryConstructorParameters != nil &&
                     newPart.PrimaryConstructorParameters != nil &&
                     (
-                    object.ReferenceEquals(
-                        oldPart.PrimaryConstructorParameters,
-                        oldMerged.PrimaryConstructorParameters
-                    ) ||
                         object.ReferenceEquals(
-                        oldPart.PrimaryConstructorOpenParenthesisToken,
-                        oldMerged.PrimaryConstructorOpenParenthesisToken
-                    )
-                ) {
+                            oldPart.PrimaryConstructorParameters,
+                            oldMerged.PrimaryConstructorParameters
+                        ) ||
+                            object.ReferenceEquals(
+                                oldPart.PrimaryConstructorOpenParenthesisToken,
+                                oldMerged.PrimaryConstructorOpenParenthesisToken
+                            )
+                    ) {
                     updatedPrimaryCtorOpen = newPart.PrimaryConstructorOpenParenthesisToken
                     updatedPrimaryCtorParams = newPart.PrimaryConstructorParameters
                     updatedPrimaryCtorClose = newPart.PrimaryConstructorCloseParenthesisToken
@@ -3553,11 +3553,11 @@ internal shared class IncrementalForkPlanner {
                 d.Properties.TryGetValue(DiagnosticPropertyKeys.ReceiverSpanLength, out var lengthText) &&
                 int32.TryParse(startText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var receiverStart) &&
                 int32.TryParse(
-                lengthText,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var receiverLength
-            ) &&
+                    lengthText,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out var receiverLength
+                ) &&
                 receiverStart >= 0 &&
                 receiverLength >= 0 {
                 if mapSpan(TextSpan(receiverStart, receiverLength)) is not{} mappedSpan {

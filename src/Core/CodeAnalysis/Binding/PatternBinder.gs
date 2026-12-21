@@ -425,12 +425,12 @@ internal class PatternBinder {
         // tested at runtime even though the static annotation is non-nullable.
         if isNilLiteral(expression) &&
             (
-            IsNonNullableReferencePatternInput(discriminantType) ||
-                (
-                discriminantType.TryGetPlatformUnderlying(out var nilPlatformUnderlying) &&
-                    nilPlatformUnderlying is TypeParameterSymbol
-            )
-        ) {
+                IsNonNullableReferencePatternInput(discriminantType) ||
+                    (
+                        discriminantType.TryGetPlatformUnderlying(out var nilPlatformUnderlying) &&
+                            nilPlatformUnderlying is TypeParameterSymbol
+                    )
+            ) {
             return BoundConstantPattern(syntax, discriminantType, expression)
         }
         let conversionTarget = if expression.Type.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
@@ -634,9 +634,9 @@ internal class PatternBinder {
         let variableName = bindingIdentifier?.Text ?? "<type-pattern-value>"
         let isExpressionBinding = hasBinding &&
             (
-            bindingContext == PatternBindingContext.IsExpression ||
-                bindingContext == PatternBindingContext.NegatedIsExpression
-        )
+                bindingContext == PatternBindingContext.IsExpression ||
+                    bindingContext == PatternBindingContext.NegatedIsExpression
+            )
         let variable = CreatePatternVariable(variableName, targetType, nameToken, isExpressionBinding)
         variable.HasDefinitelyNonNullValue = true
         if bindingIdentifier != nil {
@@ -878,13 +878,13 @@ internal class PatternBinder {
                 out var importedBaseClr
             ) &&
                 TryBindClrPropertyPatternMember(
-                importedBase,
-                importedBaseClr,
-                syntax,
-                bindingContext,
-                preferTypeNames,
-                out boundField
-            ) {
+                    importedBase,
+                    importedBaseClr,
+                    syntax,
+                    bindingContext,
+                    preferTypeNames,
+                    out boundField
+                ) {
                 return true
             }
         } else if lookupType is InterfaceSymbol interfaceType {
@@ -945,13 +945,13 @@ internal class PatternBinder {
             out var clrType
         ) &&
             TryBindClrPropertyPatternMember(
-            lookupType,
-            clrType,
-            syntax,
-            bindingContext,
-            preferTypeNames,
-            out boundField
-        ) {
+                lookupType,
+                clrType,
+                syntax,
+                bindingContext,
+                preferTypeNames,
+                out boundField
+            ) {
             return true
         }
         if BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
@@ -960,13 +960,13 @@ internal class PatternBinder {
             out var directClrType
         ) &&
             TryBindClrPropertyPatternMember(
-            lookupType,
-            directClrType,
-            syntax,
-            bindingContext,
-            preferTypeNames,
-            out boundField
-        ) {
+                lookupType,
+                directClrType,
+                syntax,
+                bindingContext,
+                preferTypeNames,
+                out boundField
+            ) {
             return true
         }
         boundField = nil
@@ -1241,21 +1241,22 @@ internal class PatternBinder {
         let indexableSource = discriminantType.StripNullabilityAnnotation()
         if elementType == TypeSymbol.Error &&
             (
-            indexableSource is ImportedTypeSymbol ||
-                indexableSource is MetadataTypeSymbol ||
-                indexableSource is ConstructedMetadataTypeSymbol
-        ) &&
+                indexableSource is ImportedTypeSymbol ||
+                    indexableSource is MetadataTypeSymbol ||
+                    indexableSource is ConstructedMetadataTypeSymbol
+            ) &&
             BindingAuxHandleQueries.TryGetReflectionTypeForMemberLookup(
-            indexableSource,
-            binderCtx.References,
-            out var indexableClr
-        ) {
+                indexableSource,
+                binderCtx.References,
+                out var indexableClr
+            ) {
             let length PropertyInfo? = FindIntGetter(indexableClr, "Length") ?? FindIntGetter(indexableClr, "Count")
-            let indexer PropertyInfo? = indexableClr.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            let indexer PropertyInfo? = indexableClr
+                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(
-                (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} indexParams &&
-                    indexParams[0].ParameterType.IsSameAs(typeof(int32)) && p.GetGetMethod(nonPublic: false) != nil
-            )
+                    (p PropertyInfo) -> p.GetIndexParameters() is {Length: 1} indexParams &&
+                        indexParams[0].ParameterType.IsSameAs(typeof(int32)) && p.GetGetMethod(nonPublic: false) != nil
+                )
             if length != nil && indexer != nil {
                 elementType = if NativeSliceTypes.TryGetElement(discriminantType, out var nativeElement, out _) {
                     nativeElement
@@ -1269,9 +1270,8 @@ internal class PatternBinder {
                 }
                 lengthProperty = length
                 indexerProperty = indexer
-                let inputName = "$$list_input" + Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(
-                    CultureInfo.InvariantCulture
-                )
+                let inputName = "$$list_input" +
+                    Interlocked.Increment(&binderCtx.SyntheticLocalCounter).ToString(CultureInfo.InvariantCulture)
                 inputVariable = LocalVariableSymbol(inputName, isReadOnly: true, type: discriminantType)
                 Scope.TryDeclareVariable(inputVariable)
                 for elementSyntax in syntax.Elements {
@@ -1627,11 +1627,13 @@ internal class PatternBinder {
         private func FindIntGetter(type Type, name string) PropertyInfo? {
             // Metadata-context safe: never filter GetProperty by a runtime
             // typeof — a MetadataLoadContext Int32 is a different Type instance.
-            let property PropertyInfo? = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(
-                (p PropertyInfo) -> p.Name == name && p.GetIndexParameters().Length == 0 && p.PropertyType.IsSameAs(
-                    typeof(int32)
+            let property PropertyInfo? = type
+                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(
+                    (p PropertyInfo) -> p.Name == name && p.GetIndexParameters().Length == 0 && p.PropertyType.IsSameAs(
+                        typeof(int32)
+                    )
                 )
-            )
             return if property?.GetGetMethod(nonPublic: false) != nil {
                 property
             } else {

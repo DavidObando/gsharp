@@ -24,7 +24,7 @@ open class Issue4062DependentBoundReferenceTypeTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("OriginalNilCases")
-    func DependentNilSources_RequireSoundReferenceProofs(name string, source string, expectedLines[]string) {
+    func DependentNilSources_RequireSoundReferenceProofs(name string, source string, expectedLines []string) {
         var source = source
         if name is not(
             "a-chain-whose-root-carries-a-class-base-bound" or
@@ -264,10 +264,12 @@ class Fixture {
 Console.WriteLine(Fixture.Dependent[object, string]("a") == nil)
 Console.WriteLine(Fixture.Bare[string]("a") == nil)`
         AssertFirstQuestionIsRejected(Source)
-        let migrated = Source.Replace("TBase class", "TBase System.IO.Stream").Replace(
-            "Fixture.Dependent[object, string](\"a\")",
-            "Fixture.Dependent[System.IO.Stream, System.IO.MemoryStream](System.IO.MemoryStream())"
-        )
+        let migrated = Source
+            .Replace("TBase class", "TBase System.IO.Stream")
+            .Replace(
+                "Fixture.Dependent[object, string](\"a\")",
+                "Fixture.Dependent[System.IO.Stream, System.IO.MemoryStream](System.IO.MemoryStream())"
+            )
         let tempDir = Directory.CreateTempSubdirectory("gs_4062_il_").FullName
         try {
             let appPath = Path.Combine(tempDir, "Il.dll")
@@ -590,7 +592,7 @@ Console.WriteLine("x")`}
         /// @param il The method's IL bytes.
         /// @param offset The offset to decode at.
         /// @returns The opcode name and its total encoded size.
-        private func DecodeOpcode(il[]uint8, offset int32)(Name string, Size int32) {
+        private func DecodeOpcode(il []uint8, offset int32)(Name string, Size int32) {
             return switch il[offset] {
                 case 0x00: ("nop", 1)
                 case 0x02: ("ldarg.0", 1)
@@ -620,7 +622,7 @@ Console.WriteLine("x")`}
             }
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

@@ -143,14 +143,14 @@ class Issue3723PolishConvergenceTests {
             let diagnostics IReadOnlyList[GscDiagnostic] = this
                 .report(this.files)
                 .Select(
-                (r(File string, Line int32, Column int32)) -> Issue3723PolishConvergenceTests.Diagnostic(
-                    NullAssertionPolishPass.DiagnosticId,
-                    "error",
-                    r.File,
-                    r.Line,
-                    r.Column
+                    (r(File string, Line int32, Column int32)) -> Issue3723PolishConvergenceTests.Diagnostic(
+                        NullAssertionPolishPass.DiagnosticId,
+                        "error",
+                        r.File,
+                        r.Line,
+                        r.Column
+                    )
                 )
-            )
                 .ToList()
             return if diagnostics.Count == 0 {
                 SdkCompileResult.Completed(0, nil, diagnostics, "app.dll")

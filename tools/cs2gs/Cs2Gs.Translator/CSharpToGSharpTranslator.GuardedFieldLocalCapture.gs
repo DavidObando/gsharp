@@ -75,12 +75,15 @@ partial class CSharpToGSharpTranslator {
             if regions.Count == 0 {
                 return
             }
-            let scope_ = this.state.CurrentBodyScope ?? ifStatement.Ancestors().FirstOrDefault(
-                (node Microsoft.CodeAnalysis.SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
-                    node is AccessorDeclarationSyntax ||
-                    node is LocalFunctionStatementSyntax ||
-                    node is AnonymousFunctionExpressionSyntax
-            ) ??
+            let scope_ = this.state.CurrentBodyScope ??
+                ifStatement
+                    .Ancestors()
+                    .FirstOrDefault(
+                        (node Microsoft.CodeAnalysis.SyntaxNode) -> node is BaseMethodDeclarationSyntax ||
+                            node is AccessorDeclarationSyntax ||
+                            node is LocalFunctionStatementSyntax ||
+                            node is AnonymousFunctionExpressionSyntax
+                    ) ??
                 ifStatement.SyntaxTree.GetRoot()
             for symbol in provenNonNull {
                 // A redundant later guard on the SAME (still-unwritten) field
@@ -308,9 +311,9 @@ partial class CSharpToGSharpTranslator {
                 Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression
             ) &&
                 (
-                this.ConditionImpliesNullOnTrueViaOrChain(binary.Left, symbol) ||
-                    this.ConditionImpliesNullOnTrueViaOrChain(binary.Right, symbol)
-            )
+                    this.ConditionImpliesNullOnTrueViaOrChain(binary.Left, symbol) ||
+                        this.ConditionImpliesNullOnTrueViaOrChain(binary.Right, symbol)
+                )
         }
 
         // Issue #4262 follow-up: a RECEIVER-SAFE sibling of
@@ -386,8 +389,8 @@ partial class CSharpToGSharpTranslator {
                     ](memberAccess)
                     case identifier is IdentifierNameSyntax when identifier.Parent is not MemberAccessExpressionSyntax parentAccess ||
                         parentAccess.Name != identifier: cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
-                        identifier
-                    )
+                            identifier
+                        )
                     default: nil
                 }
                 if candidate == nil || !this.BindsToGuardSymbol(candidate, symbol) ||
@@ -473,21 +476,20 @@ partial class CSharpToGSharpTranslator {
                     .AssignmentExpressionSyntax when assignment.Left == candidate: true
                 case prefix is PrefixUnaryExpressionSyntax when prefix.Operand == candidate &&
                     (
-                    prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) || prefix.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression
-                    )
-                ): true
+                        prefix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreIncrementExpression) || prefix.IsKind(
+                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.PreDecrementExpression
+                        )
+                    ): true
                 case postfix is PostfixUnaryExpressionSyntax when postfix.Operand == candidate &&
                     (
-                    postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) || postfix.IsKind(
-                        Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression
-                    )
-                ): true
+                        postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostIncrementExpression) ||
+                            postfix.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PostDecrementExpression)
+                    ): true
                 case argument is ArgumentSyntax when argument.Expression == candidate &&
                     (
-                    argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
-                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
-                ): true
+                        argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.RefKeyword) ||
+                            argument.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.OutKeyword)
+                    ): true
                 default: false
             }
 

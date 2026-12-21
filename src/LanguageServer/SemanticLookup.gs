@@ -505,9 +505,9 @@ shared class SemanticLookup {
                 this
                     .GetAccessorsForTree(tree)
                     .Where(
-                    (a AccessorExpressionSyntax) -> a.RightPart.Span.Start <= token.Span.Start &&
-                        token.Span.End <= a.RightPart.Span.End
-                )
+                        (a AccessorExpressionSyntax) -> a.RightPart.Span.Start <= token.Span.Start &&
+                            token.Span.End <= a.RightPart.Span.End
+                    )
                     .OrderBy((a AccessorExpressionSyntax) -> a.Span.Length)
             }
             for accessor in candidateAccessors {
@@ -609,7 +609,7 @@ shared class SemanticLookup {
             return nil
         }
 
-        private func GetAccessorsForTree(tree SyntaxTree)[]AccessorExpressionSyntax {
+        private func GetAccessorsForTree(tree SyntaxTree) []AccessorExpressionSyntax {
             // The cache covers every tree currently in the compilation; trees that arrive
             // here from outside the compilation (a stale DocumentContent) fall back to a
             // one-off walk.
@@ -620,7 +620,7 @@ shared class SemanticLookup {
             }
         }
 
-        private func GetFieldAssignmentsForTree(tree SyntaxTree)[]FieldAssignmentExpressionSyntax {
+        private func GetFieldAssignmentsForTree(tree SyntaxTree) []FieldAssignmentExpressionSyntax {
             return if this.cachedFieldAssignmentsByTree.TryGetValue(tree, out var cached) {
                 cached
             } else {
@@ -628,7 +628,7 @@ shared class SemanticLookup {
             }
         }
 
-        private func GetMemberFieldAssignmentsForTree(tree SyntaxTree)[]MemberFieldAssignmentExpressionSyntax {
+        private func GetMemberFieldAssignmentsForTree(tree SyntaxTree) []MemberFieldAssignmentExpressionSyntax {
             return if this.cachedMemberFieldAssignmentsByTree.TryGetValue(tree, out var cached) {
                 cached
             } else {
@@ -720,8 +720,10 @@ shared class SemanticLookup {
                 if token.Parent is TypeParameterSyntax tp {
                     return TokenMatches(tp.Identifier, token) ||
                         (
-                        TokenMatches(tp.Constraint, token) && tp.ConstraintType == nil && !tp.HasConstraintTypeArguments
-                    )
+                            TokenMatches(tp.Constraint, token) &&
+                                tp.ConstraintType == nil &&
+                                !tp.HasConstraintTypeArguments
+                        )
                 }
                 var clause TypeClauseSyntax? = token.Parent as TypeClauseSyntax
                 if clause == nil && token.Parent is StructDeclarationSyntax structDecl {
@@ -742,11 +744,11 @@ shared class SemanticLookup {
                 if ne.Parent is IndexExpressionSyntax idx && idx.Indices.Contains(ne) {
                     return (idx.Parent is AccessorExpressionSyntax acc && object.ReferenceEquals(acc.LeftPart, idx)) ||
                         (
-                        idx.Parent is MemberFieldAssignmentExpressionSyntax mfa && object.ReferenceEquals(
-                            mfa.Receiver,
-                            idx
+                            idx.Parent is MemberFieldAssignmentExpressionSyntax mfa && object.ReferenceEquals(
+                                mfa.Receiver,
+                                idx
+                            )
                         )
-                    )
                 }
                 return false
             }
@@ -1019,21 +1021,21 @@ shared class SemanticLookup {
     private var nodeBucketCacheMisses int64
 
     private class TreeTokenIndex {
-        init(leafTokens[]SyntaxToken, interpolatedTokens[]SyntaxToken, interpolatedParentIndex[]int32) {
+        init(leafTokens []SyntaxToken, interpolatedTokens []SyntaxToken, interpolatedParentIndex []int32) {
             LeafTokens = leafTokens
             InterpolatedTokens = interpolatedTokens
             InterpolatedParentIndex = interpolatedParentIndex
         }
 
-        prop LeafTokens[]SyntaxToken {
+        prop LeafTokens []SyntaxToken {
             get;
         }
 
-        prop InterpolatedTokens[]SyntaxToken {
+        prop InterpolatedTokens []SyntaxToken {
             get;
         }
 
-        prop InterpolatedParentIndex[]int32 {
+        prop InterpolatedParentIndex []int32 {
             get;
         }
     }
@@ -1084,7 +1086,7 @@ shared class SemanticLookup {
         return best
     }
 
-    private func FindLastTokenStartingAtOrBefore(tokens[]SyntaxToken, position int32) int32 {
+    private func FindLastTokenStartingAtOrBefore(tokens []SyntaxToken, position int32) int32 {
         var lo = 0
         var hi = tokens.Length - 1
         var upper = -1
@@ -1594,9 +1596,9 @@ shared class SemanticLookup {
             .LanguageServer
             .Protocol
             .Range(
-            Position(startLine, span.Start - text.Lines[startLine].Start),
-            Position(endLine, span.End - text.Lines[endLine].Start)
-        )
+                Position(startLine, span.Start - text.Lines[startLine].Start),
+                Position(endLine, span.End - text.Lines[endLine].Start)
+            )
     }
 
     /// ADR-0106 test hook: builds a (cref:SemanticModel) for
@@ -1621,8 +1623,8 @@ shared class SemanticLookup {
         if target == nil {
             if initializer.Parent is FieldInitializerSyntax member &&
                 member.Parent is MemberCollectionElementSyntax{
-                Parent: CollectionInitializerExpressionSyntax owner
-            } designator &&
+                    Parent: CollectionInitializerExpressionSyntax owner
+                } designator &&
                 GetInitializerTarget(owner) is {} ownerTarget {
                 return AccessorExpressionSyntax(
                     initializer.SyntaxTree,
@@ -1770,12 +1772,12 @@ shared class SemanticLookup {
                             // resolves for an extension exactly as it does for a method.
                             let receiverParameter ParameterSymbol? = function.ExplicitReceiverParameter ??
                                 (
-                                if function.Declaration!!.Receiver != nil && function.Parameters.Length > 0 {
-                                    function.Parameters[0]
-                                } else {
-                                    default(ParameterSymbol?)
-                                }
-                            )
+                                    if function.Declaration!!.Receiver != nil && function.Parameters.Length > 0 {
+                                        function.Parameters[0]
+                                    } else {
+                                        default(ParameterSymbol?)
+                                    }
+                                )
                             if receiverParameter != nil && function.Declaration!!.Receiver != nil {
                                 // ADR-0185: a receiver clause never comes from the
                                 // destructured arrow-lambda path.
@@ -1991,7 +1993,7 @@ shared class SemanticLookup {
     }
 
     private func MapParameters(
-        syntaxParameters[]ParameterSyntax,
+        syntaxParameters []ParameterSyntax,
         parameters ImmutableArray[ParameterSymbol],
         declarations Dictionary[SyntaxToken, Symbol]
     ) {

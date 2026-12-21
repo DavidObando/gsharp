@@ -181,7 +181,7 @@ open class Issue2814GenerateAssemblyInfoTests {
 
         func BuildProjectFile(
             projectFileName string,
-            targetNames[]string,
+            targetNames []string,
             globalProperties IDictionary,
             targetOutputs IDictionary
         ) bool -> true

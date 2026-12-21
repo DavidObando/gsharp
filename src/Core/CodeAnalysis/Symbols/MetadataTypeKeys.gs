@@ -17,7 +17,7 @@ import System.Text
 /// Both spellings share the same primitive list and the same separators, so the two cannot drift apart.
 internal shared class MetadataTypeKeys {
     // The built-in types and their System names. The one list for both spellings.
-    private let BuiltIns[]KeyValuePair[TypeSymbol, string] = []KeyValuePair[TypeSymbol, string]{
+    private let BuiltIns []KeyValuePair[TypeSymbol, string] = []KeyValuePair[TypeSymbol, string]{
         KeyValuePair[TypeSymbol, string](TypeSymbol.Bool, "System.Boolean"),
         KeyValuePair[TypeSymbol, string](TypeSymbol.Char, "System.Char"),
         KeyValuePair[TypeSymbol, string](TypeSymbol.Int8, "System.SByte"),

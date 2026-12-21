@@ -36,9 +36,9 @@ func Foo() {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(foo)
-        let data = foo!!.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute"
-        )
+        let data = foo!!
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("use Bar instead", arg.Value)
     }
@@ -76,9 +76,9 @@ data struct Point {
 }`
         let assembly = CompileToAssembly(source)
         let point = assembly.GetTypes().Single((t Type) -> t.Name == "Point")
-        let data = point.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute"
-        )
+        let data = point
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("legacy", arg.Value)
     }
@@ -111,9 +111,11 @@ data struct Box {
 }`
         let assembly = CompileToAssembly(source)
         let box = assembly.GetTypes().Single((t Type) -> t.Name == "Box")
-        let data = box.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.Diagnostics.DebuggerTypeProxyAttribute"
-        )
+        let data = box
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d.AttributeType.FullName == "System.Diagnostics.DebuggerTypeProxyAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(typeof(Type), arg.ArgumentType)
         // The CLR rehydrates the SerString into either a System.Type or its
@@ -141,9 +143,11 @@ class Model {
 }`
         let assembly = CompileToAssembly(source)
         let model = assembly.GetTypes().Single((t Type) -> t.Name == "Model")
-        let data = model.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.Diagnostics.DebuggerTypeProxyAttribute"
-        )
+        let data = model
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d.AttributeType.FullName == "System.Diagnostics.DebuggerTypeProxyAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(assembly.GetTypes().Single((t Type) -> t.Name == "Proxy"), arg.Value)
     }
@@ -162,9 +166,11 @@ data struct Holder {
 }`
         let assembly = CompileToAssembly(source)
         let holder = assembly.GetTypes().Single((t Type) -> t.Name == "Holder")
-        let data = holder.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.Diagnostics.DebuggerDisplayAttribute"
-        )
+        let data = holder
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d.AttributeType.FullName == "System.Diagnostics.DebuggerDisplayAttribute"
+            )
         let targetNamed = Assert.Single(
             data.NamedArguments,
             (n CustomAttributeNamedArgument) -> n.MemberName == "Target"
@@ -193,9 +199,11 @@ data struct Counter {
 }`
         let assembly = CompileToAssembly(source)
         let counter = assembly.GetTypes().Single((t Type) -> t.Name == "Counter")
-        let data = counter.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DefaultValueAttribute"
-        )
+        let data = counter
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DefaultValueAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
         // CustomAttributeData unboxes a 0x51-wrapped value to its runtime element type.
         Assert.Equal(typeof(int32), arg.ArgumentType)
@@ -214,9 +222,11 @@ data struct Greeter {
 }`
         let assembly = CompileToAssembly(source)
         let greeter = assembly.GetTypes().Single((t Type) -> t.Name == "Greeter")
-        let data = greeter.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DefaultValueAttribute"
-        )
+        let data = greeter
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DefaultValueAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(typeof(string), arg.ArgumentType)
         Assert.Equal("hello", arg.Value)
@@ -237,15 +247,16 @@ data struct Pair {
 }`
         let assembly = CompileToAssembly(source)
         let pair = assembly.GetTypes().Single((t Type) -> t.Name == "Pair")
-        let data = pair.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d
-                .AttributeType
-                .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
-        )
+        let data = pair
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d
+                    .AttributeType
+                    .FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
-        let values = (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value)).Select(
-            (v CustomAttributeTypedArgument) -> cast[string](v.Value)
-        )
+        let values = (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value))
+            .Select((v CustomAttributeTypedArgument) -> cast[string](v.Value))
             .ToArray()
         Assert.Equal([]string{"first", "second"}, values)
     }
@@ -264,9 +275,11 @@ data struct Holder {
 }`
         let assembly = CompileToAssembly(source)
         let holder = assembly.GetTypes().Single((t Type) -> t.Name == "Holder")
-        let data = holder.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DefaultValueAttribute"
-        )
+        let data = holder
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DefaultValueAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(typeof(Type), arg.ArgumentType)
         let typeName string? = switch arg.Value {
@@ -299,9 +312,9 @@ func Foo(@Description("old name") name string) {
         let parameters = foo!!.GetParameters()
         let nameParam = Assert.Single(parameters)
         Assert.Equal("name", nameParam.Name)
-        let data = nameParam.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DescriptionAttribute"
-        )
+        let data = nameParam
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DescriptionAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("old name", arg.Value)
         // The MethodDef itself should not carry the parameter-target attribute.
@@ -329,12 +342,16 @@ data class QuestionResult(
             pointsProperty!!.GetCustomAttributesData(),
             (data CustomAttributeData) -> data.AttributeType == typeof(JsonIgnoreAttribute)
         )
-        let constructor = resultType.GetConstructors().Single(
-            (ctor ConstructorInfo) -> ctor.GetParameters().Any((parameter ParameterInfo) -> parameter.Name == "Points")
-        )
-        let pointsParameter = constructor.GetParameters().Single(
-            (parameter ParameterInfo) -> parameter.Name == "Points"
-        )
+        let constructor = resultType
+            .GetConstructors()
+            .Single(
+                (ctor ConstructorInfo) -> ctor
+                    .GetParameters()
+                    .Any((parameter ParameterInfo) -> parameter.Name == "Points")
+            )
+        let pointsParameter = constructor
+            .GetParameters()
+            .Single((parameter ParameterInfo) -> parameter.Name == "Points")
         Assert.DoesNotContain(
             pointsParameter.GetCustomAttributesData(),
             (data CustomAttributeData) -> data.AttributeType == typeof(JsonIgnoreAttribute)
@@ -368,9 +385,9 @@ func Foo() int32 {
         Assert.NotNull(foo)
         let returnParam = foo!!.ReturnParameter
         Assert.NotNull(returnParam)
-        let data = returnParam.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DescriptionAttribute"
-        )
+        let data = returnParam
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ComponentModel.DescriptionAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("old return", arg.Value)
         // The MethodDef itself should not carry the return-target attribute.
@@ -396,9 +413,9 @@ data struct Point {
         let point = assembly.GetTypes().Single((t Type) -> t.Name == "Point")
         let xField FieldInfo? = point.GetField("X", BindingFlags.Public | BindingFlags.Instance)
         Assert.NotNull(xField)
-        let data = xField!!.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute"
-        )
+        let data = xField!!
+            .GetCustomAttributesData()
+            .Single((d CustomAttributeData) -> d.AttributeType.FullName == "System.ObsoleteAttribute")
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal("use NewX", arg.Value)
         // Sibling field carries no attribute rows.
@@ -453,11 +470,13 @@ class Box {
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
         )
         Assert.NotNull(setup)
-        let data = setup!!.GetCustomAttributesData().Single(
-            (d CustomAttributeData) -> d
-                .AttributeType
-                .FullName == "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
-        )
+        let data = setup!!
+            .GetCustomAttributesData()
+            .Single(
+                (d CustomAttributeData) -> d
+                    .AttributeType
+                    .FullName == "System.Diagnostics.CodeAnalysis.MemberNotNullAttribute"
+            )
         let arg = Assert.Single(data.ConstructorArguments)
         Assert.Equal(typeof([]string), arg.ArgumentType)
         let elements = Assert.IsAssignableFrom[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value)

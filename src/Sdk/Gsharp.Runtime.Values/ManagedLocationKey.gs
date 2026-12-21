@@ -13,12 +13,12 @@ import System.Runtime.CompilerServices
 class ManagedLocationKey : IEquatable[ManagedLocationKey] {
     private let owner object
     private let index int32
-    private let path[](Field RuntimeFieldHandle, Type RuntimeTypeHandle) = System
+    private let path [](Field RuntimeFieldHandle, Type RuntimeTypeHandle) = System
         .Array
         .Empty[(Field RuntimeFieldHandle, Type RuntimeTypeHandle)]()
     private let hash int32
 
-    private init(owner object, index int32, path[](RuntimeFieldHandle, RuntimeTypeHandle)) {
+    private init(owner object, index int32, path [](RuntimeFieldHandle, RuntimeTypeHandle)) {
         ArgumentNullException.ThrowIfNull(owner, paramName: "owner")
         this.owner = owner
         this.index = index

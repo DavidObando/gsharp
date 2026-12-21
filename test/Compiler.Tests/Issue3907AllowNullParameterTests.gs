@@ -197,7 +197,8 @@ Console.WriteLine("unreachable")
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
@@ -261,7 +262,7 @@ func ClosedValue[T struct]() Box[T] {
 }
 `
 
-        private func CompileVerifyAndRun(source string, out assemblyPath string)[]string {
+        private func CompileVerifyAndRun(source string, out assemblyPath string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3907_allownull_").FullName
             let srcPath = Path.Combine(tempDir, "Program.gs")
             File.WriteAllText(srcPath, source)
@@ -291,10 +292,9 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine).Split(
-                Environment.NewLine,
-                StringSplitOptions.RemoveEmptyEntries
-            )
+            return stdout
+                .ReplaceLineEndings(Environment.NewLine)
+                .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
         }
 
         private func CompileExpectingFailure(source string) string {

@@ -563,8 +563,9 @@ class AnalyzerAssemblyLoader : IDisposable {
                                 }
                                 if !candidate.HasLiveConsumers() &&
                                     (
-                                    oldestIdle == nil || candidate.LastAccessSequence < oldestIdle.LastAccessSequence
-                                ) {
+                                        oldestIdle == nil ||
+                                            candidate.LastAccessSequence < oldestIdle.LastAccessSequence
+                                    ) {
                                     oldestIdle = candidate
                                 }
                             }
@@ -612,16 +613,16 @@ class AnalyzerAssemblyLoader : IDisposable {
             let exportedTypes = assembly.GetExportedTypes()
             let analyzerTypes = exportedTypes
                 .Where(
-                (type Type) -> !type.IsAbstract && typeof(GSharpDiagnosticAnalyzer).IsAssignableFrom(type) &&
-                    type.GetCustomAttribute[GSharpDiagnosticAnalyzerAttribute]() != nil
-            )
+                    (type Type) -> !type.IsAbstract && typeof(GSharpDiagnosticAnalyzer).IsAssignableFrom(type) &&
+                        type.GetCustomAttribute[GSharpDiagnosticAnalyzerAttribute]() != nil
+                )
                 .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
                 .ToImmutableArray()
             let providerTypes = exportedTypes
                 .Where(
-                (type Type) -> !type.IsAbstract && typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
-                    type.GetCustomAttribute[GSharpCodeFixProviderAttribute]() != nil
-            )
+                    (type Type) -> !type.IsAbstract && typeof(GSharpCodeFixProvider).IsAssignableFrom(type) &&
+                        type.GetCustomAttribute[GSharpCodeFixProviderAttribute]() != nil
+                )
                 .OrderBy((type Type) -> type.FullName, StringComparer.Ordinal)
                 .ToImmutableArray()
             let zeroDiscovery string? = if analyzerTypes.Length == 0 && providerTypes.Length == 0 {
@@ -654,7 +655,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             fullPath string,
             fileLength int64,
             lastWriteTimeUtcTicks int64,
-            contentHash[]uint8,
+            contentHash []uint8,
             loadContext AnalyzerLoadContext,
             assembly Assembly,
             analyzerTypes ImmutableArray[Type],
@@ -686,7 +687,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             get;
         }
 
-        prop ContentHash[]uint8 {
+        prop ContentHash []uint8 {
             get;
         }
 
@@ -772,7 +773,7 @@ class AnalyzerAssemblyLoader : IDisposable {
     }
 
     private class DependencyFileStamp {
-        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64, contentHash[]uint8) {
+        internal init(fullPath string, fileLength int64, lastWriteTimeUtcTicks int64, contentHash []uint8) {
             FullPath = fullPath
             FileLength = fileLength
             LastWriteTimeUtcTicks = lastWriteTimeUtcTicks
@@ -791,7 +792,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             get;
         }
 
-        internal prop ContentHash[]uint8 {
+        internal prop ContentHash []uint8 {
             get;
         }
 
@@ -835,7 +836,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             }
         }
 
-        internal func LoadFromFileBytes(fullPath string, requireReuseContract bool, out contentHash[]uint8) Assembly {
+        internal func LoadFromFileBytes(fullPath string, requireReuseContract bool, out contentHash []uint8) Assembly {
             let bytes = File.ReadAllBytes(fullPath)
             contentHash = SHA256.HashData(bytes)
             let reusable = AssemblyMeetsWorkerReuseContract(bytes, requireReuseContract)
@@ -851,7 +852,7 @@ class AnalyzerAssemblyLoader : IDisposable {
         }
 
         internal func AllLoadedDependenciesMatchDisk() bool {
-            var snapshot[]DependencyFileStamp
+            var snapshot []DependencyFileStamp
             lock dependencyGate {
                 if loadedDependencies.Count == 0 {
                     return true
@@ -1060,7 +1061,7 @@ class AnalyzerAssemblyLoader : IDisposable {
         // Fail-closed opt-in contract: permits compiler worker reuse only when an analyzer
         // assembly has zero P/Invoke imports and explicitly declares
         // `[assembly: AssemblyMetadata("GSharp.AnalyzerWorkerReuse", "Stateless")]` (#5138).
-        private func AssemblyMeetsWorkerReuseContract(bytes[]uint8, requireReuseContract bool) bool {
+        private func AssemblyMeetsWorkerReuseContract(bytes []uint8, requireReuseContract bool) bool {
             try {
                 using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
                 if !pe.HasMetadata {
@@ -1128,7 +1129,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             return false
         }
 
-        private func ComputeFileContentHash(fullPath string)[]uint8 {
+        private func ComputeFileContentHash(fullPath string) []uint8 {
             try {
                 using let stream = File.OpenRead(fullPath)
                 return SHA256.HashData(stream)
@@ -1139,7 +1140,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             }
         }
 
-        private func FileContentHashMatches(fullPath string, expectedHash[]uint8) bool {
+        private func FileContentHashMatches(fullPath string, expectedHash []uint8) bool {
             if expectedHash.Length == 0 {
                 return false
             }
@@ -1161,7 +1162,7 @@ class AnalyzerAssemblyLoader : IDisposable {
             } catch (InvalidOperationException) { }
         }
 
-        private func DescribeZeroDiscovery(assembly Assembly, fullPath string, exportedTypes[]Type) string {
+        private func DescribeZeroDiscovery(assembly Assembly, fullPath string, exportedTypes []Type) string {
             let sb = StringBuilder()
             try {
                 let hostBase = typeof(GSharpDiagnosticAnalyzer)
@@ -1170,22 +1171,24 @@ class AnalyzerAssemblyLoader : IDisposable {
                 sb
                     .Append("; file(size=")
                     .Append(
-                    if fileInfo.Exists {
-                        fileInfo.Length
-                    } else {
-                        int64(-1)
-                    }
-                )
+                        if fileInfo.Exists {
+                            fileInfo.Length
+                        } else {
+                            int64(-1)
+                        }
+                    )
                     .Append(", mvid=")
                     .Append(assembly.ManifestModule.ModuleVersionId)
                     .Append(')')
-                let referencedCore = assembly.GetReferencedAssemblies().FirstOrDefault(
-                    (name AssemblyName) -> string.Equals(
-                        name.Name,
-                        hostBase.Assembly.GetName().Name,
-                        StringComparison.OrdinalIgnoreCase
+                let referencedCore = assembly
+                    .GetReferencedAssemblies()
+                    .FirstOrDefault(
+                        (name AssemblyName) -> string.Equals(
+                            name.Name,
+                            hostBase.Assembly.GetName().Name,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                 sb
                     .Append("; referencedCore=")
                     .Append(referencedCore?.Version?.ToString() ?? "<none>")
@@ -1197,11 +1200,13 @@ class AnalyzerAssemblyLoader : IDisposable {
                     .Append(hostBase.Assembly.ManifestModule.ModuleVersionId)
                     .Append(')')
                 for type in exportedTypes {
-                    let namedAttribute = type.GetCustomAttributesData().Any(
-                        (attribute CustomAttributeData) -> attribute
-                            .AttributeType
-                            .Name == "GSharpDiagnosticAnalyzerAttribute"
-                    )
+                    let namedAttribute = type
+                        .GetCustomAttributesData()
+                        .Any(
+                            (attribute CustomAttributeData) -> attribute
+                                .AttributeType
+                                .Name == "GSharpDiagnosticAnalyzerAttribute"
+                        )
                     let analyzerBase Type? = FindAnalyzerBase(type, hostBase.FullName)
                     if !namedAttribute && analyzerBase == nil {
                         continue
@@ -1274,9 +1279,11 @@ class AnalyzerAssemblyLoader : IDisposable {
             hostDiagnostics ImmutableArray[Diagnostic].Builder
         ) {
             let hostCore = typeof(GSharpDiagnosticAnalyzer).Assembly.GetName()
-            let referencedCore = assembly.GetReferencedAssemblies().FirstOrDefault(
-                (name AssemblyName) -> string.Equals(name.Name, hostCore.Name, StringComparison.OrdinalIgnoreCase)
-            )
+            let referencedCore = assembly
+                .GetReferencedAssemblies()
+                .FirstOrDefault(
+                    (name AssemblyName) -> string.Equals(name.Name, hostCore.Name, StringComparison.OrdinalIgnoreCase)
+                )
             if referencedCore?.Version is {} referencedVersion &&
                 hostCore.Version is {} hostVersion &&
                 referencedVersion != hostVersion {

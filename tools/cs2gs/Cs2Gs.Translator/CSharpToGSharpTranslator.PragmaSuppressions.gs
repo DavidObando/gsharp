@@ -121,18 +121,18 @@ partial class CSharpToGSharpTranslator {
                 for id in activeDirectives.Keys.ToList() {
                     let existingNestedSuppression = source.Parent is TypeDeclarationSyntax &&
                         (
-                        id.StartsWith("GSA", StringComparison.Ordinal) ||
-                            (CSharpPragmaDiagnosticIds.TryGetValue(id, out var target) && target == "GS0612")
-                    )
+                            id.StartsWith("GSA", StringComparison.Ordinal) ||
+                                (CSharpPragmaDiagnosticIds.TryGetValue(id, out var target) && target == "GS0612")
+                        )
                     if !existingNestedSuppression &&
                         (
-                        id.StartsWith("GSA", StringComparison.Ordinal) ||
-                            (CSharpPragmaDiagnosticIds.TryGetValue(id, out var mapped) && mapped == "GS0612") ||
-                            (
-                            !this.HasSuppressedSourceDiagnostic(source.SyntaxTree, source.Span, id) &&
-                                !this.HasAttributeUseSiteId(source.SyntaxTree, source.Span, id)
-                        )
-                    ) {
+                            id.StartsWith("GSA", StringComparison.Ordinal) ||
+                                (CSharpPragmaDiagnosticIds.TryGetValue(id, out var mapped) && mapped == "GS0612") ||
+                                (
+                                    !this.HasSuppressedSourceDiagnostic(source.SyntaxTree, source.Span, id) &&
+                                        !this.HasAttributeUseSiteId(source.SyntaxTree, source.Span, id)
+                                )
+                        ) {
                         activeDirectives.Remove(id)
                     }
                 }
@@ -140,10 +140,10 @@ partial class CSharpToGSharpTranslator {
             for interrupted in interruptedDirectives {
                 if !activeDirectives.ContainsKey(interrupted.Id) &&
                     !IsInterruptionHandledInDescendantBlock(
-                    source,
-                    interrupted.DisableStart,
-                    interrupted.InterruptionPosition
-                ) {
+                        source,
+                        interrupted.DisableStart,
+                        interrupted.InterruptionPosition
+                    ) {
                     this.droppedGsaPragmas.Add((source.SyntaxTree, interrupted.DisableStart, interrupted.Id))
                 }
             }
@@ -246,14 +246,14 @@ partial class CSharpToGSharpTranslator {
                     }
                     if packageFilter != nil &&
                         !UnitOwnsGsaPragmaRegion(
-                        cached.SpanStart,
-                        regionEnd,
-                        allTopLevelDeclarations,
-                        unitDeclarations,
-                        globalStatements,
-                        hasNativeTopLevelStatements,
-                        includeGlobalNamespace
-                    ) {
+                            cached.SpanStart,
+                            regionEnd,
+                            allTopLevelDeclarations,
+                            unitDeclarations,
+                            globalStatements,
+                            hasNativeTopLevelStatements,
+                            includeGlobalNamespace
+                        ) {
                         continue
                     }
                     if this.IsPragmaRegionSkippedInTree(rootTree, cached.SpanStart, regionEnd) {
@@ -284,10 +284,10 @@ partial class CSharpToGSharpTranslator {
                             id
                         ) &&
                             !this.HasAttributeUseSiteId(
-                            foreignTree,
-                            TextSpan.FromBounds(cached.SpanStart, regionEnd),
-                            id
-                        ) {
+                                foreignTree,
+                                TextSpan.FromBounds(cached.SpanStart, regionEnd),
+                                id
+                            ) {
                             continue
                         }
                         if !OverlapsAnySpan(foreignSpans, cached.SpanStart, regionEnd) {
@@ -571,9 +571,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 let attributeId = (!known || mapped != sourceId) &&
                     (
-                    (!known && this.HasSuppressedSourceDiagnostic(source.SyntaxTree, source.Span, sourceId)) ||
-                        this.HasAttributeUseSiteId(source.SyntaxTree, source.Span, sourceId)
-                )
+                        (!known && this.HasSuppressedSourceDiagnostic(source.SyntaxTree, source.Span, sourceId)) ||
+                            this.HasAttributeUseSiteId(source.SyntaxTree, source.Span, sourceId)
+                    )
                 if known && !ids.Contains(mapped) {
                     ids.Add(mapped)
                 }
@@ -658,9 +658,8 @@ partial class CSharpToGSharpTranslator {
             span TextSpan,
             id string
         ) bool -> this
-            .GetSuppressedSourceDiagnostics(tree).Any(
-            (entry(Id string, Start int32)) -> entry.Id == id && span.Contains(entry.Start)
-        )
+            .GetSuppressedSourceDiagnostics(tree)
+            .Any((entry(Id string, Start int32)) -> entry.Id == id && span.Contains(entry.Start))
 
         private let attributeUseSites Dictionary[
             (CSharpCompilation, Microsoft.CodeAnalysis.SyntaxTree),
@@ -695,9 +694,8 @@ partial class CSharpToGSharpTranslator {
             span TextSpan,
             id string
         ) bool -> this
-            .GetAttributeUseSites(tree).Any(
-            (site(Id string, Span TextSpan)) -> site.Id == id && span.Contains(site.Span)
-        )
+            .GetAttributeUseSites(tree)
+            .Any((site(Id string, Span TextSpan)) -> site.Id == id && span.Contains(site.Span))
 
         private func CollectAttributeUseSites(symbol ISymbol, span TextSpan, sites List[(Id string, Span TextSpan)]) {
             for attribute in symbol.GetAttributes() {
@@ -1043,9 +1041,9 @@ partial class CSharpToGSharpTranslator {
                     for node in current.DescendantNodes(
                         (n SyntaxNode) -> n == current ||
                             (
-                            !(n is Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax) &&
-                                !(n is AnonymousFunctionExpressionSyntax)
-                        )
+                                !(n is Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax) &&
+                                    !(n is AnonymousFunctionExpressionSyntax)
+                            )
                     ) {
                         if node is SingleVariableDesignationSyntax designation {
                             declaredNames.Add(designation.Identifier.ValueText)

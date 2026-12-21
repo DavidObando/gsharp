@@ -100,7 +100,7 @@ open class Issue3962GenericOverFixedArrayIdentityTests {
     @Theory
     @MemberData("AcceptedCases")
     @MemberData("UnchangedBareCases")
-    func AFixedArrayGeneric_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AFixedArrayGeneric_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3962_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")
@@ -124,7 +124,7 @@ open class Issue3962GenericOverFixedArrayIdentityTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("InteropCases")
-    func AMetadataRecoveredArray_StaysLenient(name string, source string, expectedLines[]string) {
+    func AMetadataRecoveredArray_StaysLenient(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3962_interop_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -762,16 +762,15 @@ func main2() {
 main2()`, "Cannot convert type 'System.Collections.Generic.List[[]int32]' to 'System.Collections.Generic.List[[3]int32]'"}
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

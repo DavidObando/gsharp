@@ -446,10 +446,12 @@ partial class CSharpToGSharpTranslator {
             if this.activeContainerFlows.TryGetValue(targetCompilation, out var active) {
                 return active
             }
-            return ObliviousContainerFlowCache.GetOrCreateValue(this.context.CatalogIdentity).GetValue(
-                targetCompilation,
-                (compilation Compilation) -> this.CollectObliviousContainerFlow(compilation)
-            )
+            return ObliviousContainerFlowCache
+                .GetOrCreateValue(this.context.CatalogIdentity)
+                .GetValue(
+                    targetCompilation,
+                    (compilation Compilation) -> this.CollectObliviousContainerFlow(compilation)
+                )
         }
 
         internal func ReportObliviousContainerFlowDiagnostics(
@@ -487,10 +489,9 @@ partial class CSharpToGSharpTranslator {
                         (s Microsoft.CodeAnalysis.Text.TextSpan) -> s.Contains(span)
                     ) &&
                         !(
-                        this.translatedAggregateParts.TryGetValue(tree, out var translatedSpans) && translatedSpans.Any(
-                            (s Microsoft.CodeAnalysis.Text.TextSpan) -> s.Contains(span)
-                        )
-                    ) {
+                            this.translatedAggregateParts.TryGetValue(tree, out var translatedSpans) &&
+                                translatedSpans.Any((s Microsoft.CodeAnalysis.Text.TextSpan) -> s.Contains(span))
+                        ) {
                         continue
                     }
                 } else {
@@ -514,8 +515,8 @@ partial class CSharpToGSharpTranslator {
         // finalized upstream dependency flows when the symbol is declared in a
         // referenced sibling project.
         private func ObliviousFlowLocalHasNullableTopLevel(local ILocalSymbol?) bool {
-            if local == nil || !TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
-                .IsReferenceType {
+            if local == nil ||
+                !TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis).IsReferenceType {
                 return false
             }
             let flow = this.ObliviousContainerFlowState()
@@ -670,9 +671,9 @@ partial class CSharpToGSharpTranslator {
             if compilation is CSharpCompilation csharp &&
                 csharp.Options.NullableContextOptions == NullableContextOptions.Disable &&
                 unreduced is IPropertySymbol property &&
-                ObliviousNullabilityAnalyzer.CollectEfEntityTypes(compilation).Contains(
-                property.ContainingType.OriginalDefinition
-            ) {
+                ObliviousNullabilityAnalyzer
+                    .CollectEfEntityTypes(compilation)
+                    .Contains(property.ContainingType.OriginalDefinition) {
                 return true
             }
             if NullabilityImportAdapter.IsDeclaredOblivious(declared) {
@@ -706,8 +707,8 @@ partial class CSharpToGSharpTranslator {
             let unreduced = UnreducedDefinition(method) as IMethodSymbol
             if unreduced == nil ||
                 !IsGenericTaskLike(
-                TranslationContext.GetRawCSharpReturnType(unreduced, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(unreduced, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 return false
             }
             let awaitedType = (
@@ -758,11 +759,9 @@ partial class CSharpToGSharpTranslator {
         // container whose elements are nullable.
         private func ForEachBindingHasObliviousContainerElements(symbol ISymbol?) bool {
             let flow = this.ObliviousContainerFlowState()
-            if symbol is not ILocalSymbol local || !flow.HasNullable || !TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            )
-                .IsReferenceType ||
+            if symbol is not ILocalSymbol local ||
+                !flow.HasNullable ||
+                !TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis).IsReferenceType ||
                 this.ShouldPromoteToNullableReference(local) || this.IsTranslatorWidenedDeclaration(local) {
                 return false
             }
@@ -795,9 +794,9 @@ partial class CSharpToGSharpTranslator {
                 .Symbol is ILocalSymbol collectionLocal &&
                 IsImplicitlyTypedLocal(collectionLocal) &&
                 collectionLocal
-                .DeclaringSyntaxReferences
-                .FirstOrDefault()
-                ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} collectionInitializer}} {
+                    .DeclaringSyntaxReferences
+                    .FirstOrDefault()
+                    ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} collectionInitializer}} {
                 collectionInitializer
             } else {
                 forEachSyntax.Expression
@@ -827,18 +826,16 @@ partial class CSharpToGSharpTranslator {
         // emitted as a non-null container whose elements are nullable (#5584).
         private func DeconstructedBindingHasObliviousContainerElements(symbol ISymbol?) bool {
             let flow = this.ObliviousContainerFlowState()
-            if symbol is not ILocalSymbol local || !flow.HasNullable || !TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            )
-                .IsReferenceType ||
+            if symbol is not ILocalSymbol local ||
+                !flow.HasNullable ||
+                !TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis).IsReferenceType ||
                 this.ShouldPromoteToNullableReference(local) || this.IsTranslatorWidenedDeclaration(local) ||
                 (
-                IsAnnotatedNullableReference(
-                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
-                ) &&
-                    this.IsUsedAsNullable(local, this.GetNullabilityScope(local))
-            ) {
+                    IsAnnotatedNullableReference(
+                        TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+                    ) &&
+                        this.IsUsedAsNullable(local, this.GetNullabilityScope(local))
+                ) {
                 return false
             }
             let designation = local
@@ -973,9 +970,9 @@ partial class CSharpToGSharpTranslator {
         ) &&
             GetParamsElementType(parameter) != nil &&
             (
-            this.ObliviousContainerPositions(parameter)?.Contains("0") == true ||
-                this.NullArgumentParamsElementIsPromoted(parameter)
-        )
+                this.ObliviousContainerPositions(parameter)?.Contains("0") == true ||
+                    this.NullArgumentParamsElementIsPromoted(parameter)
+            )
 
         private func NullArgumentParamsElementIsPromoted(parameter IParameterSymbol) bool {
             if this.IsFrozenParamsElement(parameter) {
@@ -1017,14 +1014,14 @@ partial class CSharpToGSharpTranslator {
             )
             if this.ResolveValueSink(creation) is {} sink &&
                 (
-                sink is IParameterSymbol{IsParams: true} paramsParameter &&
-                    ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
-                    this.context.Compilation,
-                    paramsParameter,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-                ) ||
-                    this.ObliviousContainerPositions(sink)?.Contains("0") == true
-            ) {
+                    sink is IParameterSymbol{IsParams: true} paramsParameter &&
+                        ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
+                            this.context.Compilation,
+                            paramsParameter,
+                            this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                        ) ||
+                        this.ObliviousContainerPositions(sink)?.Contains("0") == true
+                ) {
                 positions.Add("0")
             }
             return if positions.Count == 0 {
@@ -1179,12 +1176,12 @@ partial class CSharpToGSharpTranslator {
                     if index < shape.PropertyTypes.Count &&
                         index < shape.Properties.Count &&
                         SameContainerShape(
-                        valueType,
-                        TranslationContext.GetRawCSharpPropertyType(
-                            shape.Properties[index],
-                            RawRoslynTypeReason.PrePassAnalysis
-                        )
-                    ) {
+                            valueType,
+                            TranslationContext.GetRawCSharpPropertyType(
+                                shape.Properties[index],
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                        ) {
                         CollectGTypeReferenceNullablePositions(
                             shape.PropertyTypes[index],
                             TranslationContext.GetRawCSharpPropertyType(
@@ -1288,20 +1285,23 @@ partial class CSharpToGSharpTranslator {
                     )
                     if slot != nil &&
                         (
-                        SameContainerShape(
-                            valueType,
-                            TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
-                        ) ||
-                            (
-                            ElementIsPositionZero(valueType) &&
-                                ElementIsPositionZero(
+                            SameContainerShape(
+                                valueType,
                                 TranslationContext.GetRawCSharpParameterType(
                                     parameter,
                                     RawRoslynTypeReason.PrePassAnalysis
                                 )
-                            )
-                        )
-                    ) {
+                            ) ||
+                                (
+                                    ElementIsPositionZero(valueType) &&
+                                        ElementIsPositionZero(
+                                            TranslationContext.GetRawCSharpParameterType(
+                                                parameter,
+                                                RawRoslynTypeReason.PrePassAnalysis
+                                            )
+                                        )
+                                )
+                        ) {
                         positions.UnionWith(slot.Nullable)
                         positions.Remove("")
                     }
@@ -1392,10 +1392,10 @@ partial class CSharpToGSharpTranslator {
                 }
             } else if SameContainerShape(valueType, resolvedSinkType) ||
                 (
-                value is CollectionExpressionSyntax &&
-                    ElementIsPositionZero(valueType) &&
-                    ElementIsPositionZero(resolvedSinkType)
-            ) {
+                    value is CollectionExpressionSyntax &&
+                        ElementIsPositionZero(valueType) &&
+                        ElementIsPositionZero(resolvedSinkType)
+                ) {
                 positions.UnionWith(effectiveSinkPositions)
                 positions.Remove("")
             } else if prefix == "" && this.ProjectSinkPositionsToValue(
@@ -1571,10 +1571,10 @@ partial class CSharpToGSharpTranslator {
                 }
                 if nested.Count > 0 &&
                     ProjectElementSinkPositions(
-                    valArray.ElementType,
-                    sinkArray.ElementType,
-                    nested
-                ) is {} mappedNested {
+                        valArray.ElementType,
+                        sinkArray.ElementType,
+                        nested
+                    ) is {} mappedNested {
                     for rel in mappedNested {
                         result.Add(JoinPosition("0", rel))
                     }
@@ -1745,15 +1745,15 @@ partial class CSharpToGSharpTranslator {
             for argument in operation.Arguments {
                 if argument.Parameter is {} parameter &&
                     MentionsTypeParameter(
-                    TranslationContext.GetRawCSharpParameterType(
-                        parameter.OriginalDefinition,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
-                ) &&
+                        TranslationContext.GetRawCSharpParameterType(
+                            parameter.OriginalDefinition,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    ) &&
                     TranslationContext.GetRawCSharpOpType(
-                    argument.Value,
-                    RawRoslynTypeReason.PrePassAnalysis
-                ) is {} argType &&
+                        argument.Value,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is {} argType &&
                     this.TryProjectErasedGenericType(parameter, argType) == nil {
                     let annotated = ObliviousPositionSet()
                     CollectAnnotatedPositions(argType, "", annotated.Nullable)
@@ -1937,9 +1937,9 @@ partial class CSharpToGSharpTranslator {
                 RawRoslynTypeReason.PrePassAnalysis
             ) is IArrayTypeSymbol assignedArrayType &&
                 this.TryGetAssignedInferredArrayInitializer(
-                invocation,
-                out var lhsDepthOffset
-            ) is {} assignedInitArray {
+                    invocation,
+                    out var lhsDepthOffset
+                ) is {} assignedInitArray {
                 let initComponent = this.GetImplicitArrayComponent(assignedInitArray)
                 if this.typeMapper.Map(
                     NullabilityImportAdapter.WithDeclaredNonNull(assignedArrayType),
@@ -2024,8 +2024,11 @@ partial class CSharpToGSharpTranslator {
                         } else if mapped.IsNullable &&
                             IsAnnotatedNullableReference(typeArg) &&
                             IsGenericTaskLike(
-                            TranslationContext.GetRawCSharpReturnType(definition, RawRoslynTypeReason.PrePassAnalysis)
-                        ) {
+                                TranslationContext.GetRawCSharpReturnType(
+                                    definition,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
+                            ) {
                             // `Task.FromResult(sessions.FirstOrDefault(...))` returning into `Task<T?>`:
                             // Roslyn inferred `T?`, while G# infers from the argument unless spelled.
                             anyPromoted = true
@@ -2180,14 +2183,14 @@ partial class CSharpToGSharpTranslator {
             if path.Count > 0 &&
                 declared?.IsReferenceType == true &&
                 (
-                NullabilityImportAdapter.IsDeclaredNullable(declared) ||
-                    ObliviousNullabilityAnalyzer.IsTupleElementTainted(
-                    model.Compilation as CSharpCompilation,
-                    storage,
-                    path,
-                    this.context.SiblingCompilations
-                )
-            ) {
+                    NullabilityImportAdapter.IsDeclaredNullable(declared) ||
+                        ObliviousNullabilityAnalyzer.IsTupleElementTainted(
+                            model.Compilation as CSharpCompilation,
+                            storage,
+                            path,
+                            this.context.SiblingCompilations
+                        )
+                ) {
                 positions.Add(prefix)
             }
             let arguments IReadOnlyList[ITypeSymbol]? = switch declared {
@@ -2195,11 +2198,11 @@ partial class CSharpToGSharpTranslator {
                 case tuple is INamedTypeSymbol{IsTupleType: true}: tuple
                     .TupleElements
                     .Select(
-                    (element IFieldSymbol) -> TranslationContext.GetRawCSharpFieldType(
-                        element,
-                        RawRoslynTypeReason.PrePassAnalysis
+                        (element IFieldSymbol) -> TranslationContext.GetRawCSharpFieldType(
+                            element,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
                     )
-                )
                     .ToList()
                 case named is INamedTypeSymbol: named.TypeArguments
                 default: default(IReadOnlyList[ITypeSymbol]?)
@@ -2264,7 +2267,8 @@ partial class CSharpToGSharpTranslator {
         /// @param creation The array construction.
         /// @returns True when the element type is nullable.
         private func ObliviousContainerSinkPromotesArrayElement(creation ExpressionSyntax?) bool -> this
-            .ObliviousArrayLiteralPositions(creation).Contains("0")
+            .ObliviousArrayLiteralPositions(creation)
+            .Contains("0")
 
         /// Issue #5541: the element type that an array construction, a bare array
         /// initializer or a collection expression states: the whole position subtree
@@ -2291,11 +2295,11 @@ partial class CSharpToGSharpTranslator {
             while true {
                 if this.IsWidenedArrayElementStorage(sink, position) &&
                     !(
-                    relativePosition == "0" && literal != nil && this.IsConditionalArmWithNonNullArraySibling(
-                        literal
-                    ) &&
-                        !this.ElementLiteralHasOwnNullableElement(literal, this.context.SemanticModel)
-                ) {
+                        relativePosition == "0" && literal != nil && this.IsConditionalArmWithNonNullArraySibling(
+                            literal
+                        ) &&
+                            !this.ElementLiteralHasOwnNullableElement(literal, this.context.SemanticModel)
+                    ) {
                     positions.Add(relativePosition)
                 }
                 if current is not IArrayTypeSymbol array {
@@ -2414,10 +2418,10 @@ partial class CSharpToGSharpTranslator {
                 !(siblingArm is ArrayCreationExpressionSyntax) &&
                 !IsNullOrDefaultLiteral(siblingArm) &&
                 TranslationContext.GetRawCSharpExpressionType(
-                activeModel,
-                siblingArm,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is IArrayTypeSymbol siblingArr &&
+                    activeModel,
+                    siblingArm,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is IArrayTypeSymbol siblingArr &&
                 !NullabilityImportAdapter.IsElementDeclaredNullable(siblingArr) &&
                 !NullabilityImportAdapter.IsDeclaredNullable(siblingArr.ElementType) &&
                 this.ObliviousPositionsOf(siblingArm, activeModel, activeFlow)?.Nullable.Contains("0") != true
@@ -2436,14 +2440,14 @@ partial class CSharpToGSharpTranslator {
             }
             return this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el, model) ||
                 NullabilityImportAdapter.IsDeclaredNullable(
-                TranslationContext.GetRawCSharpExpressionType(model, el, RawRoslynTypeReason.PrePassAnalysis)
-            ) ||
+                    TranslationContext.GetRawCSharpExpressionType(model, el, RawRoslynTypeReason.PrePassAnalysis)
+                ) ||
                 this.ObliviousPositionsOf(el, model, activeFlow)?.Nullable.Contains("") == true ||
                 (elSym != nil && this.ShouldPromoteToNullableReference(elSym)) ||
                 (
-                model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
-                    this.InitializerLambdaReturnsNilableBeyondItsCSharpType(el, nil)
-            )
+                    model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
+                        this.InitializerLambdaReturnsNilableBeyondItsCSharpType(el, nil)
+                )
         }
 
         private func ElementLiteralHasOwnNullableElement(
@@ -2487,9 +2491,9 @@ partial class CSharpToGSharpTranslator {
                             )
                             if spreadType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}} spreadArr &&
                                 (
-                                NullabilityImportAdapter.IsElementDeclaredNullable(spreadArr) ||
-                                    NullabilityImportAdapter.IsDeclaredNullable(spreadArr.ElementType)
-                            ) {
+                                    NullabilityImportAdapter.IsElementDeclaredNullable(spreadArr) ||
+                                        NullabilityImportAdapter.IsDeclaredNullable(spreadArr.ElementType)
+                                ) {
                                 return true
                             }
                             if PositionType(spreadType, "0") is {} spreadElem &&
@@ -2648,23 +2652,23 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.PrePassAnalysis
                 ) ??
                     TranslationContext.GetRawCSharpExpressionType(
-                    model,
-                    collectionExpression,
-                    RawRoslynTypeReason.PrePassAnalysis
-                )
+                        model,
+                        collectionExpression,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
                 if targetType is INamedTypeSymbol namedTarget &&
                     namedTarget.TypeKind == TypeKind.Class &&
                     this.GetCollectionAddParameter(
-                    collectionExpression,
-                    namedTarget,
-                    TranslationContext.GetRawCSharpExpressionType(
-                        model,
-                        written,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    ) ??
-                        GetCollectionTargetElementType(namedTarget),
-                    written
-                ) is {} addParameter &&
+                        collectionExpression,
+                        namedTarget,
+                        TranslationContext.GetRawCSharpExpressionType(
+                            model,
+                            written,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ) ??
+                            GetCollectionTargetElementType(namedTarget),
+                        written
+                    ) is {} addParameter &&
                     this.CollectionAddParameterRejectsNull(addParameter, written) {
                     return this.SlotTypeProvesNonNull(
                         collectionExpression,
@@ -2690,9 +2694,9 @@ partial class CSharpToGSharpTranslator {
             if !parameterType.IsReferenceType || NullabilityImportAdapter.IsDeclaredNullable(parameterType) ||
                 (this.InAnalyzerApiMode && RoslynAnalyzerApiMap.IsNamespaceSymbolType(parameterType)) ||
                 ObliviousNullabilityAnalyzer.HasRunAllowNullWriteContract(
-                addParameter,
-                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            ) ||
+                    addParameter,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                ) ||
                 this.IsImportedObliviousNullableTarget(addParameter, parameterType, writtenValue) ||
                 this.ObliviousContainerPositions(addParameter)?.Contains("") == true {
                 return false
@@ -2824,27 +2828,30 @@ partial class CSharpToGSharpTranslator {
                         argument.Parent?.Parent is ExpressionSyntax call &&
                         this.ReceiverBoundMember(call) != nil &&
                         NestedTupleElementType(
-                        TranslationContext.GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis),
-                        indices
-                    ) is {} boundElementType {
+                            TranslationContext.GetRawCSharpParameterType(
+                                parameter,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            ),
+                            indices
+                        ) is {} boundElementType {
                         if NullabilityImportAdapter.IsDeclaredNullable(boundElementType) ||
                             this
-                            .CallSlotPositions(
-                            call,
-                            TranslationContext.GetRawCSharpParameterType(
-                                parameter.OriginalDefinition,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            )
-                        )
-                            ?.Nullable
-                            .Contains(position) == true {
+                                .CallSlotPositions(
+                                    call,
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        parameter.OriginalDefinition,
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    )
+                                )
+                                ?.Nullable
+                                .Contains(position) == true {
                             return false
                         }
                         return boundElementType is not ITypeParameterSymbol boundTp ||
                             NullableTypeArgumentViolatesTranslatedConstraints(
-                            boundTp,
-                            flow: this.ObliviousContainerFlowState()
-                        )
+                                boundTp,
+                                flow: this.ObliviousContainerFlowState()
+                            )
                     }
                 }
                 default {
@@ -2856,9 +2863,9 @@ partial class CSharpToGSharpTranslator {
             }
             return slotType is not ITypeParameterSymbol parameterType ||
                 NullableTypeArgumentViolatesTranslatedConstraints(
-                parameterType,
-                flow: this.ObliviousContainerFlowState()
-            )
+                    parameterType,
+                    flow: this.ObliviousContainerFlowState()
+                )
         }
 
         // Whether the result slot of the function that returns [`result`](paramref) is
@@ -3056,9 +3063,9 @@ partial class CSharpToGSharpTranslator {
             if parent is AssignmentExpressionSyntax initializerAssignment &&
                 initializerAssignment.Right == written &&
                 (
-                initializerAssignment.Left is ImplicitElementAccessSyntax ||
-                    initializerAssignment.Left is IdentifierNameSyntax
-            ) {
+                    initializerAssignment.Left is ImplicitElementAccessSyntax ||
+                        initializerAssignment.Left is IdentifierNameSyntax
+                ) {
                 member = activeModel.GetSymbolInfo(initializerAssignment.Left).Symbol
                 element = initializerAssignment
             } else if parent is InitializerExpressionSyntax complex && complex.IsKind(
@@ -3073,8 +3080,9 @@ partial class CSharpToGSharpTranslator {
             }
             if member == nil {
                 if !initializer.IsKind(SyntaxKind.CollectionInitializerExpression) ||
-                    activeModel.GetCollectionInitializerSymbolInfo(cast[ExpressionSyntax](element))
-                    .Symbol is not IMethodSymbol add ||
+                    activeModel
+                        .GetCollectionInitializerSymbolInfo(cast[ExpressionSyntax](element))
+                        .Symbol is not IMethodSymbol add ||
                     index < 0 ||
                     index >= add.Parameters.Length {
                     return (nil, nil)
@@ -3128,8 +3136,8 @@ partial class CSharpToGSharpTranslator {
             let activeFlow = flow ?? this.ObliviousContainerFlowState()
             let activeModel = model ?? this.context.SemanticModel
             var bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]? = nil
-            if call is InvocationExpressionSyntax invocation && activeModel.GetSymbolInfo(invocation)
-                .Symbol is IMethodSymbol method {
+            if call is InvocationExpressionSyntax invocation &&
+                activeModel.GetSymbolInfo(invocation).Symbol is IMethodSymbol method {
                 bindings = this.ObliviousMemberTypeArguments(invocation, method, activeModel, activeFlow)
                 if activeModel.GetOperation(invocation) is IInvocationOperation operation &&
                     operation.TargetMethod.IsGenericMethod {
@@ -3139,10 +3147,10 @@ partial class CSharpToGSharpTranslator {
                 MemberReceiver(call) is BaseObjectCreationExpressionSyntax initialized &&
                 this.ReceiverBoundMember(call, activeModel) is {} initializedMember &&
                 TranslationContext.GetRawCSharpExpressionType(
-                activeModel,
-                initialized,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol initializedType {
+                    activeModel,
+                    initialized,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol initializedType {
                 // An indexer write in an object initializer (`new D { [key] = value }`)
                 // binds the indexer's type parameters to the positions that the
                 // construction states.
@@ -3163,10 +3171,10 @@ partial class CSharpToGSharpTranslator {
                 bindings = this.ObliviousMemberTypeArguments(call, member, activeModel, activeFlow)
             } else if call is BaseObjectCreationExpressionSyntax creation &&
                 TranslationContext.GetRawCSharpExpressionType(
-                activeModel,
-                creation,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol created {
+                    activeModel,
+                    creation,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol created {
                 // A construction binds its type parameters to the positions it states.
                 let stated = this.EffectiveCreationPositions(creation, created, activeModel, activeFlow)
                 bindings = TypeParameterMap()
@@ -3330,10 +3338,10 @@ partial class CSharpToGSharpTranslator {
                             RawRoslynTypeReason.PrePassAnalysis
                         ) ??
                             TranslationContext.GetRawCSharpExpressionType(
-                            activeModel,
-                            whole,
-                            RawRoslynTypeReason.PrePassAnalysis
-                        )
+                                activeModel,
+                                whole,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
                     ) as INamedTypeSymbol
                     if candidateDelegate != nil && candidateDelegate.TypeKind == TypeKind.Delegate {
                         sinkType = candidateDelegate
@@ -3357,8 +3365,8 @@ partial class CSharpToGSharpTranslator {
             let isAsync = lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
             let logicalReturnType ITypeSymbol = if isAsync &&
                 IsGenericTaskLike(
-                TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 (
                     TranslationContext.GetRawCSharpReturnType(
                         invoke,
@@ -3401,7 +3409,8 @@ partial class CSharpToGSharpTranslator {
             model SemanticModel? = nil,
             flow ObliviousContainerFlow? = nil
         ) HashSet[string] -> this
-            .LambdaSinkReturnContract(lambda, model, flow).Positions
+            .LambdaSinkReturnContract(lambda, model, flow)
+            .Positions
 
         private func CollectLambdaSinkReturnPositionsForValue(
             lambda AnonymousFunctionExpressionSyntax,
@@ -3418,10 +3427,10 @@ partial class CSharpToGSharpTranslator {
             }
             if logicalReturnType == nil ||
                 (
-                value is CollectionExpressionSyntax &&
-                    ElementIsPositionZero(valueType) &&
-                    ElementIsPositionZero(logicalReturnType)
-            ) {
+                    value is CollectionExpressionSyntax &&
+                        ElementIsPositionZero(valueType) &&
+                        ElementIsPositionZero(logicalReturnType)
+                ) {
                 positions.UnionWith(lambdaSink)
             } else if this.ProjectSinkPositionsToValue(valueType, logicalReturnType, lambdaSink) is {} mapped {
                 positions.UnionWith(mapped)
@@ -3577,10 +3586,10 @@ partial class CSharpToGSharpTranslator {
             let positions = this.ObliviousValuePositions(container)
             return positions != nil &&
                 MemberPositionIsNullable(
-                positions,
-                this.context.GetRawCSharpExpressionType(container!!, RawRoslynTypeReason.PrePassAnalysis),
-                member
-            )
+                    positions,
+                    this.context.GetRawCSharpExpressionType(container!!, RawRoslynTypeReason.PrePassAnalysis),
+                    member
+                )
         }
 
         // The positions of a value in the document being translated. Only a nullable
@@ -3778,9 +3787,8 @@ partial class CSharpToGSharpTranslator {
                     conditionalAccess,
                     RawRoslynTypeReason.PrePassAnalysis
                 )
-                if condType?.IsReferenceType == true && !model.GetNullableContext(conditionalAccess.SpanStart).HasFlag(
-                    NullableContext.AnnotationsEnabled
-                ) {
+                if condType?.IsReferenceType == true &&
+                    !model.GetNullableContext(conditionalAccess.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) {
                     let result = ObliviousPositionSet()
                     result.UnionWith(inner)
                     result.Nullable.Add("")
@@ -3861,9 +3869,9 @@ partial class CSharpToGSharpTranslator {
                 let declaredResultType ITypeSymbol? = StorageType(UnreducedDefinition(symbol))
                 if declaredResultType != nil &&
                     (
-                    !model.GetNullableContext(value!!.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
-                        declaredResultType.TypeKind == TypeKind.Delegate
-                ) {
+                        !model.GetNullableContext(value!!.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) ||
+                            declaredResultType.TypeKind == TypeKind.Delegate
+                    ) {
                     CollectAnnotatedPositions(declaredResultType, "", positions.Nullable)
                 }
                 if symbol is IMethodSymbol invokedMethod &&
@@ -3966,10 +3974,10 @@ partial class CSharpToGSharpTranslator {
             if node.Parent is AssignmentExpressionSyntax assignment &&
                 assignment.Right == node &&
                 TranslationContext.GetRawCSharpExpressionType(
-                model,
-                assignment.Left,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol{TypeKind: TypeKind.Delegate} assignedDelegate {
+                    model,
+                    assignment.Left,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol{TypeKind: TypeKind.Delegate} assignedDelegate {
                 return assignedDelegate
             }
             return nil
@@ -4014,14 +4022,15 @@ partial class CSharpToGSharpTranslator {
                 return projected
             }
             let flowSiblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            if targetReturnType is INamedTypeSymbol named && FlatTypeArguments(named).Count > 0 &&
+            if targetReturnType is INamedTypeSymbol named &&
+                FlatTypeArguments(named).Count > 0 &&
                 ViewPositions(
-                sourceType,
-                named.OriginalDefinition,
-                positions,
-                compilation as CSharpCompilation,
-                flowSiblings
-            ) is {} view {
+                    sourceType,
+                    named.OriginalDefinition,
+                    positions,
+                    compilation as CSharpCompilation,
+                    flowSiblings
+                ) is {} view {
                 let dstArgs = FlatTypeArguments(named)
                 for var i = 0; i < view.Count && i < dstArgs.Count; i++ {
                     if !view[i].Positions.IsEmpty {
@@ -4050,14 +4059,13 @@ partial class CSharpToGSharpTranslator {
 
         private func IsObliviousEfEntityProperty(property IPropertySymbol, compilation Compilation) bool {
             let unreduced = UnreducedDefinition(property) as IPropertySymbol
-            if unreduced == nil || !TranslationContext.GetRawCSharpPropertyType(
-                unreduced,
-                RawRoslynTypeReason.PrePassAnalysis
-            )
-                .IsReferenceType ||
+            if unreduced == nil ||
+                !TranslationContext
+                    .GetRawCSharpPropertyType(unreduced, RawRoslynTypeReason.PrePassAnalysis)
+                    .IsReferenceType ||
                 NullabilityImportAdapter.IsDeclaredNullable(
-                TranslationContext.GetRawCSharpPropertyType(unreduced, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpPropertyType(unreduced, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 return false
             }
             if unreduced.ContainingAssembly != nil && !SymbolEqualityComparer.Default.Equals(
@@ -4068,9 +4076,9 @@ partial class CSharpToGSharpTranslator {
                     dep is CSharpCompilation depComp &&
                     depSym is IPropertySymbol depProp {
                     if depComp.Options.NullableContextOptions == NullableContextOptions.Disable &&
-                        ObliviousNullabilityAnalyzer.CollectEfEntityTypes(depComp).Contains(
-                        depProp.ContainingType.OriginalDefinition
-                    ) {
+                        ObliviousNullabilityAnalyzer
+                            .CollectEfEntityTypes(depComp)
+                            .Contains(depProp.ContainingType.OriginalDefinition) {
                         return true
                     }
                     if NullabilityImportAdapter.IsDeclaredOblivious(
@@ -4087,9 +4095,9 @@ partial class CSharpToGSharpTranslator {
             }
             return compilation is CSharpCompilation csharp &&
                 csharp.Options.NullableContextOptions == NullableContextOptions.Disable &&
-                ObliviousNullabilityAnalyzer.CollectEfEntityTypes(compilation).Contains(
-                unreduced.ContainingType.OriginalDefinition
-            )
+                ObliviousNullabilityAnalyzer
+                    .CollectEfEntityTypes(compilation)
+                    .Contains(unreduced.ContainingType.OriginalDefinition)
         }
 
         private func ObliviousLambdaDelegatePositions(
@@ -4103,8 +4111,8 @@ partial class CSharpToGSharpTranslator {
                 targetDelegate.OriginalDefinition.DelegateInvokeMethod is not{} invokeDef ||
                 invokeDef.ReturnsVoid ||
                 !MentionsTypeParameter(
-                TranslationContext.GetRawCSharpReturnType(invokeDef, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(invokeDef, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 return nil
             }
             let isAsync = lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
@@ -4262,9 +4270,8 @@ partial class CSharpToGSharpTranslator {
             if this.ConvertedObliviousPositionsOf(result, model, flow) is {} flowPositions {
                 positions.UnionWith(flowPositions)
             }
-            if !allowAmbientNullability && !model.GetNullableContext(result.SpanStart).HasFlag(
-                NullableContext.AnnotationsEnabled
-            ) &&
+            if !allowAmbientNullability &&
+                !model.GetNullableContext(result.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
                 Unparenthesize(result) is ConditionalAccessExpressionSyntax {
                 positions.Nullable.Remove("")
             }
@@ -4292,10 +4299,10 @@ partial class CSharpToGSharpTranslator {
             }
             if !(unwrapped is InvocationExpressionSyntax || unwrapped is BaseObjectCreationExpressionSyntax) &&
                 (
-                model.GetSymbolInfo(unwrapped).Symbol is IMethodSymbol || model.GetOperation(
-                    unwrapped
-                ) is IMethodReferenceOperation
-            ) {
+                    model.GetSymbolInfo(unwrapped).Symbol is IMethodSymbol || model.GetOperation(
+                        unwrapped
+                    ) is IMethodReferenceOperation
+                ) {
                 return false
             }
             if this.UserDefinedConversionOperator(unwrapped, model) is {} conversionOp {
@@ -4350,9 +4357,9 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            let annotationsEnabled = model.GetNullableContext(unwrapped.SpanStart).HasFlag(
-                NullableContext.AnnotationsEnabled
-            )
+            let annotationsEnabled = model
+                .GetNullableContext(unwrapped.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled)
             if unwrapped is ConditionalAccessExpressionSyntax {
                 return allowAmbientNullability || annotationsEnabled
             }
@@ -4398,8 +4405,8 @@ partial class CSharpToGSharpTranslator {
                 targetDelegate.OriginalDefinition.DelegateInvokeMethod is not{} invokeDef ||
                 invokeDef.ReturnsVoid ||
                 !MentionsTypeParameter(
-                TranslationContext.GetRawCSharpReturnType(invokeDef, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(invokeDef, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 return nil
             }
             let returnPositions = ObliviousPositionSet()
@@ -4413,8 +4420,8 @@ partial class CSharpToGSharpTranslator {
             )
             if TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis).IsReferenceType &&
                 NullabilityImportAdapter.IsDeclaredNullable(
-                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 returnPositions.Nullable.Add("")
             }
             if this.MethodAwaitedReturnIsEmittedNullable(method, model.Compilation) {
@@ -4634,9 +4641,9 @@ partial class CSharpToGSharpTranslator {
             if model.GetOperation(creation) is not IObjectCreationOperation operation ||
                 operation.Constructor == nil ||
                 TranslationContext.GetRawCSharpOpType(
-                operation,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is not INamedTypeSymbol created ||
+                    operation,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not INamedTypeSymbol created ||
                 (operation.Arguments.Length == 0 && creation.Initializer == nil) {
                 return nil
             }
@@ -4810,9 +4817,8 @@ partial class CSharpToGSharpTranslator {
                     lambdas.Add((parameterType, lambda))
                     continue
                 }
-                if argumentValue != nil && !model.GetNullableContext(argumentValue.SpanStart).HasFlag(
-                    NullableContext.AnnotationsEnabled
-                ) &&
+                if argumentValue != nil &&
+                    !model.GetNullableContext(argumentValue.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
                     parameterType is ITypeParameterSymbol nullTp &&
                     Unparenthesize(argumentValue) is LiteralExpressionSyntax nullLit &&
                     nullLit.IsKind(SyntaxKind.NullLiteralExpression) {
@@ -4851,12 +4857,12 @@ partial class CSharpToGSharpTranslator {
                         model.GetSymbolInfo(unwrappedArg).Symbol
                     ) &&
                         !HasNestedReferencePosition(
-                        TranslationContext.GetRawCSharpExpressionType(
-                            model,
-                            unwrappedArg,
-                            RawRoslynTypeReason.PrePassAnalysis
-                        )
-                    ) {
+                            TranslationContext.GetRawCSharpExpressionType(
+                                model,
+                                unwrappedArg,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                        ) {
                         using let _ = this.context.UseSemanticModelFor(argumentValue.SyntaxTree)
                         if this.ValueFeedsTypeInference(argumentValue) {
                             argumentPositions = WithoutTopLevel(argumentPositions)
@@ -4865,21 +4871,21 @@ partial class CSharpToGSharpTranslator {
                 }
                 if (argumentParameter.RefKind != RefKind.None || ContainsArrayType(parameterType)) &&
                     ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
-                    argumentValue,
-                    model,
-                    out var storage,
-                    out var declared,
-                    out var storagePrefix,
-                    unwrapSuppressions: true
-                ) {
+                        argumentValue,
+                        model,
+                        out var storage,
+                        out var declared,
+                        out var storagePrefix,
+                        unwrapSuppressions: true
+                    ) {
                     let path = if storagePrefix.Length == 0 {
                         List[int32]()
                     } else {
                         storagePrefix
                             .Split('.')
                             .Select(
-                            (index string) -> int32.Parse(index, System.Globalization.CultureInfo.InvariantCulture)
-                        )
+                                (index string) -> int32.Parse(index, System.Globalization.CultureInfo.InvariantCulture)
+                            )
                             .ToList()
                     }
                     let tuplePositions = ObliviousPositionSet()
@@ -4900,14 +4906,14 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     let isMethodGroupArg = parameterType.TypeKind == TypeKind.Delegate &&
                         !(
-                        argumentValue is InvocationExpressionSyntax ||
-                            argumentValue is BaseObjectCreationExpressionSyntax
-                    ) &&
+                            argumentValue is InvocationExpressionSyntax ||
+                                argumentValue is BaseObjectCreationExpressionSyntax
+                        ) &&
                         (
-                        ArgumentStorageSymbol(argumentValue!!, model) is IMethodSymbol || model.GetOperation(
-                            argumentValue!!
-                        ) is IMethodReferenceOperation
-                    )
+                            ArgumentStorageSymbol(argumentValue!!, model) is IMethodSymbol || model.GetOperation(
+                                argumentValue!!
+                            ) is IMethodReferenceOperation
+                        )
                     if isMethodGroupArg {
                         let candidateFound = TypeParameterMap()
                         Unify(
@@ -4950,8 +4956,11 @@ partial class CSharpToGSharpTranslator {
             ) is IInvocationOperation taskCallOp &&
                 !taskCallOp.TargetMethod.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                 IsGenericTaskLike(
-                TranslationContext.GetRawCSharpReturnType(taskCallOp.TargetMethod, RawRoslynTypeReason.PrePassAnalysis)
-            )
+                    TranslationContext.GetRawCSharpReturnType(
+                        taskCallOp.TargetMethod,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                )
             for (delegateType, lambda) in lambdas {
                 let invoke IMethodSymbol? = GetDelegateInvokeMethod(delegateType)
                 if invoke == nil || invoke.ReturnsVoid {
@@ -4969,11 +4978,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 for result in LambdaResults(lambda) {
                     let resultPositions = this.ConvertedObliviousPositionsOf(result, model, flow)
-                    let addTopLevelFromCall = callReturnsGenericTaskLike && !model.GetNullableContext(result.SpanStart)
-                        .HasFlag(NullableContext.AnnotationsEnabled) && this.UserDefinedConversionOperator(
-                        result,
-                        model
-                    ) == nil &&
+                    let addTopLevelFromCall = callReturnsGenericTaskLike &&
+                        !model.GetNullableContext(result.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
+                        this.UserDefinedConversionOperator(result, model) == nil &&
                         !model.GetConversion(result).IsUserDefined &&
                         ArgumentStorageSymbol(result, model) is IMethodSymbol resultMethod &&
                         !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(resultMethod) &&
@@ -4985,15 +4992,15 @@ partial class CSharpToGSharpTranslator {
                                 NullabilityImportAdapter.IsDeclaredNullable(resultReturn)
                         ) ||
                             (
-                            resultReturn != nil &&
-                                resultReturn.IsReferenceType &&
-                                NullabilityImportAdapter.IsDeclaredOblivious(resultReturn) &&
-                                ObliviousNullabilityAnalyzer.IsTainted(
-                                this.context.Compilation,
-                                resultMethod,
-                                this.context.SiblingCompilations
+                                resultReturn != nil &&
+                                    resultReturn.IsReferenceType &&
+                                    NullabilityImportAdapter.IsDeclaredOblivious(resultReturn) &&
+                                    ObliviousNullabilityAnalyzer.IsTainted(
+                                        this.context.Compilation,
+                                        resultMethod,
+                                        this.context.SiblingCompilations
+                                    )
                             )
-                        )
                     }
                     if resultPositions != nil {
                         let candidateFound = TypeParameterMap()
@@ -5132,9 +5139,8 @@ partial class CSharpToGSharpTranslator {
             result ExpressionSyntax,
             model SemanticModel
         ) ObliviousPositionSet? {
-            if model.Compilation is not CSharpCompilation csharp || model.GetNullableContext(result.SpanStart).HasFlag(
-                NullableContext.AnnotationsEnabled
-            ) {
+            if model.Compilation is not CSharpCompilation csharp ||
+                model.GetNullableContext(result.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) {
                 return nil
             }
             let seeded = ObliviousPositionSet()
@@ -5216,10 +5222,10 @@ partial class CSharpToGSharpTranslator {
             }
             if this.ExpressionMayBeNullAtTopLevel(unwrapped, model, allowAmbientNullability: true) &&
                 this.LambdaResultFeedsNullFilteringInvocation(
-                call,
-                includeNullHelperPredicates: true,
-                tuplePath: tuplePath
-            ) {
+                    call,
+                    includeNullHelperPredicates: true,
+                    tuplePath: tuplePath
+                ) {
                 seeded.Nullable.Add(positionPrefix)
             }
         }
@@ -5247,7 +5253,8 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.PrePassAnalysis
                 )
             } else if callOp is IObjectCreationOperation creationOp {
-                openResultType = TranslationContext.GetRawCSharpOpType(creationOp, RawRoslynTypeReason.PrePassAnalysis)
+                openResultType = TranslationContext
+                    .GetRawCSharpOpType(creationOp, RawRoslynTypeReason.PrePassAnalysis)
                     ?.OriginalDefinition
                 boundResultType = TranslationContext.GetRawCSharpOpType(creationOp, RawRoslynTypeReason.PrePassAnalysis)
             } else {
@@ -5276,9 +5283,8 @@ partial class CSharpToGSharpTranslator {
             if parent is ExpressionStatementSyntax {
                 return true
             }
-            if parent is AwaitExpressionSyntax && !model.GetNullableContext(call.SpanStart).HasFlag(
-                NullableContext.AnnotationsEnabled
-            ) &&
+            if parent is AwaitExpressionSyntax &&
+                !model.GetNullableContext(call.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) &&
                 IsGenericTaskLike(boundResultType) &&
                 substituted.Nullable.Count == 1 &&
                 substituted.Nullable.Contains("0") {
@@ -5323,8 +5329,8 @@ partial class CSharpToGSharpTranslator {
             let isSameCompilationSource = targetDecl != nil &&
                 !targetDecl.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                 targetDecl.DeclaringSyntaxReferences.Any(
-                (r SyntaxReference) -> model.Compilation.ContainsSyntaxTree(r.SyntaxTree)
-            )
+                    (r SyntaxReference) -> model.Compilation.ContainsSyntaxTree(r.SyntaxTree)
+                )
             for resultPos in substituted.Nullable {
                 if resultPos == "" {
                     if !sinkType.IsReferenceType {
@@ -5389,10 +5395,10 @@ partial class CSharpToGSharpTranslator {
                     PositionType(currentType, "0") is INamedTypeSymbol{IsTupleType: true} elemTuple &&
                     TryTuplePathFromClrPosition(elemTuple, pos.Substring(2), out var tuplePath) &&
                     this.LambdaResultFeedsNullFilteringInvocation(
-                    wholeInv,
-                    includeNullHelperPredicates: true,
-                    tuplePath: tuplePath
-                ) {
+                        wholeInv,
+                        includeNullHelperPredicates: true,
+                        tuplePath: tuplePath
+                    ) {
                     continue
                 }
                 return false
@@ -5423,7 +5429,8 @@ partial class CSharpToGSharpTranslator {
                     RawRoslynTypeReason.PrePassAnalysis
                 )
             } else if callOp is IObjectCreationOperation creationOp {
-                openResultType = TranslationContext.GetRawCSharpOpType(creationOp, RawRoslynTypeReason.PrePassAnalysis)
+                openResultType = TranslationContext
+                    .GetRawCSharpOpType(creationOp, RawRoslynTypeReason.PrePassAnalysis)
                     ?.OriginalDefinition
                 boundResultType = TranslationContext.GetRawCSharpOpType(creationOp, RawRoslynTypeReason.PrePassAnalysis)
             } else {
@@ -5584,13 +5591,14 @@ partial class CSharpToGSharpTranslator {
                                 outerInvOp.TargetMethod.IsGenericMethod &&
                                     enclosingTp.TypeParameterKind == TypeParameterKind.Method &&
                                     SymbolEqualityComparer.Default.Equals(
-                                    enclosingTp.ContainingSymbol,
-                                    outerInvOp.TargetMethod.OriginalDefinition
-                                )
+                                        enclosingTp.ContainingSymbol,
+                                        outerInvOp.TargetMethod.OriginalDefinition
+                                    )
                             } else if createdOuter != nil {
-                                enclosingTp.TypeParameterKind == TypeParameterKind.Type && FlatTypeArguments(
-                                    createdOuter.OriginalDefinition
-                                ).Any((arg ITypeSymbol) -> SymbolEqualityComparer.Default.Equals(arg, enclosingTp))
+                                enclosingTp.TypeParameterKind == TypeParameterKind.Type &&
+                                    FlatTypeArguments(createdOuter.OriginalDefinition).Any(
+                                        (arg ITypeSymbol) -> SymbolEqualityComparer.Default.Equals(arg, enclosingTp)
+                                    )
                             } else {
                                 false
                             }
@@ -5637,12 +5645,12 @@ partial class CSharpToGSharpTranslator {
                                     }
                                     if model.GetSymbolInfo(Unparenthesize(receiverExpr)).Symbol is {} recvSym &&
                                         (
-                                        recvSym is ILocalSymbol ||
-                                            recvSym is IFieldSymbol ||
-                                            recvSym is IPropertySymbol ||
-                                            recvSym is IParameterSymbol ||
-                                            recvSym is IMethodSymbol
-                                    ) &&
+                                            recvSym is ILocalSymbol ||
+                                                recvSym is IFieldSymbol ||
+                                                recvSym is IPropertySymbol ||
+                                                recvSym is IParameterSymbol ||
+                                                recvSym is IMethodSymbol
+                                        ) &&
                                         StorageType(recvSym) is {} recvType {
                                         let ownerTarget = HashSet[string](System.StringComparer.Ordinal){mappedOwnerPos}
                                         let mappedRecvPositions = if SameContainerShape(recvType, ownerType) {
@@ -5932,11 +5940,11 @@ partial class CSharpToGSharpTranslator {
                 if sibArg.Parameter is not{} sibParam ||
                     sibArg.ArgumentKind == ArgumentKind.DefaultValue ||
                     !MentionsTypeParameter(
-                    TranslationContext.GetRawCSharpParameterType(
-                        sibParam.OriginalDefinition,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
-                ) {
+                        TranslationContext.GetRawCSharpParameterType(
+                            sibParam.OriginalDefinition,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    ) {
                     continue
                 }
                 if sibArg.Syntax.Span.Contains(currentArgSyntax.Span) || currentArgSyntax.Span.Contains(
@@ -6097,20 +6105,20 @@ partial class CSharpToGSharpTranslator {
                     type
                 ) != nil &&
                     (
-                    if symbol is IParameterSymbol{IsParams: true} parameter {
-                        ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
-                            compilation as CSharpCompilation,
-                            parameter,
-                            repository
-                        )
-                    } else {
-                        ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
-                            compilation as CSharpCompilation,
-                            symbol,
-                            repository
-                        )
-                    }
-                )
+                        if symbol is IParameterSymbol{IsParams: true} parameter {
+                            ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
+                                compilation as CSharpCompilation,
+                                parameter,
+                                repository
+                            )
+                        } else {
+                            ObliviousNullabilityAnalyzer.IsNullArgumentCollectionElementTarget(
+                                compilation as CSharpCompilation,
+                                symbol,
+                                repository
+                            )
+                        }
+                    )
             }
 
             flow.ElementPositionBoundary = (symbol ISymbol, position string) -> {
@@ -6186,31 +6194,29 @@ partial class CSharpToGSharpTranslator {
                     if node is ExpressionSyntax exprNode &&
                         !(exprNode is InvocationExpressionSyntax || exprNode is BaseObjectCreationExpressionSyntax) &&
                         (
-                        exprNode is IdentifierNameSyntax ||
-                            exprNode is MemberAccessExpressionSyntax ||
-                            exprNode is GenericNameSyntax
-                    ) &&
+                            exprNode is IdentifierNameSyntax ||
+                                exprNode is MemberAccessExpressionSyntax ||
+                                exprNode is GenericNameSyntax
+                        ) &&
                         exprNode.Parent is not MemberAccessExpressionSyntax &&
                         model.GetOperation(exprNode) is IMethodReferenceOperation methodRef {
                         methodGroupConvertedMethods.Add(UnreducedDefinition(methodRef.Method))
                     }
                     if node is AnonymousObjectCreationExpressionSyntax anonymousCreation &&
                         TranslationContext.GetRawCSharpExpressionType(
-                        model,
-                        anonymousCreation,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    ) is INamedTypeSymbol anonymousType {
+                            model,
+                            anonymousCreation,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ) is INamedTypeSymbol anonymousType {
                         let properties = anonymousType.GetMembers().OfType[IPropertySymbol]().ToArray()
                         let shapeKey = string.Join(
                             "|",
                             properties.Select(
                                 (property IPropertySymbol) -> property.Name +
                                     ":" +
-                                    TranslationContext.GetRawCSharpPropertyType(
-                                    property,
-                                    RawRoslynTypeReason.PrePassAnalysis
-                                )
-                                    .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                                    TranslationContext
+                                        .GetRawCSharpPropertyType(property, RawRoslynTypeReason.PrePassAnalysis)
+                                        .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
                             )
                         )
                         if !anonymousGroups.TryGetValue(shapeKey, out var group) {
@@ -6232,26 +6238,25 @@ partial class CSharpToGSharpTranslator {
                                 assignedLocals.Add(destination)
                             }
                             if assignment.Left is ElementAccessExpressionSyntax elemAccessLeft &&
-                                !model.GetNullableContext(assignment.SpanStart).HasFlag(
-                                NullableContext.AnnotationsEnabled
-                            ) {
+                                !model
+                                    .GetNullableContext(assignment.SpanStart)
+                                    .HasFlag(NullableContext.AnnotationsEnabled) {
                                 let containerParam IParameterSymbol? = SingleArgRefContainerParamFromElementAccess(
                                     elemAccessLeft,
                                     model
                                 )
                                 if containerParam != nil &&
                                     IsObliviousContainerStorageCandidate(
-                                    UnreducedDefinition(containerParam),
-                                    compilation
-                                ) &&
+                                        UnreducedDefinition(containerParam),
+                                        compilation
+                                    ) &&
                                     seenElementAssignedArrayParams.Add(UnreducedDefinition(containerParam)) {
                                     elementAssignedArrayParams.Add(containerParam)
                                 }
                             }
                             edges.Add((destination, assignment.Right, model, "", 0))
-                            if destination != nil && StorageType(
-                                UnreducedDefinition(destination)
-                            )?.TypeKind == TypeKind.Delegate {
+                            if destination != nil &&
+                                StorageType(UnreducedDefinition(destination))?.TypeKind == TypeKind.Delegate {
                                 delegateEdges.Add((destination, assignment.Right, model))
                             }
                             // An implicitly typed deconstruction local takes the positions of
@@ -6268,10 +6273,9 @@ partial class CSharpToGSharpTranslator {
                             }
                             if destination is IEventSymbol ||
                                 (
-                                destination != nil && StorageType(
-                                    UnreducedDefinition(destination)
-                                )?.TypeKind == TypeKind.Delegate
-                            ) {
+                                    destination != nil &&
+                                        StorageType(UnreducedDefinition(destination))?.TypeKind == TypeKind.Delegate
+                                ) {
                                 edges.Add((destination, assignment.Right, model, "", 0))
                                 delegateEdges.Add((destination!!, assignment.Right, model))
                             }
@@ -6296,9 +6300,8 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             edges.Add((declared, declaratorInitializer.Value, model, "", 0))
                         }
-                        if declared != nil && StorageType(
-                            UnreducedDefinition(declared)
-                        )?.TypeKind == TypeKind.Delegate {
+                        if declared != nil &&
+                            StorageType(UnreducedDefinition(declared))?.TypeKind == TypeKind.Delegate {
                             delegateEdges.Add((declared, declaratorInitializer.Value, model))
                         }
                     } else if node is PropertyDeclarationSyntax{Initializer: {} propertyInitializer} property {
@@ -6315,11 +6318,10 @@ partial class CSharpToGSharpTranslator {
                                 assignedLocals.Add(refLocal)
                             }
                             edges.Add((parameter, argument.Expression, model, prefix, 0))
-                            if prefix == "" && TranslationContext.GetRawCSharpParameterType(
-                                parameter,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            )
-                                .TypeKind == TypeKind.Delegate {
+                            if prefix == "" &&
+                                TranslationContext
+                                    .GetRawCSharpParameterType(parameter, RawRoslynTypeReason.PrePassAnalysis)
+                                    .TypeKind == TypeKind.Delegate {
                                 delegateEdges.Add((parameter, argument.Expression, model))
                             }
                         }
@@ -6330,20 +6332,18 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             Unparenthesize(argument.Expression) is ElementAccessExpressionSyntax elementAccess &&
                             model.GetOperation(argument) is IArgumentOperation{Parameter: {} byRefParameter} &&
-                            TranslationContext.GetRawCSharpParameterType(
-                            byRefParameter,
-                            RawRoslynTypeReason.PrePassAnalysis
-                        )
-                            .IsReferenceType &&
+                            TranslationContext
+                                .GetRawCSharpParameterType(byRefParameter, RawRoslynTypeReason.PrePassAnalysis)
+                                .IsReferenceType &&
                             (
-                            IsAnnotatedNullableReference(
-                                TranslationContext.GetRawCSharpParameterType(
-                                    byRefParameter,
-                                    RawRoslynTypeReason.PrePassAnalysis
-                                )
-                            ) ||
-                                this.ShouldPromoteToNullableReference(byRefParameter)
-                        ) {
+                                IsAnnotatedNullableReference(
+                                    TranslationContext.GetRawCSharpParameterType(
+                                        byRefParameter,
+                                        RawRoslynTypeReason.PrePassAnalysis
+                                    )
+                                ) ||
+                                    this.ShouldPromoteToNullableReference(byRefParameter)
+                            ) {
                             let (_, accessDepth) = ObliviousNullabilityAnalyzer.RefArrayStorage(
                                 elementAccess,
                                 model,
@@ -6369,9 +6369,9 @@ partial class CSharpToGSharpTranslator {
                         let enclosing ISymbol? = model.GetEnclosingSymbol(returned.SpanStart)
                         let retDest = ReturnDestination(enclosing)
                         edges.Add((retDest, returned, model, ReturnPrefix(enclosing), 0))
-                        if retDest != nil && ReturnPrefix(enclosing) == "" && StorageType(
-                            UnreducedDefinition(retDest)
-                        )?.TypeKind == TypeKind.Delegate {
+                        if retDest != nil &&
+                            ReturnPrefix(enclosing) == "" &&
+                            StorageType(UnreducedDefinition(retDest))?.TypeKind == TypeKind.Delegate {
                             delegateEdges.Add((retDest, returned, model))
                         }
                     } else if node is YieldStatementSyntax{Expression: {} yielded} && node.IsKind(
@@ -6384,9 +6384,9 @@ partial class CSharpToGSharpTranslator {
                         let enclosing ISymbol? = model.GetEnclosingSymbol(arrow.Expression.SpanStart)
                         let retDest = ReturnDestination(enclosing)
                         edges.Add((retDest, arrow.Expression, model, ReturnPrefix(enclosing), 0))
-                        if retDest != nil && ReturnPrefix(enclosing) == "" && StorageType(
-                            UnreducedDefinition(retDest)
-                        )?.TypeKind == TypeKind.Delegate {
+                        if retDest != nil &&
+                            ReturnPrefix(enclosing) == "" &&
+                            StorageType(UnreducedDefinition(retDest))?.TypeKind == TypeKind.Delegate {
                             delegateEdges.Add((retDest, arrow.Expression, model))
                         }
                     } else if node is ForEachStatementSyntax forEach {
@@ -6394,8 +6394,9 @@ partial class CSharpToGSharpTranslator {
                     }
                     if node is BaseObjectCreationExpressionSyntax spelledCreation &&
                         (
-                        (spelledCreation.ArgumentList?.Arguments.Count ?? 0) > 0 || spelledCreation.Initializer != nil
-                    ) {
+                            (spelledCreation.ArgumentList?.Arguments.Count ?? 0) > 0 ||
+                                spelledCreation.Initializer != nil
+                        ) {
                         spelledSites.Add((spelledCreation, model))
                     } else if node is InvocationExpressionSyntax spelledCall &&
                         HasExplicitTypeArguments(spelledCall.Expression) {
@@ -6408,17 +6409,17 @@ partial class CSharpToGSharpTranslator {
                     if node is ExpressionSyntax literalNode &&
                         (IsElementLiteral(literalNode) || literalNode is ArrayCreationExpressionSyntax) &&
                         !(
-                        literalNode is InitializerExpressionSyntax &&
-                            (
-                            literalNode.Parent is ArrayCreationExpressionSyntax ||
-                                literalNode.Parent is ImplicitArrayCreationExpressionSyntax
-                        )
-                    ) &&
+                            literalNode is InitializerExpressionSyntax &&
+                                (
+                                    literalNode.Parent is ArrayCreationExpressionSyntax ||
+                                        literalNode.Parent is ImplicitArrayCreationExpressionSyntax
+                                )
+                        ) &&
                         ElementLiteralType(literalNode, model) is {} elemLiteralType &&
                         ElementIsPositionZero(elemLiteralType) &&
                         PositionType(elemLiteralType, "0") is INamedTypeSymbol{
-                        TypeKind: TypeKind.Delegate
-                    } delegateElementType {
+                            TypeKind: TypeKind.Delegate
+                        } delegateElementType {
                         let elements = List[ExpressionSyntax]()
                         let initSyntax InitializerExpressionSyntax? = switch literalNode {
                             case explicitArr is ArrayCreationExpressionSyntax: explicitArr.Initializer
@@ -6441,10 +6442,10 @@ partial class CSharpToGSharpTranslator {
                     } else if node is BaseObjectCreationExpressionSyntax{Initializer: {} colInit} colCreation &&
                         colInit.IsKind(SyntaxKind.CollectionInitializerExpression) &&
                         TranslationContext.GetRawCSharpExpressionType(
-                        model,
-                        colCreation,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    ) is INamedTypeSymbol{TypeArguments: {Length: 1}} colType &&
+                            model,
+                            colCreation,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ) is INamedTypeSymbol{TypeArguments: {Length: 1}} colType &&
                         colType.TypeArguments[0] is INamedTypeSymbol{TypeKind: TypeKind.Delegate} colDelegateElem {
                         let elements = List[ExpressionSyntax]()
                         for el in colInit.Expressions {
@@ -6486,12 +6487,15 @@ partial class CSharpToGSharpTranslator {
                 let keep = if edge.Kind == 0 {
                     edge.Destination != nil &&
                         (
-                        IsObliviousContainerStorageCandidate(UnreducedDefinition(edge.Destination!!), compilation) ||
-                            (
-                            edge.Destination is ILocalSymbol localDest &&
-                                ObliviousLocalPreservesFlowTopLevel(localDest, edge.Value, edge.Model)
+                            IsObliviousContainerStorageCandidate(
+                                UnreducedDefinition(edge.Destination!!),
+                                compilation
+                            ) ||
+                                (
+                                    edge.Destination is ILocalSymbol localDest &&
+                                        ObliviousLocalPreservesFlowTopLevel(localDest, edge.Value, edge.Model)
+                                )
                         )
-                    )
                 } else if edge.Kind == 3 {
                     true
                 } else {
@@ -6616,16 +6620,16 @@ partial class CSharpToGSharpTranslator {
                     edge.Prefix == "" &&
                     edge.Destination is IParameterSymbol arrayParam &&
                     TranslationContext.GetRawCSharpParameterType(
-                    arrayParam,
-                    RawRoslynTypeReason.PrePassAnalysis
-                ) is IArrayTypeSymbol {
+                        arrayParam,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is IArrayTypeSymbol {
                     var seedArrayParam = this.RefStorageArrayIsNullable(arrayParam, "0")
                     if !seedArrayParam &&
                         ArgumentStorageSymbol(edge.Value, edge.Model) is ILocalSymbol argLocal &&
                         TranslationContext.GetRawCSharpLocalType(
-                        argLocal,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    ) is IArrayTypeSymbol {
+                            argLocal,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ) is IArrayTypeSymbol {
                         using let _ = this.context.UseSemanticModelFor(edge.Value.SyntaxTree)
                         seedArrayParam = this.ElementWrittenMaybeNil(argLocal, "0", checkRefStorage: false)
                     }
@@ -6699,10 +6703,10 @@ partial class CSharpToGSharpTranslator {
                     for typeDecl in root.DescendantNodes().OfType[TypeDeclarationSyntax]() {
                         if model.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol declaredType ||
                             !ObliviousNullabilityAnalyzer.HasPromotedImplementedInterface(
-                            csharpCompilation,
-                            declaredType,
-                            flowSiblings
-                        ) {
+                                csharpCompilation,
+                                declaredType,
+                                flowSiblings
+                            ) {
                             continue
                         }
                         for member in declaredType.GetMembers() {
@@ -6758,9 +6762,9 @@ partial class CSharpToGSharpTranslator {
                         let positions = if destination is IParameterSymbol paramDest &&
                             this.UserDefinedConversionOperator(value, model) is {} convOp &&
                             SymbolEqualityComparer.Default.Equals(
-                            UnreducedDefinition(paramDest),
-                            UnreducedDefinition(convOp.Parameters[0])
-                        ) {
+                                UnreducedDefinition(paramDest),
+                                UnreducedDefinition(convOp.Parameters[0])
+                            ) {
                             this.ObliviousPositionsOf(value, model, flow)
                         } else {
                             this.ConvertedObliviousPositionsOf(value, model, flow)
@@ -6923,15 +6927,15 @@ partial class CSharpToGSharpTranslator {
                                 EnumeratedPositions(valueType, effectiveLocalPositions, compilation, flowSiblings)
                             } else if kind == 4 ||
                                 (
-                                kind == 1 &&
-                                    (
-                                    NullabilityImportAdapter.IsDeclaredNullable(destinationType) ||
+                                    kind == 1 &&
                                         (
-                                        destination is ILocalSymbol inferredLocal &&
-                                            ObliviousLocalPreservesFlowTopLevel(inferredLocal, value, model)
-                                    )
-                                )
-                            ) {
+                                            NullabilityImportAdapter.IsDeclaredNullable(destinationType) ||
+                                                (
+                                                    destination is ILocalSymbol inferredLocal &&
+                                                        ObliviousLocalPreservesFlowTopLevel(inferredLocal, value, model)
+                                                )
+                                        )
+                                ) {
                                 source
                             } else {
                                 WithoutTopLevel(source)
@@ -7157,19 +7161,19 @@ partial class CSharpToGSharpTranslator {
             // occupies position 0) and the bound indexer's declared value type is
             // that single reference type parameter (never assuming e.g. `Tagged<T>`
             // with an unrelated `object? this[int]` stores `T`).
-            if Unparenthesize(elementAccess.Expression) is {} receiver && model.GetSymbolInfo(receiver)
-                .Symbol is IParameterSymbol containerParam &&
+            if Unparenthesize(elementAccess.Expression) is {} receiver &&
+                model.GetSymbolInfo(receiver).Symbol is IParameterSymbol containerParam &&
                 TranslationContext.GetRawCSharpParameterType(
-                containerParam,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} namedType &&
+                    containerParam,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} namedType &&
                 HasSingleFlattenedTypeArgument(namedType) &&
                 namedType.TypeArguments[0].IsReferenceType &&
                 model.GetSymbolInfo(elementAccess).Symbol is IPropertySymbol{IsIndexer: true} indexer &&
                 TranslationContext.GetRawCSharpPropertyType(
-                indexer.OriginalDefinition,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is ITypeParameterSymbol indexerTp &&
+                    indexer.OriginalDefinition,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is ITypeParameterSymbol indexerTp &&
                 indexerTp.Ordinal == 0 &&
                 SymbolEqualityComparer.Default.Equals(indexerTp.ContainingType, namedType.OriginalDefinition) {
                 return containerParam
@@ -7201,11 +7205,11 @@ partial class CSharpToGSharpTranslator {
                     assignment.Right
                 ) &&
                     (
-                    this.IsNullableInitializer(assignment.Right) || this.ShouldPromoteToNullableReference(
-                        model.GetSymbolInfo(assignment.Right).Symbol,
-                        checkRefStorage: false
-                    )
-                ) {
+                        this.IsNullableInitializer(assignment.Right) || this.ShouldPromoteToNullableReference(
+                            model.GetSymbolInfo(assignment.Right).Symbol,
+                            checkRefStorage: false
+                        )
+                    ) {
                     return true
                 }
             }
@@ -7301,12 +7305,12 @@ partial class CSharpToGSharpTranslator {
                     let srcIsRefSingleElemContainer = srcType != nil &&
                         srcType.IsReferenceType &&
                         (
-                        (srcIsArray && srcType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}}) ||
-                            (
-                            srcType is INamedTypeSymbol{TypeArguments: {Length: 1}} srcNamed &&
-                                srcNamed.TypeArguments[0].IsReferenceType
+                            (srcIsArray && srcType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}}) ||
+                                (
+                                    srcType is INamedTypeSymbol{TypeArguments: {Length: 1}} srcNamed &&
+                                        srcNamed.TypeArguments[0].IsReferenceType
+                                )
                         )
-                    )
                     if srcIsRefSingleElemContainer && IsBridgeableOneArgReferenceSequenceInterface(destType) {
                         covariantExemptArrays.Add(srcUnreduced)
                         continue
@@ -7314,12 +7318,8 @@ partial class CSharpToGSharpTranslator {
                     if destElem.IsReferenceType &&
                         destElem.TypeKind != TypeKind.TypeParameter &&
                         destElem.TypeKind != TypeKind.Error &&
-                        !NullabilityImportAdapter.IsDeclaredNullable(destElem) && this.EffectiveDeclaredPositions(
-                        flow,
-                        destUnreduced,
-                        compilation
-                    )
-                        ?.Contains("0") != true {
+                        !NullabilityImportAdapter.IsDeclaredNullable(destElem) &&
+                        this.EffectiveDeclaredPositions(flow, destUnreduced, compilation)?.Contains("0") != true {
                         AddFrozenContainerPosition(frozen, srcUnreduced, "0")
                         if srcUnreduced is IParameterSymbol{IsParams: true} {
                             flow.AddFrozenParam(srcUnreduced)
@@ -7407,9 +7407,9 @@ partial class CSharpToGSharpTranslator {
                                     out var depSym
                                 ) &&
                                     DeclaredPositions(
-                                    this.ObliviousContainerFlowStateFor(dep!!),
-                                    depSym
-                                ) is {} depPos &&
+                                        this.ObliviousContainerFlowStateFor(dep!!),
+                                        depSym
+                                    ) is {} depPos &&
                                     depPos.Count > 0 {
                                     imported ??= HashSet[string](System.StringComparer.Ordinal)
                                     imported.UnionWith(depPos)
@@ -7461,8 +7461,12 @@ partial class CSharpToGSharpTranslator {
             let conv = model.GetConversion(castExpression.Expression)
             return !conv.IsUserDefined &&
                 (
-                conv.IsIdentity || conv.IsReference || conv.IsExplicit || conv.IsAnonymousFunction || conv.IsMethodGroup
-            )
+                    conv.IsIdentity ||
+                        conv.IsReference ||
+                        conv.IsExplicit ||
+                        conv.IsAnonymousFunction ||
+                        conv.IsMethodGroup
+                )
         }
 
         // Unwraps transparent parentheses, null-forgiving `!`, and non-user-defined
@@ -7558,8 +7562,8 @@ partial class CSharpToGSharpTranslator {
             }
             var changed = false
             for leaf in leaves {
-                if leaf is not AnonymousFunctionExpressionSyntax lambda || model.GetSymbolInfo(lambda)
-                    .Symbol is not IMethodSymbol lambdaMethod {
+                if leaf is not AnonymousFunctionExpressionSyntax lambda ||
+                    model.GetSymbolInfo(lambda).Symbol is not IMethodSymbol lambdaMethod {
                     continue
                 }
                 for var i = 0; i < lambdaMethod.Parameters.Length && i < invokeDef.Parameters.Length; i++ {
@@ -7588,21 +7592,21 @@ partial class CSharpToGSharpTranslator {
                     for position in substituted.Nullable {
                         if position == "" &&
                             IsNonNullReferencePosition(
-                            TranslationContext.GetRawCSharpParameterType(
-                                lambdaParameter,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            ),
-                            includeOblivious: true
-                        ) ||
+                                TranslationContext.GetRawCSharpParameterType(
+                                    lambdaParameter,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
+                                includeOblivious: true
+                            ) ||
                             position != "" &&
                             IsPromotablePosition(
-                            TranslationContext.GetRawCSharpParameterType(
-                                lambdaParameter,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            ),
-                            position,
-                            includeOblivious: true
-                        ) {
+                                TranslationContext.GetRawCSharpParameterType(
+                                    lambdaParameter,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
+                                position,
+                                includeOblivious: true
+                            ) {
                             paramPositions.Add(position)
                         }
                     }
@@ -7952,12 +7956,12 @@ partial class CSharpToGSharpTranslator {
                             let pos = entry.Key
                             if destType != nil &&
                                 DelegatePositionIsCompatible(
-                                destType,
-                                pos,
-                                srcIsNullable: true,
-                                destIsNullable: false,
-                                isMethodGroup: false
-                            ) {
+                                    destType,
+                                    pos,
+                                    srcIsNullable: true,
+                                    destIsNullable: false,
+                                    isMethodGroup: false
+                                ) {
                                 continue
                             }
                             let propagatedReason = if destSym is IEventSymbol {
@@ -7996,14 +8000,14 @@ partial class CSharpToGSharpTranslator {
                     targetType.OriginalDefinition.DelegateInvokeMethod is not{} invokeDef ||
                     invokeDef.ReturnsVoid ||
                     !IsGenericTaskLike(
-                    TranslationContext.GetRawCSharpSymbolType(
-                        targetType.DelegateInvokeMethod,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
-                ) ||
+                        TranslationContext.GetRawCSharpSymbolType(
+                            targetType.DelegateInvokeMethod,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        )
+                    ) ||
                     !MentionsTypeParameter(
-                    TranslationContext.GetRawCSharpReturnType(invokeDef, RawRoslynTypeReason.PrePassAnalysis)
-                ) {
+                        TranslationContext.GetRawCSharpReturnType(invokeDef, RawRoslynTypeReason.PrePassAnalysis)
+                    ) {
                     continue
                 }
                 let awaitedType = (
@@ -8105,12 +8109,12 @@ partial class CSharpToGSharpTranslator {
                         if methodGroupSymbol != nil &&
                             destType is INamedTypeSymbol{TypeKind: TypeKind.Delegate} namedDest &&
                             !this.MethodGroupParametersAcceptPromotedPosition(
-                            methodGroupSymbol,
-                            namedDest,
-                            pos,
-                            flow,
-                            compilation
-                        ) {
+                                methodGroupSymbol,
+                                namedDest,
+                                pos,
+                                flow,
+                                compilation
+                            ) {
                             let paramReason = "mixed caller/subscriber: method group '${methodGroupSymbol.Name}' requires a non-null parameter incompatible with promoted delegate '${namedDest.Name}'"
                             if AddFrozenDelegatePosition(frozen, destSym, pos, paramReason) {
                                 foundConflict = true
@@ -8125,25 +8129,25 @@ partial class CSharpToGSharpTranslator {
                         }
                         if destType != nil &&
                             DelegatePositionIsCompatible(
-                            destType,
-                            pos,
-                            srcIsNullable: false,
-                            destIsNullable: true,
-                            isMethodGroup: isMethodGroup
-                        ) {
+                                destType,
+                                pos,
+                                srcIsNullable: false,
+                                destIsNullable: true,
+                                isMethodGroup: isMethodGroup
+                            ) {
                             continue
                         }
                         let leafIsFixedAtPos = isMethodGroup ||
                             (
-                            unreducedSrc != nil &&
-                                (
-                                IsFrozenDelegatePosition(frozen, unreducedSrc, pos) ||
-                                    !SymbolEqualityComparer.Default.Equals(
-                                    unreducedSrc.ContainingAssembly,
-                                    compilation.Assembly
-                                )
+                                unreducedSrc != nil &&
+                                    (
+                                        IsFrozenDelegatePosition(frozen, unreducedSrc, pos) ||
+                                            !SymbolEqualityComparer.Default.Equals(
+                                                unreducedSrc.ContainingAssembly,
+                                                compilation.Assembly
+                                            )
+                                    )
                             )
-                        )
                         if !leafIsFixedAtPos {
                             continue
                         }
@@ -8215,11 +8219,15 @@ partial class CSharpToGSharpTranslator {
                     accepted
                 )
                 if (
-                    TranslationContext.GetRawCSharpParameterType(methodParam, RawRoslynTypeReason.PrePassAnalysis)
+                    TranslationContext
+                        .GetRawCSharpParameterType(methodParam, RawRoslynTypeReason.PrePassAnalysis)
                         .IsReferenceType &&
                         NullabilityImportAdapter.IsDeclaredNullable(
-                        TranslationContext.GetRawCSharpParameterType(methodParam, RawRoslynTypeReason.PrePassAnalysis)
-                    )
+                            TranslationContext.GetRawCSharpParameterType(
+                                methodParam,
+                                RawRoslynTypeReason.PrePassAnalysis
+                            )
+                        )
                 ) ||
                     this.EmittedTopLevelIsNullable(methodParam, compilation) {
                     accepted.Add("")
@@ -8458,9 +8466,9 @@ partial class CSharpToGSharpTranslator {
                                     }
                                     let srcFixed = IsFrozenDelegatePosition(frozen, unreducedSrc, nestedPos) ||
                                         !SymbolEqualityComparer.Default.Equals(
-                                        unreducedSrc.ContainingAssembly,
-                                        compilation.Assembly
-                                    ) ||
+                                            unreducedSrc.ContainingAssembly,
+                                            compilation.Assembly
+                                        ) ||
                                         NullabilityImportAdapter.IsDeclaredNonNull(PositionType(srcType, nestedPos))
                                     if srcFixed {
                                         conflicts.Add(pos)
@@ -8561,19 +8569,21 @@ partial class CSharpToGSharpTranslator {
                     }
                     let leafIsFixedAtPos = isMethodGroup ||
                         (
-                        unreducedSrc != nil &&
-                            (
-                            IsFrozenDelegatePosition(frozen, unreducedSrc, pos) ||
-                                !SymbolEqualityComparer.Default.Equals(
-                                unreducedSrc.ContainingAssembly,
-                                compilation.Assembly
-                            ) ||
+                            unreducedSrc != nil &&
                                 (
-                                StorageType(unreducedSrc) is {} unreducedType &&
-                                    NullabilityImportAdapter.IsDeclaredNonNull(PositionType(unreducedType, pos))
-                            )
+                                    IsFrozenDelegatePosition(frozen, unreducedSrc, pos) ||
+                                        !SymbolEqualityComparer.Default.Equals(
+                                            unreducedSrc.ContainingAssembly,
+                                            compilation.Assembly
+                                        ) ||
+                                        (
+                                            StorageType(unreducedSrc) is {} unreducedType &&
+                                                NullabilityImportAdapter.IsDeclaredNonNull(
+                                                    PositionType(unreducedType, pos)
+                                                )
+                                        )
+                                )
                         )
-                    )
                     if leafIsFixedAtPos {
                         conflicts.Add(pos)
                     }
@@ -8822,24 +8832,24 @@ partial class CSharpToGSharpTranslator {
                         if pos != "" && !destEffective.Contains(pos) &&
                             IsReferencePosition(destType, pos) &&
                             !DelegatePositionIsCompatible(
-                            destType,
-                            pos,
-                            srcIsNullable: true,
-                            destIsNullable: false,
-                            isMethodGroup: false
-                        ) {
+                                destType,
+                                pos,
+                                srcIsNullable: true,
+                                destIsNullable: false,
+                                isMethodGroup: false
+                            ) {
                             if DelegateReturnPositionIsDirectCovariant(destType, pos) &&
                                 destType is INamedTypeSymbol namedDest &&
                                 this.ReadOnlyMethodGroupLocalSatisfiesNotNullIfNotNull(
-                                value,
-                                model,
-                                namedDest,
-                                destEffective,
-                                destSym,
-                                flow,
-                                assignedLocals,
-                                compilation
-                            ) {
+                                    value,
+                                    model,
+                                    namedDest,
+                                    destEffective,
+                                    destSym,
+                                    flow,
+                                    assignedLocals,
+                                    compilation
+                                ) {
                                 continue
                             }
                             uncoveredPos = pos
@@ -8883,8 +8893,8 @@ partial class CSharpToGSharpTranslator {
                     !directLambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) &&
                     DelegateReturnPositionIsDirectCovariant(destType, uncoveredPos) &&
                     !LambdaResults(directLambda).Any(
-                    (r ExpressionSyntax) -> this.IsNullPreservingElementExpression(r, model)
-                ) {
+                        (r ExpressionSyntax) -> this.IsNullPreservingElementExpression(r, model)
+                    ) {
                     continue
                 }
                 let destKey ISymbol? = if SymbolEqualityComparer.Default.Equals(
@@ -8969,23 +8979,23 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            if Unparenthesize(value) is IdentifierNameSyntax identifier && model.GetSymbolInfo(identifier)
-                .Symbol is ILocalSymbol local &&
+            if Unparenthesize(value) is IdentifierNameSyntax identifier &&
+                model.GetSymbolInfo(identifier).Symbol is ILocalSymbol local &&
                 TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol localNamed &&
+                    local,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol localNamed &&
                 localNamed.TypeKind == TypeKind.Delegate &&
                 localNamed.DelegateInvokeMethod is {} localInvoke &&
                 this.LocalDelegateReturnIsEmittedNullable(
-                local,
-                localNamed,
-                localInvoke,
-                method!!,
-                initModel!!,
-                flow,
-                compilation
-            ) {
+                    local,
+                    localNamed,
+                    localInvoke,
+                    method!!,
+                    initModel!!,
+                    flow,
+                    compilation
+                ) {
                 if !this.DelegateTypeAllowsUnsafeAsBridge(localNamed, targetDelegate, compilation) ||
                     this.IsWithinExpressionTreeLambda(value, model) || compilation.GetTypeByMetadataName(
                     "System.Runtime.CompilerServices.Unsafe"
@@ -9000,17 +9010,17 @@ partial class CSharpToGSharpTranslator {
             .AncestorsAndSelf()
             .OfType[AnonymousFunctionExpressionSyntax]()
             .Any(
-            (lambda AnonymousFunctionExpressionSyntax) -> TranslationContext.GetRawCSharpConvertedType(
-                model,
-                lambda,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is INamedTypeSymbol converted &&
-                converted.IsGenericType &&
-                converted.OriginalDefinition.MetadataName == "Expression`1" &&
-                converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
-                converted.TypeArguments.Length == 1 &&
-                converted.TypeArguments[0].TypeKind == TypeKind.Delegate
-        )
+                (lambda AnonymousFunctionExpressionSyntax) -> TranslationContext.GetRawCSharpConvertedType(
+                    model,
+                    lambda,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is INamedTypeSymbol converted &&
+                    converted.IsGenericType &&
+                    converted.OriginalDefinition.MetadataName == "Expression`1" &&
+                    converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
+                    converted.TypeArguments.Length == 1 &&
+                    converted.TypeArguments[0].TypeKind == TypeKind.Delegate
+            )
 
         private func IsPlainLocalDelegateExpression(expr GExpression?) bool {
             var current = expr
@@ -9056,19 +9066,19 @@ partial class CSharpToGSharpTranslator {
                 TranslationContext.GetRawCSharpReturnType(localInvoke, RawRoslynTypeReason.PrePassAnalysis)
             ) ||
                 NullabilityImportAdapter.IsDeclaredNullable(
-                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-            ) ||
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                ) ||
                 this.EmittedTopLevelIsNullable(method, initModel.Compilation) ||
                 (
-                DirectDelegateReturnPosition(localNamed) is {} localRetPos &&
-                    (
-                    this.EffectiveDeclaredPositions(flow, local, compilation)?.Contains(localRetPos) == true ||
+                    DirectDelegateReturnPosition(localNamed) is {} localRetPos &&
                         (
-                        flow.TryGetInferred(local.OriginalDefinition, out var localInferred) &&
-                            localInferred.Nullable.Contains(localRetPos)
-                    )
+                            this.EffectiveDeclaredPositions(flow, local, compilation)?.Contains(localRetPos) == true ||
+                                (
+                                    flow.TryGetInferred(local.OriginalDefinition, out var localInferred) &&
+                                        localInferred.Nullable.Contains(localRetPos)
+                                )
+                        )
                 )
-            )
         }
 
         private func TryResolveReadOnlyMethodGroupLocal(
@@ -9089,8 +9099,8 @@ partial class CSharpToGSharpTranslator {
             let visited = HashSet[ISymbol](SymbolEqualityComparer.Default)
             var currentExpr ExpressionSyntax? = Unparenthesize(value)
             var currentModel = model
-            while currentExpr is IdentifierNameSyntax identifier && currentModel.GetSymbolInfo(identifier)
-                .Symbol is ILocalSymbol local {
+            while currentExpr is IdentifierNameSyntax identifier &&
+                currentModel.GetSymbolInfo(identifier).Symbol is ILocalSymbol local {
                 if !visited.Add(local) ||
                     local.RefKind != RefKind.None ||
                     (assignedLocals != nil && assignedLocals.Contains(local)) ||
@@ -9110,8 +9120,8 @@ partial class CSharpToGSharpTranslator {
                 if initUnwrapped == nil {
                     return false
                 }
-                if initUnwrapped is IdentifierNameSyntax nextId && initModel.GetSymbolInfo(nextId)
-                    .Symbol is ILocalSymbol {
+                if initUnwrapped is IdentifierNameSyntax nextId &&
+                    initModel.GetSymbolInfo(nextId).Symbol is ILocalSymbol {
                     currentExpr = initUnwrapped
                     currentModel = initModel
                     continue
@@ -9153,24 +9163,26 @@ partial class CSharpToGSharpTranslator {
                 namedTarget.TypeKind != TypeKind.Delegate ||
                 namedTarget.DelegateInvokeMethod is not{} targetInvoke ||
                 targetInvoke.ReturnsVoid ||
-                !TranslationContext.GetRawCSharpReturnType(targetInvoke, RawRoslynTypeReason.PrePassAnalysis)
-                .IsReferenceType ||
+                !TranslationContext
+                    .GetRawCSharpReturnType(targetInvoke, RawRoslynTypeReason.PrePassAnalysis)
+                    .IsReferenceType ||
                 NullabilityImportAdapter.IsDeclaredNullable(
-                TranslationContext.GetRawCSharpReturnType(targetInvoke, RawRoslynTypeReason.PrePassAnalysis)
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(targetInvoke, RawRoslynTypeReason.PrePassAnalysis)
+                ) {
                 return nil
             }
             if Unparenthesize(value) is not IdentifierNameSyntax identifier ||
                 this.context.GetSymbolInfo(identifier).Symbol is not ILocalSymbol local ||
                 TranslationContext.GetRawCSharpLocalType(
-                local,
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is not INamedTypeSymbol localNamed ||
+                    local,
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is not INamedTypeSymbol localNamed ||
                 localNamed.TypeKind != TypeKind.Delegate ||
                 localNamed.DelegateInvokeMethod is not{} localInvoke ||
                 localInvoke.ReturnsVoid ||
-                !TranslationContext.GetRawCSharpReturnType(localInvoke, RawRoslynTypeReason.PrePassAnalysis)
-                .IsReferenceType ||
+                !TranslationContext
+                    .GetRawCSharpReturnType(localInvoke, RawRoslynTypeReason.PrePassAnalysis)
+                    .IsReferenceType ||
                 localInvoke.Parameters.Length != targetInvoke.Parameters.Length ||
                 !this.DelegateTypeAllowsUnsafeAsBridge(localNamed, namedTarget, this.context.Compilation) {
                 return nil
@@ -9272,20 +9284,20 @@ partial class CSharpToGSharpTranslator {
                     let unreducedTarget = UnreducedDefinition(targetSymbol)
                     let invokedWithNull HashSet[int32] = if unreducedTarget is IParameterSymbol tp &&
                         SymbolEqualityComparer.Default.Equals(
-                        tp.ContainingAssembly,
-                        this.context.Compilation.Assembly
-                    ) {
+                            tp.ContainingAssembly,
+                            this.context.Compilation.Assembly
+                        ) {
                         this.DelegateParameterInvokedWithNullPositions(tp, this.context.Compilation)
                     } else if !SymbolEqualityComparer.Default.Equals(
                         unreducedTarget.ContainingAssembly,
                         this.context.Compilation.Assembly
                     ) &&
                         this.TryResolveDependencySymbol(
-                        this.context.Compilation,
-                        unreducedTarget,
-                        out var depComp,
-                        out var depSym
-                    ) &&
+                            this.context.Compilation,
+                            unreducedTarget,
+                            out var depComp,
+                            out var depSym
+                        ) &&
                         depSym is IParameterSymbol depParam {
                         this.DelegateParameterInvokedWithNullPositions(depParam, depComp!!)
                     } else {
@@ -9296,16 +9308,15 @@ partial class CSharpToGSharpTranslator {
                     for var i = 0; i < arrow.ParameterTypes.Count && i < targetInvoke.Parameters.Length; i++ {
                         var paramGType = arrow.ParameterTypes[i]
                         let invokeParam = targetInvoke.Parameters[i]
-                        if !paramGType.IsNullable && TranslationContext.GetRawCSharpParameterType(
-                            invokeParam,
-                            RawRoslynTypeReason.PrePassAnalysis
-                        )
-                            .IsReferenceType &&
+                        if !paramGType.IsNullable &&
+                            TranslationContext
+                                .GetRawCSharpParameterType(invokeParam, RawRoslynTypeReason.PrePassAnalysis)
+                                .IsReferenceType &&
                             (
-                            invokedWithNull.Contains(i) ||
-                                ParameterCarriesAllowNullAttribute(invokeParam) ||
-                                this.EmittedTopLevelIsNullable(invokeParam, this.context.Compilation)
-                        ) {
+                                invokedWithNull.Contains(i) ||
+                                    ParameterCarriesAllowNullAttribute(invokeParam) ||
+                                    this.EmittedTopLevelIsNullable(invokeParam, this.context.Compilation)
+                            ) {
                             paramGType = MakeNullable(paramGType)!!
                             paramsChanged = true
                         }
@@ -9390,15 +9401,19 @@ partial class CSharpToGSharpTranslator {
                 if method != nil {
                     if ConditionalNotNullPostcondition.NamedParameters(method).Count > 0 &&
                         (
-                        (
-                            TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-                                .IsReferenceType &&
-                                NullabilityImportAdapter.IsDeclaredNullable(
-                                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-                            )
-                        ) ||
-                            this.EmittedTopLevelIsNullable(method, model.Compilation)
-                    ) {
+                            (
+                                TranslationContext
+                                    .GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                                    .IsReferenceType &&
+                                    NullabilityImportAdapter.IsDeclaredNullable(
+                                        TranslationContext.GetRawCSharpReturnType(
+                                            method,
+                                            RawRoslynTypeReason.PrePassAnalysis
+                                        )
+                                    )
+                            ) ||
+                                this.EmittedTopLevelIsNullable(method, model.Compilation)
+                        ) {
                         results.Add((unwrapped, method, model))
                     }
                     continue
@@ -9546,12 +9561,12 @@ partial class CSharpToGSharpTranslator {
                         invokeParamType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
                 ) ||
                     (
-                    NullabilityImportAdapter.IsDeclaredNonNull(invokeParamType) &&
-                        (
-                        invokeParamType.IsReferenceType ||
-                            (invokeParamType is ITypeParameterSymbol tp && tp.HasNotNullConstraint)
-                    )
-                ) {
+                        NullabilityImportAdapter.IsDeclaredNonNull(invokeParamType) &&
+                            (
+                                invokeParamType.IsReferenceType ||
+                                    (invokeParamType is ITypeParameterSymbol tp && tp.HasNotNullConstraint)
+                            )
+                    ) {
                     return true
                 }
             }
@@ -9586,11 +9601,10 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
             }
-            if destSymbol != nil && TranslationContext.GetRawCSharpParameterType(
-                invokeParam,
-                RawRoslynTypeReason.PrePassAnalysis
-            )
-                .IsReferenceType {
+            if destSymbol != nil &&
+                TranslationContext
+                    .GetRawCSharpParameterType(invokeParam, RawRoslynTypeReason.PrePassAnalysis)
+                    .IsReferenceType {
                 let unreducedDest = UnreducedDefinition(destSymbol)
                 if unreducedDest is IParameterSymbol destParam && SymbolEqualityComparer.Default.Equals(
                     destParam.ContainingAssembly,
@@ -9601,11 +9615,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 if !SymbolEqualityComparer.Default.Equals(unreducedDest.ContainingAssembly, compilation.Assembly) &&
                     this.TryResolveDependencySymbol(
-                    compilation,
-                    unreducedDest,
-                    out var depDestComp,
-                    out var depDestSym
-                ) &&
+                        compilation,
+                        unreducedDest,
+                        out var depDestComp,
+                        out var depDestSym
+                    ) &&
                     depDestSym is IParameterSymbol depDestParam &&
                     this.DelegateParameterInvokedWithNullPositions(depDestParam, depDestComp!!).Contains(invokeIndex) {
                     return true
@@ -9616,9 +9630,9 @@ partial class CSharpToGSharpTranslator {
                 targetDelegate.OriginalDefinition.DelegateInvokeMethod is {} invokeDef &&
                 invokeIndex < invokeDef.Parameters.Length &&
                 TranslationContext.GetRawCSharpParameterType(
-                invokeDef.Parameters[invokeIndex],
-                RawRoslynTypeReason.PrePassAnalysis
-            ) is ITypeParameterSymbol paramTp {
+                    invokeDef.Parameters[invokeIndex],
+                    RawRoslynTypeReason.PrePassAnalysis
+                ) is ITypeParameterSymbol paramTp {
                 let flatParams = FlatTypeArguments(targetDelegate.OriginalDefinition)
                 for var i = 0; i < flatParams.Count; i++ {
                     if SymbolEqualityComparer.Default.Equals(flatParams[i], paramTp) {
@@ -9810,11 +9824,11 @@ partial class CSharpToGSharpTranslator {
             if read is InvocationExpressionSyntax call && model.GetOperation(call) is IInvocationOperation operation &&
                 operation.TargetMethod.IsGenericMethod &&
                 MentionsTypeParameter(
-                TranslationContext.GetRawCSharpReturnType(
-                    operation.TargetMethod.OriginalDefinition,
-                    RawRoslynTypeReason.PrePassAnalysis
-                )
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(
+                        operation.TargetMethod.OriginalDefinition,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                ) {
                 let definition = operation.TargetMethod.OriginalDefinition
                 let carried = ObliviousPositionSet()
                 carried.Nullable.UnionWith(positions)
@@ -9837,11 +9851,11 @@ partial class CSharpToGSharpTranslator {
                         if argumentParameter == nil ||
                             argument.ArgumentKind == ArgumentKind.DefaultValue ||
                             !MentionsTypeParameter(
-                            TranslationContext.GetRawCSharpParameterType(
-                                argumentParameter.OriginalDefinition,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            )
-                        ) {
+                                TranslationContext.GetRawCSharpParameterType(
+                                    argumentParameter.OriginalDefinition,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                )
+                            ) {
                             continue
                         }
                         let argPositions = ObliviousPositionSet()
@@ -10022,11 +10036,11 @@ partial class CSharpToGSharpTranslator {
                                             if argParam == nil ||
                                                 argument.ArgumentKind == ArgumentKind.DefaultValue ||
                                                 !MentionsTypeParameter(
-                                                TranslationContext.GetRawCSharpParameterType(
-                                                    argParam.OriginalDefinition,
-                                                    RawRoslynTypeReason.PrePassAnalysis
-                                                )
-                                            ) {
+                                                    TranslationContext.GetRawCSharpParameterType(
+                                                        argParam.OriginalDefinition,
+                                                        RawRoslynTypeReason.PrePassAnalysis
+                                                    )
+                                                ) {
                                                 continue
                                             }
                                             let argPositions = ObliviousPositionSet()
@@ -10270,9 +10284,9 @@ partial class CSharpToGSharpTranslator {
                 tp
             ) ||
                 TypeMentionsAnnotatedTypeParameter(
-                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis),
-                tp
-            ) {
+                    TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis),
+                    tp
+                ) {
                 return false
             }
             for param in method.Parameters {
@@ -10531,15 +10545,15 @@ partial class CSharpToGSharpTranslator {
                     visitedLocals
                 ) &&
                     this.IsExpressionAdaptableToWidenedPositions(
-                    cond.WhenFalse,
-                    model,
-                    expectedType,
-                    required,
-                    edges,
-                    flow,
-                    compilation,
-                    visitedLocals
-                )
+                        cond.WhenFalse,
+                        model,
+                        expectedType,
+                        required,
+                        edges,
+                        flow,
+                        compilation,
+                        visitedLocals
+                    )
             }
             if expr is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
                 return this.IsExpressionAdaptableToWidenedPositions(
@@ -10553,15 +10567,15 @@ partial class CSharpToGSharpTranslator {
                     visitedLocals
                 ) &&
                     this.IsExpressionAdaptableToWidenedPositions(
-                    coalesce.Right,
-                    model,
-                    expectedType,
-                    required,
-                    edges,
-                    flow,
-                    compilation,
-                    visitedLocals
-                )
+                        coalesce.Right,
+                        model,
+                        expectedType,
+                        required,
+                        edges,
+                        flow,
+                        compilation,
+                        visitedLocals
+                    )
             }
             if expr is SwitchExpressionSyntax sw {
                 for arm in sw.Arms {
@@ -10677,8 +10691,8 @@ partial class CSharpToGSharpTranslator {
                         }
                         if initExpr is AssignmentExpressionSyntax indexAssign &&
                             indexAssign.Left is ImplicitElementAccessSyntax{
-                            ArgumentList: {Arguments: {Count: 1}}
-                        } elemAccess {
+                                ArgumentList: {Arguments: {Count: 1}}
+                            } elemAccess {
                             if keyRequired.Count > 0 && !this.IsExpressionAdaptableToWidenedPositions(
                                 elemAccess.ArgumentList.Arguments[0].Expression,
                                 model,
@@ -10772,8 +10786,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 return true
             }
-            if expr is InvocationExpressionSyntax emptyCall && model.GetSymbolInfo(emptyCall)
-                .Symbol is IMethodSymbol emptyMethod &&
+            if expr is InvocationExpressionSyntax emptyCall &&
+                model.GetSymbolInfo(emptyCall).Symbol is IMethodSymbol emptyMethod &&
                 emptyMethod.IsGenericMethod &&
                 emptyMethod.Parameters.IsEmpty &&
                 emptyMethod.Name == "Empty" &&
@@ -10935,9 +10949,9 @@ partial class CSharpToGSharpTranslator {
                     if isSingleElem &&
                         IsSingleElementGenericContainerType(mutMethod.ContainingType) &&
                         (
-                        (methodName == "Add" && mutMethod.Parameters.Length == 1) ||
-                            (methodName == "Insert" && mutMethod.Parameters.Length == 2)
-                    ) {
+                            (methodName == "Add" && mutMethod.Parameters.Length == 1) ||
+                                (methodName == "Insert" && mutMethod.Parameters.Length == 2)
+                        ) {
                         let elemOrdinal = if methodName == "Add" {
                             0
                         } else {
@@ -10945,26 +10959,26 @@ partial class CSharpToGSharpTranslator {
                         }
                         if GetInvocationArgumentByOrdinal(mutInvOp, elemOrdinal) is {} elemArg &&
                             (
-                            childRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
-                                elemArg,
-                                scopeModel,
-                                childType,
-                                childRequired,
-                                edges,
-                                flow,
-                                compilation,
-                                visitedLocals
-                            )
-                        ) {
+                                childRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
+                                    elemArg,
+                                    scopeModel,
+                                    childType,
+                                    childRequired,
+                                    edges,
+                                    flow,
+                                    compilation,
+                                    visitedLocals
+                                )
+                            ) {
                             continue
                         }
                         return false
                     }
                     if isDict &&
                         mutMethod
-                        .ContainingType
-                        ?.ContainingNamespace
-                        ?.ToDisplayString() == "System.Collections.Generic" &&
+                            .ContainingType
+                            ?.ContainingNamespace
+                            ?.ToDisplayString() == "System.Collections.Generic" &&
                         mutMethod.ContainingType?.OriginalDefinition.Name is ("Dictionary" or "IDictionary") &&
                         methodName == "Add" &&
                         mutMethod.Parameters.Length == 2 {
@@ -11011,17 +11025,17 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     if isSingleElem &&
                         (
-                        childRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
-                            elemAssign.Right,
-                            scopeModel,
-                            childType,
-                            childRequired,
-                            edges,
-                            flow,
-                            compilation,
-                            visitedLocals
-                        )
-                    ) {
+                            childRequired.Count == 0 || this.IsExpressionAdaptableToWidenedPositions(
+                                elemAssign.Right,
+                                scopeModel,
+                                childType,
+                                childRequired,
+                                edges,
+                                flow,
+                                compilation,
+                                visitedLocals
+                            )
+                        ) {
                         continue
                     }
                     if isDict {
@@ -11189,21 +11203,21 @@ partial class CSharpToGSharpTranslator {
                     for position in substituted.Nullable {
                         if position == "" &&
                             IsNonNullReferencePosition(
-                            TranslationContext.GetRawCSharpParameterType(
-                                lambdaParameter,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            ),
-                            includeOblivious: true
-                        ) ||
+                                TranslationContext.GetRawCSharpParameterType(
+                                    lambdaParameter,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
+                                includeOblivious: true
+                            ) ||
                             position != "" &&
                             IsPromotablePosition(
-                            TranslationContext.GetRawCSharpParameterType(
-                                lambdaParameter,
-                                RawRoslynTypeReason.PrePassAnalysis
-                            ),
-                            position,
-                            includeOblivious: true
-                        ) {
+                                TranslationContext.GetRawCSharpParameterType(
+                                    lambdaParameter,
+                                    RawRoslynTypeReason.PrePassAnalysis
+                                ),
+                                position,
+                                includeOblivious: true
+                            ) {
                             positions.Add(position)
                         }
                     }
@@ -11237,15 +11251,12 @@ partial class CSharpToGSharpTranslator {
                 default: default(InitializerExpressionSyntax?)
             }
             let positions = ObliviousPositionSet()
-            let seedNullElement = ElementIsPositionZero(literalType) && PositionType(
-                literalType,
-                "0"
-            )?.IsReferenceType == true &&
+            let seedNullElement = ElementIsPositionZero(literalType) &&
+                PositionType(literalType, "0")?.IsReferenceType == true &&
                 !(
-                literal is CollectionExpressionSyntax && model.GetNullableContext(literal.SpanStart).HasFlag(
-                    NullableContext.AnnotationsEnabled
+                    literal is CollectionExpressionSyntax &&
+                        model.GetNullableContext(literal.SpanStart).HasFlag(NullableContext.AnnotationsEnabled)
                 )
-            )
             if initializer != nil {
                 for element in ArrayInitializerLeaves(initializer, literalType) {
                     if seedNullElement && this.IsNullPreservingElementExpression(element, model) {
@@ -11329,10 +11340,10 @@ partial class CSharpToGSharpTranslator {
             while unwrapped is ParenthesizedExpressionSyntax ||
                 unwrapped is CheckedExpressionSyntax ||
                 (
-                unwrapped is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
-                    SyntaxKind.SuppressNullableWarningExpression
-                )
-            ) {
+                    unwrapped is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                        SyntaxKind.SuppressNullableWarningExpression
+                    )
+                ) {
                 unwrapped = switch unwrapped {
                     case parenthesized is ParenthesizedExpressionSyntax: parenthesized.Expression
                     case checkedExpression is CheckedExpressionSyntax: checkedExpression.Expression
@@ -11505,9 +11516,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 if symbol is IParameterSymbol recordParam &&
                     recordParam.ContainingSymbol is IMethodSymbol{
-                    MethodKind: MethodKind.Constructor,
-                    ContainingType: {IsRecord: true} recordType
-                } &&
+                        MethodKind: MethodKind.Constructor,
+                        ContainingType: {IsRecord: true} recordType
+                    } &&
                     recordParam.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is ParameterSyntax paramSyntax {
                     for member in recordType.OriginalDefinition.GetMembers(recordParam.Name) {
                         if member is IPropertySymbol recordProp && SymbolEqualityComparer.Default.Equals(
@@ -11905,13 +11916,13 @@ partial class CSharpToGSharpTranslator {
                 TranslationContext.GetRawCSharpExpressionType(model, value, RawRoslynTypeReason.PrePassAnalysis) ??
                     TranslationContext.GetRawCSharpConvertedType(model, value, RawRoslynTypeReason.PrePassAnalysis) ??
                     TranslationContext.GetRawCSharpOpType(
-                    (model.GetOperation(value) as IDelegateCreationOperation),
-                    RawRoslynTypeReason.PrePassAnalysis
-                ) ??
+                        (model.GetOperation(value) as IDelegateCreationOperation),
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) ??
                     TranslationContext.GetRawCSharpOpType(
-                    (model.GetOperation(value)?.Parent as IDelegateCreationOperation),
-                    RawRoslynTypeReason.PrePassAnalysis
-                )
+                        (model.GetOperation(value)?.Parent as IDelegateCreationOperation),
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
             }
 
             private func ArgumentStorageSymbol(expression ExpressionSyntax?, model SemanticModel) ISymbol? {
@@ -11933,9 +11944,9 @@ partial class CSharpToGSharpTranslator {
                 if type is IArrayTypeSymbol {
                     return true
                 }
-                return type is INamedTypeSymbol named && named.TypeArguments.Length == 1 && FlatTypeArguments(
-                    named
-                ).Count == 1 &&
+                return type is INamedTypeSymbol named &&
+                    named.TypeArguments.Length == 1 &&
+                    FlatTypeArguments(named).Count == 1 &&
                     SymbolEqualityComparer.Default.Equals(GetCollectionElementTypeSymbol(named), named.TypeArguments[0])
             }
 
@@ -11972,11 +11983,12 @@ partial class CSharpToGSharpTranslator {
                 if block == nil {
                     return results
                 }
-                for returned in block.DescendantNodes(
-                    (node SyntaxNode) -> !(
-                        node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax
+                for returned in block
+                    .DescendantNodes(
+                        (node SyntaxNode) -> !(
+                            node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax
+                        )
                     )
-                )
                     .OfType[ReturnStatementSyntax]() {
                     if returned.Expression != nil {
                         results.Add(returned.Expression)
@@ -12052,13 +12064,13 @@ partial class CSharpToGSharpTranslator {
                     rangeType != nil &&
                     arguments.Arguments.Count == 1 &&
                     SymbolEqualityComparer.Default.Equals(
-                    TranslationContext.GetRawCSharpExpressionType(
-                        model,
-                        arguments.Arguments[0].Expression,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    ),
-                    rangeType
-                )
+                        TranslationContext.GetRawCSharpExpressionType(
+                            model,
+                            arguments.Arguments[0].Expression,
+                            RawRoslynTypeReason.PrePassAnalysis
+                        ),
+                        rangeType
+                    )
             }
 
             // Only these values can carry positions (see ObliviousPositionsOf).
@@ -12374,12 +12386,12 @@ partial class CSharpToGSharpTranslator {
             ) {
                 if actual == nil ||
                     (
-                    positions.IsEmpty && !ObliviousNullabilityAnalyzer.HasPromotedImplementedInterface(
-                        compilation,
-                        actual,
-                        siblingCompilations
-                    )
-                ) {
+                        positions.IsEmpty && !ObliviousNullabilityAnalyzer.HasPromotedImplementedInterface(
+                            compilation,
+                            actual,
+                            siblingCompilations
+                        )
+                    ) {
                     return
                 }
                 if pattern is ITypeParameterSymbol parameter {
@@ -12526,9 +12538,9 @@ partial class CSharpToGSharpTranslator {
                                             for var j = 0; j < baseFlatArgs.Count && j < result.Count; j++ {
                                                 if baseFlatArgs[j] is ITypeParameterSymbol mappedTp &&
                                                     SymbolEqualityComparer.Default.Equals(
-                                                    mappedTp.ContainingSymbol,
-                                                    declaredDef
-                                                ) &&
+                                                        mappedTp.ContainingSymbol,
+                                                        declaredDef
+                                                    ) &&
                                                     ordinals.Contains(mappedTp.Ordinal) {
                                                     result[j].Positions.Nullable.Add("")
                                                 }
@@ -12682,10 +12694,10 @@ partial class CSharpToGSharpTranslator {
                         }
                         if SameContainerShape(srcArgs[i], dstArgs[i]) ||
                             (
-                            !childPos.IsEmpty &&
-                                (srcArgs[i] is INamedTypeSymbol || srcArgs[i] is IArrayTypeSymbol) &&
-                                dstArgs[i] is INamedTypeSymbol
-                        ) {
+                                !childPos.IsEmpty &&
+                                    (srcArgs[i] is INamedTypeSymbol || srcArgs[i] is IArrayTypeSymbol) &&
+                                    dstArgs[i] is INamedTypeSymbol
+                            ) {
                             let mappedChild = MapToStorageType(
                                 srcArgs[i],
                                 dstArgs[i],
@@ -12733,12 +12745,12 @@ partial class CSharpToGSharpTranslator {
                         (view[i].Argument is INamedTypeSymbol || view[i].Argument is IArrayTypeSymbol) &&
                         dstArgs[i] is INamedTypeSymbol &&
                         MapToStorageType(
-                        view[i].Argument,
-                        dstArgs[i],
-                        argPos,
-                        compilation,
-                        siblingCompilations
-                    ) is {} mappedArg {
+                            view[i].Argument,
+                            dstArgs[i],
+                            argPos,
+                            compilation,
+                            siblingCompilations
+                        ) is {} mappedArg {
                         result.UnionWith(Prefixed(mappedArg, IndexPosition(i)))
                         if dstArgs[i].IsReferenceType {
                             if argPos.Nullable.Contains("") {
@@ -12795,12 +12807,17 @@ partial class CSharpToGSharpTranslator {
                         !IsFrozenContainerPosition(flow.FrozenContainers, destination, position) &&
                         IsPromotablePosition(destinationType, position, includeOblivious: true) &&
                         (
-                        !insideDelegate ||
-                            (
-                            NullabilityImportAdapter.IsDeclaredOblivious(PositionType(destinationType, position)) &&
-                                (!isDelegate || DelegatePositionVariance(destinationType, position) != VarianceKind.In)
-                        )
-                    ) &&
+                            !insideDelegate ||
+                                (
+                                    NullabilityImportAdapter.IsDeclaredOblivious(
+                                        PositionType(destinationType, position)
+                                    ) &&
+                                        (
+                                            !isDelegate ||
+                                                DelegatePositionVariance(destinationType, position) != VarianceKind.In
+                                        )
+                                )
+                        ) &&
                         MetadataGroupMembersAdmitPosition(flow, destination, position) {
                         declared.Add(position)
                     }
@@ -12858,23 +12875,23 @@ partial class CSharpToGSharpTranslator {
                 return (
                     ns == "System.Collections.Generic" &&
                         named
-                        .OriginalDefinition
-                        .Name is (
-                        "IEnumerable" or
-                            "ICollection" or
-                            "IList" or
-                            "IReadOnlyCollection" or
-                            "IReadOnlyList" or
-                            "List" or
-                            "HashSet" or
-                            "ISet" or
-                            "IReadOnlySet"
-                    )
+                            .OriginalDefinition
+                            .Name is (
+                            "IEnumerable" or
+                                "ICollection" or
+                                "IList" or
+                                "IReadOnlyCollection" or
+                                "IReadOnlyList" or
+                                "List" or
+                                "HashSet" or
+                                "ISet" or
+                                "IReadOnlySet"
+                        )
                 ) ||
                     (
-                    ns == "System.Collections.Immutable" &&
-                        named.OriginalDefinition.Name is ("ImmutableArray" or "ImmutableList" or "IImmutableList")
-                )
+                        ns == "System.Collections.Immutable" &&
+                            named.OriginalDefinition.Name is ("ImmutableArray" or "ImmutableList" or "IImmutableList")
+                    )
             }
 
             private func TryGetFrozenDelegateReason(
@@ -12952,9 +12969,9 @@ partial class CSharpToGSharpTranslator {
                     invokeDef.ReturnsByRef ||
                     invokeDef.ReturnsByRefReadonly ||
                     TranslationContext.GetRawCSharpReturnType(
-                    invokeDef,
-                    RawRoslynTypeReason.PrePassAnalysis
-                ) is not ITypeParameterSymbol returnTp {
+                        invokeDef,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is not ITypeParameterSymbol returnTp {
                     return nil
                 }
                 for parameter in invokeDef.Parameters {
@@ -12985,9 +13002,9 @@ partial class CSharpToGSharpTranslator {
                     invokeDef.ReturnsByRef ||
                     invokeDef.ReturnsByRefReadonly ||
                     TranslationContext.GetRawCSharpReturnType(
-                    invokeDef,
-                    RawRoslynTypeReason.PrePassAnalysis
-                ) is not ITypeParameterSymbol returnTp {
+                        invokeDef,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    ) is not ITypeParameterSymbol returnTp {
                     return false
                 }
                 let index = int32.Parse(position, System.Globalization.CultureInfo.InvariantCulture)
@@ -13159,7 +13176,9 @@ partial class CSharpToGSharpTranslator {
                 positions ObliviousPositionSet,
                 containerType ITypeSymbol?,
                 member ISymbol?
-            ) bool -> MemberPositions(positions, containerType, member)?.Nullable.Contains("") == true
+            ) bool -> MemberPositions(positions, containerType, member)
+                ?.Nullable
+                .Contains("") == true
 
             // Source storage that can carry oblivious container positions to another
             // destination.
@@ -13354,9 +13373,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 if type is ArrowTypeReference arrow &&
                     declared is INamedTypeSymbol{
-                    TypeKind: TypeKind.Delegate,
-                    DelegateInvokeMethod: {} invoke
-                } delegateSymbol &&
+                        TypeKind: TypeKind.Delegate,
+                        DelegateInvokeMethod: {} invoke
+                    } delegateSymbol &&
                     delegateSymbol.OriginalDefinition.DelegateInvokeMethod is {} invokeDef {
                     let bindings = TypeParameterMap()
                     for var i = 0; i < arrow.ParameterTypes.Count &&
@@ -13394,8 +13413,8 @@ partial class CSharpToGSharpTranslator {
                         let retPositions = ObliviousPositionSet()
                         let isAsyncTask = arrow.IsAsync &&
                             IsGenericTaskLike(
-                            TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
-                        )
+                                TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
+                            )
                         let logicalRetType ITypeSymbol = if isAsyncTask {
                             (
                                 TranslationContext.GetRawCSharpReturnType(
@@ -13498,11 +13517,11 @@ partial class CSharpToGSharpTranslator {
                 if enclosing is not IMethodSymbol method ||
                     method.ReturnsByRef ||
                     (
-                    method.IsAsync &&
-                        !IsGenericTaskLike(
-                        TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
-                    )
-                ) {
+                        method.IsAsync &&
+                            !IsGenericTaskLike(
+                                TranslationContext.GetRawCSharpReturnType(method, RawRoslynTypeReason.PrePassAnalysis)
+                            )
+                    ) {
                     return nil
                 }
                 if method.MethodKind == MethodKind.PropertyGet {
@@ -13524,8 +13543,9 @@ partial class CSharpToGSharpTranslator {
                 property
             } else if symbol is IMethodSymbol eventAccessor &&
                 (
-                eventAccessor.MethodKind == MethodKind.EventAdd || eventAccessor.MethodKind == MethodKind.EventRemove
-            ) &&
+                    eventAccessor.MethodKind == MethodKind.EventAdd ||
+                        eventAccessor.MethodKind == MethodKind.EventRemove
+                ) &&
                 eventAccessor.AssociatedSymbol is IEventSymbol ev {
                 ev
             } else {
@@ -13547,7 +13567,8 @@ partial class CSharpToGSharpTranslator {
                 initializer ExpressionSyntax,
                 model SemanticModel
             ) bool {
-                if !TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+                if !TranslationContext
+                    .GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
                     .IsReferenceType ||
                     model.GetNullableContext(initializer.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) {
                     return false
@@ -13565,14 +13586,14 @@ partial class CSharpToGSharpTranslator {
             private func LocalInitializerStatesType(local ILocalSymbol, initializerType ITypeSymbol?) bool ->
             !IsImplicitlyTypedLocal(local) &&
                 (
-                !SymbolEqualityComparer.Default.Equals(
-                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis),
-                    initializerType
-                ) ||
-                    NullabilityImportAdapter.IsDeclaredNullable(
-                    TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+                    !SymbolEqualityComparer.Default.Equals(
+                        TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis),
+                        initializerType
+                    ) ||
+                        NullabilityImportAdapter.IsDeclaredNullable(
+                            TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.PrePassAnalysis)
+                        )
                 )
-            )
 
             private func StorageType(symbol ISymbol?) ITypeSymbol? -> switch symbol {
                 case local is ILocalSymbol: TranslationContext.GetRawCSharpLocalType(
@@ -13609,18 +13630,20 @@ partial class CSharpToGSharpTranslator {
                     return storage is IArrayTypeSymbol storageArray &&
                         sourceArray.Rank == storageArray.Rank &&
                         (
-                        !(
-                            sourceArray.ElementType is IArrayTypeSymbol || storageArray.ElementType is IArrayTypeSymbol
-                        ) ||
-                            SameContainerShape(sourceArray.ElementType, storageArray.ElementType)
-                    )
+                            !(
+                                sourceArray.ElementType is IArrayTypeSymbol ||
+                                    storageArray.ElementType is IArrayTypeSymbol
+                            ) ||
+                                SameContainerShape(sourceArray.ElementType, storageArray.ElementType)
+                        )
                 }
                 return source is INamedTypeSymbol sourceNamed &&
                     storage is INamedTypeSymbol storageNamed &&
-                    FlatTypeArguments(sourceNamed).Count > 0 && SymbolEqualityComparer.Default.Equals(
-                    (sourceNamed.TupleUnderlyingType ?? sourceNamed).OriginalDefinition,
-                    (storageNamed.TupleUnderlyingType ?? storageNamed).OriginalDefinition
-                )
+                    FlatTypeArguments(sourceNamed).Count > 0 &&
+                    SymbolEqualityComparer.Default.Equals(
+                        (sourceNamed.TupleUnderlyingType ?? sourceNamed).OriginalDefinition,
+                        (storageNamed.TupleUnderlyingType ?? storageNamed).OriginalDefinition
+                    )
             }
 
             private func CollectSinkArms(value ExpressionSyntax, arms List[ExpressionSyntax]) {
@@ -13893,14 +13916,14 @@ partial class CSharpToGSharpTranslator {
                     if srcArr.Rank == 1 &&
                         dst is INamedTypeSymbol{TypeArguments: {Length: 1}} dstNamed &&
                         dstNamed
-                        .OriginalDefinition
-                        .SpecialType is (
-                        SpecialType.System_Collections_Generic_IEnumerable_T or
-                            SpecialType.System_Collections_Generic_IReadOnlyList_T or
-                            SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
-                            SpecialType.System_Collections_Generic_IList_T or
-                            SpecialType.System_Collections_Generic_ICollection_T
-                    ) {
+                            .OriginalDefinition
+                            .SpecialType is (
+                            SpecialType.System_Collections_Generic_IEnumerable_T or
+                                SpecialType.System_Collections_Generic_IReadOnlyList_T or
+                                SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
+                                SpecialType.System_Collections_Generic_IList_T or
+                                SpecialType.System_Collections_Generic_ICollection_T
+                        ) {
                         return PreservesEveryOccurrenceOfTypeParameter(
                             srcArr.ElementType,
                             dstNamed.TypeArguments[0],
@@ -14013,9 +14036,9 @@ partial class CSharpToGSharpTranslator {
                         ) &&
                             flatParams[i] is ITypeParameterSymbol paramTp &&
                             !SymbolEqualityComparer.Default.Equals(
-                            paramTp.OriginalDefinition,
-                            target.OriginalDefinition
-                        ) &&
+                                paramTp.OriginalDefinition,
+                                target.OriginalDefinition
+                            ) &&
                             NullableTypeArgumentViolatesTranslatedConstraints(paramTp, named) {
                             return true
                         }
@@ -14059,9 +14082,9 @@ partial class CSharpToGSharpTranslator {
                     )
                     return targetType != nil &&
                         (
-                        SymbolEqualityComparer.Default.Equals(targetType, tp) ||
-                            NullabilityImportAdapter.IsDeclaredNullable(targetType)
-                    )
+                            SymbolEqualityComparer.Default.Equals(targetType, tp) ||
+                                NullabilityImportAdapter.IsDeclaredNullable(targetType)
+                        )
                 }
                 if parent is IBinaryOperation binary {
                     return binary.OperatorKind == BinaryOperatorKind.Equals ||
@@ -14079,9 +14102,9 @@ partial class CSharpToGSharpTranslator {
                     let targetType = TranslationContext.GetRawCSharpOpType(conv, RawRoslynTypeReason.PrePassAnalysis)
                     return targetType != nil &&
                         (
-                        SymbolEqualityComparer.Default.Equals(targetType, tp) ||
-                            NullabilityImportAdapter.IsDeclaredNullable(targetType)
-                    )
+                            SymbolEqualityComparer.Default.Equals(targetType, tp) ||
+                                NullabilityImportAdapter.IsDeclaredNullable(targetType)
+                        )
                 }
                 if parent is IArgumentOperation argOp && argOp.Parameter != nil {
                     let paramType = TranslationContext.GetRawCSharpParameterType(
@@ -14097,12 +14120,12 @@ partial class CSharpToGSharpTranslator {
             private func IsCovariantOneArgSequenceInterface(type ITypeSymbol?) bool ->
             type is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named &&
                 named
-                .OriginalDefinition
-                .SpecialType is (
-                SpecialType.System_Collections_Generic_IEnumerable_T or
-                    SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
-                    SpecialType.System_Collections_Generic_IReadOnlyList_T
-            )
+                    .OriginalDefinition
+                    .SpecialType is (
+                    SpecialType.System_Collections_Generic_IEnumerable_T or
+                        SpecialType.System_Collections_Generic_IReadOnlyCollection_T or
+                        SpecialType.System_Collections_Generic_IReadOnlyList_T
+                )
 
             // Maps nullable positions required by `sinkType` onto the corresponding
             // inner positions of `sourceType` that must be widened to eliminate GS0155.
@@ -14220,11 +14243,11 @@ partial class CSharpToGSharpTranslator {
                     }
                     if current.Parent is ConditionalExpressionSyntax cond &&
                         (
-                        object.ReferenceEquals(cond.WhenTrue, current) || object.ReferenceEquals(
-                            cond.WhenFalse,
-                            current
-                        )
-                    ) {
+                            object.ReferenceEquals(cond.WhenTrue, current) || object.ReferenceEquals(
+                                cond.WhenFalse,
+                                current
+                            )
+                        ) {
                         current = cond
                         continue
                     }
@@ -14232,11 +14255,11 @@ partial class CSharpToGSharpTranslator {
                         SyntaxKind.CoalesceExpression
                     ) &&
                         (
-                        object.ReferenceEquals(coalesce.Left, current) || object.ReferenceEquals(
-                            coalesce.Right,
-                            current
-                        )
-                    ) {
+                            object.ReferenceEquals(coalesce.Left, current) || object.ReferenceEquals(
+                                coalesce.Right,
+                                current
+                            )
+                        ) {
                         current = coalesce
                         continue
                     }
@@ -14323,8 +14346,8 @@ partial class CSharpToGSharpTranslator {
             private func IsNullPreservingElementOperation(operation IOperation?) bool {
                 return switch operation {
                     case conversion is IConversionOperation: ObliviousNullabilityAnalyzer.CanForwardCastOperandNullability(
-                        conversion
-                    ) &&
+                            conversion
+                        ) &&
                         IsNullPreservingElementOperation(conversion.Operand)
                     case parenthesized is IParenthesizedOperation: IsNullPreservingElementOperation(
                         parenthesized.Operand
@@ -14336,8 +14359,8 @@ partial class CSharpToGSharpTranslator {
                         RawRoslynTypeReason.PrePassAnalysis
                     ) != nil &&
                         !ObliviousNullabilityAnalyzer.IsNonNullableValueType(
-                        TranslationContext.GetRawCSharpOpType(defaultOp, RawRoslynTypeReason.PrePassAnalysis)
-                    )
+                            TranslationContext.GetRawCSharpOpType(defaultOp, RawRoslynTypeReason.PrePassAnalysis)
+                        )
                     default: false
                 }
             }
@@ -14356,14 +14379,14 @@ partial class CSharpToGSharpTranslator {
             ) bool -> type.IsReferenceType &&
                 type is not ITypeParameterSymbol &&
                 (
-                NullabilityImportAdapter.IsDeclaredNonNull(type) ||
-                    (includeOblivious && NullabilityImportAdapter.IsDeclaredOblivious(type))
-            )
+                    NullabilityImportAdapter.IsDeclaredNonNull(type) ||
+                        (includeOblivious && NullabilityImportAdapter.IsDeclaredOblivious(type))
+                )
 
             private func TryGetInvokedDelegateStorage(expression ExpressionSyntax, model SemanticModel) ISymbol? {
                 let unwrapped = Unparenthesize(expression)
-                if unwrapped is InvocationExpressionSyntax invocation && model.GetSymbolInfo(invocation)
-                    .Symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke} {
+                if unwrapped is InvocationExpressionSyntax invocation &&
+                    model.GetSymbolInfo(invocation).Symbol is IMethodSymbol{MethodKind: MethodKind.DelegateInvoke} {
                     let target ExpressionSyntax = switch invocation.Expression {
                         case member is MemberAccessExpressionSyntax when member.Name.Identifier.ValueText == "Invoke":
                         member.Expression
@@ -14373,8 +14396,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 if unwrapped is ConditionalAccessExpressionSyntax conditional &&
                     conditional.WhenNotNull is InvocationExpressionSyntax{
-                    Expression: MemberBindingExpressionSyntax{Name: {Identifier: {ValueText: "Invoke"}}}
-                } {
+                        Expression: MemberBindingExpressionSyntax{Name: {Identifier: {ValueText: "Invoke"}}}
+                    } {
                     return ArgumentStorageSymbol(conditional.Expression, model)
                 }
                 return nil
@@ -14390,9 +14413,9 @@ partial class CSharpToGSharpTranslator {
             ) GTypeReference? {
                 if type is ArrowTypeReference arrow &&
                     declared is INamedTypeSymbol{
-                    TypeKind: TypeKind.Delegate,
-                    DelegateInvokeMethod: {} invoke
-                } delegateSymbol &&
+                        TypeKind: TypeKind.Delegate,
+                        DelegateInvokeMethod: {} invoke
+                    } delegateSymbol &&
                     delegateSymbol.OriginalDefinition.DelegateInvokeMethod is {} invokeDef {
                     let bindings = TypeParameterMap()
                     let posSet = ObliviousPositionSet()
@@ -14435,11 +14458,12 @@ partial class CSharpToGSharpTranslator {
                                 )!!
                                 paramType = if paramPos.Nullable.Contains("") &&
                                     !promoted.IsNullable &&
-                                    TranslationContext.GetRawCSharpParameterType(
-                                    invoke.Parameters[i],
-                                    RawRoslynTypeReason.PrePassAnalysis
-                                )
-                                    .IsReferenceType {
+                                    TranslationContext
+                                        .GetRawCSharpParameterType(
+                                            invoke.Parameters[i],
+                                            RawRoslynTypeReason.PrePassAnalysis
+                                        )
+                                        .IsReferenceType {
                                     MakeNullable(promoted)!!
                                 } else {
                                     promoted
@@ -14461,16 +14485,16 @@ partial class CSharpToGSharpTranslator {
                         )
                         let effectiveRetPos = if arrow.IsAsync &&
                             IsGenericTaskLike(
-                            TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
-                        ) {
+                                TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
+                            ) {
                             Subtree(retPos, "0")
                         } else {
                             retPos
                         }
                         let logicalRetType ITypeSymbol = if arrow.IsAsync &&
                             IsGenericTaskLike(
-                            TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
-                        ) {
+                                TranslationContext.GetRawCSharpReturnType(invoke, RawRoslynTypeReason.PrePassAnalysis)
+                            ) {
                             (
                                 TranslationContext.GetRawCSharpReturnType(
                                     invoke,
@@ -14564,9 +14588,9 @@ partial class CSharpToGSharpTranslator {
                     for var i = 0; i < named.TypeArguments.Count; i++ {
                         let allow = i >= namedSymbol.OriginalDefinition.TypeParameters.Length ||
                             !NullableTypeArgumentViolatesTranslatedConstraints(
-                            namedSymbol.OriginalDefinition.TypeParameters[i],
-                            namedSymbol
-                        )
+                                namedSymbol.OriginalDefinition.TypeParameters[i],
+                                namedSymbol
+                            )
                         proposedArguments.Add(
                             PromoteNestedPosition(
                                 named.TypeArguments[i],

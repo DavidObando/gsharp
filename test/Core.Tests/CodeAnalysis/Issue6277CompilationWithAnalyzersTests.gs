@@ -321,7 +321,7 @@ dotnet_diagnostic.RULE_OVERRIDE.severity = warning
         for var i = 0; i < threadCount; i++ {
             let index = i
             tasks[i] = Task.Run(
-                func ()[]string {
+                func () []string {
                     barrier.SignalAndWait()
                     // Half share one CompilationWithAnalyzers; half create independent instances on one Compilation.
                     let instance = if index % 2 == 0 {
@@ -742,7 +742,8 @@ shared class Tag {
         let slowAnalyzer = BlockingProbeAnalyzer(started, releaseGate)
         let slowTask = Task.Run(
             func () ImmutableArray[Diagnostic] {
-                return comp1.WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](slowAnalyzer))
+                return comp1
+                    .WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](slowAnalyzer))
                     .GetAnalyzerDiagnostics()
             }
         )
@@ -751,9 +752,8 @@ shared class Tag {
             using let cts = CancellationTokenSource()
             let waiterTask = Task.Run(
                 func () ImmutableArray[Diagnostic] {
-                    return comp2.WithAnalyzers(
-                        ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer, slowAnalyzer)
-                    )
+                    return comp2
+                        .WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer, slowAnalyzer))
                         .GetAnalyzerDiagnostics(cts.Token)
                 }
             )
@@ -776,7 +776,8 @@ shared class Tag {
             // fastAnalyzer's lock must have been released when acquiring slowAnalyzer's lock was cancelled.
             let fastTask = Task.Run(
                 func () ImmutableArray[Diagnostic] {
-                    return comp3.WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer))
+                    return comp3
+                        .WithAnalyzers(ImmutableArray.Create[GSharpDiagnosticAnalyzer](fastAnalyzer))
                         .GetAnalyzerDiagnostics()
                 }
             )
@@ -1210,7 +1211,7 @@ class EmptyPadRetainedAnalyzer : GSharpDiagnosticAnalyzer {
         loader AnalyzerAssemblyLoader,
         compilation Compilation,
         lazyAnalyzerDll string,
-        padPaths[]string
+        padPaths []string
     ) ImmutableArray[Diagnostic] {
         let retained = loader.LoadAssembly(lazyAnalyzerDll)
         for path in padPaths {
@@ -1324,7 +1325,7 @@ class UnmarkedAnalyzer : GSharpDiagnosticAnalyzer {
     private func RunBatchAnalyzerDiagnostics(
         loader AnalyzerAssemblyLoader,
         compilation Compilation,
-        paths[]string
+        paths []string
     ) ImmutableArray[Diagnostic] {
         let withAnalyzers = CompilationWithAnalyzers.FromAnalyzerPaths(
             compilation,
@@ -1611,11 +1612,12 @@ func Second() int32 -> 1
 func Third() int32 -> Second()
 `
 
-        private func DiagnosticKeys(diagnostics ImmutableArray[Diagnostic])[]string -> diagnostics.Select(
-            (
-                d Diagnostic
-            ) -> "${d.Location.FileName}@${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Id}|${d.Severity}|${d.Message}"
-        )
+        private func DiagnosticKeys(diagnostics ImmutableArray[Diagnostic]) []string -> diagnostics
+            .Select(
+                (
+                    d Diagnostic
+                ) -> "${d.Location.FileName}@${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Id}|${d.Severity}|${d.Message}"
+            )
             .ToArray()
 
         private func LocateRepoRoot() string {
@@ -1715,7 +1717,7 @@ func Third() int32 -> Second()
             return (references, defines.ToImmutable(), sources)
         }
 
-        private func EmitTestPluginAssembly(outputPath string, source string, extraReferences[]?string = nil) {
+        private func EmitTestPluginAssembly(outputPath string, source string, extraReferences []?string = nil) {
             let tree = SyntaxTree.Parse(SourceText.From(source, Path.ChangeExtension(outputPath, ".gs")))
             let refPaths = List[string]{typeof(GSharpDiagnosticAnalyzer).Assembly.Location}
             if extraReferences != nil {

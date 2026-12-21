@@ -180,11 +180,11 @@ internal partial class OverloadResolver {
         if !(nullableUnderlying is FunctionTypeSymbol) &&
             !(nullableUnderlying is DelegateTypeSymbol) &&
             MemberLookupHandleQueries.TryGetReflectionType(
-            nullableUnderlying,
-            binderCtx.References,
-            out var delegateClr,
-            allowSymbolicErasure: true
-        ) &&
+                nullableUnderlying,
+                binderCtx.References,
+                out var delegateClr,
+                allowSymbolicErasure: true
+            ) &&
             ClrTypeUtilities.IsDelegateType(delegateClr) {
             // The callback uses null to mean that no explicit type arguments were supplied.
             if !tryBindInheritedClrInstanceCall(
@@ -425,7 +425,7 @@ internal partial class OverloadResolver {
             )
             return false
         }
-        var parameterSyntax[]ExpressionSyntax?
+        var parameterSyntax []ExpressionSyntax?
         var permutedArgs = boundArguments
         let parameterNameAt(int32) -> string = (parameterIndex int32) -> if !parameters.IsDefaultOrEmpty {
             parameters[parameterIndex].Name
@@ -454,12 +454,12 @@ internal partial class OverloadResolver {
             if isVariadic && (parameters.IsDefaultOrEmpty || syntax.Arguments.Count > functionType.Arity) {
                 if !TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) ||
                     !ValidateExpandedVariadicNamedArguments(
-                    argumentNames,
-                    fixedCount,
-                    parameterNameAt,
-                    calleeName,
-                    syntax
-                ) {
+                        argumentNames,
+                        fixedCount,
+                        parameterNameAt,
+                        calleeName,
+                        syntax
+                    ) {
                     return false
                 }
                 parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
@@ -586,16 +586,17 @@ internal partial class OverloadResolver {
                 bindLambdaWithTarget != nil &&
                 (IsUntypedArrowLambda(lambdaSyntax) || argument is BoundErrorExpression) &&
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                functionType.ParameterTypes[i],
-                out var lambdaTarget
-            ) {
+                    functionType.ParameterTypes[i],
+                    out var lambdaTarget
+                ) {
                 argument = if argSyntax != nil &&
                     (
-                    !(argSyntax is LambdaExpressionSyntax) || MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
-                        functionType.ParameterTypes[i],
-                        out _
-                    )
-                ) {
+                        !(argSyntax is LambdaExpressionSyntax) ||
+                            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(
+                                functionType.ParameterTypes[i],
+                                out _
+                            )
+                    ) {
                     bindExpressionWithTargetType(argSyntax, functionType.ParameterTypes[i])
                 } else {
                     bindLambdaWithTarget!!(lambdaSyntax, lambdaTarget)
@@ -698,7 +699,7 @@ internal partial class OverloadResolver {
         if !TryAnalyzeCallArgumentLayout(syntax.Arguments, out _, out var argumentNames) {
             return false
         }
-        var parameterSyntax[]ExpressionSyntax?
+        var parameterSyntax []ExpressionSyntax?
         var arguments = boundArguments
         if !argumentNames.IsDefault && !isVariadic {
             if !TryReorderUserCallArguments(
@@ -727,12 +728,12 @@ internal partial class OverloadResolver {
         } else {
             if isVariadic &&
                 !ValidateExpandedVariadicNamedArguments(
-                argumentNames,
-                fixedCount,
-                parameterNameAt,
-                calleeName,
-                syntax
-            ) {
+                    argumentNames,
+                    fixedCount,
+                    parameterNameAt,
+                    calleeName,
+                    syntax
+                ) {
                 return false
             }
             parameterSyntax = [syntax.Arguments.Count]ExpressionSyntax?
@@ -815,14 +816,14 @@ internal partial class OverloadResolver {
                             bindLambdaWithTarget != nil &&
                             IsUntypedArrowLambda(inLambdaSyntax) &&
                             MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                            parameter.Type,
-                            out var inLambdaTarget
-                        ) {
+                                parameter.Type,
+                                out var inLambdaTarget
+                            ) {
                             argument = if argumentSyntax != nil &&
                                 (
-                                !(argumentSyntax is LambdaExpressionSyntax) ||
-                                    MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter.Type, out _)
-                            ) {
+                                    !(argumentSyntax is LambdaExpressionSyntax) ||
+                                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter.Type, out _)
+                                ) {
                                 bindExpressionWithTargetType(argumentSyntax, parameter.Type)
                             } else {
                                 bindLambdaWithTarget!!(inLambdaSyntax, inLambdaTarget)
@@ -899,9 +900,9 @@ internal partial class OverloadResolver {
                 MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(parameter.Type, out var lambdaTarget) {
                 argument = if argumentSyntax != nil &&
                     (
-                    !(argumentSyntax is LambdaExpressionSyntax) ||
-                        MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter.Type, out _)
-                ) {
+                        !(argumentSyntax is LambdaExpressionSyntax) ||
+                            MemberLookup.TryGetExpressionTreeDelegateTypeFromSymbol(parameter.Type, out _)
+                    ) {
                     bindExpressionWithTargetType(argumentSyntax, parameter.Type)
                 } else {
                     bindLambdaWithTarget!!(lambdaSyntax, lambdaTarget)
@@ -1225,9 +1226,9 @@ internal partial class OverloadResolver {
         // other symbol shape.
         let isNarrowableImplicitMember = variable.Type.IsStatedNullable &&
             (
-            variable is ImplicitFieldVariableSymbol ||
-                (variable is ImplicitPropertyVariableSymbol prop && prop.Property.HasGetter)
-        )
+                variable is ImplicitFieldVariableSymbol ||
+                    (variable is ImplicitPropertyVariableSymbol prop && prop.Property.HasGetter)
+            )
         if isNarrowableImplicitMember &&
             TryBuildImplicitMemberLoad(variable, default(TextLocation), out var memberLoad) &&
             memberLoad != nil &&
@@ -1488,9 +1489,9 @@ internal partial class OverloadResolver {
                 }
                 if dispatchCallee is BoundFunctionLiteralExpression refCalleeLiteral &&
                     binderCtx.RootScope.TryGetSynthesizedRefDelegateForLiteral(
-                    refCalleeLiteral.Function,
-                    resolvedFnType.ReturnType
-                ) is {} refDelegateType {
+                        refCalleeLiteral.Function,
+                        resolvedFnType.ReturnType
+                    ) is {} refDelegateType {
                     dispatchCallee = conversions.BindConversion(calleeLocation, dispatchCallee, refDelegateType)
                 } else {
                     if !object.ReferenceEquals(resolvedFnType, fnType) {
@@ -1642,7 +1643,7 @@ internal partial class OverloadResolver {
         // positional calls may omit trailing optional parameters; the omitted
         // slots are padded from each parameter's captured default value after
         // the reorder below.
-        var permutedSyntax[]ExpressionSyntax?
+        var permutedSyntax []ExpressionSyntax?
         var permutedArguments ImmutableArray[BoundExpression]
         let extensionParameterNameAt(int32) -> string = (parameterIndex int32) -> extension
             .Parameters[parameterIndex + 1]
@@ -1654,12 +1655,12 @@ internal partial class OverloadResolver {
         if isVariadic &&
             !reorderNamedArguments &&
             !ValidateExpandedVariadicNamedArguments(
-            argumentNames,
-            fixedUserParamCount,
-            extensionParameterNameAt,
-            extension.Name,
-            ce
-        ) {
+                argumentNames,
+                fixedUserParamCount,
+                extensionParameterNameAt,
+                extension.Name,
+                ce
+            ) {
             return BoundErrorExpression(nil)
         }
         if reorderNamedArguments {
@@ -1920,10 +1921,10 @@ internal partial class OverloadResolver {
                         openArgumentType != TypeSymbol.Error &&
                         openArgumentType != expectedType &&
                         conversions.TryApplyUserDefinedImplicitArgumentConversion(
-                        permutedArgument,
-                        expectedType,
-                        out var openTargetConverted
-                    ) {
+                            permutedArgument,
+                            expectedType,
+                            out var openTargetConverted
+                        ) {
                         convertedArgs.Add(openTargetConverted)
                         continue
                     }
@@ -1946,13 +1947,13 @@ internal partial class OverloadResolver {
             }
             if (extension.Parameters[i + 1].RefKind is RefKind.None or RefKind.In) &&
                 TryConvertLambdaArgumentWithTarget(
-                permutedArgument,
-                expectedType,
-                argLoc,
-                out var targetTypedLambda,
-                lambdaSyntax,
-                extension.Parameters[i + 1]
-            ) {
+                    permutedArgument,
+                    expectedType,
+                    argLoc,
+                    out var targetTypedLambda,
+                    lambdaSyntax,
+                    extension.Parameters[i + 1]
+                ) {
                 convertedArgs.Add(
                     Invariant.Required(
                         targetTypedLambda,
@@ -2159,12 +2160,12 @@ internal partial class OverloadResolver {
         }
         if isVariadic &&
             !ValidateExpandedVariadicNamedArguments(
-            argumentNames,
-            fixedCallableParamCount,
-            callableParameterNameAt,
-            method.Name,
-            ce
-        ) {
+                argumentNames,
+                fixedCallableParamCount,
+                callableParameterNameAt,
+                method.Name,
+                ce
+            ) {
             return BoundErrorExpression(nil)
         }
         if isVariadic {
@@ -2185,7 +2186,7 @@ internal partial class OverloadResolver {
         // order. ADR-0063 / issue #1319: positional calls may omit trailing
         // optional parameters; the omitted slots are padded from each
         // parameter's captured default value after the reorder below.
-        var permutedSyntax[]ExpressionSyntax?
+        var permutedSyntax []ExpressionSyntax?
         var permutedArguments ImmutableArray[BoundExpression]
         if !argumentNames.IsDefault && !isVariadic {
             if !TryReorderUserCallArguments(
@@ -2545,13 +2546,13 @@ internal partial class OverloadResolver {
             }
             if (parameter.RefKind is RefKind.None or RefKind.In) &&
                 TryConvertLambdaArgumentWithTarget(
-                permutedArguments[i],
-                expectedType,
-                argLoc,
-                out var targetTypedLambda,
-                lambdaSyntax,
-                parameter
-            ) {
+                    permutedArguments[i],
+                    expectedType,
+                    argLoc,
+                    out var targetTypedLambda,
+                    lambdaSyntax,
+                    parameter
+                ) {
                 convertedArgs.Add(
                     Invariant.Required(
                         targetTypedLambda,

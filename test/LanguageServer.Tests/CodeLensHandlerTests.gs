@@ -367,9 +367,9 @@ func Main() {
                 lenses.Count >= 6,
                 "Expected >= 6 lenses (including class members) after a reparse desync, got ${lenses.Count}: " +
                     string.Join(
-                    ", ",
-                    lenses.Select((l CodeLens) -> "line ${l.Range.Start.Line}:'${l.Command!!.Title}'")
-                )
+                        ", ",
+                        lenses.Select((l CodeLens) -> "line ${l.Range.Start.Line}:'${l.Command!!.Title}'")
+                    )
             )
         } finally {
             Directory.Delete(tempDir, true)

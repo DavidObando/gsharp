@@ -471,7 +471,7 @@ internal shared class CallBindingHandleQueries {
     private func TryMakeGenericFromName(
         fullName string,
         hostFallback Type,
-        args[]Type,
+        args []Type,
         references ReferenceResolver?,
         @NotNullWhen(true) out result Type?
     ) bool {
@@ -640,16 +640,16 @@ internal shared class CallBindingHandleQueries {
         }
         if bare is ConstructedMetadataTypeSymbol con &&
             MetadataTypeSymbolQueries.TryResolveMetadataDefinitionReflectionType(
-            con.Definition,
-            references,
-            out var conOpenClr
-        ) &&
+                con.Definition,
+                references,
+                out var conOpenClr
+            ) &&
             MemberLookupHandleQueries.TryGetReflectionType(
-            con,
-            references,
-            out var conClosedClr,
-            allowSymbolicErasure: true
-        ) {
+                con,
+                references,
+                out var conClosedClr,
+                allowSymbolicErasure: true
+            ) {
             clrType = conClosedClr
             openDefinition = conOpenClr
             symbolicArgs = con.TypeArguments
@@ -680,8 +680,10 @@ internal shared class CallBindingHandleQueries {
         }
         return MemberLookupHandleQueries.TryGetLegacyClrType(bare, out var clr) &&
             (
-            clr.IsSameAs(typeof(System.Threading.Tasks.Task)) || clr.IsSameAs(typeof(System.Threading.Tasks.ValueTask))
-        )
+                clr.IsSameAs(typeof(System.Threading.Tasks.Task)) || clr.IsSameAs(
+                    typeof(System.Threading.Tasks.ValueTask)
+                )
+            )
     }
 
     /// Tells whether [`type`](paramref) is core-library `System.FormattableString` or `System.IFormattable`.
@@ -743,15 +745,12 @@ internal shared class CallBindingHandleQueries {
                 if (
                     string.Equals(fullName, "System.Action", StringComparison.Ordinal) ||
                         (
-                        arity > 0 &&
-                            (
-                            string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) || string.Equals(
-                                fullName,
-                                "System.Func`$arity",
-                                StringComparison.Ordinal
-                            )
+                            arity > 0 &&
+                                (
+                                    string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) ||
+                                        string.Equals(fullName, "System.Func`$arity", StringComparison.Ordinal)
+                                )
                         )
-                    )
                 ) &&
                     TypeIdentityComparer.Instance.Equals(definition, coreLibrary.GetType(fullName!!)) {
                     return true
@@ -769,15 +768,15 @@ internal shared class CallBindingHandleQueries {
         let fullName = def.FullName
         return string.Equals(fullName, "System.Action", StringComparison.Ordinal) ||
             (
-            arity > 0 &&
-                (
-                string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) || string.Equals(
-                    fullName,
-                    "System.Func`$arity",
-                    StringComparison.Ordinal
-                )
+                arity > 0 &&
+                    (
+                        string.Equals(fullName, "System.Action`$arity", StringComparison.Ordinal) || string.Equals(
+                            fullName,
+                            "System.Func`$arity",
+                            StringComparison.Ordinal
+                        )
+                    )
             )
-        )
     }
 
     /// Tells whether [`type`](paramref) is a `FunctionTypeSymbol` or canonical `System.Func` / `System.Action`.
@@ -803,11 +802,9 @@ internal shared class CallBindingHandleQueries {
             }
             return def.Namespace == "System" &&
                 (
-                def.Name == "Action" || def.Name.StartsWith("Action`", StringComparison.Ordinal) || def.Name.StartsWith(
-                    "Func`",
-                    StringComparison.Ordinal
+                    def.Name == "Action" || def.Name.StartsWith("Action`", StringComparison.Ordinal) ||
+                        def.Name.StartsWith("Func`", StringComparison.Ordinal)
                 )
-            )
         }
         return false
     }
@@ -1038,7 +1035,7 @@ internal shared class CallBindingHandleQueries {
     internal func IsExactDelegateMethodSignature(
         targetFunctionType FunctionTypeSymbol,
         method MethodInfo,
-        methodParameters[]ParameterInfo,
+        methodParameters []ParameterInfo,
         parameterOffset int32,
         references ReferenceResolver?
     ) bool {
@@ -1403,15 +1400,15 @@ internal shared class CallBindingHandleQueries {
         if reflectionType.IsArray {
             if reflectionType.GetElementType() is not{} elemClr ||
                 !TryResolveReflectionConstraintToMetadataSymbolCore(
-                set,
-                ctx,
-                elemClr,
-                depth + 1,
-                &visits,
-                &memo,
-                &hitDepthLimit,
-                out var elemSym
-            ) {
+                    set,
+                    ctx,
+                    elemClr,
+                    depth + 1,
+                    &visits,
+                    &memo,
+                    &hitDepthLimit,
+                    out var elemSym
+                ) {
                 return false
             }
             if reflectionType.IsSZArray {

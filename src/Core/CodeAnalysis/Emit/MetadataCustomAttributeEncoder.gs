@@ -681,12 +681,12 @@ internal class MetadataCustomAttributeEncoder {
         }
         let argCount = paramCount +
             (
-            if isVoid {
-                0
-            } else {
-                1
-            }
-        )
+                if isVoid {
+                    0
+                } else {
+                    1
+                }
+            )
         let argParts = [argCount](Name string, Assembly string)
         for var i = 0; i < paramCount; i++ {
             argParts[i] = this.GetSerializedTypeParts(fn.ParameterTypes[i])
@@ -704,7 +704,7 @@ internal class MetadataCustomAttributeEncoder {
 
     private func TryCloseWellKnownDefinition(
         openDefinitionName string,
-        argumentParts[](Name string, Assembly string),
+        argumentParts [](Name string, Assembly string),
         out parts(Name string, Assembly string)
     ) bool {
         let resolved = this.imageSet.WellKnown.TryGet(openDefinitionName) ?? this.imageSet.TryResolveName(
@@ -1311,12 +1311,8 @@ internal class MetadataCustomAttributeEncoder {
         let memberType = if declaringTypeArguments.IsDefaultOrEmpty {
             property.Signature.ReturnType
         } else {
-            MetadataTypeSubstitution.SubstitutePropertySignature(
-                this.imageSet,
-                property,
-                declaringTypeArguments,
-                this.importContext
-            )
+            MetadataTypeSubstitution
+                .SubstitutePropertySignature(this.imageSet, property, declaringTypeArguments, this.importContext)
                 .ReturnType
         }
         this.WriteNamedArg(bb, isProperty: true, property.Name, memberType, value)
@@ -1341,7 +1337,7 @@ internal class MetadataCustomAttributeEncoder {
     /// fixed arguments, `NumNamed`, named arguments).
     internal func BuildAttributeValueBlob(
         parameterTypes ImmutableArray[TypeSymbol],
-        fixedArguments[]object?,
+        fixedArguments []object?,
         namedArguments ImmutableArray[(IsProperty bool, Name string, Type TypeSymbol, Value object?)] = default(
             ImmutableArray[(IsProperty bool, Name string, Type TypeSymbol, Value object?)]
         )
@@ -1376,7 +1372,7 @@ internal class MetadataCustomAttributeEncoder {
         parent EntityHandle,
         ctor MetadataMethodSymbol,
         containingType TypeSymbol?,
-        fixedArguments[]object?,
+        fixedArguments []object?,
         namedArguments ImmutableArray[(IsProperty bool, Name string, Type TypeSymbol, Value object?)] = default(
             ImmutableArray[(IsProperty bool, Name string, Type TypeSymbol, Value object?)]
         )
@@ -1437,11 +1433,9 @@ internal class MetadataCustomAttributeEncoder {
             )
         }
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().String()
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(1, (r ReturnTypeEncoder) -> r.Void(), (p ParametersEncoder) -> p.AddParameter().Type().String())
         let ctorRef = this.metadataRows.AddMemberReference(
             attrTypeRef,
             this.metadata.GetOrAddString(".ctor"),
@@ -1508,11 +1502,13 @@ internal class MetadataCustomAttributeEncoder {
             )
         }
         let ctorSig = BlobBuilder()
-        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
-            1,
-            (r ReturnTypeEncoder) -> r.Void(),
-            (p ParametersEncoder) -> p.AddParameter().Type().Type(modesTypeRef, isValueType: true)
-        )
+        BlobEncoder(ctorSig)
+            .MethodSignature(isInstanceMethod: true)
+            .Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(modesTypeRef, isValueType: true)
+            )
         let ctorRef = this.metadataRows.AddMemberReference(
             attrTypeRef,
             this.metadata.GetOrAddString(".ctor"),

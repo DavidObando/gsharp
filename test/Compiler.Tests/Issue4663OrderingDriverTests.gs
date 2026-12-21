@@ -46,10 +46,10 @@ func Main() { Console.WriteLine("M") }
             File.WriteAllText(
                 unrelated,
                 "package Order4663\n" + string.Concat(
-                    Enumerable.Range(0, count).Select(
-                        (i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
-`)
-                    )
+                    Enumerable
+                        .Range(0, count)
+                        .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+`))
                 )
             )
             var dll = fixture.Compile(main, "Order4663", true, "/deterministic+", first, last, unrelated)
@@ -122,10 +122,10 @@ func Main() {
         File.WriteAllText(
             unrelated,
             "package Ctors4663\n" + string.Concat(
-                Enumerable.Range(0, 300).Select(
-                    (i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
-`)
-                )
+                Enumerable
+                    .Range(0, 300)
+                    .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+`))
             )
         )
         var dll = fixture.Compile(
@@ -151,16 +151,15 @@ func Main() {
                     .GetTypeDefinition(host)
                     .GetMethods()
                     .Count(
-                    (h MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(h).Name) == ".ctor"
-                )
+                        (h MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(h).Name) == ".ctor"
+                    )
             )
             Assert.Equal(
                 2,
                 reader.TypeDefinitions.Count(
-                    (h TypeDefinitionHandle) -> reader.GetString(reader.GetTypeDefinition(h).Name).StartsWith(
-                        "<>__Box_n_",
-                        StringComparison.Ordinal
-                    )
+                    (h TypeDefinitionHandle) -> reader
+                        .GetString(reader.GetTypeDefinition(h).Name)
+                        .StartsWith("<>__Box_n_", StringComparison.Ordinal)
                 )
             )
         }
@@ -266,10 +265,10 @@ func Main() {
         File.WriteAllText(
             unrelated,
             "package Ctors4739\n" + string.Concat(
-                Enumerable.Range(0, 300).Select(
-                    (i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
-`)
-                )
+                Enumerable
+                    .Range(0, 300)
+                    .Select((i int32) -> (`func g` + "$i" + `(x int32) int32 { return x + ` + "$i" + ` }
+`))
             )
         )
         var dll = fixture.Compile(
@@ -519,7 +518,7 @@ class DerivedOutModifierToRef : BaseMut {
     }
 
     shared {
-        private func ModuleInitializerCalls(image[]uint8)[]string {
+        private func ModuleInitializerCalls(image []uint8) []string {
             using let pe = PEReader(MemoryStream(image))
             let reader = pe.GetMetadataReader()
             let module = Assert.Single(
@@ -530,7 +529,8 @@ class DerivedOutModifierToRef : BaseMut {
                 reader.GetTypeDefinition(module).GetMethods(),
                 (handle MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(handle).Name) == ".cctor"
             )
-            let il[]?uint8 = pe.GetMethodBody(reader.GetMethodDefinition(initializer).RelativeVirtualAddress)
+            let il []?uint8 = pe
+                .GetMethodBody(reader.GetMethodDefinition(initializer).RelativeVirtualAddress)
                 .GetILBytes()
             Assert.NotNull(il)
             Assert.Equal(11, il!!.Length)
@@ -547,7 +547,7 @@ class DerivedOutModifierToRef : BaseMut {
                 .ToArray()
         }
 
-        private func MetadataAndIlHash(image[]uint8) string {
+        private func MetadataAndIlHash(image []uint8) string {
             using let pe = PEReader(MemoryStream(image))
             let reader = pe.GetMetadataReader()
             let metadata = image.AsSpan(pe.PEHeaders.MetadataStartOffset, pe.PEHeaders.MetadataSize).ToArray()

@@ -37,10 +37,10 @@ func tabIndex(key ConsoleKeyInfo) int32 {
             let method = assembly
                 .GetTypes()
                 .SelectMany(
-                func (t Type) IEnumerable[MethodInfo] {
-                    return t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                }
-            )
+                    func (t Type) IEnumerable[MethodInfo] {
+                        return t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                    }
+                )
                 .Single((m MethodInfo) -> m.Name == "tabIndex")
             Assert.Equal(4, method.Invoke(nil, []object? {ConsoleKeyInfo('5', ConsoleKey.D5, false, false, false)}))
         } finally {

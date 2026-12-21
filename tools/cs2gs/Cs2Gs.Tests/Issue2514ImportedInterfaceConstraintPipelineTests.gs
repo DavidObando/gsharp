@@ -77,9 +77,9 @@ class Issue2514ImportedInterfaceConstraintPipelineTests {
                             app.AppId +
                                 " should compile and verify through default --via-sdk/gsc. Stages: " +
                                 string.Join(
-                                "; ",
-                                app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
-                            )
+                                    "; ",
+                                    app.Stages.Select((stage StageResult) -> stage.Stage + "=" + stage.Status)
+                                )
                         )
                         Assert.Equal(3, app.Stages.Count)
                         Assert.All(app.Stages, (stage StageResult) -> Assert.Equal("passed", stage.Status))

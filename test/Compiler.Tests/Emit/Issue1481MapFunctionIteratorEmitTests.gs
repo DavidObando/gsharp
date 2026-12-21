@@ -231,15 +231,17 @@ for f in Issue1481FuncRun.FuncRunEntries[int32]([]int32{1, 2, 3}) {
     }
 
     shared {
-        private func SingleStateMachine(assembly Assembly, prefix string) Type -> assembly.GetTypes().Single(
-            (t Type) -> t.IsNested && t.Name.StartsWith(prefix, StringComparison.Ordinal)
-        )
+        private func SingleStateMachine(assembly Assembly, prefix string) Type -> assembly
+            .GetTypes()
+            .Single((t Type) -> t.IsNested && t.Name.StartsWith(prefix, StringComparison.Ordinal))
 
         private func AssertImplementsEnumerableOf(smType Type, elementMatches(Type) -> bool) {
-            let ok = smType.GetInterfaces().Any(
-                (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
-                    elementMatches(i.GetGenericArguments()[0])
-            )
+            let ok = smType
+                .GetInterfaces()
+                .Any(
+                    (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable[_]) &&
+                        elementMatches(i.GetGenericArguments()[0])
+                )
             Assert.True(
                 ok,
                 "State machine '${smType.FullName}' must implement the expected reified IEnumerable<…> row. " +

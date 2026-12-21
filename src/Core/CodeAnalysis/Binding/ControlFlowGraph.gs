@@ -456,9 +456,8 @@ class ControlFlowGraph {
             if removed.Count == 0 {
                 return
             }
-            let removedBranches = branches.Where(
-                (branch BasicBlockBranch) -> removed.Contains(branch.From) || removed.Contains(branch.To)
-            )
+            let removedBranches = branches
+                .Where((branch BasicBlockBranch) -> removed.Contains(branch.From) || removed.Contains(branch.To))
                 .ToArray()
             for branch in removedBranches {
                 branch.From.Outgoing.Remove(branch)
@@ -1042,13 +1041,13 @@ class ControlFlowGraph {
                     .Statements
                     .OfType[BoundVariableDeclaration]()
                     .FirstOrDefault(
-                    (declaration BoundVariableDeclaration) -> declaration.Variable.Name == "$$returnTemp"
-                )
+                        (declaration BoundVariableDeclaration) -> declaration.Variable.Name == "$$returnTemp"
+                    )
                 if returnTempDeclaration != nil &&
                     functionBody.Statements[^2] is BoundLabelStatement exitLabel &&
                     functionBody.Statements[^1] is BoundReturnStatement{
-                    Expression: BoundVariableExpression returnExpression
-                } exitReturn &&
+                        Expression: BoundVariableExpression returnExpression
+                    } exitReturn &&
                     object.ReferenceEquals(returnTempDeclaration.Variable, returnExpression.Variable) {
                     methodExitLabel = exitLabel.Label
                     methodExitReturn = exitReturn

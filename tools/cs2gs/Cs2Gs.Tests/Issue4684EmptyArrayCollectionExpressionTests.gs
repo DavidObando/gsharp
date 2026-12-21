@@ -350,18 +350,20 @@ namespace Demo
             let sources = project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-                    Assert.DoesNotContain(
-                        context.Diagnostics,
-                        (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
-                    )
-                    let path = Path.Combine(directory, Path.GetFileNameWithoutExtension(document.FilePath) + ".gs")
-                    File.WriteAllText(path, printed)
-                    return path
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let printed = GSharpPrinter.Print(
+                            CSharpToGSharpTranslator().TranslateDocument(document, context)
+                        )
+                        Assert.DoesNotContain(
+                            context.Diagnostics,
+                            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+                        )
+                        let path = Path.Combine(directory, Path.GetFileNameWithoutExtension(document.FilePath) + ".gs")
+                        File.WriteAllText(path, printed)
+                        return path
+                    }
+                )
                 .ToArray()
             using let native = MemoryStream()
             let emitted = project
@@ -493,7 +495,7 @@ namespace Demo
 
     @Fact
     func TranslatedRuntime_FirstGetLocationKeepsOriginalAllocationBound() {
-        let files[]string = []string{
+        let files []string = []string{
             "ManagedLocationKey.cs",
             "ManagedLocation.cs",
             "ManagedRef.cs",
@@ -513,18 +515,20 @@ global using System.Collections.Generic;
             let sources = project
                 .Documents
                 .Select(
-                (document LoadedDocument) -> {
-                    let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
-                    let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(document, context))
-                    Assert.DoesNotContain(
-                        context.Diagnostics,
-                        (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
-                    )
-                    let path = Path.Combine(directory, Path.GetFileNameWithoutExtension(document.FilePath) + ".gs")
-                    File.WriteAllText(path, printed)
-                    return path
-                }
-            )
+                    (document LoadedDocument) -> {
+                        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+                        let printed = GSharpPrinter.Print(
+                            CSharpToGSharpTranslator().TranslateDocument(document, context)
+                        )
+                        Assert.DoesNotContain(
+                            context.Diagnostics,
+                            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+                        )
+                        let path = Path.Combine(directory, Path.GetFileNameWithoutExtension(document.FilePath) + ".gs")
+                        File.WriteAllText(path, printed)
+                        return path
+                    }
+                )
                 .ToArray()
             let runtimePath = Path.Combine(directory, "Gsharp.Runtime.Values.dll")
             let result = GscInvoker(compiler!!).Compile(sources, runtimePath, TargetKind.Library, Array.Empty[string]())

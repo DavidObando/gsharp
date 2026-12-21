@@ -49,14 +49,15 @@ open class Issue1675SyntaxNodeChildEnumerationTests {
     /// both sides of a self-comparison.
     @Fact
     func ChildPropertyOrder_MatchesGolden() {
-        let lines = GetConcreteNodeTypes().Select(
-            (type Type) -> (
-                type.FullName + ": " + string.Join(
-                    ", ",
-                    SyntaxNode.GetChildPropertiesInEnumerationOrder(type).Select((p PropertyInfo) -> p.Name)
+        let lines = GetConcreteNodeTypes()
+            .Select(
+                (type Type) -> (
+                    type.FullName + ": " + string.Join(
+                        ", ",
+                        SyntaxNode.GetChildPropertiesInEnumerationOrder(type).Select((p PropertyInfo) -> p.Name)
+                    )
                 )
             )
-        )
             .ToList()
         Assert.True(lines.Count > 100, "only ${lines.Count} concrete syntax node types")
         GoldenFile.AssertMatches(
@@ -449,10 +450,9 @@ func F() int32 {
             }
             let samplesDirectory string? = LocateSamplesDirectory()
             Assert.NotNull(samplesDirectory)
-            for path in Directory.EnumerateFiles(samplesDirectory!!, "*.gs", SearchOption.AllDirectories).OrderBy(
-                (p string) -> p,
-                StringComparer.Ordinal
-            ) {
+            for path in Directory
+                .EnumerateFiles(samplesDirectory!!, "*.gs", SearchOption.AllDirectories)
+                .OrderBy((p string) -> p, StringComparer.Ordinal) {
                 yield SyntaxTree.Parse(File.ReadAllText(path))
             }
         }
@@ -527,10 +527,10 @@ func F() int32 {
             for property in properties {
                 if property.GetCustomAttribute[SyntaxChildIgnoreAttribute]() == nil &&
                     (
-                    typeof(SyntaxNode).IsAssignableFrom(property.PropertyType) ||
-                        typeof(SeparatedSyntaxList).IsAssignableFrom(property.PropertyType) ||
-                        typeof(IEnumerable[SyntaxNode]).IsAssignableFrom(property.PropertyType)
-                ) {
+                        typeof(SyntaxNode).IsAssignableFrom(property.PropertyType) ||
+                            typeof(SeparatedSyntaxList).IsAssignableFrom(property.PropertyType) ||
+                            typeof(IEnumerable[SyntaxNode]).IsAssignableFrom(property.PropertyType)
+                    ) {
                     yield property
                 }
             }

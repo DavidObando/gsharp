@@ -24,12 +24,12 @@ internal shared class SourceNullableKindAssertions {
         Assert.Equal(
             count +
                 (
-                if otherError == nil {
-                    0
-                } else {
-                    1
-                }
-            ),
+                    if otherError == nil {
+                        0
+                    } else {
+                        1
+                    }
+                ),
             allErrors.Length
         )
         Assert.Equal(count, errors.Length)

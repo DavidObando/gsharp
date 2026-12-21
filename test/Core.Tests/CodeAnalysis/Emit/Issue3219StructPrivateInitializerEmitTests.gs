@@ -173,9 +173,11 @@ h.ReadMarker() + o.Marker
             if typeName != "Hidden" && typeName != "Open" {
                 continue
             }
-            let ctorCount = typeDef.GetMethods().Count(
-                (m MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(m).Name) == ".ctor"
-            )
+            let ctorCount = typeDef
+                .GetMethods()
+                .Count(
+                    (m MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(m).Name) == ".ctor"
+                )
             if typeName == "Hidden" {
                 hiddenCtors = ctorCount
             } else {
@@ -218,9 +220,11 @@ p.Marker + p.Value
             if metadata.GetString(typeDef.Name) != "PublicLet" {
                 continue
             }
-            publicLetCtors = typeDef.GetMethods().Count(
-                (m MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(m).Name) == ".ctor"
-            )
+            publicLetCtors = typeDef
+                .GetMethods()
+                .Count(
+                    (m MethodDefinitionHandle) -> metadata.GetString(metadata.GetMethodDefinition(m).Name) == ".ctor"
+                )
         }
         Assert.Equal(1, publicLetCtors)
     }

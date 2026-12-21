@@ -209,17 +209,22 @@ sum2(ch)`
             }
             blobs[owner] = (MetadataTokens.GetRowNumber(methodHandle), catchPlusOne, awaits)
         }
-        let sum2 = Assert.Single(
-            blobs,
-            (
-                kv KeyValuePair[
-                    string,
-                    (Rid int32, CatchHandlerPlusOne int32, Awaits List[(Yield int32, Resume int32, ResumeRid int32)])
-                ]
-            ) -> kv
-                .Key
-                .StartsWith("<sum2>d__", StringComparison.Ordinal)
-        )
+        let sum2 = Assert
+            .Single(
+                blobs,
+                (
+                    kv KeyValuePair[
+                        string,
+                        (
+                            Rid int32,
+                            CatchHandlerPlusOne int32,
+                            Awaits List[(Yield int32, Resume int32, ResumeRid int32)]
+                        )
+                    ]
+                ) -> kv
+                    .Key
+                    .StartsWith("<sum2>d__", StringComparison.Ordinal)
+            )
             .Value
         Assert.Equal(2, sum2.Awaits.Count)
         Assert.True(sum2.CatchHandlerPlusOne > 0, "the MoveNext catch handler that routes to SetException is recorded")
@@ -239,7 +244,7 @@ sum2(ch)`
 
         // The distinct, ordered source lines a type's methods report as visible
         // (non-hidden) sequence points in the emitted Portable PDB.
-        private func VisibleSequencePointLines(source string, declaringTypeFilter(string) -> bool)[]int32 {
+        private func VisibleSequencePointLines(source string, declaringTypeFilter(string) -> bool) []int32 {
             using let peStream = MemoryStream()
             using let pdbStream = MemoryStream()
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source, "main.gs"))){

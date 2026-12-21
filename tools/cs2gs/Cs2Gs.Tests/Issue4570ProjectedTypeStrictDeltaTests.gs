@@ -273,20 +273,24 @@ public static class P {
     shared {
         private func QueryProjectedExpression(visitor object, expression ExpressionSyntax) ITypeSymbol? {
             let query = Assert.IsAssignableFrom[MethodInfo](
-                visitor.GetType().GetMethod(
-                    "GetManagedReferenceArrayProjectedExpressionType",
-                    BindingFlags.Instance | BindingFlags.NonPublic
-                )
+                visitor
+                    .GetType()
+                    .GetMethod(
+                        "GetManagedReferenceArrayProjectedExpressionType",
+                        BindingFlags.Instance | BindingFlags.NonPublic
+                    )
             )
             return query.Invoke(visitor, []object? {expression}) as ITypeSymbol
         }
 
         private func QueryProjectedArgument(visitor object, argument ExpressionSyntax) ITypeSymbol? {
             let query = Assert.IsAssignableFrom[MethodInfo](
-                visitor.GetType().GetMethod(
-                    "TryGetManagedReferenceArrayProjectedArgumentType",
-                    BindingFlags.Instance | BindingFlags.NonPublic
-                )
+                visitor
+                    .GetType()
+                    .GetMethod(
+                        "TryGetManagedReferenceArrayProjectedArgumentType",
+                        BindingFlags.Instance | BindingFlags.NonPublic
+                    )
             )
             return query.Invoke(visitor, []object? {argument}) as ITypeSymbol
         }
@@ -304,10 +308,12 @@ public static class P {
             target INamedTypeSymbol
         ) INamedTypeSymbol? {
             let query = Assert.IsAssignableFrom[MethodInfo](
-                visitor.GetType().GetMethod(
-                    "TryGetManagedReferenceArrayProjectedCollectionType",
-                    BindingFlags.Instance | BindingFlags.NonPublic
-                )
+                visitor
+                    .GetType()
+                    .GetMethod(
+                        "TryGetManagedReferenceArrayProjectedCollectionType",
+                        BindingFlags.Instance | BindingFlags.NonPublic
+                    )
             )
             return query.Invoke(visitor, []object? {collection, target}) as INamedTypeSymbol
         }
@@ -328,12 +334,12 @@ public static class P {
             let arguments = constructor
                 .GetParameters()
                 .Select(
-                (parameter ParameterInfo) -> if parameter.HasDefaultValue {
-                    parameter.DefaultValue
-                } else {
-                    nil
-                }
-            )
+                    (parameter ParameterInfo) -> if parameter.HasDefaultValue {
+                        parameter.DefaultValue
+                    } else {
+                        nil
+                    }
+                )
                 .ToArray()
             arguments[0] = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
             arguments[1] = CSharpTypeMapper()

@@ -49,28 +49,29 @@ class CompileStage : IMigrationStage {
         if context.IsAnalyzerProject {
             references = references
                 .Where(
-                (path string) -> !Path.GetFileName(path).StartsWith(
-                    "Microsoft.CodeAnalysis",
-                    StringComparison.OrdinalIgnoreCase
+                    (path string) -> !Path
+                        .GetFileName(path)
+                        .StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase)
                 )
-            )
                 .Append(typeof(Diagnostic).Assembly.Location)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList()
-            buildOnlyPackageReferences = buildOnlyPackageReferences.Where(
-                (reference DeclaredPackageReference) -> !reference.Id.StartsWith(
-                    "Microsoft.CodeAnalysis",
-                    StringComparison.OrdinalIgnoreCase
+            buildOnlyPackageReferences = buildOnlyPackageReferences
+                .Where(
+                    (reference DeclaredPackageReference) -> !reference.Id.StartsWith(
+                        "Microsoft.CodeAnalysis",
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
                 .ToList()
-            packageReferences = packageReferences.Where(
-                (reference DeclaredProjectItem) -> reference
-                    .Element
-                    .Attribute(XName?("Include")!!)
-                    ?.Value
-                    ?.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase) != true
-            )
+            packageReferences = packageReferences
+                .Where(
+                    (reference DeclaredProjectItem) -> reference
+                        .Element
+                        .Attribute(XName?("Include")!!)
+                        ?.Value
+                        ?.StartsWith("Microsoft.CodeAnalysis", StringComparison.OrdinalIgnoreCase) != true
+                )
                 .ToList()
         }
         if context.Options.CompileViaSdk {
@@ -247,25 +248,27 @@ class CompileStage : IMigrationStage {
                 // directory above, which is not the project directory — so compare
                 // path SUFFIXES too. `/a/b/Foo/Bar.gs` matches a reported `Foo/Bar.gs`.
                 let normalizedDiagnostic = NormalizeSeparators(diagnosticFile)
-                let suffixMatches = files.Where(
-                    (f EmittedGsFile) -> NormalizeSeparators(f.GsPath).EndsWith(
-                        normalizedDiagnostic,
-                        StringComparison.OrdinalIgnoreCase
+                let suffixMatches = files
+                    .Where(
+                        (f EmittedGsFile) -> NormalizeSeparators(f.GsPath).EndsWith(
+                            normalizedDiagnostic,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                     .ToArray()
                 let suffixMatch EmittedGsFile? = PreferOwnProject(suffixMatches)
                 if suffixMatch != nil {
                     return suffixMatch
                 }
                 let name = Path.GetFileName(diagnosticFile)
-                let matches = files.Where(
-                    (f EmittedGsFile) -> string.Equals(
-                        Path.GetFileName(f.GsPath),
-                        name,
-                        StringComparison.OrdinalIgnoreCase
+                let matches = files
+                    .Where(
+                        (f EmittedGsFile) -> string.Equals(
+                            Path.GetFileName(f.GsPath),
+                            name,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                     .ToArray()
                 let nameMatch EmittedGsFile? = PreferOwnProject(matches)
                 if nameMatch != nil {
@@ -285,7 +288,7 @@ class CompileStage : IMigrationStage {
         // A basename can collide across sibling projects. The app's own files are the
         // only ones charged against it (a sibling's error is measured in its own run),
         // so prefer those; a remaining ambiguity is genuinely unresolvable.
-        private func PreferOwnProject(candidates[]EmittedGsFile) EmittedGsFile? {
+        private func PreferOwnProject(candidates []EmittedGsFile) EmittedGsFile? {
             if candidates.Length == 1 {
                 return candidates[0]
             }
@@ -422,10 +425,10 @@ class CompileStage : IMigrationStage {
             let direct = context
                 .ProjectReferences
                 .Where(
-                (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
-                    !IsBuildOrderingOnlyReference(reference) &&
-                    !HasCondition(reference)
-            )
+                    (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
+                        !IsBuildOrderingOnlyReference(reference) &&
+                        !HasCondition(reference)
+                )
                 .Select((reference DeclaredProjectItem) -> Path.GetFullPath(reference.SourceInclude!!))
             let results = List[string]()
             let seen = HashSet[string](StringComparer.OrdinalIgnoreCase)
@@ -447,10 +450,10 @@ class CompileStage : IMigrationStage {
                 let transitive = DeclaredProjectItems
                     .Read(current, "ProjectReference")
                     .Where(
-                    (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
-                        !IsBuildOrderingOnlyReference(reference) &&
-                        !HasCondition(reference)
-                )
+                        (reference DeclaredProjectItem) -> !string.IsNullOrEmpty(reference.SourceInclude) &&
+                            !IsBuildOrderingOnlyReference(reference) &&
+                            !HasCondition(reference)
+                    )
                     .Select((reference DeclaredProjectItem) -> Path.GetFullPath(reference.SourceInclude!!))
                 for childPath in transitive {
                     if !string.IsNullOrEmpty(childPath) {
@@ -474,12 +477,15 @@ class CompileStage : IMigrationStage {
         private func IsBuildOrderingOnlyReference(reference DeclaredProjectItem) bool {
             let referenceOutputAssembly = reference.Element.Attribute(XName?("ReferenceOutputAssembly")!!)?.Value ??
                 reference
-                .Element
-                .Elements()
-                .FirstOrDefault(
-                (e XElement) -> e.Name.LocalName.Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
-            )
-                ?.Value
+                    .Element
+                    .Elements()
+                    .FirstOrDefault(
+                        (e XElement) -> e
+                            .Name
+                            .LocalName
+                            .Equals("ReferenceOutputAssembly", StringComparison.OrdinalIgnoreCase)
+                    )
+                    ?.Value
             return string.Equals(referenceOutputAssembly?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
         }
 
@@ -714,10 +720,9 @@ class CompileStage : IMigrationStage {
                         trimmed.Contains('?', StringComparison.Ordinal) {
                         continue
                     }
-                    let normalized = trimmed.Replace('\\', Path.DirectorySeparatorChar).Replace(
-                        '/',
-                        Path.DirectorySeparatorChar
-                    )
+                    let normalized = trimmed
+                        .Replace('\\', Path.DirectorySeparatorChar)
+                        .Replace('/', Path.DirectorySeparatorChar)
                     let fullItemPath = Path.GetFullPath(Path.Combine(projectDir, normalized))
                     if MatchesMappedProjectSource(context, diagnosticPath, fullItemPath) {
                         return true
@@ -770,13 +775,14 @@ class CompileStage : IMigrationStage {
                 candidates.Add(Path.GetFullPath(diagnosticFile))
             }
             for candidatePath in candidates {
-                let matches = files.Where(
-                    (f EmittedGsFile) -> !string.IsNullOrEmpty(f.GsPath) && string.Equals(
-                        Path.GetFullPath(f.GsPath),
-                        candidatePath,
-                        StringComparison.OrdinalIgnoreCase
+                let matches = files
+                    .Where(
+                        (f EmittedGsFile) -> !string.IsNullOrEmpty(f.GsPath) && string.Equals(
+                            Path.GetFullPath(f.GsPath),
+                            candidatePath,
+                            StringComparison.OrdinalIgnoreCase
+                        )
                     )
-                )
                     .ToArray()
                 let matched = PreferOwnProject(matches)
                 if matched != nil {

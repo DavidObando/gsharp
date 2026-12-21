@@ -62,7 +62,7 @@ class Issue3920Gsa0002ImportedOperandDispatchTests : IDisposable {
     /// @param ids The expected diagnostic ids.
     @Theory
     @MemberData("Gsa0002Cases")
-    func TranslatedGsa0002_AgreesWithTheCSharpExpectation(markedSnippet string, ids[]string) {
+    func TranslatedGsa0002_AgreesWithTheCSharpExpectation(markedSnippet string, ids []string) {
         let result = SnippetTranslator.Translate(markedSnippet)
         Assert.NotNull(result.GsWithMarkers)
         Assert.Empty(result.UnplacedMarkers)

@@ -371,9 +371,9 @@ func Apply[T any, U any](x T, f (T) -> U) U {
 }`
         let asm = LoadCompiled(source)
         let moduleType = FindModuleType(asm, "P")
-        let apply = moduleType.GetMethods(BindingFlags.Public | BindingFlags.Static).First(
-            (m MethodInfo) -> m.Name == "Apply"
-        )
+        let apply = moduleType
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .First((m MethodInfo) -> m.Name == "Apply")
         let fParam = apply.GetParameters()[1].ParameterType
         Assert.True(fParam.IsGenericType, "delegate parameter must be a constructed generic type")
         Assert.False(fParam.IsGenericTypeDefinition)
@@ -404,9 +404,9 @@ class Box[TItem] {
         let box Type? = FindUserType(asm, "P", "Box`1")
         Assert.NotNull(box)
         Assert.True(box!!.IsGenericTypeDefinition)
-        let map_ = box!!.GetMethods(BindingFlags.Public | BindingFlags.Instance).First(
-            (m MethodInfo) -> m.Name == "Map"
-        )
+        let map_ = box!!
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .First((m MethodInfo) -> m.Name == "Map")
         let fParam = map_.GetParameters().Single().ParameterType
         Assert.Equal("System.Func`2", fParam.GetGenericTypeDefinition().FullName)
         let args = fParam.GetGenericArguments()
@@ -535,12 +535,12 @@ Console.WriteLine(Twice[string]("a", func(s string) string { return s + s }))`)
                         "/out:" + outPath,
                         "/target:" +
                             (
-                            if asExe {
-                                "exe"
-                            } else {
-                                "library"
-                            }
-                        ),
+                                if asExe {
+                                    "exe"
+                                } else {
+                                    "library"
+                                }
+                            ),
                         "/targetframework:net10.0",
                         srcPath
                     }
@@ -590,13 +590,15 @@ Console.WriteLine(Twice[string]("a", func(s string) string { return s + s }))`)
                 return t
             }
             // Fall back to a scan in case the namespace/name shape differs.
-            return asm.GetTypes().FirstOrDefault(
-                (x Type) -> string.Equals(x.Namespace, ns, StringComparison.Ordinal) && string.Equals(
-                    x.Name,
-                    name,
-                    StringComparison.Ordinal
+            return asm
+                .GetTypes()
+                .FirstOrDefault(
+                    (x Type) -> string.Equals(x.Namespace, ns, StringComparison.Ordinal) && string.Equals(
+                        x.Name,
+                        name,
+                        StringComparison.Ordinal
+                    )
                 )
-            )
         }
 
         private func FindModuleType(asm Assembly, ns string) Type {
@@ -604,12 +606,12 @@ Console.WriteLine(Twice[string]("a", func(s string) string { return s + s }))`)
             // synthesised type named after the package's <Program> module
             // (or similar). Find any type in the namespace that hosts at
             // least one public static method.
-            return asm.GetTypes().FirstOrDefault(
-                (t Type) -> string.Equals(t.Namespace, ns, StringComparison.Ordinal) && t.GetMethods(
-                    BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly
-                )
-                    .Length > 0
-            ) ??
+            return asm
+                .GetTypes()
+                .FirstOrDefault(
+                    (t Type) -> string.Equals(t.Namespace, ns, StringComparison.Ordinal) &&
+                        t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Length > 0
+                ) ??
                 throw InvalidOperationException("no module type found under namespace '$ns'")
         }
 

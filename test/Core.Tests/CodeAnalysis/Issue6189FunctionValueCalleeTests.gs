@@ -127,10 +127,9 @@ open class Issue6189FunctionValueCalleeTests {
     ) {
         // Only the identifier that names the member answers the member's load.
         let (model, tree, compilation) = CreateModel(
-            MemberTemplate.Replace("@@CALL", statement).Replace(
-                "    func M(c C) {",
-                "    func M2(v int32) int32 -> v\n    func M(c C) {"
-            )
+            MemberTemplate
+                .Replace("@@CALL", statement)
+                .Replace("    func M(c C) {", "    func M2(v int32) int32 -> v\n    func M(c C) {")
         )
         Assert.Empty(compilation.GetDiagnostics())
         let token = tree
@@ -479,7 +478,7 @@ Run()
             .OfType[CallExpressionSyntax]()
             .Last()
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

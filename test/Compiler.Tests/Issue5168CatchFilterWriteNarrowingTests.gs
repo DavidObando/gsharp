@@ -56,7 +56,7 @@ open class Issue5168CatchFilterWriteNarrowingTests {
     /// @param expectedLines The expected stdout lines.
     @Theory
     @MemberData("AcceptedCases")
-    func FilterWithoutWrite_KeepsNarrowing_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func FilterWithoutWrite_KeepsNarrowing_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_5168_").FullName
         try {
             let appPath = Path.Combine(tempDir, name + ".dll")

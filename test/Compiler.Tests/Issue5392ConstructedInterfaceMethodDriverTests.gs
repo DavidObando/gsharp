@@ -74,12 +74,12 @@ interface Forward[T] : IBox[T] {
 }
 class Generic : Forward[` + type + `] { }
 ` + (
-            if nested {
-                "class Outer {\n" + reader + "\n}"
-            } else {
-                reader
-            }
-        ) + `
+                if nested {
+                    "class Outer {\n" + reader + "\n}"
+                } else {
+                    reader
+                }
+            ) + `
 class Default : ` + readerName + ` { }
 class Override : ` + readerName + ` {
     func Echo(value ` + type + `) ` + type + ` {

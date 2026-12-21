@@ -89,7 +89,7 @@ Console.WriteLine(h.WriteOne())`
         // verifier-only StackUnexpected. The CLR runtime accepts the erased form
         // (the tests below prove this by executing the program), so the code is
         // ignored here exactly as the unsafe-pointer emit tests do.
-        private let ErasureIlVerifyIgnored[]string = []string{"StackUnexpected"}
+        private let ErasureIlVerifyIgnored []string = []string{"StackUnexpected"}
 
         private func CompileAndRun(source string) string {
             let tempDir = Directory.CreateTempSubdirectory("gs_issue1088_emit_").FullName

@@ -150,7 +150,7 @@ func Main() {
             throw XunitException("no <Program> host in $dllPath")
         }
 
-        private func GetPublicSynthesizedTypeNames(dllPath string)[]string {
+        private func GetPublicSynthesizedTypeNames(dllPath string) []string {
             using let fs = File.OpenRead(dllPath)
             using let pe = PEReader(fs)
             let mr = pe.GetMetadataReader()
@@ -158,16 +158,16 @@ func Main() {
                 .TypeDefinitions
                 .Select((handle TypeDefinitionHandle) -> mr.GetTypeDefinition(handle))
                 .Where(
-                (type TypeDefinition) -> mr.GetString(type.Name).StartsWith('<') && mr.GetString(
-                    type.Name
-                ) != "<Module>"
-            )
-                .Where(
-                (type TypeDefinition) -> (
-                    (type.Attributes & TypeAttributes.VisibilityMask) is TypeAttributes.Public or
-                        TypeAttributes.NestedPublic
+                    (type TypeDefinition) -> mr.GetString(type.Name).StartsWith('<') && mr.GetString(
+                        type.Name
+                    ) != "<Module>"
                 )
-            )
+                .Where(
+                    (type TypeDefinition) -> (
+                        (type.Attributes & TypeAttributes.VisibilityMask) is TypeAttributes.Public or
+                            TypeAttributes.NestedPublic
+                    )
+                )
                 .Select((type TypeDefinition) -> mr.GetString(type.Name))
                 .ToArray()
         }

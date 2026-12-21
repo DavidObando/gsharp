@@ -88,7 +88,7 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
     /// emitter, which wraps it in a (cref:BlobBuilder) and feeds
     /// it to `MetadataBuilder.AddMarshallingDescriptor`.
     /// @returns The encoded blob bytes (always at least one byte).
-    func EncodeFieldMarshalBlob()[]uint8 -> EncodeFieldMarshalBlob(nil, nil, nil, nil)
+    func EncodeFieldMarshalBlob() []uint8 -> EncodeFieldMarshalBlob(nil, nil, nil, nil)
 
     // Keep supplemental operands out of this public data class's synthesized Deconstruct contract.
     internal func EncodeFieldMarshalBlob(
@@ -96,7 +96,7 @@ data class MarshalAsMetadata : IEquatable[MarshalAsMetadata] {
         safeArrayUserTypeName string?,
         marshalCookie string?,
         iidParameterIndex int32?
-    )[]uint8 {
+    ) []uint8 {
         let bb = BlobBuilder()
         bb.WriteByte(uint8(UnmanagedType))
         switch UnmanagedType {

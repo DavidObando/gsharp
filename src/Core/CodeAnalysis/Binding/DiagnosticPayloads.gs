@@ -242,11 +242,11 @@ internal shared class DiagnosticPayloads {
             }
             let resolvedReceiverSpan = callCtx.ReceiverSpan ??
                 ResolveReceiverSpan(
-                callCtx.ReceiverMemberNode,
-                callCtx.ReceiverSyntax,
-                callCtx.ReceiverStart,
-                callCtx.CallText
-            )
+                    callCtx.ReceiverMemberNode,
+                    callCtx.ReceiverSyntax,
+                    callCtx.ReceiverStart,
+                    callCtx.CallText
+                )
             AddReceiverProperties(builder, resolvedReceiverSpan, callCtx.ReceiverType, callCtx.ClrReceiverType)
         }
         return builder.ToImmutable()
@@ -855,8 +855,8 @@ internal shared class DiagnosticPayloads {
                 let paramType TypeSymbol? = switch owner {
                     case ownerStruct is StructSymbol: ownerStruct.SubstituteMemberType(parameter.Type)
                     case ownerInterface is InterfaceSymbol when parameter.Type != nil: ownerInterface.SubstituteMemberType(
-                        parameter.Type
-                    )
+                            parameter.Type
+                        )
                     default: parameter.Type
                 }
                 builder.Append(

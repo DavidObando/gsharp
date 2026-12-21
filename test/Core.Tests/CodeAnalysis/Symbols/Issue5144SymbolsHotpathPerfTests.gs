@@ -475,7 +475,7 @@ interface ITop {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func PopulateClrNullabilityCachesAndDrop(assemblyPath string)[]WeakReference {
+        private func PopulateClrNullabilityCachesAndDrop(assemblyPath string) []WeakReference {
             using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
             let name = Path.GetFileNameWithoutExtension(assemblyPath)
             let assembly = resolver.Assemblies.First((candidate Assembly) -> candidate.GetName().Name == name)
@@ -513,7 +513,7 @@ interface ITop {
         }
 
         @MethodImpl(MethodImplOptions.NoInlining)
-        private func PopulateProtocolCachesAndDrop(assemblyPath string)[]WeakReference {
+        private func PopulateProtocolCachesAndDrop(assemblyPath string) []WeakReference {
             using let mlcResolver = ReferenceResolver.WithReferences([]string{assemblyPath})
             let dispClr = mlcResolver.GetCoreType("System.IDisposable")
             let dispSym = ImportedTypeSymbol.GetWithoutNullability(dispClr, NullabilityFreeReason.TypeStructure)
@@ -534,7 +534,7 @@ interface ITop {
             }
         }
 
-        private func CollectUntilDead(references[]WeakReference, maxAttempts int32) {
+        private func CollectUntilDead(references []WeakReference, maxAttempts int32) {
             for var attempt = 0; attempt < maxAttempts; attempt++ {
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true)
                 GC.WaitForPendingFinalizers()
@@ -545,7 +545,7 @@ interface ITop {
             }
         }
 
-        private func HandleResolver(paths[]string) ReferenceResolver {
+        private func HandleResolver(paths []string) ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
             return ReferenceResolver.WithReferences(paths)
         }

@@ -198,13 +198,13 @@ partial class CSharpToGSharpTranslator {
             return (
                 UnwrapLogicalNot(clause, out _) is IsPatternExpressionSyntax isPattern &&
                     (
-                    (
-                        PatternIntroducesBinding(isPattern.Pattern) && !this.ConditionUsesNativePatternVariables(
-                            GetConditionRoot(isPattern)
-                        )
-                    ) ||
-                        ExpressionDeclaresOutVar(isPattern.Expression)
-                )
+                        (
+                            PatternIntroducesBinding(isPattern.Pattern) && !this.ConditionUsesNativePatternVariables(
+                                GetConditionRoot(isPattern)
+                            )
+                        ) ||
+                            ExpressionDeclaresOutVar(isPattern.Expression)
+                    )
             ) ||
                 ClauseContainsAssignment(clause) ||
                 this.ClauseRequiresOutPredeclaration(clause)
@@ -288,21 +288,24 @@ partial class CSharpToGSharpTranslator {
                 this.PatternScrutineeMayChangeDuringMatch(isPattern)
             let separateMainBinder = mainBinder != nil &&
                 (
-                deferScrutineeCapture ||
-                    (
-                    (!(!negated && isPattern.Pattern is VarPatternSyntax)) &&
+                    deferScrutineeCapture ||
                         (
-                        wholeValueBinders.Count > 1 ||
-                            binding == BindingKind.Var ||
-                            this.ShouldPromoteToNullableReference(mainBinder) ||
-                            scrutineeIsNullable ||
-                            !IsAssignableNonNull(
-                            scrutineeType,
-                            TranslationContext.GetRawCSharpLocalType(mainBinder, RawRoslynTypeReason.SyntaxDispatch)
+                            (!(!negated && isPattern.Pattern is VarPatternSyntax)) &&
+                                (
+                                    wholeValueBinders.Count > 1 ||
+                                        binding == BindingKind.Var ||
+                                        this.ShouldPromoteToNullableReference(mainBinder) ||
+                                        scrutineeIsNullable ||
+                                        !IsAssignableNonNull(
+                                            scrutineeType,
+                                            TranslationContext.GetRawCSharpLocalType(
+                                                mainBinder,
+                                                RawRoslynTypeReason.SyntaxDispatch
+                                            )
+                                        )
+                                )
                         )
-                    )
                 )
-            )
             var idExpr GExpression
             if deferScrutineeCapture {
                 idExpr = receiver!!
@@ -405,21 +408,21 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpLocalType(mainBinder, RawRoslynTypeReason.SyntaxDispatch)
                 ) &&
                     (
-                    (
-                        deferScrutineeCapture &&
-                            scrutineeIsNullable &&
-                            ExpressionReferencesIdentifier(sourceExpr, idExpr)
-                    ) ||
                         (
-                        binderSyntax?.Parent is VarPatternSyntax &&
+                            deferScrutineeCapture &&
+                                scrutineeIsNullable &&
+                                ExpressionReferencesIdentifier(sourceExpr, idExpr)
+                        ) ||
                             (
-                            this.InferredLocalDeclarationIsNullable(mainBinder) ||
-                                scrutineeIsNullable ||
-                                !this.TryGetVarCaptureStaticNonNull(mainBinder, out var mainVarIsNonNull) ||
-                                !mainVarIsNonNull
-                        )
-                    )
-                ) {
+                                binderSyntax?.Parent is VarPatternSyntax &&
+                                    (
+                                        this.InferredLocalDeclarationIsNullable(mainBinder) ||
+                                            scrutineeIsNullable ||
+                                            !this.TryGetVarCaptureStaticNonNull(mainBinder, out var mainVarIsNonNull) ||
+                                            !mainVarIsNonNull
+                                    )
+                            )
+                    ) {
                     binderType = MakeNullable(binderType)
                 }
                 this.InvalidateLocalPromotedValue(mainBinder)
@@ -434,16 +437,14 @@ partial class CSharpToGSharpTranslator {
                     binderType != nil && binderType.IsNullable
                 )
                 this.RecordEmittedLocalNullability(mainBinder, binderType, nil, nil)
-                let binderInit GExpression = if TranslationContext.GetRawCSharpLocalType(
-                    mainBinder,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
+                let binderInit GExpression = if TranslationContext
+                    .GetRawCSharpLocalType(mainBinder, RawRoslynTypeReason.SyntaxDispatch)
                     .IsValueType &&
                     scrutineeType?.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
                     !SymbolEqualityComparer.Default.Equals(
-                    scrutineeType,
-                    TranslationContext.GetRawCSharpLocalType(mainBinder, RawRoslynTypeReason.SyntaxDispatch)
-                ) &&
+                        scrutineeType,
+                        TranslationContext.GetRawCSharpLocalType(mainBinder, RawRoslynTypeReason.SyntaxDispatch)
+                    ) &&
                     binderType != nil {
                     cast[GExpression](ConversionExpression(binderType, sourceExpr, isCheckedReferenceCast: true))
                 } else {
@@ -491,22 +492,23 @@ partial class CSharpToGSharpTranslator {
                     TranslationContext.GetRawCSharpLocalType(nestedBinder, RawRoslynTypeReason.SyntaxDispatch)
                 ) &&
                     (
-                    (
-                        wholeValueBinders.Contains(nestedBinder) &&
-                            deferScrutineeCapture &&
-                            scrutineeIsNullable &&
-                            ExpressionReferencesIdentifier(projectedInit, idExpr)
-                    ) ||
                         (
-                        nestedSyntax?.Parent is VarPatternSyntax &&
+                            wholeValueBinders.Contains(nestedBinder) &&
+                                deferScrutineeCapture &&
+                                scrutineeIsNullable &&
+                                ExpressionReferencesIdentifier(projectedInit, idExpr)
+                        ) ||
                             (
-                            this.InferredLocalDeclarationIsNullable(nestedBinder) ||
-                                (wholeValueBinders.Contains(nestedBinder) && scrutineeIsNullable) ||
-                                this.state.StoredPatternCaptures.Contains(projectedInit) ||
-                                !this.TryGetVarCaptureStaticNonNull(nestedBinder, out var varIsNonNull) || !varIsNonNull
-                        )
-                    )
-                ) {
+                                nestedSyntax?.Parent is VarPatternSyntax &&
+                                    (
+                                        this.InferredLocalDeclarationIsNullable(nestedBinder) ||
+                                            (wholeValueBinders.Contains(nestedBinder) && scrutineeIsNullable) ||
+                                            this.state.StoredPatternCaptures.Contains(projectedInit) ||
+                                            !this.TryGetVarCaptureStaticNonNull(nestedBinder, out var varIsNonNull) ||
+                                            !varIsNonNull
+                                    )
+                            )
+                    ) {
                     nestedType = MakeNullable(nestedType)
                 }
                 this.InvalidateLocalPromotedValue(nestedBinder)
@@ -522,13 +524,14 @@ partial class CSharpToGSharpTranslator {
                 )
                 this.RecordEmittedLocalNullability(nestedBinder, nestedType, nil, nil)
                 let nestedInit GExpression = if wholeValueBinders.Contains(nestedBinder) &&
-                    TranslationContext.GetRawCSharpLocalType(nestedBinder, RawRoslynTypeReason.SyntaxDispatch)
-                    .IsValueType &&
+                    TranslationContext
+                        .GetRawCSharpLocalType(nestedBinder, RawRoslynTypeReason.SyntaxDispatch)
+                        .IsValueType &&
                     scrutineeType?.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T &&
                     !SymbolEqualityComparer.Default.Equals(
-                    scrutineeType,
-                    TranslationContext.GetRawCSharpLocalType(nestedBinder, RawRoslynTypeReason.SyntaxDispatch)
-                ) &&
+                        scrutineeType,
+                        TranslationContext.GetRawCSharpLocalType(nestedBinder, RawRoslynTypeReason.SyntaxDispatch)
+                    ) &&
                     nestedType != nil {
                     cast[GExpression](ConversionExpression(nestedType, projectedInit, isCheckedReferenceCast: true))
                 } else {
@@ -675,7 +678,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func FindMainPatternBinder(pattern PatternSyntax, negated bool = false) ILocalSymbol? -> this
-            .EnumerateWholeValuePatternBinders(pattern, negated).FirstOrDefault()
+            .EnumerateWholeValuePatternBinders(pattern, negated)
+            .FirstOrDefault()
 
         private func EnumerateWholeValuePatternBinders(pattern PatternSyntax, negated bool = false) sequence[
             ILocalSymbol
@@ -1438,18 +1442,18 @@ partial class CSharpToGSharpTranslator {
                 if designations.Count != 1 ||
                     candidatePositive is DeclarationPatternSyntax ||
                     (
-                    candidatePositive is RecursivePatternSyntax{
-                        Designation: SingleVariableDesignationSyntax
-                    } candidateRecursive &&
-                        (
-                        (
-                            candidateRecursive.PositionalPatternClause == nil &&
-                                candidateRecursive.PropertyPatternClause is nil or
-                                {Subpatterns: {Count: 0}}
-                        ) ||
-                            this.TryTranslateIfLetResidualPattern(candidateRecursive, "_", out _)
-                    )
-                ) {
+                        candidatePositive is RecursivePatternSyntax{
+                            Designation: SingleVariableDesignationSyntax
+                        } candidateRecursive &&
+                            (
+                                (
+                                    candidateRecursive.PositionalPatternClause == nil &&
+                                        candidateRecursive.PropertyPatternClause is nil or
+                                        {Subpatterns: {Count: 0}}
+                                ) ||
+                                    this.TryTranslateIfLetResidualPattern(candidateRecursive, "_", out _)
+                            )
+                    ) {
                     continue
                 }
                 if patternIndex >= 0 {
@@ -1461,12 +1465,14 @@ partial class CSharpToGSharpTranslator {
                 designation = designations[0]
             }
             if patternIndex < 0 || this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder ||
-                terms.Where((_ ExpressionSyntax, index int32) -> index != patternIndex).Any(
-                (term ExpressionSyntax) -> term
-                    .DescendantNodesAndSelf()
-                    .OfType[IsPatternExpressionSyntax]()
-                    .Any((pattern IsPatternExpressionSyntax) -> PatternIntroducesBinding(pattern.Pattern))
-            ) {
+                terms
+                    .Where((_ ExpressionSyntax, index int32) -> index != patternIndex)
+                    .Any(
+                        (term ExpressionSyntax) -> term
+                            .DescendantNodesAndSelf()
+                            .OfType[IsPatternExpressionSyntax]()
+                            .Any((pattern IsPatternExpressionSyntax) -> PatternIntroducesBinding(pattern.Pattern))
+                    ) {
                 return false
             }
             let then = this.TranslateStatementAsBlock(ifStatement.Statement)
@@ -1484,8 +1490,9 @@ partial class CSharpToGSharpTranslator {
                     isPattern!!.Expression
                 )
             ) &&
-                TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
-                .TypeKind != TypeKind.Error &&
+                TranslationContext
+                    .GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
+                    .TypeKind != TypeKind.Error &&
                 !TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch).IsRefLikeType {
                 let mutableName string? = this.EmittedName(designation, designation!!.Identifier)
                 let matchName = FreshPatternMatchName(mutableName, this.state.CurrentBodyScope ?? ifStatement)
@@ -1558,10 +1565,8 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let localName string? = this.EmittedName(designation, designation!!.Identifier)
-            let nullablePostMatchCapture = TranslationContext.GetRawCSharpLocalType(
-                binder,
-                RawRoslynTypeReason.SyntaxDispatch
-            )
+            let nullablePostMatchCapture = TranslationContext
+                .GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
                 .IsReferenceType &&
                 this.ScrutineeStorageIsNullableInGSharp(isPattern!!.Expression) &&
                 ExpressionReferencesIdentifier(replacement, receiver)
@@ -1572,9 +1577,9 @@ partial class CSharpToGSharpTranslator {
             }
             let localSymbolType = if !nullablePostMatchCapture &&
                 (
-                designation!!.Parent !is VarPatternSyntax ||
-                    (this.TryGetVarCaptureStaticNonNull(binder, out var inputIsNonNull) && inputIsNonNull)
-            ) {
+                    designation!!.Parent !is VarPatternSyntax ||
+                        (this.TryGetVarCaptureStaticNonNull(binder, out var inputIsNonNull) && inputIsNonNull)
+                ) {
                 NullabilityImportAdapter.WithDeclaredNonNull(
                     TranslationContext.GetRawCSharpLocalType(binder, RawRoslynTypeReason.SyntaxDispatch)
                 )
@@ -1773,20 +1778,21 @@ partial class CSharpToGSharpTranslator {
                 forStatement.Initializers.Count > 1 ||
                 forStatement.Incrementors.Count > 1 ||
                 forStatement
-                .Initializers
-                .Concat(forStatement.Incrementors)
-                .Any(
-                (expr ExpressionSyntax) -> ClauseContainsAssignment(expr) || this.ClauseRequiresOutPredeclaration(expr)
-            ) ||
+                    .Initializers
+                    .Concat(forStatement.Incrementors)
+                    .Any(
+                        (expr ExpressionSyntax) -> ClauseContainsAssignment(expr) ||
+                            this.ClauseRequiresOutPredeclaration(expr)
+                    ) ||
                 this.ForConditionRequiresHoist(forStatement.Condition) ||
                 (
-                forStatement.Declaration != nil && forStatement.Declaration!!.Variables.Any(
-                    (declarator VariableDeclaratorSyntax) -> declarator.Initializer != nil &&
-                        this.context.GetDeclaredSymbol(declarator) is ILocalSymbol forLocal &&
-                        this.state.SharedCaptureCells.ContainsKey(forLocal) &&
-                        this.InitializerReferencesSymbol(declarator.Initializer!!.Value, forLocal)
+                    forStatement.Declaration != nil && forStatement.Declaration!!.Variables.Any(
+                        (declarator VariableDeclaratorSyntax) -> declarator.Initializer != nil &&
+                            this.context.GetDeclaredSymbol(declarator) is ILocalSymbol forLocal &&
+                            this.state.SharedCaptureCells.ContainsKey(forLocal) &&
+                            this.InitializerReferencesSymbol(declarator.Initializer!!.Value, forLocal)
+                    )
                 )
-            )
         }
 
         private func TranslateForStatement(forStatement ForStatementSyntax) GStatement {
@@ -1925,10 +1931,10 @@ partial class CSharpToGSharpTranslator {
                 }
                 if incrementorStatements.Count > 0 &&
                     (
-                    forHasPredeclaredOut || translatedBody!!.Statements.Any(
-                        (s GStatement) -> s is LocalDeclarationStatement || s is LocalFunctionStatement
-                    )
-                ) {
+                        forHasPredeclaredOut || translatedBody!!.Statements.Any(
+                            (s GStatement) -> s is LocalDeclarationStatement || s is LocalFunctionStatement
+                        )
+                    ) {
                     bodyStatements.Add(translatedBody!!)
                 } else {
                     bodyStatements.AddRange(translatedBody!!.Statements)
@@ -2437,11 +2443,11 @@ partial class CSharpToGSharpTranslator {
                 if operation is IArgumentOperation{Parameter: {} parameter, Value: {} value} argument &&
                     (parameter.RefKind == RefKind.In || parameter.RefKind == RefKind.RefReadOnlyParameter) &&
                     (
-                    argument.Syntax is ArgumentSyntax explicitArgument && explicitArgument.RefKindKeyword.IsKind(
-                        SyntaxKind.InKeyword
-                    ) ||
-                        this.PassesInArgumentWithoutConversion(argument)
-                ) &&
+                        argument.Syntax is ArgumentSyntax explicitArgument && explicitArgument.RefKindKeyword.IsKind(
+                            SyntaxKind.InKeyword
+                        ) ||
+                            this.PassesInArgumentWithoutConversion(argument)
+                    ) &&
                     value.Syntax is ExpressionSyntax operand {
                     this.IndexScopeWriteTarget(index.ReadonlyAddresses, bindings, operation.Syntax, operand)
                 }
@@ -2451,11 +2457,10 @@ partial class CSharpToGSharpTranslator {
                     property.Instance
                     default: default(IOperation?)
                 }
-                if receiver != nil && TranslationContext.GetRawCSharpOpType(
-                    receiver,
-                    RawRoslynTypeReason.SyntaxDispatch
-                )
-                    ?.IsValueType == true &&
+                if receiver != nil &&
+                    TranslationContext
+                        .GetRawCSharpOpType(receiver, RawRoslynTypeReason.SyntaxDispatch)
+                        ?.IsValueType == true &&
                     IsVariableStorageOperation(receiver) &&
                     receiver.Syntax is ExpressionSyntax operand {
                     this.IndexScopeWriteTarget(index.ReadonlyAddresses, bindings, operation.Syntax, operand)
@@ -2506,13 +2511,13 @@ partial class CSharpToGSharpTranslator {
                 }
                 if current is ConditionalExpressionSyntax condExpr &&
                     (
-                    CSharpToGSharpTranslator.UnwrapParenthesesAndSuppressions(
-                        condExpr.WhenTrue
-                    ) is RefExpressionSyntax ||
                         CSharpToGSharpTranslator.UnwrapParenthesesAndSuppressions(
-                        condExpr.WhenFalse
-                    ) is RefExpressionSyntax
-                ) {
+                            condExpr.WhenTrue
+                        ) is RefExpressionSyntax ||
+                            CSharpToGSharpTranslator.UnwrapParenthesesAndSuppressions(
+                                condExpr.WhenFalse
+                            ) is RefExpressionSyntax
+                    ) {
                     this.IndexScopeWriteTarget(candidates, bindings, write, condExpr.WhenTrue)
                     this.IndexScopeWriteTarget(candidates, bindings, write, condExpr.WhenFalse)
                     return
@@ -2586,12 +2591,14 @@ partial class CSharpToGSharpTranslator {
         // Issue #4709: whether an uninitialized struct local is written through
         // one of its fields or elements inside the current body scope.
         private func RequiresStructFieldWiseDefaultInitializer(local ILocalSymbol?) bool {
-            if local == nil || TranslationContext.GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
-                .TypeKind != TypeKind.Struct ||
+            if local == nil ||
                 TranslationContext
-                .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
-                .OriginalDefinition
-                .SpecialType == SpecialType.System_Nullable_T ||
+                    .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                    .TypeKind != TypeKind.Struct ||
+                TranslationContext
+                    .GetRawCSharpLocalType(local, RawRoslynTypeReason.SyntaxDispatch)
+                    .OriginalDefinition
+                    .SpecialType == SpecialType.System_Nullable_T ||
                 this.state.CurrentBodyScope == nil {
                 return false
             }
@@ -2648,7 +2655,8 @@ partial class CSharpToGSharpTranslator {
                 let DescendGuard = func (node SyntaxNode) bool {
                     return !IsOwnLoopContinueBoundary(node)
                 }
-                for continueStatement in body.DescendantNodesAndSelf(descendIntoChildren: DescendGuard)
+                for continueStatement in body
+                    .DescendantNodesAndSelf(descendIntoChildren: DescendGuard)
                     .OfType[ContinueStatementSyntax]() {
                     for var ancestor SyntaxNode? = continueStatement.Parent;
                         ancestor != nil;
@@ -2668,7 +2676,8 @@ partial class CSharpToGSharpTranslator {
                 let DescendGuard = func (node SyntaxNode) bool {
                     return !IsOwnLoopContinueBoundary(node)
                 }
-                for continueStatement in body.DescendantNodesAndSelf(descendIntoChildren: DescendGuard)
+                for continueStatement in body
+                    .DescendantNodesAndSelf(descendIntoChildren: DescendGuard)
                     .OfType[ContinueStatementSyntax]() {
                     for var ancestor SyntaxNode? = continueStatement.Parent;
                         ancestor != nil;
@@ -2681,12 +2690,12 @@ partial class CSharpToGSharpTranslator {
                         }
                         if ancestor is BlockSyntax block &&
                             block
-                            .Statements
-                            .OfType[LocalDeclarationStatementSyntax]()
-                            .Any(
-                            (l LocalDeclarationStatementSyntax) -> l.UsingKeyword != default(SyntaxToken) &&
-                                l.SpanStart < continueStatement.SpanStart
-                        ) {
+                                .Statements
+                                .OfType[LocalDeclarationStatementSyntax]()
+                                .Any(
+                                    (l LocalDeclarationStatementSyntax) -> l.UsingKeyword != default(SyntaxToken) &&
+                                        l.SpanStart < continueStatement.SpanStart
+                                ) {
                             return true
                         }
                         if ancestor == body {
@@ -2733,7 +2742,8 @@ partial class CSharpToGSharpTranslator {
             // hoist path at all; the short-circuit/`?:` safety analysis and the
             // actual hoisting happen once, in HoistLoopConditionClause.
             private func ClauseContainsAssignment(clause ExpressionSyntax) bool -> EagerExecutionNodes(clause)
-                .OfType[AssignmentExpressionSyntax]().Any(AssignmentRequiresStatementLowering)
+                .OfType[AssignmentExpressionSyntax]()
+                .Any(AssignmentRequiresStatementLowering)
 
             private func EagerExecutionNodes(node SyntaxNode?) sequence[SyntaxNode?] {
                 if node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax {
@@ -3083,10 +3093,10 @@ partial class CSharpToGSharpTranslator {
                     MutatingStructCallWritesSymbol(invocation, member, symbol, model): true
                 case refOf is RefExpressionSyntax when WritesStorageOf(refOf.Expression, symbol, model) &&
                     !(
-                    refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
-                        model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
-                        local.RefKind == RefKind.RefReadOnly
-                ): true
+                        refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                            model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                            local.RefKind == RefKind.RefReadOnly
+                    ): true
                 case member is MemberAccessExpressionSyntax when MutatingStructAccessorWritesSymbol(
                     member,
                     member.Expression,
@@ -3166,9 +3176,9 @@ partial class CSharpToGSharpTranslator {
                 }
                 if target is ConditionalExpressionSyntax condTarget &&
                     (
-                    UnwrapParenthesesAndSuppressions(condTarget.WhenTrue) is RefExpressionSyntax ||
-                        UnwrapParenthesesAndSuppressions(condTarget.WhenFalse) is RefExpressionSyntax
-                ) {
+                        UnwrapParenthesesAndSuppressions(condTarget.WhenTrue) is RefExpressionSyntax ||
+                            UnwrapParenthesesAndSuppressions(condTarget.WhenFalse) is RefExpressionSyntax
+                    ) {
                     return WritesStorageOf(condTarget.WhenTrue, symbol, model) ||
                         WritesStorageOf(condTarget.WhenFalse, symbol, model)
                 }
@@ -3224,9 +3234,10 @@ partial class CSharpToGSharpTranslator {
                 WritesMemberStorageOf(argument.Expression, symbol, model): true
             case refOf is RefExpressionSyntax when WritesMemberStorageOf(refOf.Expression, symbol, model) &&
                 !(
-                refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
-                    model.GetDeclaredSymbol(declarator) is ILocalSymbol local && local.RefKind == RefKind.RefReadOnly
-            ): true
+                    refOf.Parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} &&
+                        model.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                        local.RefKind == RefKind.RefReadOnly
+                ): true
             default: false
         }
 
@@ -3273,8 +3284,9 @@ partial class CSharpToGSharpTranslator {
                 method.IsReadOnly ||
                 method.IsExtensionMethod ||
                 (
-                method.ContainingType is {IsReferenceType: true} container && container.TypeKind != TypeKind.Interface
-            ) {
+                    method.ContainingType is {IsReferenceType: true} container &&
+                        container.TypeKind != TypeKind.Interface
+                ) {
                 return false
             }
             let receiverType ITypeSymbol? = TranslationContext.GetRawCSharpExpressionType(
@@ -3299,8 +3311,9 @@ partial class CSharpToGSharpTranslator {
             if model.GetSymbolInfo(access).Symbol is not IPropertySymbol property ||
                 property.GetMethod is not{IsReadOnly: false} ||
                 (
-                property.ContainingType is {IsReferenceType: true} container && container.TypeKind != TypeKind.Interface
-            ) {
+                    property.ContainingType is {IsReferenceType: true} container &&
+                        container.TypeKind != TypeKind.Interface
+                ) {
                 return false
             }
             let receiverType ITypeSymbol? = TranslationContext.GetRawCSharpExpressionType(

@@ -685,7 +685,7 @@ public class RefStructHost {
             referencePath string,
             source string,
             assemblyName string
-        )[]uint8 {
+        ) []uint8 {
             using let override_ = MetadataModel.Override(mode)
             let refs = []string{referencePath, typeof(Gsharp.Concurrency.GoroutineRuntime).Assembly.Location}
             using let resolver = ReferenceResolver.WithReferences(refs)

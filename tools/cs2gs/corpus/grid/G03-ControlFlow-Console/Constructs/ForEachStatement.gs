@@ -7,7 +7,7 @@ import System.Collections.Generic
 
 shared class ForEachStatementFixture {
     func Run() {
-        let primes[]int32 = []int32{2, 3, 5, 7, 11}
+        let primes []int32 = []int32{2, 3, 5, 7, 11}
         var sum = 0
         for p in primes {
             sum += p

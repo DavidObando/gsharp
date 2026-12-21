@@ -178,7 +178,7 @@ open class Adr0223RuntimeDirectoryTests {
 
     shared {
         private const Variable string = "GSHARP_SDK_TOOLS_DIR"
-        private let RuntimeFiles[]string = []string{
+        private let RuntimeFiles []string = []string{
             "Gsharp.Extensions.dll",
             "Gsharp.Runtime.Channels.dll",
             "Gsharp.Runtime.Values.dll"

@@ -188,9 +188,9 @@ public shared class Program {
         let outerPath = EmitCSharp(
             "OuterIface6425",
             "using MidIface; namespace OuterIface { public interface IOuter : IIntermediate { } }",
-            bclRefs.Append(MetadataReference.CreateFromFile(deepMissingPath)).Append(
-                MetadataReference.CreateFromFile(midPath)
-            )
+            bclRefs
+                .Append(MetadataReference.CreateFromFile(deepMissingPath))
+                .Append(MetadataReference.CreateFromFile(midPath))
         )
         using let ifaceResolver = ReferenceResolver.WithReferences([]string{midPath, outerPath})
         let ifaceSource = `package Probe
@@ -222,9 +222,9 @@ public shared class P {
         let fwdConsumerPath = EmitCSharp(
             "ForwardConsumer6425",
             "using Fwd; namespace FwdUse { public sealed class Api { public static ForwardedToken Make() => default; } }",
-            bclRefs.Append(MetadataReference.CreateFromFile(facadePath)).Append(
-                MetadataReference.CreateFromFile(implPath)
-            )
+            bclRefs
+                .Append(MetadataReference.CreateFromFile(facadePath))
+                .Append(MetadataReference.CreateFromFile(implPath))
         )
         using let fwdResolver = ReferenceResolver.WithReferences([]string{facadePath, fwdConsumerPath})
         let fwdSource = `package Probe
@@ -990,17 +990,17 @@ public shared class P {
             .OverloadResolution
             .ClrOverloadResolution
             .Resolve(
-            echoMethods,
-            []Type? {typeof(string)},
-            projectTypeArgument: (t Type) -> {
-                let ex = InvalidOperationException("Missing")
-                ex.Data["GSharp.UnprojectableTypeName"] = "MissingDep.SyntaxToken"
-                ex.Data[
-                    "GSharp.UnprojectableAssemblyName"
-                ] = "MissingDep6425, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null"
-                throw ex
-            }
-        )
+                echoMethods,
+                []Type? {typeof(string)},
+                projectTypeArgument: (t Type) -> {
+                    let ex = InvalidOperationException("Missing")
+                    ex.Data["GSharp.UnprojectableTypeName"] = "MissingDep.SyntaxToken"
+                    ex.Data[
+                        "GSharp.UnprojectableAssemblyName"
+                    ] = "MissingDep6425, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null"
+                    throw ex
+                }
+            )
         Assert.Equal(
             GSharp.Core.CodeAnalysis.Binding.OverloadResolution.ClrOverloadResolution.ResolutionOutcome.NoneApplicable,
             echoResolution.Outcome
@@ -1245,7 +1245,7 @@ public shared class P {
         }
     }
 
-    private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
+    private func BclMetadataReferences() []MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
         .ToArray()
@@ -1659,7 +1659,7 @@ namespace DirectRef {
         directory string,
         assemblyName string,
         source string,
-        extraReferences[]string
+        extraReferences []string
     ) string {
         let srcPath = Path.Combine(directory, assemblyName + ".cs")
         let outPath = Path.Combine(directory, assemblyName + ".dll")
@@ -1731,7 +1731,7 @@ namespace DirectRef {
         return bestPath!!
     }
 
-    private func RunDriver(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+    private func RunDriver(args []string)(ExitCode int32, Stdout string, Stderr string) {
         using let outWriter = StringWriter()
         using let errWriter = StringWriter()
         let prevOut = Console.Out

@@ -287,20 +287,20 @@ internal partial class DeclarationBinder {
                     if property.ExplicitInterfaceGetterSlot != nil ||
                         property.ExplicitInterfaceSetterSlot != nil ||
                         !MemberLookup.TryGetSymbolicClrGenericInterface(
-                        target,
-                        out var openInterface,
-                        out var symbolicArgs
-                    ) {
+                            target,
+                            out var openInterface,
+                            out var symbolicArgs
+                        ) {
                         continue
                     }
                     for openSlot in openInterface.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
                         if (openSlot.GetMethod != nil) != property.HasGetter ||
                             (openSlot.SetMethod != nil) != property.HasSetter ||
                             !MemberLookup.PropertyMatchesSymbolicClrInterfaceSignature(
-                            property,
-                            openSlot,
-                            symbolicArgs
-                        ) {
+                                property,
+                                openSlot,
+                                symbolicArgs
+                            ) {
                             continue
                         }
                         let erasedGetter MethodInfo? = if openSlot.GetMethod == nil {
@@ -359,9 +359,9 @@ internal partial class DeclarationBinder {
                     for slot in targetClr.GetEvents(BindingFlags.Public | BindingFlags.Instance) {
                         if slot.Name != eventSymbol.Name ||
                             !ConformanceSignaturesEquivalent(
-                            eventSymbol.Type,
-                            MemberLookup.GetClrEventHandlerTypeSymbol(target, slot)
-                        ) {
+                                eventSymbol.Type,
+                                MemberLookup.GetClrEventHandlerTypeSymbol(target, slot)
+                            ) {
                             continue
                         }
                         eventSymbol.ExplicitInterfaceAddSlot = slot.AddMethod
@@ -522,9 +522,9 @@ internal partial class DeclarationBinder {
                         if (slot.AddMethod?.IsVirtual != true && slot.RemoveMethod?.IsVirtual != true) ||
                             slot.Name != eventSymbol.Name ||
                             !ConformanceSignaturesEquivalent(
-                            eventSymbol.Type,
-                            MemberLookup.GetClrEventHandlerTypeSymbol(target, slot)
-                        ) {
+                                eventSymbol.Type,
+                                MemberLookup.GetClrEventHandlerTypeSymbol(target, slot)
+                            ) {
                             continue
                         }
                         eventSymbol.ExplicitInterfaceAddSlot = if slot.AddMethod?.IsVirtual == true {
@@ -808,12 +808,12 @@ internal partial class DeclarationBinder {
             )
             if !found &&
                 TryFindMatchingImportedBaseProperty(
-                structSymbol,
-                iprop,
-                typeParameterMap,
-                out var importedProperty,
-                out var importedOwner
-            ) {
+                    structSymbol,
+                    iprop,
+                    typeParameterMap,
+                    out var importedProperty,
+                    out var importedOwner
+                ) {
                 found = true
                 if iprop.HasGetter {
                     let getter = Invariant.Required(
@@ -1110,8 +1110,9 @@ internal partial class DeclarationBinder {
                     if candidate.HasExplicitInterfaceClause ||
                         candidate.Name != interfaceEvent.Name ||
                         (
-                        !object.ReferenceEquals(type, structSymbol) && candidate.Accessibility != Accessibility.Public
-                    ) ||
+                            !object.ReferenceEquals(type, structSymbol) &&
+                                candidate.Accessibility != Accessibility.Public
+                        ) ||
                         !InterfaceEventTypesEquivalent(iface, interfaceEvent, candidate, type) {
                         continue
                     }
@@ -1121,9 +1122,9 @@ internal partial class DeclarationBinder {
             }
             if implementation == nil &&
                 (
-                interfaceEvent.AddMethodSymbol?.IsAbstract != false ||
-                    interfaceEvent.RemoveMethodSymbol?.IsAbstract != false
-            ) {
+                    interfaceEvent.AddMethodSymbol?.IsAbstract != false ||
+                        interfaceEvent.RemoveMethodSymbol?.IsAbstract != false
+                ) {
                 Diagnostics.ReportInterfaceMethodNotImplemented(
                     syntax.Identifier.Location,
                     structSymbol,
@@ -1166,10 +1167,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportDuplicateExplicitInterfaceImplementation(
                         Invariant
                             .Required(
-                            method.Declaration,
-                            "an explicit interface method has a declaration",
-                            expression: "method.Declaration"
-                        )
+                                method.Declaration,
+                                "an explicit interface method has a declaration",
+                                expression: "method.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1184,10 +1185,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportExplicitInterfaceClauseMemberNotFound(
                         Invariant
                             .Required(
-                            method.Declaration,
-                            "an explicit interface method has a declaration",
-                            expression: "method.Declaration"
-                        )
+                                method.Declaration,
+                                "an explicit interface method has a declaration",
+                                expression: "method.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1227,10 +1228,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportDuplicateExplicitInterfaceImplementation(
                         Invariant
                             .Required(
-                            prop.Declaration,
-                            "an explicit interface property has a declaration",
-                            expression: "prop.Declaration"
-                        )
+                                prop.Declaration,
+                                "an explicit interface property has a declaration",
+                                expression: "prop.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1245,10 +1246,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportExplicitInterfaceClauseMemberNotFound(
                         Invariant
                             .Required(
-                            prop.Declaration,
-                            "an explicit interface property has a declaration",
-                            expression: "prop.Declaration"
-                        )
+                                prop.Declaration,
+                                "an explicit interface property has a declaration",
+                                expression: "prop.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1272,10 +1273,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportDuplicateExplicitInterfaceImplementation(
                         Invariant
                             .Required(
-                            evt.Declaration,
-                            "an explicit interface event has a declaration",
-                            expression: "evt.Declaration"
-                        )
+                                evt.Declaration,
+                                "an explicit interface event has a declaration",
+                                expression: "evt.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1291,10 +1292,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportExplicitInterfaceClauseMemberNotFound(
                         Invariant
                             .Required(
-                            evt.Declaration,
-                            "an explicit interface event has a declaration",
-                            expression: "evt.Declaration"
-                        )
+                                evt.Declaration,
+                                "an explicit interface event has a declaration",
+                                expression: "evt.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1322,10 +1323,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportDuplicateExplicitInterfaceImplementation(
                         Invariant
                             .Required(
-                            method.Declaration,
-                            "an explicit interface method has a declaration",
-                            expression: "method.Declaration"
-                        )
+                                method.Declaration,
+                                "an explicit interface method has a declaration",
+                                expression: "method.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1340,10 +1341,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportExplicitInterfaceClauseMemberNotFound(
                         Invariant
                             .Required(
-                            method.Declaration,
-                            "an explicit interface method has a declaration",
-                            expression: "method.Declaration"
-                        )
+                                method.Declaration,
+                                "an explicit interface method has a declaration",
+                                expression: "method.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1363,10 +1364,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportDuplicateExplicitInterfaceImplementation(
                         Invariant
                             .Required(
-                            prop.Declaration,
-                            "an explicit interface property has a declaration",
-                            expression: "prop.Declaration"
-                        )
+                                prop.Declaration,
+                                "an explicit interface property has a declaration",
+                                expression: "prop.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1382,10 +1383,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportExplicitInterfaceClauseMemberNotFound(
                         Invariant
                             .Required(
-                            prop.Declaration,
-                            "an explicit interface property has a declaration",
-                            expression: "prop.Declaration"
-                        )
+                                prop.Declaration,
+                                "an explicit interface property has a declaration",
+                                expression: "prop.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1405,10 +1406,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportDuplicateExplicitInterfaceImplementation(
                         Invariant
                             .Required(
-                            evt.Declaration,
-                            "an explicit interface event has a declaration",
-                            expression: "evt.Declaration"
-                        )
+                                evt.Declaration,
+                                "an explicit interface event has a declaration",
+                                expression: "evt.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1424,10 +1425,10 @@ internal partial class DeclarationBinder {
                     Diagnostics.ReportExplicitInterfaceClauseMemberNotFound(
                         Invariant
                             .Required(
-                            evt.Declaration,
-                            "an explicit interface event has a declaration",
-                            expression: "evt.Declaration"
-                        )
+                                evt.Declaration,
+                                "an explicit interface event has a declaration",
+                                expression: "evt.Declaration"
+                            )
                             .Identifier
                             .Location,
                         target!!.Name,
@@ -1544,9 +1545,9 @@ internal partial class DeclarationBinder {
                         // this check accepts always gets its MethodImpl.
                         if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                             (
-                            !object.ReferenceEquals(current, structSymbol) &&
-                                candidate.Accessibility != Accessibility.Public
-                        ) {
+                                !object.ReferenceEquals(current, structSymbol) &&
+                                    candidate.Accessibility != Accessibility.Public
+                            ) {
                             continue
                         }
                         hasStaticNameMatch = true
@@ -1672,14 +1673,14 @@ internal partial class DeclarationBinder {
                 }
                 let hasAccessibleGetter = match.HasGetter &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        match.GetterAccessibility == Accessibility.Public
-                )
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            match.GetterAccessibility == Accessibility.Public
+                    )
                 let hasAccessibleSetter = match.HasSetter &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        match.SetterAccessibility == Accessibility.Public
-                )
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            match.SetterAccessibility == Accessibility.Public
+                    )
                 if getterIsAbstract && !hasAccessibleGetter {
                     Diagnostics.ReportStaticVirtualInterfacePropertyNotImplemented(
                         syntax.Identifier.Location,
@@ -1883,14 +1884,14 @@ internal partial class DeclarationBinder {
                 )
                 let hasAccessibleGetter = implProp.HasGetter &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        implProp.GetterAccessibility == Accessibility.Public
-                )
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            implProp.GetterAccessibility == Accessibility.Public
+                    )
                 let hasAccessibleSetter = implProp.HasSetter &&
                     (
-                    object.ReferenceEquals(declaringType, structSymbol) ||
-                        implProp.SetterAccessibility == Accessibility.Public
-                )
+                        object.ReferenceEquals(declaringType, structSymbol) ||
+                            implProp.SetterAccessibility == Accessibility.Public
+                    )
                 if requiresGetter && !hasAccessibleGetter {
                     Diagnostics.ReportStaticVirtualInterfacePropertyNotImplemented(
                         syntax.Identifier.Location,
@@ -2246,20 +2247,20 @@ internal partial class DeclarationBinder {
                     property.Name +
                     "::" +
                     (
-                    if property.GetMethod == nil {
-                        string.Empty
-                    } else {
-                        MemberLookup.FormatClrSlotSignature(property.GetMethod!!)
-                    }
-                ) +
+                        if property.GetMethod == nil {
+                            string.Empty
+                        } else {
+                            MemberLookup.FormatClrSlotSignature(property.GetMethod!!)
+                        }
+                    ) +
                     "::" +
                     (
-                    if property.SetMethod == nil {
-                        string.Empty
-                    } else {
-                        MemberLookup.FormatClrSlotSignature(property.SetMethod!!)
-                    }
-                )
+                        if property.SetMethod == nil {
+                            string.Empty
+                        } else {
+                            MemberLookup.FormatClrSlotSignature(property.SetMethod!!)
+                        }
+                    )
                 let requiresGetter = property.GetMethod?.IsAbstract == true
                 let requiresSetter = property.SetMethod?.IsAbstract == true
                 let isRequired = requiresGetter || requiresSetter
@@ -2597,8 +2598,9 @@ internal partial class DeclarationBinder {
                 if !MemberLookup.IsImplicitInterfaceImplementationCandidate(rawCandidate) ||
                     rawCandidate.ExplicitInterfaceSlotContainingType != nil ||
                     (
-                    !object.ReferenceEquals(current, structSymbol) && rawCandidate.Accessibility != Accessibility.Public
-                ) ||
+                        !object.ReferenceEquals(current, structSymbol) &&
+                            rawCandidate.Accessibility != Accessibility.Public
+                    ) ||
                     !IsOverrideIntroducedBelowOrigin(rawCandidate, structSymbol, sourceOrigin, importedOrigin: nil) {
                     continue
                 }
@@ -2648,9 +2650,9 @@ internal partial class DeclarationBinder {
                 let (candRawReturn, candParams) = MetadataNullability.ApplyMethodSignature(candidate, walkArgs, baseCtx)
                 if candParams.Length != slotParams.Length ||
                     DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(
-                    candidate,
-                    candRawReturn
-                ) != slotReturnRef {
+                        candidate,
+                        candRawReturn
+                    ) != slotReturnRef {
                     continue
                 }
                 var typeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
@@ -2673,10 +2675,10 @@ internal partial class DeclarationBinder {
                         candParams[i]
                     ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i]) ||
                         !ConformanceSignaturesEquivalent(
-                        DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
-                        DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
-                        typeParamMap
-                    ) {
+                            DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
+                            DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
+                            typeParamMap
+                        ) {
                         allParamsMatch = false
                         break
                     }
@@ -2791,9 +2793,9 @@ internal partial class DeclarationBinder {
                 slotHasUnmanaged ||
                 slotHasNotNull ||
                 (
-                (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                    slotNullState == ClrNullabilityState.NotAnnotated
-            ) ||
+                    (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                        slotNullState == ClrNullabilityState.NotAnnotated
+                ) ||
                 SlotBoundsProveNotNull(slotBounds)
             let slotAllowsObliviousNonNullClass = (
                 (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
@@ -2840,11 +2842,11 @@ internal partial class DeclarationBinder {
             }
             if candTp.HasDefaultConstructorConstraint &&
                 (
-                slotAttrs & (
-                    GenericParameterAttributes.DefaultConstructorConstraint |
-                    GenericParameterAttributes.NotNullableValueTypeConstraint
-                )
-            ) == 0 {
+                    slotAttrs & (
+                        GenericParameterAttributes.DefaultConstructorConstraint |
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    )
+                ) == 0 {
                 slotParamName = slotTp.Name
                 candidateParamName = candTp.Name
                 missingConstraint = "new()"
@@ -2928,9 +2930,9 @@ internal partial class DeclarationBinder {
                 slotHasUnmanaged ||
                 slotHasNotNull ||
                 (
-                (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                    slotNullState == ClrNullabilityState.NotAnnotated
-            ) ||
+                    (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
+                        slotNullState == ClrNullabilityState.NotAnnotated
+                ) ||
                 SlotBoundsProveNotNull(slotBounds)
             let slotAllowsObliviousNonNullClass = (
                 (slotAttrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
@@ -2978,11 +2980,11 @@ internal partial class DeclarationBinder {
             }
             if (candAttrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
                 (
-                slotAttrs & (
-                    GenericParameterAttributes.DefaultConstructorConstraint |
-                    GenericParameterAttributes.NotNullableValueTypeConstraint
-                )
-            ) == 0 {
+                    slotAttrs & (
+                        GenericParameterAttributes.DefaultConstructorConstraint |
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    )
+                ) == 0 {
                 slotParamName = slotTp.Name
                 candidateParamName = candTp.Name
                 missingConstraint = "new()"
@@ -3043,15 +3045,18 @@ internal partial class DeclarationBinder {
                 symbolicArgs.Length == 1 &&
                 symbolicArgs[0] is StructSymbol equatableSelf &&
                 (
-                equatableSelf.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                    equatableSelf.EnclosingTypeArguments.SequenceEqual[TypeSymbol](
-                    StructSymbol.CollectEnclosingTypeParameters(structSymbol)
-                )
-            ) &&
+                    equatableSelf.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        equatableSelf.EnclosingTypeArguments.SequenceEqual[TypeSymbol](
+                            StructSymbol.CollectEnclosingTypeParameters(structSymbol)
+                        )
+                ) &&
                 ConformanceSignaturesEquivalent(
-                equatableSelf,
-                StructSymbol.Construct(structSymbol, structSymbol.TypeParameters.Cast[TypeSymbol]().ToImmutableArray())
-            ) &&
+                    equatableSelf,
+                    StructSymbol.Construct(
+                        structSymbol,
+                        structSymbol.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()
+                    )
+                ) &&
                 openMethod.Name == "Equals" &&
                 openMethod.GetParameters().Length == 1 {
                 continue
@@ -3462,10 +3467,10 @@ internal partial class DeclarationBinder {
                     (adder.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
             ) ||
                 (
-                remover != nil &&
-                    (remover.Flags & MethodAttributes.Static) == 0 &&
-                    (remover.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-            )
+                    remover != nil &&
+                        (remover.Flags & MethodAttributes.Static) == 0 &&
+                        (remover.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                )
             if !isPublicInstance {
                 continue
             }
@@ -3697,11 +3702,11 @@ internal partial class DeclarationBinder {
                 (raiser.Flags & MethodAttributes.Static) != 0 &&
                 (raiser.Flags & MethodAttributes.Virtual) != 0 &&
                 DeclarationBinderHandleQueries.TryResolveMetadataMethodToReflection(
-                target,
-                raiser,
-                $scope.References,
-                out var bridgedRaiser
-            ) {
+                    target,
+                    raiser,
+                    $scope.References,
+                    out var bridgedRaiser
+                ) {
                 eventSymbol.ExplicitInterfaceRaiseSlot = bridgedRaiser
             }
             eventSymbol.ExplicitInterfaceSlotContainingType = target
@@ -3780,15 +3785,18 @@ internal partial class DeclarationBinder {
                 ifaceArgs.Length == 1 &&
                 ifaceArgs[0] is StructSymbol equatableSelf &&
                 (
-                equatableSelf.EnclosingTypeArguments.IsDefaultOrEmpty ||
-                    equatableSelf.EnclosingTypeArguments.SequenceEqual[TypeSymbol](
-                    StructSymbol.CollectEnclosingTypeParameters(structSymbol)
-                )
-            ) &&
+                    equatableSelf.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                        equatableSelf.EnclosingTypeArguments.SequenceEqual[TypeSymbol](
+                            StructSymbol.CollectEnclosingTypeParameters(structSymbol)
+                        )
+                ) &&
                 ConformanceSignaturesEquivalent(
-                equatableSelf,
-                StructSymbol.Construct(structSymbol, structSymbol.TypeParameters.Cast[TypeSymbol]().ToImmutableArray())
-            ) &&
+                    equatableSelf,
+                    StructSymbol.Construct(
+                        structSymbol,
+                        structSymbol.TypeParameters.Cast[TypeSymbol]().ToImmutableArray()
+                    )
+                ) &&
                 mdMethod.Name == "Equals" &&
                 mdMethod.Signature.Parameters.Length == 1 {
                 continue
@@ -3868,14 +3876,14 @@ internal partial class DeclarationBinder {
             let isRequired = (requiresGetter || requiresSetter) &&
                 !satisfiedByImportedBase &&
                 !ImportedHandleBackedBaseSatisfiesInterfaceProperty(
-                structSymbol,
-                mdProp,
-                pubGetter,
-                pubSetter,
-                ifaceArgs,
-                imageSet,
-                context
-            )
+                    structSymbol,
+                    mdProp,
+                    pubGetter,
+                    pubSetter,
+                    ifaceArgs,
+                    imageSet,
+                    context
+                )
             var implPropDeclaringType StructSymbol? = nil
             VerifyClrInterfaceMember(
                 isRequired: isRequired,
@@ -4240,11 +4248,11 @@ internal partial class DeclarationBinder {
                 }
                 if !ExactInterfaceTypeMatches(row.DeclarationOwner, slotOwnerSymbol) &&
                     !MetadataAssignability.AreStructurallyEqual(
-                    imageSet,
-                    row.DeclarationOwner,
-                    slotOwnerSymbol,
-                    candCtx
-                ) {
+                        imageSet,
+                        row.DeclarationOwner,
+                        slotOwnerSymbol,
+                        candCtx
+                    ) {
                     continue
                 }
                 let overrideIsAbstract = (row.Body.Flags & MethodAttributes.Abstract) != 0
@@ -4424,12 +4432,12 @@ internal partial class DeclarationBinder {
                 let candidate = SubstituteInstanceMethodForOwner(current, rawCandidate)
                 if ExactInterfaceTypeMatches(owner, interfaceType) &&
                     SourceMethodMatchesMetadataInterfaceSlot(
-                    candidate,
-                    slot,
-                    declaringTypeArguments,
-                    imageSet,
-                    context
-                ) {
+                        candidate,
+                        slot,
+                        declaringTypeArguments,
+                        imageSet,
+                        context
+                    ) {
                     return rawCandidate
                 }
             }
@@ -4550,19 +4558,19 @@ internal partial class DeclarationBinder {
                 if candidate.HasExplicitInterfaceClause &&
                     candidate.ExplicitInterfaceSlotContainingType is {} rawOwner &&
                     ExactInterfaceTypeMatches(
-                    DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner),
-                    interfaceType
-                ) &&
+                        DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner),
+                        interfaceType
+                    ) &&
                     SourcePropertyMatchesMetadataInterfaceSlot(
-                    candidate,
-                    slot,
-                    getter,
-                    setter,
-                    declaringTypeArguments,
-                    imageSet,
-                    context,
-                    owner: current
-                ) {
+                        candidate,
+                        slot,
+                        getter,
+                        setter,
+                        declaringTypeArguments,
+                        imageSet,
+                        context,
+                        owner: current
+                    ) {
                     declaringType = current
                     return candidate
                 }
@@ -4577,9 +4585,17 @@ internal partial class DeclarationBinder {
                 }
                 if isInherited &&
                     (
-                    (requiresGetter && candidate.HasGetter && candidate.GetterAccessibility != Accessibility.Public) ||
-                        (requiresSetter && candidate.HasSetter && candidate.SetterAccessibility != Accessibility.Public)
-                ) {
+                        (
+                            requiresGetter &&
+                                candidate.HasGetter &&
+                                candidate.GetterAccessibility != Accessibility.Public
+                        ) ||
+                            (
+                                requiresSetter &&
+                                    candidate.HasSetter &&
+                                    candidate.SetterAccessibility != Accessibility.Public
+                            )
+                    ) {
                     continue
                 }
                 if SourcePropertyMatchesMetadataInterfaceSlot(
@@ -4656,12 +4672,12 @@ internal partial class DeclarationBinder {
                 let candidate = SubstituteStaticMethodForOwner(current, rawCandidate)
                 if ExactInterfaceTypeMatches(owner, interfaceType) &&
                     SourceMethodMatchesMetadataInterfaceSlot(
-                    candidate,
-                    slot,
-                    declaringTypeArguments,
-                    imageSet,
-                    context
-                ) {
+                        candidate,
+                        slot,
+                        declaringTypeArguments,
+                        imageSet,
+                        context
+                    ) {
                     return rawCandidate
                 }
             }
@@ -4707,19 +4723,19 @@ internal partial class DeclarationBinder {
                 if candidate.HasExplicitInterfaceClause &&
                     candidate.ExplicitInterfaceSlotContainingType is {} rawOwner &&
                     ExactInterfaceTypeMatches(
-                    DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner),
-                    interfaceType
-                ) &&
+                        DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, rawOwner),
+                        interfaceType
+                    ) &&
                     SourcePropertyMatchesMetadataInterfaceSlot(
-                    candidate,
-                    slot,
-                    getter,
-                    setter,
-                    declaringTypeArguments,
-                    imageSet,
-                    context,
-                    owner: current
-                ) {
+                        candidate,
+                        slot,
+                        getter,
+                        setter,
+                        declaringTypeArguments,
+                        imageSet,
+                        context,
+                        owner: current
+                    ) {
                     declaringType = current
                     return candidate
                 }
@@ -4734,9 +4750,17 @@ internal partial class DeclarationBinder {
                 }
                 if isInherited &&
                     (
-                    (requiresGetter && candidate.HasGetter && candidate.GetterAccessibility != Accessibility.Public) ||
-                        (requiresSetter && candidate.HasSetter && candidate.SetterAccessibility != Accessibility.Public)
-                ) {
+                        (
+                            requiresGetter &&
+                                candidate.HasGetter &&
+                                candidate.GetterAccessibility != Accessibility.Public
+                        ) ||
+                            (
+                                requiresSetter &&
+                                    candidate.HasSetter &&
+                                    candidate.SetterAccessibility != Accessibility.Public
+                            )
+                    ) {
                     continue
                 }
                 if SourcePropertyMatchesMetadataInterfaceSlot(
@@ -4835,9 +4859,9 @@ internal partial class DeclarationBinder {
                 )
                 if candParams.Length != slotParams.Length ||
                     DeclarationBinderHandleQueries.GetMetadataMethodReturnRefKind(
-                    candidate,
-                    candRawReturn
-                ) != slotReturnRef {
+                        candidate,
+                        candRawReturn
+                    ) != slotReturnRef {
                     continue
                 }
                 var typeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
@@ -4860,29 +4884,29 @@ internal partial class DeclarationBinder {
                         candParams[i]
                     ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotParams[i]) ||
                         !ConformanceSignaturesEquivalent(
-                        DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
-                        DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
-                        typeParamMap
-                    ) {
+                            DeclarationBinderHandleQueries.PeelMetadataByRef(candParams[i].Type),
+                            DeclarationBinderHandleQueries.PeelMetadataByRef(slotParams[i].Type),
+                            typeParamMap
+                        ) {
                         allParamsMatch = false
                         break
                     }
                 }
                 if allParamsMatch &&
                     (
-                    slotArity == 0 ||
-                        !TryFindUnsatisfiedMetadataForMetadataGenericConstraint(
-                        candidate,
-                        current,
-                        slot,
-                        slotArgs,
-                        imageSet,
-                        context,
-                        out _,
-                        out _,
-                        out _
-                    )
-                ) {
+                        slotArity == 0 ||
+                            !TryFindUnsatisfiedMetadataForMetadataGenericConstraint(
+                                candidate,
+                                current,
+                                slot,
+                                slotArgs,
+                                imageSet,
+                                context,
+                                out _,
+                                out _,
+                                out _
+                            )
+                    ) {
                     return true
                 }
             }
@@ -4949,9 +4973,9 @@ internal partial class DeclarationBinder {
                     candRawPropType
                 ) != slotReturnRef ||
                     !ConformanceSignaturesEquivalent(
-                    DeclarationBinderHandleQueries.PeelMetadataByRef(candRawPropType),
-                    slotPropType
-                ) {
+                        DeclarationBinderHandleQueries.PeelMetadataByRef(candRawPropType),
+                        slotPropType
+                    ) {
                     continue
                 }
                 let candSig = MetadataTypeSubstitution.SubstitutePropertySignature(
@@ -4969,9 +4993,9 @@ internal partial class DeclarationBinder {
                         candSig.Parameters[i]
                     ) != DeclarationBinderHandleQueries.GetMetadataParameterRefKind(slotSig.Parameters[i]) ||
                         !ConformanceSignaturesEquivalent(
-                        DeclarationBinderHandleQueries.PeelMetadataByRef(candSig.Parameters[i].Type),
-                        DeclarationBinderHandleQueries.PeelMetadataByRef(slotSig.Parameters[i].Type)
-                    ) {
+                            DeclarationBinderHandleQueries.PeelMetadataByRef(candSig.Parameters[i].Type),
+                            DeclarationBinderHandleQueries.PeelMetadataByRef(slotSig.Parameters[i].Type)
+                        ) {
                         allParamsMatch = false
                         break
                     }
@@ -5026,15 +5050,15 @@ internal partial class DeclarationBinder {
                         (adder.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
                 ) ||
                     (
-                    remover != nil &&
-                        (remover.Flags & MethodAttributes.Static) == 0 &&
-                        (remover.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
-                )
+                        remover != nil &&
+                            (remover.Flags & MethodAttributes.Static) == 0 &&
+                            (remover.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public
+                    )
                 if isPublicInstance &&
                     ConformanceSignaturesEquivalent(
-                    MetadataNullability.ApplyEventHandlerType(candidate, curArgs, baseContext),
-                    slotHandlerType
-                ) {
+                        MetadataNullability.ApplyEventHandlerType(candidate, curArgs, baseContext),
+                        slotHandlerType
+                    ) {
                     return true
                 }
             }
@@ -5155,9 +5179,9 @@ internal partial class DeclarationBinder {
                 for candidate in current.GetMethods(interfaceMethod.Name) {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            candidate.Accessibility != Accessibility.Public
-                    ) {
+                            !object.ReferenceEquals(current, structSymbol) &&
+                                candidate.Accessibility != Accessibility.Public
+                        ) {
                         continue
                     }
                     let effective = SubstituteInstanceMethodForOwner(current, candidate)
@@ -5168,14 +5192,14 @@ internal partial class DeclarationBinder {
                     ]? = TryBuildMethodTypeParameterMap(interfaceMethod, effective)
                     if methodTypeParamMap != nil &&
                         SignaturesMatch(
-                        interfaceMethod,
-                        GetCallableParameters(effective),
-                        effective.Type,
-                        effective.ReturnRefKind,
-                        methodTypeParamMap,
-                        effective.IsAsync,
-                        effective.IsAsyncVoid
-                    ) {
+                            interfaceMethod,
+                            GetCallableParameters(effective),
+                            effective.Type,
+                            effective.ReturnRefKind,
+                            methodTypeParamMap,
+                            effective.IsAsync,
+                            effective.IsAsyncVoid
+                        ) {
                         return candidate
                     }
                 }
@@ -5262,21 +5286,21 @@ internal partial class DeclarationBinder {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         candidate.Name != interfaceProperty.Name ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            (
-                            candidate.Accessibility != Accessibility.Public ||
+                            !object.ReferenceEquals(current, structSymbol) &&
                                 (
-                                interfaceProperty.HasGetter &&
-                                    candidate.HasGetter &&
-                                    candidate.GetterAccessibility != Accessibility.Public
-                            ) ||
-                                (
-                                interfaceProperty.HasSetter &&
-                                    candidate.HasSetter &&
-                                    candidate.SetterAccessibility != Accessibility.Public
-                            )
-                        )
-                    ) ||
+                                    candidate.Accessibility != Accessibility.Public ||
+                                        (
+                                            interfaceProperty.HasGetter &&
+                                                candidate.HasGetter &&
+                                                candidate.GetterAccessibility != Accessibility.Public
+                                        ) ||
+                                        (
+                                            interfaceProperty.HasSetter &&
+                                                candidate.HasSetter &&
+                                                candidate.SetterAccessibility != Accessibility.Public
+                                        )
+                                )
+                        ) ||
                         candidate.IsIndexer != interfaceProperty.IsIndexer ||
                         candidate.Parameters.Length != interfaceProperty.Parameters.Length {
                         continue
@@ -5352,14 +5376,15 @@ internal partial class DeclarationBinder {
                     (interfaceProperty.HasGetter && candidate.GetGetMethod(nonPublic: false) == nil) ||
                     (interfaceProperty.HasSetter && candidate.GetSetMethod(nonPublic: false) == nil) ||
                     (
-                    interfaceProperty.HasSetter && interfaceProperty.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
-                        Invariant.Required(
-                            candidate.GetSetMethod(nonPublic: false),
-                            "a property reported as having a setter exposes its setter",
-                            expression: "candidate.GetSetMethod(nonPublic: false)"
-                        )
-                    )
-                ) {
+                        interfaceProperty.HasSetter &&
+                            interfaceProperty.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
+                                Invariant.Required(
+                                    candidate.GetSetMethod(nonPublic: false),
+                                    "a property reported as having a setter exposes its setter",
+                                    expression: "candidate.GetSetMethod(nonPublic: false)"
+                                )
+                            )
+                    ) {
                     continue
                 }
                 var parametersMatch = true
@@ -5372,21 +5397,21 @@ internal partial class DeclarationBinder {
                         .Parameters[i]
                         .RefKind ||
                         !ConformanceSignaturesEquivalent(
-                        interfaceProperty.Parameters[i].Type,
-                        candidateParameterType,
-                        typeParameterMap
-                    ) {
+                            interfaceProperty.Parameters[i].Type,
+                            candidateParameterType,
+                            typeParameterMap
+                        ) {
                         parametersMatch = false
                         break
                     }
                 }
                 if parametersMatch &&
                     IsInterfacePropertyTypeCompatible(
-                    MemberLookup.GetClrPropertyTypeSymbol(importedBase, candidate),
-                    interfaceProperty.Type,
-                    interfaceProperty.HasSetter,
-                    typeParameterMap
-                ) {
+                        MemberLookup.GetClrPropertyTypeSymbol(importedBase, candidate),
+                        interfaceProperty.Type,
+                        interfaceProperty.HasSetter,
+                        typeParameterMap
+                    ) {
                     implementation = candidate
                     containingType = MemberLookup.GetClrMemberDeclaringTypeSymbol(importedBase, candidate)
                     return true
@@ -5899,12 +5924,15 @@ internal partial class DeclarationBinder {
                 for (symbolicIface, concreteIface) in EnumerateClrInterfaceClosure(ancestor) {
                     let candidateOwner = symbolicIface ??
                         (
-                        if concreteIface == nil {
-                            default(TypeSymbol?)
-                        } else {
-                            TypeSymbol.FromClrTypeWithoutNullability(concreteIface, NullabilityFreeReason.TypeStructure)
-                        }
-                    )
+                            if concreteIface == nil {
+                                default(TypeSymbol?)
+                            } else {
+                                TypeSymbol.FromClrTypeWithoutNullability(
+                                    concreteIface,
+                                    NullabilityFreeReason.TypeStructure
+                                )
+                            }
+                        )
                     if candidateOwner != nil && ExactInterfaceTypeMatches(candidateOwner, slotOwner) {
                         return ancestor
                     }
@@ -5986,11 +6014,11 @@ internal partial class DeclarationBinder {
                     clrEvent.AddMethod
                 ) ||
                     ExplicitClrSlotMatches(
-                    candidate.ExplicitInterfaceSlotContainingType,
-                    slotOwner,
-                    candidate.ExplicitInterfaceRemoveSlot,
-                    clrEvent.RemoveMethod
-                ) {
+                        candidate.ExplicitInterfaceSlotContainingType,
+                        slotOwner,
+                        candidate.ExplicitInterfaceRemoveSlot,
+                        clrEvent.RemoveMethod
+                    ) {
                     return true
                 }
             }
@@ -6026,11 +6054,11 @@ internal partial class DeclarationBinder {
                 for candidate in defCurrent.Properties {
                     if object.ReferenceEquals(candidate, targetDef) ||
                         (
-                        targetDef.Declaration != nil && object.ReferenceEquals(
-                            candidate.Declaration,
-                            targetDef.Declaration
-                        )
-                    ) {
+                            targetDef.Declaration != nil && object.ReferenceEquals(
+                                candidate.Declaration,
+                                targetDef.Declaration
+                            )
+                        ) {
                         return current
                     }
                 }
@@ -6070,9 +6098,9 @@ internal partial class DeclarationBinder {
                 let baseClr = current.BaseType
                 if baseClr == nil ||
                     !ClrTypeImplementsInterface(
-                    MemberLookup.GetClrAncestorTypeSymbol(importedBase, baseClr),
-                    slotOwner
-                ) {
+                        MemberLookup.GetClrAncestorTypeSymbol(importedBase, baseClr),
+                        slotOwner
+                    ) {
                     fallbackOrigin = current
                     break
                 }
@@ -6248,9 +6276,9 @@ internal partial class DeclarationBinder {
                 for candidate in current.GetMethods(interfaceMethod.Name) {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            candidate.Accessibility != Accessibility.Public
-                    ) ||
+                            !object.ReferenceEquals(current, structSymbol) &&
+                                candidate.Accessibility != Accessibility.Public
+                        ) ||
                         !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin) {
                         continue
                     }
@@ -6262,24 +6290,24 @@ internal partial class DeclarationBinder {
                     if methodTypeParamMap != nil &&
                         AsyncReturnEnvelopeMatches(interfaceMethod, effective) &&
                         SignaturesMatch(
-                        interfaceMethod,
-                        GetCallableParameters(effective),
-                        effective.Type,
-                        effective.ReturnRefKind,
-                        methodTypeParamMap,
-                        effective.IsAsync,
-                        effective.IsAsyncVoid
-                    ) {
+                            interfaceMethod,
+                            GetCallableParameters(effective),
+                            effective.Type,
+                            effective.ReturnRefKind,
+                            methodTypeParamMap,
+                            effective.IsAsync,
+                            effective.IsAsyncVoid
+                        ) {
                         if requireCompatibleConstraints &&
                             TryFindUnsatisfiedUserGenericConstraint(
-                            candidate,
-                            current,
-                            iface,
-                            interfaceMethod,
-                            out _,
-                            out _,
-                            out _
-                        ) {
+                                candidate,
+                                current,
+                                iface,
+                                interfaceMethod,
+                                out _,
+                                out _,
+                                out _
+                            ) {
                             return false
                         }
                         implementation = candidate
@@ -6316,21 +6344,21 @@ internal partial class DeclarationBinder {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         candidate.Name != interfaceProperty.Name ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            (
-                            candidate.Accessibility != Accessibility.Public ||
+                            !object.ReferenceEquals(current, structSymbol) &&
                                 (
-                                interfaceProperty.HasGetter &&
-                                    candidate.HasGetter &&
-                                    candidate.GetterAccessibility != Accessibility.Public
-                            ) ||
-                                (
-                                interfaceProperty.HasSetter &&
-                                    candidate.HasSetter &&
-                                    candidate.SetterAccessibility != Accessibility.Public
-                            )
-                        )
-                    ) ||
+                                    candidate.Accessibility != Accessibility.Public ||
+                                        (
+                                            interfaceProperty.HasGetter &&
+                                                candidate.HasGetter &&
+                                                candidate.GetterAccessibility != Accessibility.Public
+                                        ) ||
+                                        (
+                                            interfaceProperty.HasSetter &&
+                                                candidate.HasSetter &&
+                                                candidate.SetterAccessibility != Accessibility.Public
+                                        )
+                                )
+                        ) ||
                         candidate.IsIndexer != interfaceProperty.IsIndexer ||
                         candidate.Parameters.Length != interfaceProperty.Parameters.Length ||
                         (interfaceProperty.HasGetter && !candidate.HasGetter) ||
@@ -6354,11 +6382,11 @@ internal partial class DeclarationBinder {
                     if !parametersMatch ||
                         candidate.ReturnRefKind != interfaceProperty.ReturnRefKind ||
                         !IsInterfacePropertyTypeCompatible(
-                        candidate.Type,
-                        interfaceProperty.Type,
-                        interfaceProperty.HasSetter,
-                        typeParameterMap
-                    ) {
+                            candidate.Type,
+                            interfaceProperty.Type,
+                            interfaceProperty.HasSetter,
+                            typeParameterMap
+                        ) {
                         continue
                     }
                     implementation = candidate
@@ -6551,9 +6579,9 @@ internal partial class DeclarationBinder {
             let secondNullable = IsExplicitlyNullableConstraintBound(projectedSecond, secondMap)
             if firstNullable != secondNullable &&
                 (
-                IsExplicitlyNonNullConstraintBound(projectedFirst, firstMap) ||
-                    IsExplicitlyNonNullConstraintBound(projectedSecond, secondMap)
-            ) {
+                    IsExplicitlyNonNullConstraintBound(projectedFirst, firstMap) ||
+                        IsExplicitlyNonNullConstraintBound(projectedSecond, secondMap)
+                ) {
                 return false
             }
             return true
@@ -6638,21 +6666,21 @@ internal partial class DeclarationBinder {
                 return object.ReferenceEquals(ia.Definition ?? ia, ib.Definition ?? ib) &&
                     ConstraintTypeListsEquivalent(ia.TypeArguments, ib.TypeArguments, firstMap, secondMap) &&
                     ConstraintTypeListsEquivalent(
-                    ia.EnclosingTypeArguments,
-                    ib.EnclosingTypeArguments,
-                    firstMap,
-                    secondMap
-                )
+                        ia.EnclosingTypeArguments,
+                        ib.EnclosingTypeArguments,
+                        firstMap,
+                        secondMap
+                    )
             }
             if a is StructSymbol sa && b is StructSymbol sb {
                 return object.ReferenceEquals(sa.Definition ?? sa, sb.Definition ?? sb) &&
                     ConstraintTypeListsEquivalent(sa.TypeArguments, sb.TypeArguments, firstMap, secondMap) &&
                     ConstraintTypeListsEquivalent(
-                    sa.EnclosingTypeArguments,
-                    sb.EnclosingTypeArguments,
-                    firstMap,
-                    secondMap
-                )
+                        sa.EnclosingTypeArguments,
+                        sb.EnclosingTypeArguments,
+                        firstMap,
+                        secondMap
+                    )
             }
             if a is DelegateTypeSymbol da && b is DelegateTypeSymbol db {
                 return object.ReferenceEquals(da.Definition ?? da, db.Definition ?? db) &&
@@ -6668,12 +6696,12 @@ internal partial class DeclarationBinder {
             if a is ChannelTypeSymbol ca && b is ChannelTypeSymbol cb {
                 return ca.Direction == cb.Direction &&
                     ConstraintTypesEquivalent(
-                    ca.ElementType,
-                    cb.ElementType,
-                    ignoreTopLevelNullability: false,
-                    firstMap,
-                    secondMap
-                )
+                        ca.ElementType,
+                        cb.ElementType,
+                        ignoreTopLevelNullability: false,
+                        firstMap,
+                        secondMap
+                    )
             }
             if a is MapTypeSymbol ma && b is MapTypeSymbol mb {
                 return ConstraintTypesEquivalent(
@@ -6684,12 +6712,12 @@ internal partial class DeclarationBinder {
                     secondMap
                 ) &&
                     ConstraintTypesEquivalent(
-                    ma.ValueType,
-                    mb.ValueType,
-                    ignoreTopLevelNullability: false,
-                    firstMap,
-                    secondMap
-                )
+                        ma.ValueType,
+                        mb.ValueType,
+                        ignoreTopLevelNullability: false,
+                        firstMap,
+                        secondMap
+                    )
             }
             if a is SequenceTypeSymbol sqa && b is SequenceTypeSymbol sqb {
                 return ConstraintTypesEquivalent(
@@ -6712,12 +6740,12 @@ internal partial class DeclarationBinder {
             if a is FunctionTypeSymbol fa && b is FunctionTypeSymbol fb {
                 return fa.IsVariadic.SequenceEqual(fb.IsVariadic) &&
                     ConstraintTypesEquivalent(
-                    fa.ReturnType,
-                    fb.ReturnType,
-                    ignoreTopLevelNullability: false,
-                    firstMap,
-                    secondMap
-                ) &&
+                        fa.ReturnType,
+                        fb.ReturnType,
+                        ignoreTopLevelNullability: false,
+                        firstMap,
+                        secondMap
+                    ) &&
                     ConstraintTypeListsEquivalent(fa.ParameterTypes, fb.ParameterTypes, firstMap, secondMap)
             }
             if a is PointerTypeSymbol pa && b is PointerTypeSymbol pb {
@@ -6837,10 +6865,10 @@ internal partial class DeclarationBinder {
                         }
                         if nested.IsGenericParameter &&
                             TypeBoundImpliesNonUniversalReferenceType(
-                            TypeSymbol.FromClrTypeWithoutNullability(nested, NullabilityFreeReason.TypeStructure),
-                            ifaceTypeParamMap,
-                            seen
-                        ) {
+                                TypeSymbol.FromClrTypeWithoutNullability(nested, NullabilityFreeReason.TypeStructure),
+                                ifaceTypeParamMap,
+                                seen
+                            ) {
                             return true
                         }
                     }
@@ -6930,8 +6958,9 @@ internal partial class DeclarationBinder {
                 return true
             }
             if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                ClrNullability.GetGenericParameterTypeSymbol(param)
-                .ReferenceNullability == ReferenceNullabilityKind.NotNull {
+                ClrNullability
+                    .GetGenericParameterTypeSymbol(param)
+                    .ReferenceNullability == ReferenceNullabilityKind.NotNull {
                 return true
             }
             return SlotBoundsProveNotNull(bounds)
@@ -6943,8 +6972,9 @@ internal partial class DeclarationBinder {
             bounds ImmutableArray[TypeSymbol]
         ) bool {
             if (attrs & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                ClrNullability.GetGenericParameterTypeSymbol(param)
-                .ReferenceNullability == ReferenceNullabilityKind.Platform {
+                ClrNullability
+                    .GetGenericParameterTypeSymbol(param)
+                    .ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
             for bound in bounds {
@@ -7199,12 +7229,12 @@ internal partial class DeclarationBinder {
                 required is DelegateTypeSymbol reqDel &&
                 object.ReferenceEquals(candDel.Definition ?? candDel, reqDel.Definition ?? reqDel) &&
                 UserVariantGenericConstraintSatisfies(
-                candDel.TypeArguments,
-                reqDel.TypeArguments,
-                (reqDel.Definition ?? reqDel).TypeParameters,
-                candidateMap,
-                requiredMap
-            ) {
+                    candDel.TypeArguments,
+                    reqDel.TypeArguments,
+                    (reqDel.Definition ?? reqDel).TypeParameters,
+                    candidateMap,
+                    requiredMap
+                ) {
                 return true
             }
             if candidate is StructSymbol candStruct {
@@ -7293,18 +7323,18 @@ internal partial class DeclarationBinder {
                     for baseIface in candIface.SelfAndAllBaseInterfaces() {
                         if object.ReferenceEquals(baseIface.Definition ?? baseIface, reqDef) &&
                             ConstraintTypeListsEquivalent(
-                            baseIface.EnclosingTypeArguments,
-                            reqIface.EnclosingTypeArguments,
-                            candidateMap,
-                            requiredMap
-                        ) &&
+                                baseIface.EnclosingTypeArguments,
+                                reqIface.EnclosingTypeArguments,
+                                candidateMap,
+                                requiredMap
+                            ) &&
                             UserVariantGenericConstraintSatisfies(
-                            baseIface.TypeArguments,
-                            reqIface.TypeArguments,
-                            reqDef.TypeParameters,
-                            candidateMap,
-                            requiredMap
-                        ) {
+                                baseIface.TypeArguments,
+                                reqIface.TypeArguments,
+                                reqDef.TypeParameters,
+                                candidateMap,
+                                requiredMap
+                            ) {
                             return true
                         }
                     }
@@ -7335,12 +7365,12 @@ internal partial class DeclarationBinder {
                 ) &&
                     MetadataTypeSymbolQueries.AreSameDefinition(candMetaDef, reqMetaDef) &&
                     MetadataVariantGenericConstraintSatisfies(
-                    candMetaArgs,
-                    reqMetaArgs,
-                    reqMetaDef,
-                    candidateMap,
-                    requiredMap
-                ) {
+                        candMetaArgs,
+                        reqMetaArgs,
+                        reqMetaDef,
+                        candidateMap,
+                        requiredMap
+                    ) {
                     return true
                 }
                 if reqMetaDef.IsInterface && MetadataTypeSymbolQueries.TryGetOwnerImageSet(candidate, out var candSet) {
@@ -7354,12 +7384,12 @@ internal partial class DeclarationBinder {
                         ) &&
                             MetadataTypeSymbolQueries.AreSameDefinition(relDef, reqMetaDef) &&
                             MetadataVariantGenericConstraintSatisfies(
-                            relArgs,
-                            reqMetaArgs,
-                            reqMetaDef,
-                            candidateMap,
-                            requiredMap
-                        ) {
+                                relArgs,
+                                reqMetaArgs,
+                                reqMetaDef,
+                                candidateMap,
+                                requiredMap
+                            ) {
                             return true
                         }
                     }
@@ -7367,10 +7397,10 @@ internal partial class DeclarationBinder {
             }
             if TryGetClrGenericConstraintShape(required, out var reqOpenDef, out var reqArgs) &&
                 (
-                reqOpenDef.IsInterface ||
-                    reqOpenDef.BaseType?.FullName is "System.MulticastDelegate" or
-                    "System.Delegate"
-            ) {
+                    reqOpenDef.IsInterface ||
+                        reqOpenDef.BaseType?.FullName is "System.MulticastDelegate" or
+                        "System.Delegate"
+                ) {
                 if TryGetClrGenericConstraintShape(candidate, out var candOpenDef, out var candArgs) &&
                     ClrTypeUtilities.AreSame(candOpenDef, reqOpenDef) &&
                     ClrVariantGenericConstraintSatisfies(candArgs, reqArgs, reqOpenDef, candidateMap, requiredMap) {
@@ -7411,12 +7441,12 @@ internal partial class DeclarationBinder {
                             TryGetClrGenericConstraintShape(currentRel, out var relOpenDef, out var relArgs) &&
                             ClrTypeUtilities.AreSame(relOpenDef, reqOpenDef) &&
                             ClrVariantGenericConstraintSatisfies(
-                            relArgs,
-                            reqArgs,
-                            reqOpenDef,
-                            candidateMap,
-                            requiredMap
-                        ) {
+                                relArgs,
+                                reqArgs,
+                                reqOpenDef,
+                                candidateMap,
+                                requiredMap
+                            ) {
                             return true
                         }
                         for nextRel in MemberLookup.GetClrRelationshipTypeSymbols(currentRel) {
@@ -7607,11 +7637,11 @@ internal partial class DeclarationBinder {
                 }
                 if (candAttrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
                     (
-                    slotAttrs & (
-                        GenericParameterAttributes.DefaultConstructorConstraint |
-                        GenericParameterAttributes.NotNullableValueTypeConstraint
-                    )
-                ) == 0 {
+                        slotAttrs & (
+                            GenericParameterAttributes.DefaultConstructorConstraint |
+                            GenericParameterAttributes.NotNullableValueTypeConstraint
+                        )
+                    ) == 0 {
                     slotParamName = slotParam.Name
                     candidateParamName = candParam.Name
                     missingConstraint = "new()"
@@ -7698,11 +7728,11 @@ internal partial class DeclarationBinder {
                 }
                 if candTp.HasDefaultConstructorConstraint &&
                     (
-                    slotAttrs & (
-                        GenericParameterAttributes.DefaultConstructorConstraint |
-                        GenericParameterAttributes.NotNullableValueTypeConstraint
-                    )
-                ) == 0 {
+                        slotAttrs & (
+                            GenericParameterAttributes.DefaultConstructorConstraint |
+                            GenericParameterAttributes.NotNullableValueTypeConstraint
+                        )
+                    ) == 0 {
                     slotParamName = slotParam.Name
                     candidateParamName = candTp.Name
                     missingConstraint = "new()"
@@ -7850,9 +7880,9 @@ internal partial class DeclarationBinder {
                 for candidate in current.GetMethods(clrMethod.Name) {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            candidate.Accessibility != Accessibility.Public
-                    ) ||
+                            !object.ReferenceEquals(current, structSymbol) &&
+                                candidate.Accessibility != Accessibility.Public
+                        ) ||
                         !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) {
                         continue
                     }
@@ -7865,14 +7895,14 @@ internal partial class DeclarationBinder {
                     if matches {
                         if requireCompatibleConstraints &&
                             TryFindUnsatisfiedSourceForClrGenericConstraint(
-                            candidate,
-                            current,
-                            clrMethod,
-                            slotOwnerSymbol,
-                            out _,
-                            out _,
-                            out _
-                        ) {
+                                candidate,
+                                current,
+                                clrMethod,
+                                slotOwnerSymbol,
+                                out _,
+                                out _,
+                                out _
+                            ) {
                             return false
                         }
                         sourceImpl = candidate
@@ -7904,14 +7934,14 @@ internal partial class DeclarationBinder {
                     if ImportedMethodsMatchInterfaceSlot(candidate, walkSymbol, clrMethod, slotOwnerSymbol) {
                         if requireCompatibleConstraints &&
                             TryFindUnsatisfiedImportedGenericConstraint(
-                            candidate,
-                            walkSymbol,
-                            clrMethod,
-                            slotOwnerSymbol,
-                            out _,
-                            out _,
-                            out _
-                        ) {
+                                candidate,
+                                walkSymbol,
+                                clrMethod,
+                                slotOwnerSymbol,
+                                out _,
+                                out _,
+                                out _
+                            ) {
                             return false
                         }
                         importedImpl = candidate
@@ -7961,30 +7991,30 @@ internal partial class DeclarationBinder {
                 for candidate in current.Properties {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            (
-                            candidate.Accessibility != Accessibility.Public ||
+                            !object.ReferenceEquals(current, structSymbol) &&
                                 (
-                                slotGetter != nil &&
-                                    candidate.HasGetter &&
-                                    candidate.GetterAccessibility != Accessibility.Public
-                            ) ||
-                                (
-                                slotSetter != nil &&
-                                    candidate.HasSetter &&
-                                    candidate.SetterAccessibility != Accessibility.Public
-                            )
-                        )
-                    ) ||
+                                    candidate.Accessibility != Accessibility.Public ||
+                                        (
+                                            slotGetter != nil &&
+                                                candidate.HasGetter &&
+                                                candidate.GetterAccessibility != Accessibility.Public
+                                        ) ||
+                                        (
+                                            slotSetter != nil &&
+                                                candidate.HasSetter &&
+                                                candidate.SetterAccessibility != Accessibility.Public
+                                        )
+                                )
+                        ) ||
                         (slotGetter != nil && !candidate.HasGetter) ||
                         (
-                        slotSetter != nil &&
-                            (
-                            !candidate.HasSetter || candidate.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
-                                slotSetter
-                            )
-                        )
-                    ) ||
+                            slotSetter != nil &&
+                                (
+                                    !candidate.HasSetter || candidate.IsInitOnly != ImportedTypeSymbol.IsInitOnlySetter(
+                                        slotSetter
+                                    )
+                                )
+                        ) ||
                         !IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) {
                         continue
                     }
@@ -8024,17 +8054,17 @@ internal partial class DeclarationBinder {
                     }
                     let getterMatches = slotGetter == nil ||
                         (
-                        IsImportedMethodIntroducedBelowOrigin(candGetter!!, walk, importedOrigin) &&
-                            ImportedMethodsMatchInterfaceSlot(candGetter!!, walkSymbol, slotGetter, slotOwnerSymbol)
-                    )
+                            IsImportedMethodIntroducedBelowOrigin(candGetter!!, walk, importedOrigin) &&
+                                ImportedMethodsMatchInterfaceSlot(candGetter!!, walkSymbol, slotGetter, slotOwnerSymbol)
+                        )
                     let setterMatches = slotSetter == nil ||
                         (
-                        IsImportedMethodIntroducedBelowOrigin(candSetter!!, walk, importedOrigin) &&
-                            ImportedTypeSymbol.IsInitOnlySetter(candSetter!!) == ImportedTypeSymbol.IsInitOnlySetter(
-                            slotSetter
-                        ) &&
-                            ImportedMethodsMatchInterfaceSlot(candSetter!!, walkSymbol, slotSetter, slotOwnerSymbol)
-                    )
+                            IsImportedMethodIntroducedBelowOrigin(candSetter!!, walk, importedOrigin) &&
+                                ImportedTypeSymbol.IsInitOnlySetter(
+                                    candSetter!!
+                                ) == ImportedTypeSymbol.IsInitOnlySetter(slotSetter) &&
+                                ImportedMethodsMatchInterfaceSlot(candSetter!!, walkSymbol, slotSetter, slotOwnerSymbol)
+                        )
                     if getterMatches && setterMatches {
                         importedImpl = candidate
                         importedDeclaringType = walkSymbol
@@ -8080,8 +8110,9 @@ internal partial class DeclarationBinder {
                     if !candidate.HasExplicitInterfaceClause &&
                         candidate.Name == clrEvent.Name &&
                         (
-                        object.ReferenceEquals(current, structSymbol) || candidate.Accessibility == Accessibility.Public
-                    ) &&
+                            object.ReferenceEquals(current, structSymbol) ||
+                                candidate.Accessibility == Accessibility.Public
+                        ) &&
                         IsOverrideIntroducedBelowOrigin(candidate, structSymbol, sourceOrigin, importedOrigin) &&
                         ConformanceSignaturesEquivalent(slotType, candidateType) {
                         return false
@@ -8111,14 +8142,14 @@ internal partial class DeclarationBinder {
                     }
                     let addMatches = slotAdd == nil ||
                         (
-                        IsImportedMethodIntroducedBelowOrigin(candAdd!!, walk, importedOrigin) &&
-                            ImportedMethodsMatchInterfaceSlot(candAdd!!, walkSymbol, slotAdd, slotOwnerSymbol)
-                    )
+                            IsImportedMethodIntroducedBelowOrigin(candAdd!!, walk, importedOrigin) &&
+                                ImportedMethodsMatchInterfaceSlot(candAdd!!, walkSymbol, slotAdd, slotOwnerSymbol)
+                        )
                     let removeMatches = slotRemove == nil ||
                         (
-                        IsImportedMethodIntroducedBelowOrigin(candRemove!!, walk, importedOrigin) &&
-                            ImportedMethodsMatchInterfaceSlot(candRemove!!, walkSymbol, slotRemove, slotOwnerSymbol)
-                    )
+                            IsImportedMethodIntroducedBelowOrigin(candRemove!!, walk, importedOrigin) &&
+                                ImportedMethodsMatchInterfaceSlot(candRemove!!, walkSymbol, slotRemove, slotOwnerSymbol)
+                        )
                     if addMatches && removeMatches {
                         importedImpl = candidate
                         importedDeclaringType = walkSymbol
@@ -8144,14 +8175,15 @@ internal partial class DeclarationBinder {
                         candidate.ReturnRefKind == slotProp.ReturnRefKind &&
                         MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) &&
                         (
-                        object.ReferenceEquals(current, structSymbol) || candidate.Accessibility == Accessibility.Public
-                    ) &&
+                            object.ReferenceEquals(current, structSymbol) ||
+                                candidate.Accessibility == Accessibility.Public
+                        ) &&
                         IsInterfacePropertyTypeCompatible(
-                        candidate.Type,
-                        slotProp.Type,
-                        slotProp.HasSetter,
-                        typeParameterMap
-                    ) {
+                            candidate.Type,
+                            slotProp.Type,
+                            slotProp.HasSetter,
+                            typeParameterMap
+                        ) {
                         implementation = candidate
                         declaringType = current
                         return true
@@ -8204,9 +8236,9 @@ internal partial class DeclarationBinder {
                 for candidate in current.GetStaticMethods(slot.Name) {
                     if !MemberLookup.IsImplicitInterfaceImplementationCandidate(candidate) ||
                         (
-                        !object.ReferenceEquals(current, structSymbol) &&
-                            candidate.Accessibility != Accessibility.Public
-                    ) {
+                            !object.ReferenceEquals(current, structSymbol) &&
+                                candidate.Accessibility != Accessibility.Public
+                        ) {
                         continue
                     }
                     hasStaticNameMatch = true
@@ -8263,8 +8295,9 @@ internal partial class DeclarationBinder {
                         candidate
                     ) &&
                         (
-                        object.ReferenceEquals(current, structSymbol) || candidate.Accessibility == Accessibility.Public
-                    ) &&
+                            object.ReferenceEquals(current, structSymbol) ||
+                                candidate.Accessibility == Accessibility.Public
+                        ) &&
                         MemberLookup.PropertyMatchesClrInterfaceSignature(candidate, slotOwnerSymbol, slotProperty) {
                         implementation = candidate
                         declaringType = current
@@ -8303,11 +8336,11 @@ internal partial class DeclarationBinder {
                         slotAdd
                     ) ||
                         ExplicitClrSlotMatches(
-                        explicitCandidate.ExplicitInterfaceSlotContainingType,
-                        slotOwnerSymbol,
-                        explicitCandidate.ExplicitInterfaceRemoveSlot,
-                        slotRemove
-                    ) {
+                            explicitCandidate.ExplicitInterfaceSlotContainingType,
+                            slotOwnerSymbol,
+                            explicitCandidate.ExplicitInterfaceRemoveSlot,
+                            slotRemove
+                        ) {
                         implementation = explicitCandidate
                         declaringType = structSymbol
                         return true
@@ -8321,12 +8354,13 @@ internal partial class DeclarationBinder {
                         candidate
                     ) &&
                         (
-                        object.ReferenceEquals(current, structSymbol) || candidate.Accessibility == Accessibility.Public
-                    ) &&
+                            object.ReferenceEquals(current, structSymbol) ||
+                                candidate.Accessibility == Accessibility.Public
+                        ) &&
                         ConformanceSignaturesEquivalent(
-                        slotType,
-                        DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
-                    ) {
+                            slotType,
+                            DeclarationBinderHandleQueries.SubstituteTypeForStructOwner(current, candidate.Type)
+                        ) {
                         implementation = candidate
                         declaringType = current
                         return true
@@ -8536,11 +8570,11 @@ internal partial class DeclarationBinder {
             slotGetter
         ) ||
             ExplicitClrSlotMatches(
-            property.ExplicitInterfaceSlotContainingType,
-            slotOwner,
-            property.ExplicitInterfaceSetterSlot,
-            slotSetter
-        )
+                property.ExplicitInterfaceSlotContainingType,
+                slotOwner,
+                property.ExplicitInterfaceSetterSlot,
+                slotSetter
+            )
 
         private func ExplicitClrSlotMatches(
             implementationOwner TypeSymbol?,
@@ -8663,32 +8697,36 @@ internal partial class DeclarationBinder {
                     for property in type.Properties {
                         if !object.ReferenceEquals(type, structSymbol) &&
                             (
-                            property.Accessibility != Accessibility.Public ||
-                                (
-                                clrProperty.GetMethod?.IsAbstract == true &&
-                                    property.HasGetter &&
-                                    property.GetterAccessibility != Accessibility.Public
-                            ) ||
-                                (
-                                clrProperty.SetMethod?.IsAbstract == true &&
-                                    property.HasSetter &&
-                                    property.SetterAccessibility != Accessibility.Public
-                            )
-                        ) {
+                                property.Accessibility != Accessibility.Public ||
+                                    (
+                                        clrProperty.GetMethod?.IsAbstract == true &&
+                                            property.HasGetter &&
+                                            property.GetterAccessibility != Accessibility.Public
+                                    ) ||
+                                    (
+                                        clrProperty.SetMethod?.IsAbstract == true &&
+                                            property.HasSetter &&
+                                            property.SetterAccessibility != Accessibility.Public
+                                    )
+                            ) {
                             continue
                         }
                         if MemberLookup.IsImplicitInterfaceImplementationCandidate(property) &&
                             (
-                            if symbolicArgs.IsDefaultOrEmpty {
-                                MemberLookup.PropertyMatchesClrInterfaceSignature(property, interfaceType, clrProperty)
-                            } else {
-                                MemberLookup.PropertyMatchesSymbolicClrInterfaceSignature(
-                                    property,
-                                    clrProperty,
-                                    symbolicArgs
-                                )
-                            }
-                        ) {
+                                if symbolicArgs.IsDefaultOrEmpty {
+                                    MemberLookup.PropertyMatchesClrInterfaceSignature(
+                                        property,
+                                        interfaceType,
+                                        clrProperty
+                                    )
+                                } else {
+                                    MemberLookup.PropertyMatchesSymbolicClrInterfaceSignature(
+                                        property,
+                                        clrProperty,
+                                        symbolicArgs
+                                    )
+                                }
+                            ) {
                             implementation = property
                             break
                         }
@@ -8877,12 +8915,12 @@ internal partial class DeclarationBinder {
                         out offendingLocation
                     ) ||
                         TryFindInstanceMemberReference(
-                        forEllipsis.UpperBound,
-                        forbiddenNames,
-                        shadowedNames,
-                        out offendingName,
-                        out offendingLocation
-                    ) {
+                            forEllipsis.UpperBound,
+                            forbiddenNames,
+                            shadowedNames,
+                            out offendingName,
+                            out offendingLocation
+                        ) {
                         return true
                     }
                     return TryFindInstanceMemberReference(
@@ -8937,12 +8975,12 @@ internal partial class DeclarationBinder {
                     }
                     return ifLet.ElseClause != nil &&
                         TryFindInstanceMemberReference(
-                        ifLet.ElseClause,
-                        forbiddenNames,
-                        shadowedNames,
-                        out offendingName,
-                        out offendingLocation
-                    )
+                            ifLet.ElseClause,
+                            forbiddenNames,
+                            shadowedNames,
+                            out offendingName,
+                            out offendingLocation
+                        )
                 }
                 case whileLet is WhileLetStatementSyntax {
                     let whileLetNames = List[string]()

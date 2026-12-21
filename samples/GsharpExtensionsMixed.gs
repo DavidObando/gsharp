@@ -41,10 +41,10 @@ let firstHeavyTrio = geom
     .Take(8)
     .Windowed(3)
     .Where(
-    func (w IList[int32]) bool {
-        return sumOf(w) > 50
-    }
-)
+        func (w IList[int32]) bool {
+            return sumOf(w) > 50
+        }
+    )
     .FirstOrNil()
 
 let heavySumText = firstHeavyTrio.Map(
@@ -84,15 +84,15 @@ let streamed = Sequences
     .Range(0, 10)
     .Indexed()
     .Where(
-    func (p(int32, int32)) bool {
-        return p.Item2 % 2 == 1
-    }
-)
+        func (p(int32, int32)) bool {
+            return p.Item2 % 2 == 1
+        }
+    )
     .Select(
-    func (p(int32, int32)) int32 {
-        return p.Item2
-    }
-)
+        func (p(int32, int32)) int32 {
+            return p.Item2
+        }
+    )
 
 for delta in streamed.Pairwise() {
     Console.WriteLine(delta.Item1.ToString() + "->" + delta.Item2.ToString())

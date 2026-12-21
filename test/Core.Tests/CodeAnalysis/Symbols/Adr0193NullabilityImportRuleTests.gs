@@ -322,9 +322,9 @@ func Take(b Box[string?]) {
         Assert.True(resolver.TryResolveType("System.Linq.Enumerable", out var enumerable))
         Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var listDefinition))
         let listOfString = listDefinition.MakeGenericType(typeof(string))
-        let open_ = enumerable.GetMethods().Single(
-            (m MethodInfo) -> m.Name == "FirstOrDefault" && m.GetParameters().Length == 1
-        )
+        let open_ = enumerable
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == "FirstOrDefault" && m.GetParameters().Length == 1)
         let closed = open_.MakeGenericMethod(listOfString)
         let projected = ClrNullability.GetReturnTypeSymbol(closed)
         let merged = NullableFlagsBuilder.MergeDeclarationNullability(
@@ -349,9 +349,9 @@ func Take(b Box[string?]) {
         using let scope_ = NullabilityOptions.Enter(NullabilityMode.PlatformTypes)
         using let resolver = ReferenceResolver.Default()
         Assert.True(resolver.TryResolveType("System.Linq.Enumerable", out var enumerable))
-        let open_ = enumerable.GetMethods().Single(
-            (m MethodInfo) -> m.Name == "FirstOrDefault" && m.GetParameters().Length == 1
-        )
+        let open_ = enumerable
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == "FirstOrDefault" && m.GetParameters().Length == 1)
         let flags = ClrNullability.ReadNullableFlags(open_.ReturnParameter, open_)
         Assert.Equal(ClrNullabilityState.Annotated, ClrNullability.ClassifyPosition(flags, 0))
         let unconstrained = TypeParameter()
@@ -545,9 +545,9 @@ public class Concrete<A, B, C> where A : Animal where B : A where C : B { }`)},
         using let resolver = ReferenceResolver.WithReferences(Directory.EnumerateFiles(refDirectory, "*.dll"))
         Assert.True(resolver.TryResolveType("System.Tuple", out var tupleStatic))
         Assert.True(resolver.TryResolveType("System.String", out var stringType))
-        let openCreate = tupleStatic.GetMethods().Single(
-            (m MethodInfo) -> m.Name == "Create" && m.GetGenericArguments().Length == 2
-        )
+        let openCreate = tupleStatic
+            .GetMethods()
+            .Single((m MethodInfo) -> m.Name == "Create" && m.GetGenericArguments().Length == 2)
         let closedCreate = openCreate.MakeGenericMethod(stringType, stringType)
         let directReturn = ClrNullability.GetReturnTypeSymbol(closedCreate)
         Assert.Equal(ReferenceNullabilityKind.Platform, directReturn.ReferenceNullability)

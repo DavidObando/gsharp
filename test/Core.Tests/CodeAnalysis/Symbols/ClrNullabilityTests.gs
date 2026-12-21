@@ -41,7 +41,8 @@ open class ClrNullabilityTests {
     func ReferenceTypeAnnotation_SurfacesAsNullable() {
         // Sample.AnnotatedReturn is annotated `string?` so the binder should
         // see NullableTypeSymbol(String).
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("AnnotatedReturn")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         let nullable = Assert.IsType[NullableTypeSymbol](sym)
@@ -50,7 +51,8 @@ open class ClrNullabilityTests {
 
     @Fact
     func ReferenceTypeNonNullAnnotation_StaysFlat() {
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("NonNullReturn")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         Assert.Same(TypeSymbol.String, sym)
@@ -66,7 +68,8 @@ open class ClrNullabilityTests {
         //   [0] = 1 → Dictionary itself is non-null
         //   [1] = 1 → string key is non-null
         //   [2] = 2 → string? value is nullable
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetDictionary")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         // Top level: Dictionary is non-nullable → NullabilityAnnotatedTypeSymbol (not NullableTypeSymbol)
@@ -84,7 +87,8 @@ open class ClrNullabilityTests {
 
     @Fact
     func Dictionary_ValueAnnotatedNullable_GetTypeArgumentSymbolForClrType_Works() {
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetDictionary")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         let annotated = Assert.IsType[NullabilityAnnotatedTypeSymbol](sym)
@@ -101,7 +105,8 @@ open class ClrNullabilityTests {
         // NullableAttribute byte array: {1, 2}
         //   [0] = 1 → List is non-null
         //   [1] = 2 → string? element is nullable
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetList")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         let annotated = Assert.IsType[NullabilityAnnotatedTypeSymbol](sym)
@@ -114,7 +119,8 @@ open class ClrNullabilityTests {
 
     @Fact
     func List_ElementAnnotatedNullable_GetTypeArgumentSymbolForClrType_Works() {
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetList")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         let annotated = Assert.IsType[NullabilityAnnotatedTypeSymbol](sym)
@@ -125,7 +131,8 @@ open class ClrNullabilityTests {
 
     @Fact
     func List_ElementAnnotatedNullable_OpenIndexerParameterMapsByPosition() {
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetList")
         let sym = ClrNullability.GetReturnTypeSymbol(method!!)
         let annotated = Assert.IsType[NullabilityAnnotatedTypeSymbol](sym)
@@ -140,7 +147,8 @@ open class ClrNullabilityTests {
     @InlineData("GetNonNullSurface", false)
     func ImportedGenericReceiver_ProjectsArgumentNullabilityAcrossMembers(factoryName string, expectedNullable bool) {
         let factory = Assert.IsAssignableFrom[MethodInfo](
-            NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+            NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
                 .GetMethod(factoryName)
         )
         let receiver = ClrNullability.GetReturnTypeSymbol(factory)
@@ -156,7 +164,8 @@ open class ClrNullabilityTests {
         AssertStringNullability(MemberLookup.GetClrMethodReturnTypeSymbol(receiver, get), expectedNullable)
         AssertStringNullability(MemberLookup.GetClrMethodParameterTypeSymbol(receiver, set, 0), expectedNullable)
         AssertStringNullability(
-            Assert.IsType[ByRefTypeSymbol](MemberLookup.GetClrMethodParameterTypeSymbol(receiver, tryGet, 0))
+            Assert
+                .IsType[ByRefTypeSymbol](MemberLookup.GetClrMethodParameterTypeSymbol(receiver, tryGet, 0))
                 .PointeeType,
             expectedNullable
         )
@@ -169,7 +178,8 @@ open class ClrNullabilityTests {
     @InlineData("GetNonNullSurface", false)
     func ImportedGenericReceiver_ProjectsNestedMemberArgumentNullability(factoryName string, expectedNullable bool) {
         let factory = Assert.IsAssignableFrom[MethodInfo](
-            NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+            NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
                 .GetMethod(factoryName)
         )
         let receiver = ClrNullability.GetReturnTypeSymbol(factory)
@@ -199,7 +209,8 @@ open class ClrNullabilityTests {
         //   [0] = 1 → Func is non-null
         //   [1] = 2 → string? first arg is nullable
         // (int is a value type — contributes no byte)
-        let method = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let method = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("AcceptFunc")
         let parameter = method!!.GetParameters()[0]
         let sym = ClrNullability.GetParameterTypeSymbol(parameter)
@@ -254,9 +265,8 @@ open class ClrNullabilityTests {
 
     @Fact
     func NullableGenericValueArgument_DoesNotShiftFollowingSibling() {
-        let clrType = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+PairContainer`2"
-        )
+        let clrType = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+PairContainer`2")
             .MakeGenericType(typeof(KeyValuePair[string, object]?), typeof(string))
         let flags = ImmutableArray.Create[uint8](uint8(1), uint8(0), uint8(2), uint8(1), uint8(1))
         Assert.Equal(5, ClrNullability.CountNullabilityBytes(clrType))
@@ -314,7 +324,8 @@ public static class Sample
             HasValueTypeConstraint = true
         }
         let pair = ImportedTypeSymbol.GetConstructed(
-            NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+PairContainer`2")
+            NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+PairContainer`2")
                 .MakeGenericType(typeof(int32), typeof(string)),
             NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+PairContainer`2"
@@ -322,9 +333,8 @@ public static class Sample
             ImmutableArray.Create[TypeSymbol](parameter, NullableTypeSymbol.Get(TypeSymbol.String))
         )
         let value = ImportedTypeSymbol.GetConstructed(
-            NativeMetadataFixtures.GetType(
-                "GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+ValueContainer`1"
-            )
+            NativeMetadataFixtures
+                .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+ValueContainer`1")
                 .MakeGenericType(typeof(int32)),
             NativeMetadataFixtures.GetType(
                 "GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+ValueContainer`1"
@@ -337,9 +347,8 @@ public static class Sample
 
     @Fact
     func RectangularArray_NullableElementAndOuterAnnotations_RoundTrip() {
-        let nonNullMethod = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample"
-        )
+        let nonNullMethod = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetNullableElementGrid")
         // The embedded native Sample contract declares this method.
         let nonNullSymbol = Assert.IsType[RectangularArrayTypeSymbol](
@@ -348,9 +357,8 @@ public static class Sample
         Assert.Equal(2, nonNullSymbol.Rank)
         var nullableElement = Assert.IsType[NullableTypeSymbol](nonNullSymbol.ElementType)
         Assert.Same(TypeSymbol.String, nullableElement.UnderlyingType)
-        let nullableMethod = NativeMetadataFixtures.GetType(
-            "GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample"
-        )
+        let nullableMethod = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetMethod("GetNullableGrid")
         // The embedded native Sample contract declares this method.
         let nullableOuter = Assert.IsType[NullableTypeSymbol](ClrNullability.GetReturnTypeSymbol(nullableMethod!!))
@@ -461,9 +469,10 @@ public static class Sample
         Assert.IsType[PlatformTypeSymbol](obliviousList)
         Assert.Same(
             TypeSymbol.String,
-            Assert.IsType[PlatformTypeSymbol](
-                ClrNullability.SymbolFromFlagsOffset(typeof(string), ImmutableArray[uint8].Empty, 0)
-            )
+            Assert
+                .IsType[PlatformTypeSymbol](
+                    ClrNullability.SymbolFromFlagsOffset(typeof(string), ImmutableArray[uint8].Empty, 0)
+                )
                 .UnderlyingType
         )
         let platformArray = Assert.IsType[PlatformTypeSymbol](
@@ -472,7 +481,8 @@ public static class Sample
         let annotatedArray = Assert.IsType[NullabilityAnnotatedTypeSymbol](platformArray.UnderlyingType)
         Assert.Same(
             TypeSymbol.String,
-            Assert.IsType[PlatformTypeSymbol](annotatedArray.GetTypeArgumentSymbolForClrType(typeof(string)))
+            Assert
+                .IsType[PlatformTypeSymbol](annotatedArray.GetTypeArgumentSymbolForClrType(typeof(string)))
                 .UnderlyingType
         )
         // An EXPLICIT scalar `2` still means nullable in either mode — the
@@ -684,16 +694,16 @@ public static class Sample
 
     @Fact
     func FlattenedLongTuples_EmitEveryPhysicalRestPlaceholder() {
-        let AssertTuple = func (arity int32, expected[]uint8) {
+        let AssertTuple = func (arity int32, expected []uint8) {
             let elements = Enumerable
                 .Range(0, arity)
                 .Select(
-                (index int32) -> if index == 0 || index == 7 || index == arity - 1 {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
-                } else {
-                    TypeSymbol.String
-                }
-            )
+                    (index int32) -> if index == 0 || index == 7 || index == arity - 1 {
+                        cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+                    } else {
+                        TypeSymbol.String
+                    }
+                )
                 .ToImmutableArray()
             let tuple = TupleTypeSymbol.Get(elements)
             let clrType = Assert.IsAssignableFrom[Type](
@@ -721,7 +731,8 @@ public static class Sample
         // Issue #1701 crack 1: a ref-returning indexer element must keep the
         // declaring property's `[NullableAttribute]` metadata instead of
         // erasing via a raw `TypeSymbol.FromClrType`.
-        let prop = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let prop = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetProperty("AnnotatedProperty")
         let sym = ClrNullability.GetPropertyElementTypeSymbol(prop!!, typeof(string))
         let nullable = Assert.IsType[NullableTypeSymbol](sym)
@@ -730,7 +741,8 @@ public static class Sample
 
     @Fact
     func GetPropertyElementTypeSymbol_NonNullProperty_StaysFlat() {
-        let prop = NativeMetadataFixtures.GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
+        let prop = NativeMetadataFixtures
+            .GetType("GSharp.Core.Tests.CodeAnalysis.Symbols.ClrNullabilityTests+Sample")
             .GetProperty("NonNullProperty")
         let sym = ClrNullability.GetPropertyElementTypeSymbol(prop!!, typeof(string))
         Assert.Same(TypeSymbol.String, sym)

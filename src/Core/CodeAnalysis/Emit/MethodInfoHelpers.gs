@@ -116,9 +116,9 @@ internal shared class MethodInfoHelpers {
                                     if !m.HasExplicitInterfaceClause &&
                                         !m.IsStatic &&
                                         (
-                                        object.ReferenceEquals(candidate, implementer) ||
-                                            m.Accessibility == Accessibility.Public
-                                    ) {
+                                            object.ReferenceEquals(candidate, implementer) ||
+                                                m.Accessibility == Accessibility.Public
+                                        ) {
                                         let effective = DeclarationBinder.SubstituteInstanceMethodForOwner(candidate, m)
                                         if SourceMethodMatchesMetadataSlot(
                                             ownerSet,
@@ -156,18 +156,18 @@ internal shared class MethodInfoHelpers {
                                     if !p.HasExplicitInterfaceClause &&
                                         !p.IsStatic &&
                                         (
-                                        object.ReferenceEquals(candidate, implementer) ||
-                                            p.Accessibility == Accessibility.Public
-                                    ) &&
+                                            object.ReferenceEquals(candidate, implementer) ||
+                                                p.Accessibility == Accessibility.Public
+                                        ) &&
                                         SourcePropertyMatchesMetadataSlot(
-                                        ownerSet,
-                                        p,
-                                        mdProp,
-                                        entry,
-                                        isStatic: false,
-                                        matchName: mdProp.Name,
-                                        context: nil
-                                    ) {
+                                            ownerSet,
+                                            p,
+                                            mdProp,
+                                            entry,
+                                            isStatic: false,
+                                            matchName: mdProp.Name,
+                                            context: nil
+                                        ) {
                                         AddProperty(p, hasGetter, hasSetter)
                                         found = true
                                         break
@@ -291,11 +291,11 @@ internal shared class MethodInfoHelpers {
                 )
             ) &&
                 (
-                property.HasExplicitInterfaceClause || MemberDefEmitter.PropertyImplicitlyImplementsInterface(
-                    receiverStruct,
-                    property
-                )
-            ) {
+                    property.HasExplicitInterfaceClause || MemberDefEmitter.PropertyImplicitlyImplementsInterface(
+                        receiverStruct,
+                        property
+                    )
+                ) {
                 return true
             }
         }
@@ -308,8 +308,11 @@ internal shared class MethodInfoHelpers {
                     object.ReferenceEquals(ev.RaiseMethodSymbol, function)
             ) &&
                 (
-                ev.HasExplicitInterfaceClause || MemberDefEmitter.EventImplicitlyImplementsInterface(receiverStruct, ev)
-            ) {
+                    ev.HasExplicitInterfaceClause || MemberDefEmitter.EventImplicitlyImplementsInterface(
+                        receiverStruct,
+                        ev
+                    )
+                ) {
                 return true
             }
         }
@@ -581,11 +584,11 @@ internal shared class MethodInfoHelpers {
                 (!interfaceMethod.IsAsyncOrSuspending && object.ReferenceEquals(interfaceMethod.Type, TypeSymbol.Void))
             let implementationIsEffectivelyVoid = implementationMethod.IsAsyncVoid ||
                 (
-                !implementationMethod.IsAsyncOrSuspending && object.ReferenceEquals(
-                    implementationMethod.Type,
-                    TypeSymbol.Void
+                    !implementationMethod.IsAsyncOrSuspending && object.ReferenceEquals(
+                        implementationMethod.Type,
+                        TypeSymbol.Void
+                    )
                 )
-            )
             return interfaceIsEffectivelyVoid && implementationIsEffectivelyVoid
         }
         if interfaceMethod.IsAsyncOrSuspending == implementationMethod.IsAsyncOrSuspending {

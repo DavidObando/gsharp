@@ -267,24 +267,30 @@ internal shared class ClrOperatorResolution {
                 (allowExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(targetType)) &&
                 !TypeSymbol.IsByRefLike(sourceType) && !TypeSymbol.IsByRefLike(targetType) &&
                 CallBindingHandleQueries.TryGetUnwrappedReflectionType(
-                sourceUnderlying,
-                references,
-                out var sourceUnderlyingClr,
-                allowSymbolicErasure: true
-            ) &&
+                    sourceUnderlying,
+                    references,
+                    out var sourceUnderlyingClr,
+                    allowSymbolicErasure: true
+                ) &&
                 (
-                TryResolveConversion(sourceUnderlyingClr, effectiveTarget, allowExplicit, out method, out isExplicit) ||
-                    TryResolveConversion(sourceUnderlyingClr, rawTarget, allowExplicit, out method, out isExplicit)
-            )
+                    TryResolveConversion(
+                        sourceUnderlyingClr,
+                        effectiveTarget,
+                        allowExplicit,
+                        out method,
+                        out isExplicit
+                    ) ||
+                        TryResolveConversion(sourceUnderlyingClr, rawTarget, allowExplicit, out method, out isExplicit)
+                )
         }
         if !resolved ||
             (
-            sourceType != nil && targetType != nil && !MethodBodyEmitter.HasMatchingSymbolicConversionOwner(
-                method!!,
-                sourceType,
-                targetType
-            )
-        ) {
+                sourceType != nil && targetType != nil && !MethodBodyEmitter.HasMatchingSymbolicConversionOwner(
+                    method!!,
+                    sourceType,
+                    targetType
+                )
+            ) {
             method = nil
             isExplicit = false
             return false
@@ -305,16 +311,16 @@ internal shared class ClrOperatorResolution {
         if sourceUnderlying == nil && NullableLifting.TryMakeNullableClrType(sourceType) is {} nullableSource {
             return TryResolveConversion(nullableSource, targetType, allowExplicit: false, out _, out _) ||
                 (
-                targetUnderlying != nil &&
-                    TryResolveConversion(nullableSource, targetUnderlying, allowExplicit: false, out _, out _)
-            )
+                    targetUnderlying != nil &&
+                        TryResolveConversion(nullableSource, targetUnderlying, allowExplicit: false, out _, out _)
+                )
         }
         return sourceUnderlying != nil &&
             targetUnderlying != nil &&
             (
-            TryResolveConversion(sourceUnderlying, targetType, allowExplicit: false, out _, out _) ||
-                TryResolveConversion(sourceUnderlying, targetUnderlying, allowExplicit: false, out _, out _)
-        )
+                TryResolveConversion(sourceUnderlying, targetType, allowExplicit: false, out _, out _) ||
+                    TryResolveConversion(sourceUnderlying, targetUnderlying, allowExplicit: false, out _, out _)
+            )
     }
 
     internal func CollectOperators(type Type?, name string, sink List[MethodInfo]) {
@@ -322,7 +328,7 @@ internal shared class ClrOperatorResolution {
             return
         }
         for var t Type? = type; t != nil; t = SafeBaseType(t!!) {
-            var candidates[]MethodInfo
+            var candidates []MethodInfo
             try {
                 candidates = t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
             } catch {
@@ -461,7 +467,7 @@ internal shared class ClrOperatorResolution {
         if declaring == nil || ClrTypeUtilities.IsTypeBuilderInstantiation(declaring) {
             return false
         }
-        var candidates[]MethodInfo
+        var candidates []MethodInfo
         try {
             candidates = declaring.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
         } catch {

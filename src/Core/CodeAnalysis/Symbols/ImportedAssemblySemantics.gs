@@ -167,9 +167,9 @@ internal shared class ImportedAssemblySemantics {
             cast[MemberInfo](field)
         } else {
             // Primary storage must not use a property lookup that walks base types.
-            ClrTypeUtilities.SafeGetProperties(type, flags).FirstOrDefault(
-                (candidate PropertyInfo) -> candidate.Name == name
-            )
+            ClrTypeUtilities
+                .SafeGetProperties(type, flags)
+                .FirstOrDefault((candidate PropertyInfo) -> candidate.Name == name)
         }
     }
 
@@ -194,9 +194,10 @@ internal shared class ImportedAssemblySemantics {
                     break
                 }
             }
-            if allNamesMatch && ClrNullability.GetSignatureType(parameters[index]).Equals(
-                GetPositionalValueSignatureType(inheritedProp)
-            ) {
+            if allNamesMatch &&
+                ClrNullability
+                    .GetSignatureType(parameters[index])
+                    .Equals(GetPositionalValueSignatureType(inheritedProp)) {
                 return parameters[index]
             }
         }
@@ -279,9 +280,11 @@ internal shared class ImportedAssemblySemantics {
             if ClrTypeUtilities.SafeGetFields(baseType, flags).Any((candidate FieldInfo) -> candidate.Name == name) {
                 return nil
             }
-            let prop = ClrTypeUtilities.SafeGetProperties(baseType, flags).FirstOrDefault(
-                (candidate PropertyInfo) -> candidate.Name == name && candidate.GetIndexParameters().Length == 0
-            )
+            let prop = ClrTypeUtilities
+                .SafeGetProperties(baseType, flags)
+                .FirstOrDefault(
+                    (candidate PropertyInfo) -> candidate.Name == name && candidate.GetIndexParameters().Length == 0
+                )
             if prop != nil {
                 return prop
             }
@@ -427,8 +430,8 @@ internal shared class ImportedAssemblySemantics {
             }
             var hasClone = false
             for method in ClrTypeUtilities.SafeGetMethods(type, BindingFlags.Public | BindingFlags.Instance) {
-                if string.Equals(method.Name, "<Clone>$$", StringComparison.Ordinal) && method.GetParameters()
-                    .Length == 0 &&
+                if string.Equals(method.Name, "<Clone>$$", StringComparison.Ordinal) &&
+                    method.GetParameters().Length == 0 &&
                     ClrTypeUtilities.IsAssignableByName(type, method.ReturnType) {
                     hasClone = true
                     break
@@ -506,8 +509,8 @@ internal shared class ImportedAssemblySemantics {
             } else {
                 Type.EmptyTypes
             }
-            if interfaceType.IsGenericType && interfaceType.GetGenericTypeDefinition()
-                .FullName == "System.IEquatable`1" &&
+            if interfaceType.IsGenericType &&
+                interfaceType.GetGenericTypeDefinition().FullName == "System.IEquatable`1" &&
                 arguments.Length == 1 &&
                 arguments[0].FullName == type.FullName {
                 implementsSelfEquatable = true
@@ -873,10 +876,10 @@ internal shared class ImportedAssemblySemantics {
                     (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
                     method.Signature.Parameters.IsEmpty &&
                     MetadataAssignability.IsAssignableTo(
-                    type.Module.Set,
-                    type,
-                    MetadataModifiers.Strip(method.Signature.ReturnType)
-                ) {
+                        type.Module.Set,
+                        type,
+                        MetadataModifiers.Strip(method.Signature.ReturnType)
+                    ) {
                     hasClone = true
                     break
                 }
@@ -979,28 +982,26 @@ internal shared class ImportedAssemblySemantics {
                 sig.Parameters.IsEmpty &&
                 MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sig.ReturnType) is {} ret &&
                 (
-                object.ReferenceEquals(ret, TypeSymbol.String) ||
-                    (
-                    ret is MetadataTypeSymbol retMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                        retMeta,
-                        "System.String"
-                    )
-                )
-            ) {
+                    object.ReferenceEquals(ret, TypeSymbol.String) ||
+                        (
+                            ret is MetadataTypeSymbol retMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
+                                retMeta,
+                                "System.String"
+                            )
+                        )
+                ) {
                 hasToString = true
             } else if method.Name == "GetHashCode" &&
                 !isStatic &&
                 sig.Parameters.IsEmpty &&
                 MetadataTypeSymbolQueries.UnwrapModifiersAndPlatform(sig.ReturnType) is {} hashRet &&
                 (
-                object.ReferenceEquals(hashRet, TypeSymbol.Int32) ||
-                    (
-                    hashRet is MetadataTypeSymbol hashMeta && MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(
-                        hashMeta,
-                        "System.Int32"
-                    )
-                )
-            ) {
+                    object.ReferenceEquals(hashRet, TypeSymbol.Int32) ||
+                        (
+                            hashRet is MetadataTypeSymbol hashMeta &&
+                                MetadataTypeSymbolQueries.IsAuthenticatedCoreOrBclType(hashMeta, "System.Int32")
+                        )
+                ) {
                 hasGetHashCode = true
             }
         }

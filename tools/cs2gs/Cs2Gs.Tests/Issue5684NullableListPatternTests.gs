@@ -473,9 +473,9 @@ namespace Demo
             source string,
             expected string
         ) string -> Issue5626ConstantPatternNarrowingTests.AssertRunsLikeCSharp(
-            source,
-            expected,
-            rejectRedundantAssertions: true
-        )
+                source,
+                expected,
+                rejectRedundantAssertions: true
+            )
     }
 }

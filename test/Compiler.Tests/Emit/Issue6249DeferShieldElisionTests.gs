@@ -234,7 +234,7 @@ func Main() {
         }
     }
 
-    private func InvokeGsc(extraArgs[]string, excludeRuntimeValues bool) {
+    private func InvokeGsc(extraArgs []string, excludeRuntimeValues bool) {
         let args = List[string](extraArgs)
         for reference in TrustedPlatformAssemblies() {
             if excludeRuntimeValues && string.Equals(

@@ -57,16 +57,17 @@ namespace Repro
             .DescendantNodes()
             .OfType[InvocationExpressionSyntax]()
             .Single(
-            (i InvocationExpressionSyntax) -> (
-                document.SemanticModel.GetSymbolInfo(i).Symbol is IMethodSymbol and {Name: "Checksum32"}
+                (i InvocationExpressionSyntax) -> (
+                    document.SemanticModel.GetSymbolInfo(i).Symbol is IMethodSymbol and {Name: "Checksum32"}
+                )
             )
-        )
         let accountProperty = root
             .DescendantNodes()
             .OfType[IdentifierNameSyntax]()
             .First(
-            (i IdentifierNameSyntax) -> i.Identifier.Text == "AccountName" && i.Parent is PostfixUnaryExpressionSyntax
-        )
+                (i IdentifierNameSyntax) -> i.Identifier.Text == "AccountName" &&
+                    i.Parent is PostfixUnaryExpressionSyntax
+            )
         let accountMethod = Assert.IsAssignableFrom[IMethodSymbol](
             document.SemanticModel.GetSymbolInfo(accountAccess).Symbol
         )

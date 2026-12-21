@@ -14,8 +14,8 @@ import System.IO
 /// the transitive closure of SDK-bundled G# runtime assemblies it depends on so
 /// `dotnet pack` can ship them alongside the library inside the `.nupkg`.
 open class ResolveReferencedGsharpRuntimesTask : Task {
-    private var _candidates[]ITaskItem = Array.Empty[ITaskItem]()!!
-    private var _referencedRuntimes[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _candidates []ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _referencedRuntimes []ITaskItem = Array.Empty[ITaskItem]()!!
 
     /// Path to the emitted assembly (either `$(TargetPath)` for `lib/<tfm>/` or
     /// `$(TargetRefPath)` for `ref/<tfm>/`).
@@ -26,7 +26,7 @@ open class ResolveReferencedGsharpRuntimesTask : Task {
     /// `Gsharp.Extensions.dll`, `Gsharp.Runtime.Channels.dll`,
     /// `Gsharp.Runtime.Values.dll`).
     @Required
-    prop BundledRuntimeCandidates[]ITaskItem {
+    prop BundledRuntimeCandidates []ITaskItem {
         get {
             return _candidates
         }
@@ -38,7 +38,7 @@ open class ResolveReferencedGsharpRuntimesTask : Task {
     /// Transitively referenced bundled runtime assemblies in deterministic
     /// ordinal order by assembly simple name.
     @Output
-    prop ReferencedRuntimes[]ITaskItem {
+    prop ReferencedRuntimes []ITaskItem {
         get {
             return _referencedRuntimes
         }

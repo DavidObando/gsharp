@@ -278,9 +278,9 @@ func Build[T IComparable[T]](seed T) (T) -> int32 {
             "DisplayClass_TypeParameter_CarriesConstraint_EncodedAsTypeParameterNotMethod"
         )
         try {
-            let displayClass = asm.GetTypes().First(
-                (t Type) -> t.Name.Contains("closure", StringComparison.Ordinal) && t.IsGenericTypeDefinition
-            )
+            let displayClass = asm
+                .GetTypes()
+                .First((t Type) -> t.Name.Contains("closure", StringComparison.Ordinal) && t.IsGenericTypeDefinition)
             let typeParam = Assert.Single(displayClass.GetGenericArguments())
             let constraint = Assert.Single(typeParam.GetGenericParameterConstraints())
             Assert.Equal(typeof(IComparable[_]).Name, constraint.Name)

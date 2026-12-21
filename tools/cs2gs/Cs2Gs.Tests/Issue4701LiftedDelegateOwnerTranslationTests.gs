@@ -622,9 +622,9 @@ namespace Issue4701
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
         let consumer = CSharpCompilation.Create(
             "Issue4701.Import",
-            references: CSharpProjectLoader.RuntimeReferences().Append(
-                MetadataReference.CreateFromImage(image.ToArray())
-            ),
+            references: CSharpProjectLoader
+                .RuntimeReferences()
+                .Append(MetadataReference.CreateFromImage(image.ToArray())),
             options: CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithMetadataImportOptions(
                 MetadataImportOptions.All
             )
@@ -814,7 +814,7 @@ namespace Issue4701
             return (unit, native.ToArray())
         }
 
-        private func ExtensionNames()[]string -> []string{
+        private func ExtensionNames() []string -> []string{
             "M",
             "ReturnTagged",
             "ParameterTagged",
@@ -837,12 +837,12 @@ namespace Issue4701
             let declarations = assembly
                 .GetTypes()
                 .SelectMany(
-                func (type Type) IEnumerable[MethodInfo] {
-                    return type.GetMethods(
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
-                    )
-                }
-            )
+                    func (type Type) IEnumerable[MethodInfo] {
+                        return type.GetMethods(
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly
+                        )
+                    }
+                )
                 .ToArray()
             Assert.NotEmpty(declarations)
             for name in ExtensionNames() {
@@ -877,7 +877,8 @@ namespace Issue4701
             Assert.Equal(
                 callback,
                 MarkerType(
-                    Assert.Single(parameter.GetParameters(), (p ParameterInfo) -> p.Name == "extra")
+                    Assert
+                        .Single(parameter.GetParameters(), (p ParameterInfo) -> p.Name == "extra")
                         .GetCustomAttributesData()
                 )
             )
@@ -917,19 +918,22 @@ namespace Issue4701
             Assert.Equal(
                 genericCallback,
                 MarkerType(
-                    Assert.Single(declarations, (method MethodInfo) -> method.Name == "GenericTagged")
+                    Assert
+                        .Single(declarations, (method MethodInfo) -> method.Name == "GenericTagged")
                         .GetCustomAttributesData()
                 )
             )
             Assert.Equal(
                 typeof(EventHandler),
                 MarkerType(
-                    Assert.Single(declarations, (method MethodInfo) -> method.Name == "Imported")
+                    Assert
+                        .Single(declarations, (method MethodInfo) -> method.Name == "Imported")
                         .GetCustomAttributesData()
                 )
             )
             let nestedCallback = MarkerType(
-                Assert.Single(declarations, (method MethodInfo) -> method.Name == "NestedTagged")
+                Assert
+                    .Single(declarations, (method MethodInfo) -> method.Name == "NestedTagged")
                     .GetCustomAttributesData()
             )
             Assert.Equal(
@@ -958,10 +962,8 @@ namespace Issue4701
 
         private func AssertStrictIl(assembly string, extraReferences ...string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            for reference in Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            for reference in Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .Concat(extraReferences) {
                 arguments.Add("-r")
                 arguments.Add(reference)
@@ -971,11 +973,11 @@ namespace Issue4701
             Assert.True(result.ExitCode == 0, result.Output)
         }
 
-        private func AssertCompiled(unit CompilationUnit, nativeImage[]uint8, assert(Assembly) -> void) {
+        private func AssertCompiled(unit CompilationUnit, nativeImage []uint8, assert(Assembly) -> void) {
             AssertCompiled(unit, nativeImage, (assembly Assembly, _ string) -> assert(assembly))
         }
 
-        private func AssertCompiled(unit CompilationUnit, nativeImage[]uint8, assert(Assembly, string) -> void) {
+        private func AssertCompiled(unit CompilationUnit, nativeImage []uint8, assert(Assembly, string) -> void) {
             let printed = GSharpPrinter.Print(unit)
             let compiler string? = GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)
             Assert.NotNull(compiler)

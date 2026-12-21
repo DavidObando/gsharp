@@ -279,14 +279,14 @@ func Main() {
     Console.WriteLine(a.GetHashCode() == b.GetHashCode())
     Console.WriteLine(a.GetHashCode() == expected)
 }`.Replace(
-                "NINTH",
-                ninth,
-                StringComparison.Ordinal
-            ).Replace(
-                "LAST",
-                lastArgument,
-                StringComparison.Ordinal
-            ).Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
+                    "NINTH",
+                    ninth,
+                    StringComparison.Ordinal
+                ).Replace(
+                    "LAST",
+                    lastArgument,
+                    StringComparison.Ordinal
+                ).Replace("EXPECTED", expectedHash, StringComparison.Ordinal), "HashBoundary$count", true)
         IlVerifier.Verify(dll)
         let type = EmittedFixture.Load(dll).GetType("HashBoundary.Many`1", throwOnError: true)!!.MakeGenericType(
             typeof(int32)
@@ -555,7 +555,7 @@ func Main() {
             return Process.Start(start) ?? throw InvalidOperationException("Failed to start fixture.")
         }
 
-        private func ReadOutputBytes(process Process, timeoutMilliseconds int32 = 30_000)[]uint8 {
+        private func ReadOutputBytes(process Process, timeoutMilliseconds int32 = 30_000) []uint8 {
             using let output = MemoryStream()
             using let cancellation = CancellationTokenSource()
             let stdout = process.StandardOutput.BaseStream.CopyToAsync(output, cancellation.Token)
@@ -590,31 +590,32 @@ func Main() {
             return output.ToArray()
         }
 
-        private func HashSpecifications(type Type)[]int32 {
+        private func HashSpecifications(type Type) []int32 {
             let hash = type.GetMethod("GetHashCode", Type.EmptyTypes) ??
                 throw InvalidOperationException("Missing hash.")
             let instructions = IlInstructionReader.Read(hash.GetMethodBody()?.GetILAsByteArray())
             Assert.NotEmpty(instructions)
             return instructions
                 .Where(
-                (instruction IlInstruction) -> instruction.MetadataToken is int32 token &&
-                    hash.Module.ResolveMethod(token, type.GetGenericArguments(), nil)?.Name is "Add" or
-                    "Combine"
-            )
+                    (instruction IlInstruction) -> instruction.MetadataToken is int32 token &&
+                        hash.Module.ResolveMethod(token, type.GetGenericArguments(), nil)?.Name is "Add" or
+                        "Combine"
+                )
                 .Select(
-                (instruction IlInstruction) -> instruction.MetadataToken ??
-                    throw InvalidOperationException("Missing hash specification.")
-            )
+                    (instruction IlInstruction) -> instruction.MetadataToken ??
+                        throw InvalidOperationException("Missing hash specification.")
+                )
                 .ToArray()
         }
 
-        private func AssertTypedCalls(type Type, fields[]Type) {
+        private func AssertTypedCalls(type Type, fields []Type) {
             let equals = type.GetMethod("Equals", []Type{type}) ??
                 throw InvalidOperationException("Missing typed Equals.")
-            let calls = CallsWithoutBoxing(equals).Where(
-                (method MethodInfo) -> method.DeclaringType is {IsGenericType: true} owner &&
-                    owner.GetGenericTypeDefinition() == typeof(EqualityComparer[_])
-            )
+            let calls = CallsWithoutBoxing(equals)
+                .Where(
+                    (method MethodInfo) -> method.DeclaringType is {IsGenericType: true} owner &&
+                        owner.GetGenericTypeDefinition() == typeof(EqualityComparer[_])
+                )
                 .ToArray()
             Assert.Equal(fields.Length * 2, calls.Length)
             for var i = 0; i < fields.Length; i++ {
@@ -650,25 +651,25 @@ func Main() {
             }
         }
 
-        private func CallsWithoutBoxing(method MethodInfo)[]MethodInfo {
+        private func CallsWithoutBoxing(method MethodInfo) []MethodInfo {
             let instructions = IlInstructionReader.Read(method.GetMethodBody()?.GetILAsByteArray())
             Assert.NotEmpty(instructions)
             Assert.DoesNotContain(instructions, (instruction IlInstruction) -> instruction.OpCode == OpCodes.Box)
             return instructions
                 .Where(
-                (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
-                    instruction.OpCode == OpCodes.Callvirt
-            )
-                .Select(
-                (instruction IlInstruction) -> cast[MethodInfo](
-                    method.Module.ResolveMethod(
-                        instruction.MetadataToken ?? throw InvalidOperationException("Missing call token."),
-                        method.DeclaringType!!.GetGenericArguments(),
-                        method.GetGenericArguments()
-                    ) ??
-                        throw InvalidOperationException("Missing call target.")
+                    (instruction IlInstruction) -> instruction.OpCode == OpCodes.Call ||
+                        instruction.OpCode == OpCodes.Callvirt
                 )
-            )
+                .Select(
+                    (instruction IlInstruction) -> cast[MethodInfo](
+                        method.Module.ResolveMethod(
+                            instruction.MetadataToken ?? throw InvalidOperationException("Missing call token."),
+                            method.DeclaringType!!.GetGenericArguments(),
+                            method.GetGenericArguments()
+                        ) ??
+                            throw InvalidOperationException("Missing call target.")
+                    )
+                )
                 .ToArray()
         }
     }

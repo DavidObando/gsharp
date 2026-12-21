@@ -156,9 +156,11 @@ open class ChannelOpsTests {
         // member-not-found in G#; here we can only pin that the extension
         // is not defined for readers.
         Assert.Null(
-            typeof(ChannelExtensions).GetMethods().FirstOrDefault(
-                (m MethodInfo) -> m.Name == "Close" && m.GetParameters()[0].ParameterType.Name == "ChannelReader`1"
-            )
+            typeof(ChannelExtensions)
+                .GetMethods()
+                .FirstOrDefault(
+                    (m MethodInfo) -> m.Name == "Close" && m.GetParameters()[0].ParameterType.Name == "ChannelReader`1"
+                )
         )
     }
 

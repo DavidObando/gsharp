@@ -249,11 +249,11 @@ internal shared class DiagnosticDeltaCalculator {
                 for s in tree.Diagnostics {
                     if object.ReferenceEquals(s, d) ||
                         (
-                        s.Id == d.Id &&
-                            s.Message == d.Message &&
-                            s.Location.Span.Start == d.Location.Span.Start &&
-                            s.Location.Span.Length == d.Location.Span.Length
-                    ) {
+                            s.Id == d.Id &&
+                                s.Message == d.Message &&
+                                s.Location.Span.Start == d.Location.Span.Start &&
+                                s.Location.Span.Length == d.Location.Span.Length
+                        ) {
                         return true
                     }
                 }

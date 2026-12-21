@@ -33,13 +33,11 @@ open class InterpreterNestedEnumAttributeTests {
     func ActualInterpreterTheoryDeclarations_PreserveNativeNestedEnumData() {
         let root = GsharpTestProjectRunner.FindRepoRoot()!!
         let tests = Path.Combine(root, "test", "Interpreter.Tests")
-        let driverRoot = CSharpSyntaxTree.ParseText(
-            File.ReadAllText(Path.Combine(tests, "Issue3010EntryPointDriverMatrixTests.cs"))
-        )
+        let driverRoot = CSharpSyntaxTree
+            .ParseText(File.ReadAllText(Path.Combine(tests, "Issue3010EntryPointDriverMatrixTests.cs")))
             .GetRoot()
-        let theoryRoot = CSharpSyntaxTree.ParseText(
-            File.ReadAllText(Path.Combine(tests, "Issue2988DeinitInterpreterTests.cs"))
-        )
+        let theoryRoot = CSharpSyntaxTree
+            .ParseText(File.ReadAllText(Path.Combine(tests, "Issue2988DeinitInterpreterTests.cs")))
             .GetRoot()
         let driverClass = driverRoot.DescendantNodes().OfType[ClassDeclarationSyntax]().Single()
         let driver = driverClass.Members.OfType[EnumDeclarationSyntax]().Single()
@@ -48,30 +46,34 @@ open class InterpreterNestedEnumAttributeTests {
             .Members
             .OfType[MethodDeclarationSyntax]()
             .Single(
-            (method MethodDeclarationSyntax) -> method.Identifier.ValueText == "InheritedDeinitializersRunOnEveryDriver"
-        )
+                (method MethodDeclarationSyntax) -> method
+                    .Identifier
+                    .ValueText == "InheritedDeinitializersRunOnEveryDriver"
+            )
         Assert.Equal(
             3,
             theory
                 .AttributeLists
                 .SelectMany(
-                func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
-                    return list.Attributes
-                }
-            )
+                    func (list AttributeListSyntax) IEnumerable[AttributeSyntax] {
+                        return list.Attributes
+                    }
+                )
                 .Count((attribute AttributeSyntax) -> attribute.Name.ToString() == "InlineData")
         )
         // The real declarations/attributes are unchanged; the finalizer-running
         // body is omitted because this guard exercises metadata discovery only.
         let source = "using Xunit; namespace GSharp.Interpreter.Tests;\n" +
             driverClass
-            .WithAttributeLists(default(SyntaxList[AttributeListSyntax]))
-            .WithMembers(SyntaxFactory.SingletonList[MemberDeclarationSyntax](driver))
-            .ToFullString() +
+                .WithAttributeLists(default(SyntaxList[AttributeListSyntax]))
+                .WithMembers(SyntaxFactory.SingletonList[MemberDeclarationSyntax](driver))
+                .ToFullString() +
             theoryClass
-            .WithAttributeLists(default(SyntaxList[AttributeListSyntax]))
-            .WithMembers(SyntaxFactory.SingletonList[MemberDeclarationSyntax](theory.WithBody(SyntaxFactory.Block())))
-            .ToFullString() +
+                .WithAttributeLists(default(SyntaxList[AttributeListSyntax]))
+                .WithMembers(
+                    SyntaxFactory.SingletonList[MemberDeclarationSyntax](theory.WithBody(SyntaxFactory.Block()))
+                )
+                .ToFullString() +
             `
 public enum Driver { Decoy = 91 }
 `

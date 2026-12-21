@@ -43,17 +43,17 @@ public static class P {
                 compiled ProcessRunResult
             ) -> {
                 Assert.True(
-                    printed.Contains("Empty() List[string?]"),
-                    printed
-                )
+                        printed.Contains("Empty() List[string?]"),
+                        printed
+                    )
                 Assert.Contains(
-                    "values List[string?]",
-                    printed
-                )
+                        "values List[string?]",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
                 AssertSuccessfulTarget(
                     directory,
                     compiled,
@@ -82,13 +82,13 @@ public static class P {
                 compiled ProcessRunResult
             ) -> {
                 Assert.DoesNotContain(
-                    "List[string?]",
-                    printed
-                )
+                        "List[string?]",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
                 AssertSuccessfulTarget(
                     directory,
                     compiled,
@@ -113,13 +113,13 @@ public static class P { public static void Main() => Console.Write(new Holder()[
                 compiled ProcessRunResult
             ) -> {
                 Assert.Contains(
-                    "List[string?]",
-                    printed
-                )
+                        "List[string?]",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
                 AssertSuccessfulTarget(
                     directory,
                     compiled,
@@ -150,13 +150,13 @@ public static class P {
                     "1"
                 )
                 Assert.Contains(
-                    "Create(value Node?) List[Node?]",
-                    printed
-                )
+                        "Create(value Node?) List[Node?]",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
             }, "1")
     }
 
@@ -185,13 +185,13 @@ public static class P {
                     "nre"
                 )
                 Assert.Contains(
-                    "Create(value Node?) List[Node?]?",
-                    printed
-                )
+                        "Create(value Node?) List[Node?]?",
+                        printed
+                    )
                 Assert.Contains(
-                    "[0]!!.Read()",
-                    printed
-                )
+                        "[0]!!.Read()",
+                        printed
+                    )
             }, "nre")
     }
 
@@ -220,13 +220,13 @@ public static class P {
                     "nre"
                 )
                 Assert.Contains(
-                    "Create() List[Node?]",
-                    printed
-                )
+                        "Create() List[Node?]",
+                        printed
+                    )
                 Assert.Contains(
-                    "[0]!!.Read()",
-                    printed
-                )
+                        "[0]!!.Read()",
+                        printed
+                    )
             }, "nre")
     }
 
@@ -271,14 +271,17 @@ namespace Demo {
                 Assert.Contains("Counter.Strict(List[string]{\"ok\"})", compact)
                 Assert.Contains("Counter.Nullable(cast[IEnumerable[string?]](List[string?]{nil,\"x\"}))", compact)
                 Assert.DoesNotContain("!!", printed)
-                let contract = CSharpCompilation.Create(
-                    "ContractProbe",
-                    references: CSharpProjectLoader.RuntimeReferences().Concat(
-                        []MetadataReference{
-                            MetadataReference.CreateFromFile(Path.Combine(directory, "Library.ref.dll"))
-                        }
+                let contract = CSharpCompilation
+                    .Create(
+                        "ContractProbe",
+                        references: CSharpProjectLoader
+                            .RuntimeReferences()
+                            .Concat(
+                                []MetadataReference{
+                                    MetadataReference.CreateFromFile(Path.Combine(directory, "Library.ref.dll"))
+                                }
+                            )
                     )
-                )
                     .GetTypeByMetadataName("Demo.Counter")!!
                 let strict = cast[INamedTypeSymbol](
                     cast[IMethodSymbol](contract.GetMembers("Strict").Single()).Parameters[0].Type
@@ -348,25 +351,25 @@ namespace Demo {
                     "1 1"
                 )
                 Assert.Contains(
-                    "items ...List[string?]",
-                    printed
-                )
+                        "items ...List[string?]",
+                        printed
+                    )
                 Assert.Contains(
-                    "items ...IEnumerable[string?]",
-                    printed
-                )
+                        "items ...IEnumerable[string?]",
+                        printed
+                    )
                 Assert.Contains(
-                    "Forward(value string?)",
-                    printed
-                )
+                        "Forward(value string?)",
+                        printed
+                    )
                 Assert.Contains(
-                    "ForwardE(value string?)",
-                    printed
-                )
+                        "ForwardE(value string?)",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
             }, "1 1")
     }
 
@@ -419,29 +422,29 @@ public static class P {
                     "0 2 3 1 1 1 1 1 2 1 3 2 1 1 0|1234"
                 )
                 Assert.Contains(
-                    "CountA(items ...string?)",
-                    printed
-                )
+                        "CountA(items ...string?)",
+                        printed
+                    )
                 Assert.Contains(
-                    "Relay(items ...List[string?])",
-                    printed
-                )
+                        "Relay(items ...List[string?])",
+                        printed
+                    )
                 Assert.Contains(
-                    "Recursive(depth int32, items ...IEnumerable[string?])",
-                    printed
-                )
+                        "Recursive(depth int32, items ...IEnumerable[string?])",
+                        printed
+                    )
                 Assert.Contains(
-                    "Normal(items ...List[string])",
-                    printed
-                )
+                        "Normal(items ...List[string])",
+                        printed
+                    )
                 Assert.Contains(
-                    "Nonnull(items ...List[string])",
-                    printed
-                )
+                        "Nonnull(items ...List[string])",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "Pick(2)!!",
-                    printed
-                )
+                        "Pick(2)!!",
+                        printed
+                    )
             }, "0 2 3 1 1 1 1 1 2 1 3 2 1 1 0|1234")
     }
 
@@ -466,13 +469,13 @@ public static class P {
                     "7"
                 )
                 Assert.Contains(
-                    "Make(nil)",
-                    printed
-                )
+                        "Make(nil)",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "args!!",
-                    printed
-                )
+                        "args!!",
+                        printed
+                    )
             }, "7")
     }
 
@@ -526,24 +529,24 @@ public class Bag<T> : List<string> { }
                 compiled ProcessRunResult
             ) -> {
                 Assert.False(
-                    compiled.TimedOut,
-                    compiled.Output
-                )
+                        compiled.TimedOut,
+                        compiled.Output
+                    )
                 Assert.NotEqual(
-                    0,
-                    compiled.ExitCode
-                )
+                        0,
+                        compiled.ExitCode
+                    )
                 Assert.False(
-                    File.Exists(Path.Combine(directory, "Target.dll"))
-                )
+                        File.Exists(Path.Combine(directory, "Target.dll"))
+                    )
                 let diagnostics = Regex
                     .Matches(compiled.Output, `\((\d+),(\d+),(\d+),(\d+)\): error (GS\d+):`)
                     .Select(
-                    (match_ Match) -> string.Join(
-                        ",",
-                        Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        (match_ Match) -> string.Join(
+                            ",",
+                            Enumerable.Range(1, 5).Select((index int32) -> match_.Groups[index].Value)
+                        )
                     )
-                )
                     .ToArray()
                 let expected = []string{
                     "ForwardRead",
@@ -559,24 +562,24 @@ public class Bag<T> : List<string> { }
                     .Select((method string) -> NilRange(printed, method))
                     .ToArray()
                 Assert.NotEmpty(
-                    diagnostics
-                )
+                        diagnostics
+                    )
                 Assert.Equal(
-                    expected,
-                    diagnostics
-                )
+                        expected,
+                        diagnostics
+                    )
                 Assert.Contains(
-                    "Open(items ...List[string?])",
-                    printed
-                )
+                        "Open(items ...List[string?])",
+                        printed
+                    )
                 Assert.Contains(
-                    "Read(items ...List[string])",
-                    printed
-                )
+                        "Read(items ...List[string])",
+                        printed
+                    )
                 Assert.Contains(
-                    "Mixed(items ...List[string])",
-                    printed
-                )
+                        "Mixed(items ...List[string])",
+                        printed
+                    )
             })
     }
 
@@ -597,22 +600,22 @@ public static class P {
                 compiled ProcessRunResult
             ) -> {
                 Assert.Contains(
-                    "Create(value string?) List[string?]",
-                    printed
-                )
+                        "Create(value string?) List[string?]",
+                        printed
+                    )
                 Assert.Contains(
-                    "Count(items ...List[string?])",
-                    printed
-                )
+                        "Count(items ...List[string?])",
+                        printed
+                    )
                 AssertSuccessfulTarget(
                     directory,
                     compiled,
                     "1"
                 )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed
-                )
+                        "!!",
+                        printed
+                    )
             }, "1")
     }
 
@@ -638,17 +641,17 @@ public static class P {
                 compiled ProcessRunResult
             ) -> {
                 Assert.Contains(
-                    "Pick(items List[string?]) List[string?]",
-                    printed
-                )
+                        "Pick(items List[string?]) List[string?]",
+                        printed
+                    )
                 Assert.Contains(
-                    "Count(items ...List[string?])",
-                    printed
-                )
+                        "Count(items ...List[string?])",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "Pick(List[string]",
-                    printed
-                )
+                        "Pick(List[string]",
+                        printed
+                    )
                 AssertSuccessfulTarget(
                     directory,
                     compiled,
@@ -685,17 +688,17 @@ public static class P {
                     "True|nil|0|nre"
                 )
                 Assert.Contains(
-                    "Entry(Item Node?",
-                    printed
-                )
+                        "Entry(Item Node?",
+                        printed
+                    )
                 Assert.Contains(
-                    "Entry(nil, 0)",
-                    printed
-                )
+                        "Entry(nil, 0)",
+                        printed
+                    )
                 Assert.DoesNotContain(
-                    "Item!!",
-                    printed
-                )
+                        "Item!!",
+                        printed
+                    )
             }, "True|nil|0|nre")
     }
 
@@ -768,9 +771,9 @@ public static class P {
                         .References
                         .OfType[PortableExecutableReference]()
                         .Single(
-                        (candidate PortableExecutableReference) ->
-                        loaded.Compilation.GetAssemblyOrModuleSymbol(candidate)?.Name == "Library"
-                    )
+                            (candidate PortableExecutableReference) ->
+                            loaded.Compilation.GetAssemblyOrModuleSymbol(candidate)?.Name == "Library"
+                        )
                     Assert.EndsWith(Path.Combine("ref", "Library.dll"), reference.FilePath)
                     let tree = loaded
                         .Compilation
@@ -865,10 +868,8 @@ public static class P {
 
         internal func AssertStrictIl(assembly string, additionalReferences ...string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
-            let references = Directory.EnumerateFiles(
-                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
-                "*.dll"
-            )
+            let references = Directory
+                .EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!!, "*.dll")
                 .ToArray()
             Assert.NotEmpty(references)
             for reference in references.Concat(additionalReferences) {

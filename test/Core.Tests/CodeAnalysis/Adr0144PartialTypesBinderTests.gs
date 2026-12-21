@@ -1004,7 +1004,7 @@ class Outer {
             return CompileLoadInvokeCaptureStdout([]SyntaxTree{tree}, contextName)
         }
 
-        private func CompileLoadInvokeCaptureStdout(trees[]SyntaxTree, contextName string) string {
+        private func CompileLoadInvokeCaptureStdout(trees []SyntaxTree, contextName string) string {
             using let peStream = MemoryStream()
             let compilation = Compilation(trees)
             let result = compilation.Emit(peStream)

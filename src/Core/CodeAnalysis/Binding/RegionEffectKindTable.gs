@@ -76,7 +76,7 @@ internal shared class RegionEffectKindTable {
     func IsListed(kind SyntaxKind) bool -> IsTokenKind(kind) || classes.ContainsKey(kind)
 
     /// Gets the listed non-token kinds, sorted by name in ordinal order.
-    func ListedKindNames()[]string {
+    func ListedKindNames() []string {
         let names = List[string]()
         for entry in classes {
             names.Add(entry.Key.ToString())
@@ -88,7 +88,7 @@ internal shared class RegionEffectKindTable {
     private func Add(
         table Dictionary[SyntaxKind, RegionEffectClass],
         effectClass RegionEffectClass,
-        kinds[]SyntaxKind
+        kinds []SyntaxKind
     ) {
         for kind in kinds {
             table.Add(kind, effectClass)

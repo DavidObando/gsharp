@@ -125,20 +125,20 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "let items = [1][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let items = [1][]Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "items[0] = [1]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "items[0] = [1]Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, actualCli: true)
     }
 
@@ -166,25 +166,25 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "let items = [1][][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let items = [1][][]Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "items[0] = [1][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "items[0] = [1][]Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "items[0][0] = [1]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "items[0][0] = [1]Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.DoesNotContain(
-                    "!!",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "!!",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, actualCli: true)
     }
 
@@ -258,30 +258,30 @@ public static class Host {
                 printed string
             ) -> {
                 Assert.Contains(
-                    "let leaves = [1][]Node?",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let leaves = [1][]Node?",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "let rows = [1][]?Node",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let rows = [1][]?Node",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "var outer []?[]Node = [1][]Node",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "var outer []?[]Node = [1][]Node",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "let nonnull = [1][]Node\n",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let nonnull = [1][]Node\n",
+                        printed,
+                        StringComparison.Ordinal
+                    )
                 Assert.Contains(
-                    "let numbers = [1][]int32\n",
-                    printed,
-                    StringComparison.Ordinal
-                )
+                        "let numbers = [1][]int32\n",
+                        printed,
+                        StringComparison.Ordinal
+                    )
             }, actualCli: true)
     }
 }

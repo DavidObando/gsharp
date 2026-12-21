@@ -27,7 +27,7 @@ import Xunit
 /// multisets of document, ID, severity, span and message, and the flags.
 open class Adr0227BodyLocalDeltaTests {
     // The programs of the ADR-0227 fix tests.
-    private let FixCorpus[]string = []string{
+    private let FixCorpus []string = []string{
         "package P\n\nfunc F() string? {\n    // a\n    return /* b */ null // c\n}\n",
         "package P\n\nfunc F() string? {\n    // a\n    return /* b */ nil // c\n}\n",
         "package P\n\nfunc F() string? -> null\n",
@@ -122,7 +122,7 @@ open class Adr0227BodyLocalDeltaTests {
     }
 
     // The fix corpus inside methods of a class and across files.
-    private let WrappedCorpus[][]string = [][]string{
+    private let WrappedCorpus [][]string = [][]string{
         []string{
             "package P\n\nclass C {\n    var N int32 = 0\n\n    func F() string? {\n        return null\n    }\n\n    func G(a bool, b bool) bool {\n        return a or b\n    }\n\n    shared {\n        func H() int32 {\n            let x = 1\n            x = 2\n            return x\n        }\n    }\n}\n"
         },
@@ -421,7 +421,8 @@ open class Adr0227BodyLocalDeltaTests {
                 Path.Combine(runtime, "System.Runtime.dll"),
                 Path.Combine(runtime, "System.Collections.dll")
             }
-                .Distinct().ToArray()
+                .Distinct()
+                .ToArray()
         )
     }
 
@@ -556,10 +557,9 @@ open class Adr0227BodyLocalDeltaTests {
         Assert.False(BodyLocalDelta.SameOccurrences(fewer, left.ToImmutable(), none))
         // A different length, and the same span in another text (texts compare by identity).
         Assert.False(BodyLocalDelta.SameOccurrences(left.ToImmutable(), right.ToImmutable().RemoveAt(1), none))
-        let elsewhere = right.ToImmutable().SetItem(
-            1,
-            Diagnostic.Create(NodeRule, TextLocation(other, TextSpan(0, 7)), "Call")
-        )
+        let elsewhere = right
+            .ToImmutable()
+            .SetItem(1, Diagnostic.Create(NodeRule, TextLocation(other, TextSpan(0, 7)), "Call"))
         Assert.False(BodyLocalDelta.SameOccurrences(left.ToImmutable(), elsewhere, none))
         // A diagnostic without a location matches one without a location.
         let bare = ImmutableArray.Create(Diagnostic.Create(NodeRule, default(TextLocation), "x"))
@@ -767,7 +767,7 @@ open class Adr0227BodyLocalDeltaTests {
         Assert.True(local > 150, "body-local checks: ${local}")
     }
 
-    private func BodyLocalAnalyzers()[]GSharpDiagnosticAnalyzer -> []GSharpDiagnosticAnalyzer{
+    private func BodyLocalAnalyzers() []GSharpDiagnosticAnalyzer -> []GSharpDiagnosticAnalyzer{
         NodeReporter(),
         BodyReporter()
     }
@@ -1030,9 +1030,11 @@ open class Adr0227BodyLocalDeltaTests {
                 let edits = List[TextChange]()
                 edits.Add(TextChange(TextSpan(start, 0), "\n    let probe__ = 1\n"))
                 edits.Add(TextChange(TextSpan(start, 0), "\n    undefinedName__\n"))
-                let identifier = body.DescendantTokens().FirstOrDefault(
-                    (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && !t.IsMissing && t.Span.Length > 0
-                )
+                let identifier = body
+                    .DescendantTokens()
+                    .FirstOrDefault(
+                        (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && !t.IsMissing && t.Span.Length > 0
+                    )
                 if identifier != nil {
                     edits.Add(TextChange(identifier.Span, "undefinedName__"))
                 }
@@ -1082,7 +1084,7 @@ open class Adr0227BodyLocalDeltaTests {
         treeIndex int32,
         oldText string,
         newText string,
-        analyzers[]GSharpDiagnosticAnalyzer
+        analyzers []GSharpDiagnosticAnalyzer
     )(DiagnosticDelta, DiagnosticDelta) {
         let trees = Parse(sources)
         return BothOn(Compilation(trees.ToArray()), trees[treeIndex], oldText, newText, analyzers)
@@ -1169,11 +1171,12 @@ open class Adr0227BodyLocalDeltaTests {
     // The document is the file name, so the keys of the old and the new text of one file compare.
     private func Keys(diagnostics IEnumerable[Diagnostic]) string -> string.Join(
         "\n",
-        diagnostics.Select(
-            (
-                d Diagnostic
-            ) -> "${d.Location.Text?.FileName}|${d.Id}|${d.Severity}|${d.Location.Span.Start}|${d.Location.Span.Length}|${d.Message}|${d.AdditionalLocations.Length}|${string.Join(",", d.AdditionalLocations.Select((l TextLocation) -> "${l.Text?.FileName}:${l.Span.Start}:${l.Span.Length}"))}|${d.Suggestions.Length}|${d.Phase}"
-        )
+        diagnostics
+            .Select(
+                (
+                    d Diagnostic
+                ) -> "${d.Location.Text?.FileName}|${d.Id}|${d.Severity}|${d.Location.Span.Start}|${d.Location.Span.Length}|${d.Message}|${d.AdditionalLocations.Length}|${string.Join(",", d.AdditionalLocations.Select((l TextLocation) -> "${l.Text?.FileName}:${l.Span.Start}:${l.Span.Length}"))}|${d.Suggestions.Length}|${d.Phase}"
+            )
             .OrderBy((k string) -> k, StringComparer.Ordinal)
     )
 

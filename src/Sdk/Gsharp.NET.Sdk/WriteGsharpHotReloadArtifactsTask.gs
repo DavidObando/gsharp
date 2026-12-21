@@ -82,9 +82,9 @@ class WriteGsharpHotReloadArtifactsTask : Task {
     prop OutputDirectory string?
 
     /// Gets or sets source and generator-input files watched for changes.
-    private var _watchFiles[]ITaskItem = Array.Empty[ITaskItem]()!!
+    private var _watchFiles []ITaskItem = Array.Empty[ITaskItem]()!!
 
-    prop WatchFiles[]ITaskItem {
+    prop WatchFiles []ITaskItem {
         get {
             return _watchFiles
         }
@@ -229,7 +229,7 @@ class __GsharpHotReloadBootstrap {
             }
         }
 
-        private func ToHex(bytes[]uint8) string {
+        private func ToHex(bytes []uint8) string {
             let builder = StringBuilder(bytes.Length * 2)
             for value in bytes {
                 builder.Append(value.ToString("X2", CultureInfo.InvariantCulture))

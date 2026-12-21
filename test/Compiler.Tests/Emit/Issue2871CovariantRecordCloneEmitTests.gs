@@ -255,10 +255,8 @@ public static class Probe
                         (handle MemberReferenceHandle) -> {
                             let reference = reader.GetMemberReference(handle)
                             return reader.GetString(reference.Name) == ".ctor" &&
-                                reference.Parent == reader.GetTypeDefinition(leafType).BaseType && reader.GetBlobBytes(
-                                reference.Signature
-                            )
-                                .SequenceEqual(baseCopyConstructorSignature)
+                                reference.Parent == reader.GetTypeDefinition(leafType).BaseType &&
+                                reader.GetBlobBytes(reference.Signature).SequenceEqual(baseCopyConstructorSignature)
                         }
                     )
                     Assert.Equal(
@@ -443,8 +441,8 @@ public static class Probe
                 .GetTypeDefinition(typeHandle)
                 .GetMethods()
                 .Single(
-                (handle MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(handle).Name) == name
-            )
+                    (handle MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(handle).Name) == name
+                )
         }
 
         private func FindCopyConstructor(
@@ -455,22 +453,24 @@ public static class Probe
                 .GetTypeDefinition(typeHandle)
                 .GetMethods()
                 .Where(
-                (handle MethodDefinitionHandle) -> reader.GetString(reader.GetMethodDefinition(handle).Name) == ".ctor"
-            )
+                    (handle MethodDefinitionHandle) -> reader.GetString(
+                        reader.GetMethodDefinition(handle).Name
+                    ) == ".ctor"
+                )
                 .Single(
-                (handle MethodDefinitionHandle) -> {
-                    let definition = reader.GetMethodDefinition(handle)
-                    if (definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public {
-                        return false
+                    (handle MethodDefinitionHandle) -> {
+                        let definition = reader.GetMethodDefinition(handle)
+                        if (definition.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public {
+                            return false
+                        }
+                        var signature = reader.GetBlobReader(definition.Signature)
+                        var header = signature.ReadSignatureHeader()
+                        if header.IsGeneric {
+                            let _ = signature.ReadCompressedInteger()
+                        }
+                        return signature.ReadCompressedInteger() == 1
                     }
-                    var signature = reader.GetBlobReader(definition.Signature)
-                    var header = signature.ReadSignatureHeader()
-                    if header.IsGeneric {
-                        let _ = signature.ReadCompressedInteger()
-                    }
-                    return signature.ReadCompressedInteger() == 1
-                }
-            )
+                )
         }
 
         private func TypeContainsCallTo(
@@ -498,7 +498,7 @@ public static class Probe
                 return false
             }
             let targetToken = MetadataTokens.GetToken(target)
-            let il[]?uint8 = peReader.GetMethodBody(method.RelativeVirtualAddress).GetILBytes()
+            let il []?uint8 = peReader.GetMethodBody(method.RelativeVirtualAddress).GetILBytes()
             for var i = 0; il != nil && i + 4 < il.Length; i++ {
                 if il[i] == uint8(0x28) && BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(i + 1, 4)) == targetToken {
                     return true

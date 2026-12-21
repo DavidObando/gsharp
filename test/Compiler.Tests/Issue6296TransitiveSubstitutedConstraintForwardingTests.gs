@@ -58,7 +58,7 @@ open class Issue6296TransitiveSubstitutedConstraintForwardingTests {
 
     @Theory
     @MemberData("ForwardedCases")
-    func SubstitutedConstraintForwarding_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func SubstitutedConstraintForwarding_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_6296_pos_").FullName
         try {
             let libPath = CompileCSharpProducer(tempDir)
@@ -111,9 +111,8 @@ open class Issue6296TransitiveSubstitutedConstraintForwardingTests {
             let producerHashBefore = Sha256Hex(libPath)
 
             // Native C# control: Roslyn rejects IList<V> for IList<IList<X>> with CS0311.
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let badCs = CSharpCompilation.Create(
@@ -313,9 +312,8 @@ func Bad[V Both, W V](value B, items W) IEnumerable[B] ->
 
             // Native C# control: Roslyn rejects forwarding IList<X> / ObliviousBox<X>
             // to object-substituted IList<object> / ObliviousBox<object> with CS0314.
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let badCs = CSharpCompilation.Create(
@@ -443,9 +441,8 @@ func Bad(dict Dictionary[Key, List[string]]) int32 ->
             let producerHashBefore = Sha256Hex(enabledLibPath)
 
             // Native C# control: Roslyn compiles BothEnabled<A> -> ProbeEnabled.Need<string, List<A>, W>().
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(enabledLibPath))
             let nativeCs = CSharpCompilation.Create(
@@ -693,9 +690,8 @@ func Good[V BothNullable[A], W V]() {
             let libPath = CompileCSharpObliviousProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let badCs = CSharpCompilation.Create(
@@ -754,9 +750,8 @@ func Bad[V Crossed]() {
             let libPath = CompileCSharpObliviousProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let nativeCs = CSharpCompilation.Create(
@@ -858,9 +853,8 @@ func GoodEnabled[X, V EnabledLegacy[X], W V]() {
             let libPath = CompileCSharpObliviousProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let nativeCs = CSharpCompilation.Create(
@@ -942,9 +936,8 @@ class Bad[X, V IList[int32]] : RequireStrings[V] {
             let libPath = CompileCSharpProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let goodCs = CSharpCompilation.Create(
@@ -1098,9 +1091,8 @@ func Bad[V IList[string], W V](items W) {
             let libPath = CompileCSharpProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let goodCs = CSharpCompilation.Create(
@@ -1191,9 +1183,8 @@ func Bad() string -> ObjectHost.Need[List[int32]]()
             let libPath = CompileCSharpProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let goodCs = CSharpCompilation.Create(
@@ -1305,9 +1296,8 @@ func Bad(xs Items) Func[int32, int32] -> xs.Ext
             let libPath = CompileCSharpProducer(tempDir)
             let producerHashBefore = Sha256Hex(libPath)
 
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(libPath))
             let nativeCs = CSharpCompilation.Create(
@@ -1600,9 +1590,8 @@ Console.WriteLine(result)
             references.Add(MetadataReference.CreateFromFile(libPath))
             let cs8622Error = Dictionary[string, ReportDiagnostic]()
             cs8622Error["CS8622"] = ReportDiagnostic.Error
-            let csOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
-                NullableContextOptions.Enable
-            )
+            let csOptions = CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+                .WithNullableContextOptions(NullableContextOptions.Enable)
                 .WithSpecificDiagnosticOptions(cs8622Error)
             let nativeGood = CSharpCompilation.Create("NativeParamNullGood", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable enable
 using System;
@@ -2748,9 +2737,8 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
 `, "InvariantNestedTypeParameterEnabled.gs(5,9,5,35): error GS0159: Cannot find function Nested."}}
 
         private func CompileCSharpProducer(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "ForwardingControl",
@@ -2773,9 +2761,8 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
         }
 
         private func CompileCSharpObliviousProducer(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "ObliviousForwardingControl",
@@ -2798,9 +2785,8 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
         }
 
         private func CompileCSharpMixedProducer(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "MixedForwardingControl",
@@ -2821,9 +2807,8 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
         }
 
         private func CompileCSharpConsumer(tempDir string, producerPath string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             references.Add(MetadataReference.CreateFromFile(producerPath))
             let compilation = CSharpCompilation.Create(
@@ -2905,7 +2890,7 @@ func Bad[X, V IList[X], W IList[V]](value X, items W) IEnumerable[X] ->
             return (process.ExitCode, output.ToString())
         }
 
-        private func SplitLines(output string)[]string -> output
+        private func SplitLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)

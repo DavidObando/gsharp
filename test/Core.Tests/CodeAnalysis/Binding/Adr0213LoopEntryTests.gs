@@ -30,13 +30,15 @@ open class Adr0213LoopEntryTests {
         // Precision controls reference the framework. Host-effect regressions below use actual host resolvers.
         let runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
         let references = ReferenceResolver.ResolveDriverReferencePaths(
-            ReferenceResolver.HostTrustedPlatformAssemblyPaths().Where(
-                (path string) -> string.Equals(
-                    Path.GetDirectoryName(path),
-                    runtimeDirectory,
-                    StringComparison.OrdinalIgnoreCase
+            ReferenceResolver
+                .HostTrustedPlatformAssemblyPaths()
+                .Where(
+                    (path string) -> string.Equals(
+                        Path.GetDirectoryName(path),
+                        runtimeDirectory,
+                        StringComparison.OrdinalIgnoreCase
+                    )
                 )
-            )
         )
         let result = EmittedOracle.Evaluate(
             []string{source},
@@ -63,7 +65,7 @@ open class Adr0213LoopEntryTests {
 
     @Fact
     func Rows_HaveDistinctNames() {
-        let names = Rows().Select((row[]object) -> cast[string](row[0])).ToArray()
+        let names = Rows().Select((row []object) -> cast[string](row[0])).ToArray()
         Assert.Equal(names.Length, names.Distinct().Count())
     }
 

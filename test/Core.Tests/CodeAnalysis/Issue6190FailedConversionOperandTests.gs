@@ -522,9 +522,9 @@ func F(d Func[int32, int32], l (int32) -> int32, n int64) {
         // failed conversion retains its operand in the semantic model.
         let gs0158 = Assert.Single(compilation.GetDiagnostics().Where((diag Diagnostic) -> diag.Id == "GS0158"))
         let nullFix = Assert.Single(
-            service.GetFixes(compilation, gs0158).Where(
-                (f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess"
-            )
+            service
+                .GetFixes(compilation, gs0158)
+                .Where((f CodeFix) -> f.ProviderId == "GSharp.CodeFixes.NullConditionalAccess")
         )
         Assert.Contains("let sliceBad []string = GetBox()?.Xs", Assert.Single(service.Apply(nullFix)).Text.ToString())
 
@@ -538,32 +538,32 @@ func F(d Func[int32, int32], l (int32) -> int32, n int64) {
     }
 
     shared {
-        private func RenderErrorsWithLines(tree SyntaxTree, compilation Compilation)[]string {
+        private func RenderErrorsWithLines(tree SyntaxTree, compilation Compilation) []string {
             let text = tree.Text
             return compilation
                 .GetDiagnostics()
                 .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
                 .Select(
-                (d Diagnostic) -> "L" + (text.GetLineIndex(d.Location.Span.Start) + 1).ToString() +
-                    " " +
-                    d.Id +
-                    " " +
-                    text.ToString(d.Location.Span) + ": " + d.Message
-            )
+                    (d Diagnostic) -> "L" + (text.GetLineIndex(d.Location.Span.Start) + 1).ToString() +
+                        " " +
+                        d.Id +
+                        " " +
+                        text.ToString(d.Location.Span) + ": " + d.Message
+                )
                 .ToArray()
         }
 
-        private func RenderErrors(source string, compilation Compilation)[]string -> compilation
+        private func RenderErrors(source string, compilation Compilation) []string -> compilation
             .GetDiagnostics()
             .Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
             .Select(
-            (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
-                ": " +
-                d.Message
-        )
+                (d Diagnostic) -> d.Id + " " + source.Substring(d.Location.Span.Start, d.Location.Span.Length) +
+                    ": " +
+                    d.Message
+            )
             .ToArray()
 
-        private func Names(tree SyntaxTree, name string)[]NameExpressionSyntax -> tree
+        private func Names(tree SyntaxTree, name string) []NameExpressionSyntax -> tree
             .Root
             .DescendantNodes()
             .OfType[NameExpressionSyntax]()

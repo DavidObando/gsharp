@@ -11446,7 +11446,7 @@ internal static class InternalHolder
             return dir
         }
 
-        private func RunAndExpect(name string, body string, expectedLines[]string) {
+        private func RunAndExpect(name string, body string, expectedLines []string) {
             let dir = CreateWorkDir(name)
             try {
                 let libPath = CompileCSharp(dir, "ExtLib6335", LibrarySource, nullable: true)
@@ -11470,13 +11470,13 @@ internal static class InternalHolder
             }
         }
 
-        private func NonEmptyLines(output string)[]string -> output
+        private func NonEmptyLines(output string) []string -> output
             .Split('\n')
             .Select((line string) -> line.TrimEnd('\r'))
             .Where((line string) -> line.Length > 0)
             .ToArray()
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .ToArray()

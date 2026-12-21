@@ -148,9 +148,9 @@ namespace Corpus.Issue3805.Tests
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             Assert.Empty(
-                compilation.GetDiagnostics().Where(
-                    (diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error
-                )
+                compilation
+                    .GetDiagnostics()
+                    .Where((diagnostic Diagnostic) -> diagnostic.Severity == DiagnosticSeverity.Error)
             )
             return compilation.ToMetadataReference()
         }

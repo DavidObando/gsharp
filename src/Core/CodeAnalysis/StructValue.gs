@@ -265,10 +265,8 @@ class StructValue {
                 StructSymbol,
                 LayoutRuntime
             ]()
-            private let Module ModuleBuilder = AssemblyBuilder.DefineDynamicAssembly(
-                AssemblyName("GSharp.Interpreter.Layouts"),
-                AssemblyBuilderAccess.Run
-            )
+            private let Module ModuleBuilder = AssemblyBuilder
+                .DefineDynamicAssembly(AssemblyName("GSharp.Interpreter.Layouts"), AssemblyBuilderAccess.Run)
                 .DefineDynamicModule("Layouts")
             private let ManagedSizeOfMethod MethodInfo? = typeof(LayoutRuntime).GetMethod(
                 "ManagedSizeOf",
@@ -313,10 +311,11 @@ class StructValue {
                 }
                 let typeId = Interlocked.Increment(&nextId)
                 let targetModule = if needsCollectible {
-                    AssemblyBuilder.DefineDynamicAssembly(
-                        AssemblyName("GSharp.Interpreter.Layouts.Collectible.${typeId}"),
-                        AssemblyBuilderAccess.RunAndCollect
-                    )
+                    AssemblyBuilder
+                        .DefineDynamicAssembly(
+                            AssemblyName("GSharp.Interpreter.Layouts.Collectible.${typeId}"),
+                            AssemblyBuilderAccess.RunAndCollect
+                        )
                         .DefineDynamicModule("Layouts")
                 } else {
                     LayoutRuntime.Module

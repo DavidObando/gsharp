@@ -925,7 +925,8 @@ public static class Runner
             )
             try {
                 let library = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(libraryPath)))
-                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == library.GetName()
+                loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == library
+                    .GetName()
                     .Name {
                     library
                 } else {
@@ -1053,10 +1054,10 @@ func Main() {
                     .PEHeaders
                     .SectionHeaders
                     .Single(
-                    (header SectionHeader) -> method.RelativeVirtualAddress >= header.VirtualAddress &&
-                        method.RelativeVirtualAddress < header.VirtualAddress +
-                        header.VirtualSize
-                )
+                        (header SectionHeader) -> method.RelativeVirtualAddress >= header.VirtualAddress &&
+                            method.RelativeVirtualAddress < header.VirtualAddress +
+                            header.VirtualSize
+                    )
                 let bodyOffset = method.RelativeVirtualAddress - section.VirtualAddress + section.PointerToRawData
                 let header = bytes[bodyOffset]
                 let codeOffset = if (int32(header) & 0x3) == 0x2 {
@@ -1325,7 +1326,8 @@ public sealed class DelegateBox<T>
             try {
                 let contracts = loadContext.LoadFromStream(MemoryStream(File.ReadAllBytes(contractsPath)))
                 loadContext.Resolving += (_ AssemblyLoadContext, name AssemblyName) -> if name.Name == contracts
-                    .GetName().Name {
+                    .GetName()
+                    .Name {
                     contracts
                 } else {
                     default(Assembly?)
@@ -1336,16 +1338,16 @@ public sealed class DelegateBox<T>
                 Assert.NotEmpty(types)
                 let lambdas = types
                     .SelectMany(
-                    func (type Type) IEnumerable[MethodInfo] {
-                        return type.GetMethods(
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
-                        )
-                    }
-                )
+                        func (type Type) IEnumerable[MethodInfo] {
+                            return type.GetMethods(
+                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+                            )
+                        }
+                    )
                     .Where(
-                    (method MethodInfo) -> method.Name.Contains("<lambda", StringComparison.Ordinal) ||
-                        method.DeclaringType?.FullName?.Contains("<closure", StringComparison.Ordinal) == true
-                )
+                        (method MethodInfo) -> method.Name.Contains("<lambda", StringComparison.Ordinal) ||
+                            method.DeclaringType?.FullName?.Contains("<closure", StringComparison.Ordinal) == true
+                    )
                     .ToArray()
                 Assert.NotEmpty(lambdas)
                 let signatures = string.Join(
@@ -1363,11 +1365,13 @@ public sealed class DelegateBox<T>
                 }
                 Assert.DoesNotContain(
                     lambdas,
-                    (method MethodInfo) -> ContainsObjectGenericArgument(method.ReturnType) || method.GetParameters()
-                        .Any(
-                        (parameter ParameterInfo) -> ContainsObjectGenericArgument(parameter.ParameterType) &&
-                            !(allowDirectObjectParameter && parameter.ParameterType == typeof(object))
-                    )
+                    (method MethodInfo) -> ContainsObjectGenericArgument(method.ReturnType) ||
+                        method
+                            .GetParameters()
+                            .Any(
+                                (parameter ParameterInfo) -> ContainsObjectGenericArgument(parameter.ParameterType) &&
+                                    !(allowDirectObjectParameter && parameter.ParameterType == typeof(object))
+                            )
                 )
             } finally {
                 loadContext.Unload()
@@ -1414,7 +1418,7 @@ stderr:
             return stdout.ReplaceLineEndings(Environment.NewLine)
         }
 
-        private func Compile(args[]string) {
+        private func Compile(args []string) {
             let (exitCode, output) = RunCompiler(args)
             Assert.True(exitCode == 0, (`gsc failed:
 ` + "$output"))
@@ -1477,7 +1481,7 @@ stderr:
             }
         }
 
-        private func RunCompiler(args[]string)(ExitCode int32, Output string) {
+        private func RunCompiler(args []string)(ExitCode int32, Output string) {
             using let stdoutWriter = StringWriter()
             using let stderrWriter = StringWriter()
             let previousOut = Console.Out
@@ -1508,10 +1512,10 @@ stderr:
                 .Where(File.Exists)
                 .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .Concat(
-                additionalReferences.Select(
-                    (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+                    additionalReferences.Select(
+                        (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+                    )
                 )
-            )
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{syntaxTree},

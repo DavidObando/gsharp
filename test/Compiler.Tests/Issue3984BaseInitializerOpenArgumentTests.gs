@@ -65,7 +65,7 @@ open class Issue3984BaseInitializerOpenArgumentTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func AnOpenBaseInitializerArgument_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AnOpenBaseInitializerArgument_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3984_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -665,9 +665,8 @@ Console.WriteLine(Seq[int32](map[string, int32]{"a": 1}).Tag)`, "GS0267"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",

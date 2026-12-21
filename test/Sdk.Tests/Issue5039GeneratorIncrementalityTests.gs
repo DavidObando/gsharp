@@ -188,10 +188,9 @@ public sealed class RawDiagnosticGenerator : IIncrementalGenerator {
             Assert.Equal(manifestTime, File.GetLastWriteTimeUtc(manifest))
             Assert.Equal(
                 generated.OrderBy((path string) -> path, StringComparer.Ordinal),
-                Directory.GetFiles(Path.Combine(directory, "obj", "gsgen"), "*.g.gs").OrderBy(
-                    (path string) -> path,
-                    StringComparer.Ordinal
-                )
+                Directory
+                    .GetFiles(Path.Combine(directory, "obj", "gsgen"), "*.g.gs")
+                    .OrderBy((path string) -> path, StringComparer.Ordinal)
             )
             for var index = 0; index < generated.Length; index++ {
                 Assert.True(File.Exists(generated[index]))
@@ -453,7 +452,7 @@ class BlockingTool {
 
         func BuildProjectFile(
             project string,
-            targets[]string,
+            targets []string,
             properties IDictionary,
             outputs IDictionary
         ) bool -> false

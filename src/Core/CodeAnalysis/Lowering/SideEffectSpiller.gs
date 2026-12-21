@@ -134,7 +134,7 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                 supplied[target] = value
                 continue
             }
-            remaining.Add(initializer with{Value = value})
+            remaining.Add(initializer with { Value = value })
         }
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](type.PrimaryConstructorParameters.Length)
         for argument in primaryArguments {
@@ -413,12 +413,12 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let spillReceiver = receiver != nil &&
             !IsInPlaceStorageWriteReceiver(receiver) &&
             (
-            SideEffectAnalyzer.HasObservableSideEffect(receiver) || BindingBinder.IsReferenceTypeForConstraint(
-                receiver.Type
-            ) &&
-                !IsStableLocalRead(receiver) &&
-                SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
-        )
+                SideEffectAnalyzer.HasObservableSideEffect(receiver) || BindingBinder.IsReferenceTypeForConstraint(
+                    receiver.Type
+                ) &&
+                    !IsStableLocalRead(receiver) &&
+                    SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
+            )
         var value = rewritten.Value
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         if spillReceiver {
@@ -508,12 +508,12 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
         let spillReceiver = original != nil &&
             !IsInPlaceStorageWriteReceiver(original) &&
             (
-            SideEffectAnalyzer.HasObservableSideEffect(original) || BindingBinder.IsReferenceTypeForConstraint(
-                original.Type
-            ) &&
-                !IsStableLocalRead(original) &&
-                SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
-        )
+                SideEffectAnalyzer.HasObservableSideEffect(original) || BindingBinder.IsReferenceTypeForConstraint(
+                    original.Type
+                ) &&
+                    !IsStableLocalRead(original) &&
+                    SideEffectAnalyzer.HasObservableSideEffect(rewritten.Value)
+            )
         var value = rewritten.Value
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         var receiver = original
@@ -1138,16 +1138,16 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             }
         } &&
             (
-            snapshot.Name.StartsWith("<>spillGeneric", StringComparison.Ordinal) || snapshot.Name.StartsWith(
-                "<ncaGeneric",
-                StringComparison.Ordinal
-            ) ||
-                snapshot.Name.StartsWith("$$go$$Generic$$", StringComparison.Ordinal) || snapshot.Name.StartsWith(
-                "$$defer$$Generic$$",
-                StringComparison.Ordinal
-            ) ||
-                snapshot.Name.StartsWith("$$postfix$$Generic$$", StringComparison.Ordinal)
-        )
+                snapshot.Name.StartsWith("<>spillGeneric", StringComparison.Ordinal) || snapshot.Name.StartsWith(
+                    "<ncaGeneric",
+                    StringComparison.Ordinal
+                ) ||
+                    snapshot.Name.StartsWith("$$go$$Generic$$", StringComparison.Ordinal) || snapshot.Name.StartsWith(
+                    "$$defer$$Generic$$",
+                    StringComparison.Ordinal
+                ) ||
+                    snapshot.Name.StartsWith("$$postfix$$Generic$$", StringComparison.Ordinal)
+            )
 
         internal func CaptureRuntimeGenericStorageReceiver(
             storage BoundExpression,
@@ -1401,8 +1401,8 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
                             BoundDereferenceExpression(conditional.WhenTrue.Syntax, conditional.WhenTrue)
                         ) &&
                             IsInPlaceStorageWriteReceiver(
-                            BoundDereferenceExpression(conditional.WhenFalse.Syntax, conditional.WhenFalse)
-                        )
+                                BoundDereferenceExpression(conditional.WhenFalse.Syntax, conditional.WhenFalse)
+                            )
                     }
                     case dereference is BoundDereferenceExpression when IsNativeSliceElementOperand(
                         dereference.Operand

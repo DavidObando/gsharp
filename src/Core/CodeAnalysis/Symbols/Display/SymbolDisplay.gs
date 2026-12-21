@@ -223,10 +223,10 @@ shared class SymbolDisplay {
     ) ||
         RequiresSignatureProjection(symbol.Type) ||
         (
-        !symbol.SignatureMethodTypeArguments.IsDefaultOrEmpty && symbol.SignatureMethodTypeArguments.Any(
-            RequiresSignatureProjection
+            !symbol.SignatureMethodTypeArguments.IsDefaultOrEmpty && symbol.SignatureMethodTypeArguments.Any(
+                RequiresSignatureProjection
+            )
         )
-    )
 
     /// Renders [`symbol`](paramref) to classified display parts under [`format`](paramref).
     /// @param symbol The symbol to render.
@@ -1034,9 +1034,9 @@ shared class SymbolDisplay {
 
     private func RequiresSignatureProjection(type TypeSymbol?) bool -> type != nil &&
         (
-        TypeSymbol.RequiresSymbolicProjection(type) || TypeSymbol.ContainsFixedLengthArray(type) ||
-            TypeSymbol.ContainsNamedTupleElement(type)
-    )
+            TypeSymbol.RequiresSymbolicProjection(type) || TypeSymbol.ContainsFixedLengthArray(type) ||
+                TypeSymbol.ContainsNamedTupleElement(type)
+        )
 
     private func AppendClrMethod(
         builder PartBuilder,
@@ -1212,9 +1212,9 @@ shared class SymbolDisplay {
             for var i = 0; i < reflectionArgs.Length; i++ {
                 let paramStructConstrained = i < openReflectionParams.Length &&
                     (
-                    openReflectionParams[i].GenericParameterAttributes &
-                    GenericParameterAttributes.NotNullableValueTypeConstraint
-                ) != 0
+                        openReflectionParams[i].GenericParameterAttributes &
+                        GenericParameterAttributes.NotNullableValueTypeConstraint
+                    ) != 0
                 if !MatchesProjectedReflectionType(
                     constructed.TypeArguments[i],
                     reflectionArgs[i],
@@ -1231,62 +1231,62 @@ shared class SymbolDisplay {
             return reflectionType.IsArray && reflectionType.GetArrayRank() == 1 &&
                 reflectionType.IsSZArray == metadataArray.IsVector &&
                 MatchesProjectedReflectionType(
-                metadataArray.ElementType,
-                reflectionType.GetElementType(),
-                allowPlaceholder: true,
-                isStructConstrained: false,
-                depth: depth + 1
-            )
+                    metadataArray.ElementType,
+                    reflectionType.GetElementType(),
+                    allowPlaceholder: true,
+                    isStructConstrained: false,
+                    depth: depth + 1
+                )
         }
         if current is RectangularArrayTypeSymbol rectArray {
             return reflectionType.IsArray && reflectionType.GetArrayRank() == rectArray.Rank &&
                 MatchesProjectedReflectionType(
-                rectArray.ElementType,
-                reflectionType.GetElementType(),
-                allowPlaceholder: true,
-                isStructConstrained: false,
-                depth: depth + 1
-            )
+                    rectArray.ElementType,
+                    reflectionType.GetElementType(),
+                    allowPlaceholder: true,
+                    isStructConstrained: false,
+                    depth: depth + 1
+                )
         }
         if current is SliceTypeSymbol sliceType {
             return reflectionType.IsSZArray &&
                 MatchesProjectedReflectionType(
-                sliceType.ElementType,
-                reflectionType.GetElementType(),
-                allowPlaceholder: true,
-                isStructConstrained: false,
-                depth: depth + 1
-            )
+                    sliceType.ElementType,
+                    reflectionType.GetElementType(),
+                    allowPlaceholder: true,
+                    isStructConstrained: false,
+                    depth: depth + 1
+                )
         }
         if current is ArrayTypeSymbol arrayType {
             return reflectionType.IsSZArray &&
                 MatchesProjectedReflectionType(
-                arrayType.ElementType,
-                reflectionType.GetElementType(),
-                allowPlaceholder: true,
-                isStructConstrained: false,
-                depth: depth + 1
-            )
+                    arrayType.ElementType,
+                    reflectionType.GetElementType(),
+                    allowPlaceholder: true,
+                    isStructConstrained: false,
+                    depth: depth + 1
+                )
         }
         if current is PointerTypeSymbol ptrType {
             return reflectionType.IsPointer &&
                 MatchesProjectedReflectionType(
-                ptrType.PointeeType,
-                reflectionType.GetElementType(),
-                allowPlaceholder: true,
-                isStructConstrained: false,
-                depth: depth + 1
-            )
+                    ptrType.PointeeType,
+                    reflectionType.GetElementType(),
+                    allowPlaceholder: true,
+                    isStructConstrained: false,
+                    depth: depth + 1
+                )
         }
         if current is ByRefTypeSymbol byRefType {
             return reflectionType.IsByRef &&
                 MatchesProjectedReflectionType(
-                byRefType.PointeeType,
-                reflectionType.GetElementType(),
-                allowPlaceholder: true,
-                isStructConstrained: false,
-                depth: depth + 1
-            )
+                    byRefType.PointeeType,
+                    reflectionType.GetElementType(),
+                    allowPlaceholder: true,
+                    isStructConstrained: false,
+                    depth: depth + 1
+                )
         }
         return false
     }
@@ -1671,12 +1671,12 @@ shared class SymbolDisplay {
                 arguments
                     .MoveToImmutable()
                     .Select(
-                    (argument TypeSymbol) -> if ContainsPlatformType(argument) {
-                        argument
-                    } else {
-                        argument.StripTopLevelReferenceNullability()
-                    }
-                )
+                        (argument TypeSymbol) -> if ContainsPlatformType(argument) {
+                            argument
+                        } else {
+                            argument.StripTopLevelReferenceNullability()
+                        }
+                    )
                     .ToImmutableArray()
             }
             formatted = FormatMetadataTypeName(
@@ -1709,12 +1709,12 @@ shared class SymbolDisplay {
             arguments
                 .MoveToImmutable()
                 .Select(
-                (argument TypeSymbol) -> if ContainsPlatformType(argument) {
-                    argument
-                } else {
-                    argument.StripTopLevelReferenceNullability()
-                }
-            )
+                    (argument TypeSymbol) -> if ContainsPlatformType(argument) {
+                        argument
+                    } else {
+                        argument.StripTopLevelReferenceNullability()
+                    }
+                )
                 .ToImmutableArray()
         }
         formatted = FormatImportedGenericTypeName(
@@ -2177,7 +2177,7 @@ shared class SymbolDisplay {
         return FormatClrGenericTypeName(clrType.GetGenericTypeDefinition(), clrType.GetGenericArguments(), qualifyNames)
     }
 
-    private func FormatClrGenericTypeName(definition Type?, typeArguments[]Type, qualifyNames bool) string {
+    private func FormatClrGenericTypeName(definition Type?, typeArguments []Type, qualifyNames bool) string {
         if definition == nil {
             return string.Empty
         }
@@ -2225,7 +2225,7 @@ shared class SymbolDisplay {
         FormatType(type)
     }
 
-    private func FormatClrTypeArguments(arguments[]Type, qualifyNames bool) string {
+    private func FormatClrTypeArguments(arguments []Type, qualifyNames bool) string {
         let formatted = [arguments.Length]string
         for var i = 0; i < arguments.Length; i++ {
             formatted[i] = FormatClrTypeName(arguments[i], qualifyNames)
@@ -2338,10 +2338,10 @@ shared class SymbolDisplay {
                 for declaration in FindVariableDeclarations(tree.Root) {
                     if object.ReferenceEquals(declaration.Identifier, identifier) ||
                         (
-                        declaration.Identifier.Span.Start == identifier.Span.Start &&
-                            declaration.Identifier.Span.Length == identifier.Span.Length &&
-                            declaration.Identifier.ValueText == identifier.ValueText
-                    ) {
+                            declaration.Identifier.Span.Start == identifier.Span.Start &&
+                                declaration.Identifier.Span.Length == identifier.Span.Length &&
+                                declaration.Identifier.ValueText == identifier.ValueText
+                        ) {
                         let keyword = declaration.Keyword?.Text
                         if !string.IsNullOrEmpty(keyword) {
                             return keyword

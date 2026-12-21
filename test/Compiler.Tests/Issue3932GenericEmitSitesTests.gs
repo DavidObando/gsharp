@@ -351,7 +351,8 @@ Console.WriteLine("done")
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader
-            .GetTypeSpecification(handle).DecodeSignature(this, genericContext)
+            .GetTypeSpecification(handle)
+            .DecodeSignature(this, genericContext)
 
         func GetGenericInstantiation(genericType string, typeArguments ImmutableArray[string]) string -> genericType +
             "<" +
@@ -395,9 +396,9 @@ Console.WriteLine("done")
                 .GetMethods()
                 .Select(reader.GetMethodDefinition)
                 .Single(
-                (m MethodDefinition) -> reader.GetString(m.Name) == ".ctor" &&
-                    m.DecodeSignature(SignatureArity(), genericContext: nil).ParameterTypes.Length == 0
-            )
+                    (m MethodDefinition) -> reader.GetString(m.Name) == ".ctor" &&
+                        m.DecodeSignature(SignatureArity(), genericContext: nil).ParameterTypes.Length == 0
+                )
             let body = pe.GetMethodBody(ctor.RelativeVirtualAddress)
             let il = body.GetILContent()
             // `ldarg.0` (0x02) then the argument loads, then `call` (0x28) with a
@@ -434,15 +435,14 @@ Console.WriteLine("done")
                 .GetNestedTypes()
                 .Select(reader.GetTypeDefinition)
                 .Single(
-                (t TypeDefinition) -> reader.GetString(t.Name).StartsWith(
-                    "<" + methodName + ">d__",
-                    StringComparison.Ordinal
+                    (t TypeDefinition) -> reader
+                        .GetString(t.Name)
+                        .StartsWith("<" + methodName + ">d__", StringComparison.Ordinal)
                 )
-            )
             return stateMachine.GetGenericParameters().Count
         }
 
-        private func CompileVerifyAndRun(source string, out assemblyPath string)[]string {
+        private func CompileVerifyAndRun(source string, out assemblyPath string) []string {
             let tempDir = Directory.CreateTempSubdirectory("gs_3932_").FullName
             let srcPath = Path.Combine(tempDir, "Program.gs")
             File.WriteAllText(srcPath, source)
@@ -487,10 +487,9 @@ stdout:
 ` + "$stdout" + `
 stderr:
 ` + "$stderr"))
-            return stdout.ReplaceLineEndings(Environment.NewLine).Split(
-                Environment.NewLine,
-                StringSplitOptions.RemoveEmptyEntries
-            )
+            return stdout
+                .ReplaceLineEndings(Environment.NewLine)
+                .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
         }
     }
 }

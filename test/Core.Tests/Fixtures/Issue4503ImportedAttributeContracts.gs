@@ -17,7 +17,7 @@ internal class Issue4503ImportedAttributeContracts : IDisposable {
     prop Path string -> fixture.AssemblyPath
 
     /// Loads the contract and emitted assembly together outside the default load context.
-    func LoadWith(emittedImage[]uint8)(Contract Assembly, Emitted Assembly) {
+    func LoadWith(emittedImage []uint8)(Contract Assembly, Emitted Assembly) {
         let assemblies = fixture.LoadTogether(File.ReadAllBytes(fixture.AssemblyPath), emittedImage)
         return (assemblies[0], assemblies[1])
     }

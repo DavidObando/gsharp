@@ -110,25 +110,25 @@ open class Issue5960GenericLocalStorageTests {
             } else if shape == "fixed-loop" {
                 ConstrainedSource
                     .Replace(
-                    "RunRef<T>(T replacement, bool flag, bool clear) where T : class?",
-                    "RunRef<T>(T replacement, bool flag, bool clear)"
-                )
+                        "RunRef<T>(T replacement, bool flag, bool clear) where T : class?",
+                        "RunRef<T>(T replacement, bool flag, bool clear)"
+                    )
                     .Replace(
-                    "RunVal<T>(T replacement, bool flag, bool clear) where T : struct",
-                    "RunVal<T>(T replacement, bool flag, bool clear)"
-                )
+                        "RunVal<T>(T replacement, bool flag, bool clear) where T : struct",
+                        "RunVal<T>(T replacement, bool flag, bool clear)"
+                    )
                     .Replace("T seed = replacement;", "T seed = replacement; _ = IsNull<T>(seed);")
             } else if shape == "captured" {
-                ConstrainedSource.Replace(
-                    "string result = \"\";",
-                    "System.Func<string> loop = () => { string result = \"\";"
-                )
+                ConstrainedSource
+                    .Replace("string result = \"\";", "System.Func<string> loop = () => { string result = \"\";")
                     .Replace("return result;", "return result; }; return loop();")
             } else if effectful {
-                ConstrainedSource.Replace("T seed = replacement;", "T seed = Read(replacement);").Replace(
-                    "seed = clear ? default(T) : flag ? a : b;",
-                    "seed = clear ? default(T) : Read(flag ? a : b);"
-                )
+                ConstrainedSource
+                    .Replace("T seed = replacement;", "T seed = Read(replacement);")
+                    .Replace(
+                        "seed = clear ? default(T) : flag ? a : b;",
+                        "seed = clear ? default(T) : Read(flag ? a : b);"
+                    )
             } else {
                 ConstrainedSource
             }

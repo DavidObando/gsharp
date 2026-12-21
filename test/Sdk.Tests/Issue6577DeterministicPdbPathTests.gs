@@ -413,13 +413,15 @@ class Generated {
         Directory.CreateDirectory(otherRoot)
         File.WriteAllText(
             project,
-            File.ReadAllText(project).Replace(
-                "</Project>",
-                `<ItemGroup><SourceRoot Include="__ROOT__/" /></ItemGroup></Project>`.Replace(
-                    "__ROOT__",
-                    SecurityElement.Escape(otherRoot)
+            File
+                .ReadAllText(project)
+                .Replace(
+                    "</Project>",
+                    `<ItemGroup><SourceRoot Include="__ROOT__/" /></ItemGroup></Project>`.Replace(
+                        "__ROOT__",
+                        SecurityElement.Escape(otherRoot)
+                    )
                 )
-            )
         )
         let escapedDir = dir.Replace(",", ",,").Replace("=", "==")
         let xml = XDocument.Load(project)
@@ -563,53 +565,53 @@ class Generated {
   <ItemGroup Condition="'__SOURCE_ROOT__' == 'true'"><SourceRoot Include="$(MSBuildProjectDirectory)" /></ItemGroup>
   <ItemGroup Condition="'__INTERMEDIATE_SOURCE__' == 'true'"><Compile Include="$(IntermediateOutputPath)Generated.gs" /></ItemGroup>
 </Project>`.Replace(
-                "__TFM__",
-                targetFramework
-            ).Replace(
-                "__TARGETS__",
-                targets
-            ).Replace(
-                "__TOOL__",
-                tool
-            ).Replace(
-                "__COMPILER__",
-                compiler
-            ).Replace(
-                "__SHARED__",
-                if useSharedCompilation {
-                    "true"
-                } else {
-                    "false"
-                }
-            ).Replace(
-                "__SCM__",
-                if enableSourceControl {
-                    "true"
-                } else {
-                    "false"
-                }
-            ).Replace(
-                "__PUBURL__",
-                if publishRepositoryUrl {
-                    "true"
-                } else {
-                    "false"
-                }
-            ).Replace(
-                "__SOURCE_ROOT__",
-                if includeSourceRoot {
-                    "true"
-                } else {
-                    "false"
-                }
-            ).Replace(
-                "__INTERMEDIATE_SOURCE__",
-                if includeIntermediateSource {
-                    "true"
-                } else {
-                    "false"
-                }
-            ))
+                    "__TFM__",
+                    targetFramework
+                ).Replace(
+                    "__TARGETS__",
+                    targets
+                ).Replace(
+                    "__TOOL__",
+                    tool
+                ).Replace(
+                    "__COMPILER__",
+                    compiler
+                ).Replace(
+                    "__SHARED__",
+                    if useSharedCompilation {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                ).Replace(
+                    "__SCM__",
+                    if enableSourceControl {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                ).Replace(
+                    "__PUBURL__",
+                    if publishRepositoryUrl {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                ).Replace(
+                    "__SOURCE_ROOT__",
+                    if includeSourceRoot {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                ).Replace(
+                    "__INTERMEDIATE_SOURCE__",
+                    if includeIntermediateSource {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                ))
         File.WriteAllText(Path.Combine(directory, "Lib.gs"), `package ReproLib
 import System
 import System.Runtime.CompilerServices
@@ -653,7 +655,7 @@ class Calculator : Parent {
         Assert.True(result.ExitCode == 0, "git ${string.Join(" ", arguments)} failed:\n${result.Output}")
     }
 
-    private func RunProcess(fileName string, workingDirectory string, arguments[]string)(
+    private func RunProcess(fileName string, workingDirectory string, arguments []string)(
         ExitCode int32,
         Output string
     ) {
@@ -679,9 +681,9 @@ class Calculator : Parent {
 
         private func TargetFrameworkName() string -> "net${Environment.Version.Major}.0"
 
-        private func Sha256Hex(bytes[]uint8) string -> Convert.ToHexString(SHA256.HashData(bytes))
+        private func Sha256Hex(bytes []uint8) string -> Convert.ToHexString(SHA256.HashData(bytes))
 
-        private func ReadPeDebugInfo(peBytes[]uint8)(CodeViewPath string, HasReproducible bool) {
+        private func ReadPeDebugInfo(peBytes []uint8)(CodeViewPath string, HasReproducible bool) {
             using let reader = PEReader(MemoryStream(peBytes))
             let entries = reader.ReadDebugDirectory()
             let cv = entries.Single((e DebugDirectoryEntry) -> e.Type == DebugDirectoryEntryType.CodeView)
@@ -689,7 +691,7 @@ class Calculator : Parent {
             return (reader.ReadCodeViewDebugDirectoryData(cv).Path, hasRepro)
         }
 
-        private func ReadDocumentNames(pdbBytes[]uint8)[]string {
+        private func ReadDocumentNames(pdbBytes []uint8) []string {
             using let provider = MetadataReaderProvider.FromPortablePdbStream(MemoryStream(pdbBytes))
             let reader = provider.GetMetadataReader()
             let names = List[string]()
@@ -699,7 +701,7 @@ class Calculator : Parent {
             return names.ToArray()
         }
 
-        private func ReadSourceLinkJson(pdbBytes[]uint8) string? {
+        private func ReadSourceLinkJson(pdbBytes []uint8) string? {
             using let provider = MetadataReaderProvider.FromPortablePdbStream(MemoryStream(pdbBytes))
             let reader = provider.GetMetadataReader()
             for handle in reader.CustomDebugInformation {

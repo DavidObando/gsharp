@@ -31,12 +31,12 @@ class Issue6072ReturnMarshalAsDriverTests {
             using let fixture = NativeSliceLanguageTests.Fixture()
             let annotation = "@" +
                 (
-                if position == "return" {
-                    "return:"
-                } else {
-                    ""
-                }
-            ) +
+                    if position == "return" {
+                        "return:"
+                    } else {
+                        ""
+                    }
+                ) +
                 "MarshalAs(UnmanagedType." +
                 form +
                 ")"
@@ -353,12 +353,12 @@ class Issue6072ReturnMarshalAsDriverTests {
         let source = preamble +
             first +
             (
-            if split {
-                ""
-            } else {
-                second
-            }
-        )
+                if split {
+                    ""
+                } else {
+                    second
+                }
+            )
         let otherSource = preamble + second
         let otherPath = Path.Combine(fixture.Directory, "other.gs")
         if split {
@@ -519,9 +519,9 @@ public struct Payload {
             .Select(md.GetTypeDefinition)
             .Single((t TypeDefinition) -> md.GetString(t.Name) == "Payload")
         let field = md.GetFieldDefinition(
-            payload.GetFields().Single(
-                (h FieldDefinitionHandle) -> md.GetString(md.GetFieldDefinition(h).Name) == "Value"
-            )
+            payload
+                .GetFields()
+                .Single((h FieldDefinitionHandle) -> md.GetString(md.GetFieldDefinition(h).Name) == "Value")
         )
         Assert.True((field.Attributes & FieldAttributes.HasFieldMarshal) != 0)
         Assert.Equal([]uint8{uint8(UnmanagedType.U1)}, md.GetBlobBytes(field.GetMarshallingDescriptor()))
@@ -573,20 +573,20 @@ public struct Payload {
         let property = "@field:MarshalAs(UnmanagedType.U1) public prop Value int32 { get; set; }"
         let source = "import System.Runtime.InteropServices\npublic struct Payload" +
             (
-            if generic {
-                "[T]"
-            } else {
-                ""
-            }
-        ) +
+                if generic {
+                    "[T]"
+                } else {
+                    ""
+                }
+            ) +
             " {\n" +
             (
-            if sharedProperty {
-                "shared {\n" + property + "\n}"
-            } else {
-                property
-            }
-        ) +
+                if sharedProperty {
+                    "shared {\n" + property + "\n}"
+                } else {
+                    property
+                }
+            ) +
             "\n}"
         let emitted = fixture.Compile(source, "propertyMarshal6597", false)
         IlVerifier.Verify(emitted)
@@ -610,12 +610,12 @@ public struct Payload {
         let eventDeclaration = "@field:MarshalAs(UnmanagedType.FunctionPtr) public event Changed Action?"
         let source = "import System\nimport System.Runtime.InteropServices\npublic class Payload {\n" +
             (
-            if sharedEvent {
-                "shared {\n" + eventDeclaration + "\n}"
-            } else {
-                eventDeclaration
-            }
-        ) +
+                if sharedEvent {
+                    "shared {\n" + eventDeclaration + "\n}"
+                } else {
+                    eventDeclaration
+                }
+            ) +
             "\n}"
         let emitted = fixture.Compile(source, "eventMarshal6597", false)
         IlVerifier.Verify(emitted)
@@ -668,79 +668,79 @@ public struct Payload {
             "using System.Runtime.InteropServices; namespace Contracts { " +
                 "[StructLayout(LayoutKind.Sequential)] public class Base" +
                 (
-                if generic {
-                    "<T>"
-                } else {
-                    ""
-                }
-            ) +
+                    if generic {
+                        "<T>"
+                    } else {
+                        ""
+                    }
+                ) +
                 " { " +
                 (
-                if decorated {
-                    "[MarshalAs(UnmanagedType.U1)] "
-                } else {
-                    ""
-                }
-            ) +
+                    if decorated {
+                        "[MarshalAs(UnmanagedType.U1)] "
+                    } else {
+                        ""
+                    }
+                ) +
                 "public " +
                 (
-                if generic {
-                    "T"
-                } else {
-                    "int"
-                }
-            ) +
+                    if generic {
+                        "T"
+                    } else {
+                        "int"
+                    }
+                ) +
                 " Value; } }",
             "base6597cs"
         )
         let source = "import System.Runtime.InteropServices\n" +
             (
-            if imported {
-                ""
-            } else {
-                "@StructLayout(LayoutKind.Sequential) open class Base" +
-                    (
-                    if generic {
-                        "[T]"
-                    } else {
-                        ""
-                    }
-                ) +
-                    " {\n" +
-                    (
-                    if decorated {
-                        "@MarshalAs(UnmanagedType.U1) "
-                    } else {
-                        ""
-                    }
-                ) +
-                    "public var Value " +
-                    (
-                    if generic {
-                        "T"
-                    } else {
-                        "int32"
-                    }
-                ) +
-                    "\n}\n"
-            }
-        ) +
+                if imported {
+                    ""
+                } else {
+                    "@StructLayout(LayoutKind.Sequential) open class Base" +
+                        (
+                            if generic {
+                                "[T]"
+                            } else {
+                                ""
+                            }
+                        ) +
+                        " {\n" +
+                        (
+                            if decorated {
+                                "@MarshalAs(UnmanagedType.U1) "
+                            } else {
+                                ""
+                            }
+                        ) +
+                        "public var Value " +
+                        (
+                            if generic {
+                                "T"
+                            } else {
+                                "int32"
+                            }
+                        ) +
+                        "\n}\n"
+                }
+            ) +
             "@StructLayout(LayoutKind.Sequential) class Derived : " +
             (
-            if imported {
-                "Contracts."
-            } else {
-                ""
-            }
-        ) +
+                if imported {
+                    "Contracts."
+                } else {
+                    ""
+                }
+            ) +
             "Base" +
             (
-            if generic {
-                "[int32]"
-            } else {
-                ""
-            }
-        ) +
+                if generic {
+                    "[int32]"
+                } else {
+                    ""
+                }
+            ) +
             " {}\n" +
             "@DllImport(\"native\") func Probe(value Derived) int32;"
         let (code, output) = fixture.TryCompile(source, "inheritedMarshal6597", false, "/r:" + reference)
@@ -772,12 +772,12 @@ public struct Payload {
             type +
             " { get; set; }\n" +
             (
-            if inside {
-                "shared {\n" + signature + "\n}\n}"
-            } else {
-                "}\n" + signature
-            }
-        )
+                if inside {
+                    "shared {\n" + signature + "\n}\n}"
+                } else {
+                    "}\n" + signature
+                }
+            )
         let (code, output) = fixture.TryCompile(source, "propertyInterop6597", false)
         if accepted {
             Assert.True(code == 0, output)
@@ -1257,12 +1257,12 @@ public static class NativeControl {
             importName +
             `("unused6072"` +
             (
-            if importName == "LibraryImport" && type == "string" {
-                ", StringMarshalling: StringMarshalling.Utf16"
-            } else {
-                ""
-            }
-        ) +
+                if importName == "LibraryImport" && type == "string" {
+                    ", StringMarshalling: StringMarshalling.Utf16"
+                } else {
+                    ""
+                }
+            ) +
             ")"
         let (code, output) = fixture.TryCompile(
             "import System.Runtime.InteropServices\n" +
@@ -1285,7 +1285,7 @@ public static class NativeControl {
     }
 
     shared {
-        private func AssertMarshal(md MetadataReader, row Parameter, descriptor[]uint8) {
+        private func AssertMarshal(md MetadataReader, row Parameter, descriptor []uint8) {
             Assert.True((row.Attributes & ParameterAttributes.HasFieldMarshal) != 0)
             Assert.False(row.GetMarshallingDescriptor().IsNil)
             Assert.Equal(descriptor, md.GetBlobBytes(row.GetMarshallingDescriptor()))

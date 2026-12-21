@@ -282,10 +282,12 @@ internal shared class LiteralConstructionRuntimeParity {
             CSharpCompilationOptions(OutputKind.ConsoleApplication).WithNullableContextOptions(nullableContextOptions)
         )
         Assert.Empty(
-            compilation.GetDiagnostics().Where(
-                (diagnostic Diagnostic) ->
-                diagnostic.Severity == DiagnosticSeverity.Error
-            )
+            compilation
+                .GetDiagnostics()
+                .Where(
+                    (diagnostic Diagnostic) ->
+                    diagnostic.Severity == DiagnosticSeverity.Error
+                )
         )
         let model = compilation.GetSemanticModel(tree)
         let context = TranslationContext(compilation, model, "Probe.cs")
@@ -373,7 +375,7 @@ internal shared class LiteralConstructionRuntimeParity {
         }
     }
 
-    internal func RunDotnet(arguments[]string, printed string = "")[]uint8 {
+    internal func RunDotnet(arguments []string, printed string = "") []uint8 {
         let start = ProcessStartInfo("dotnet"){
             UseShellExecute = false,
             RedirectStandardOutput = true,

@@ -201,8 +201,8 @@ return view
         let references = ReferenceResolver
             .HostTrustedPlatformAssemblyPaths()
             .Where(
-            (path string) -> Path.GetDirectoryName(path) == Path.GetDirectoryName(typeof(object).Assembly.Location)
-        )
+                (path string) -> Path.GetDirectoryName(path) == Path.GetDirectoryName(typeof(object).Assembly.Location)
+            )
             .OrderBy((path string) -> path, StringComparer.Ordinal)
             .ToArray()
         Assert.NotEmpty(references)
@@ -855,7 +855,7 @@ public static class ArgumentMaker<U> {
             name string,
             sourceText string,
             contract string,
-            references[]string,
+            references []string,
             rejectedSpan string?
             ,
             library bool = false
@@ -956,8 +956,10 @@ public static class ArgumentMaker<U> {
             () -> ReferenceResolver
                 .HostTrustedPlatformAssemblyPaths()
                 .Where(
-                (path string) -> Path.GetDirectoryName(path) == Path.GetDirectoryName(typeof(object).Assembly.Location)
-            )
+                    (path string) -> Path.GetDirectoryName(path) == Path.GetDirectoryName(
+                        typeof(object).Assembly.Location
+                    )
+                )
                 .OrderBy((path string) -> path, StringComparer.Ordinal)
                 .ToArray()
         )
@@ -971,9 +973,9 @@ public static class ArgumentMaker<U> {
                 .ToArray()
         )
 
-        private func TupleDriverReferences()[]string -> CachedTupleDriverReferences.Value
+        private func TupleDriverReferences() []string -> CachedTupleDriverReferences.Value
 
-        private func VerifyTupleDriver(image string, contract string, references[]string) {
+        private func VerifyTupleDriver(image string, contract string, references []string) {
             let arguments = List[string]{"tool", "run", "ilverify", "--", image, "-s", "System.Private.CoreLib"}
             for path in references.Concat([]string{contract}) {
                 arguments.Add("-r")

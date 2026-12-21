@@ -635,9 +635,9 @@ shared class MoveNextBodyRewriter {
                                 let patchedFilter = if existingFilter is BoundBlockExpression existingBlock {
                                     BoundBlockExpression(
                                         nil,
-                                        ImmutableArray.Create[BoundStatement](copyToField).AddRange(
-                                            existingBlock.Statements
-                                        ),
+                                        ImmutableArray
+                                            .Create[BoundStatement](copyToField)
+                                            .AddRange(existingBlock.Statements),
                                         existingBlock.Expression
                                     )
                                 } else {

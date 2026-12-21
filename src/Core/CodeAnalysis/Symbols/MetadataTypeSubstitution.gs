@@ -373,12 +373,12 @@ internal shared class MetadataTypeSubstitution {
                     }
                 ) +
                     (
-                    if clrIfaces.IsDefault {
-                        0
-                    } else {
-                        clrIfaces.Length
-                    }
-                )
+                        if clrIfaces.IsDefault {
+                            0
+                        } else {
+                            clrIfaces.Length
+                        }
+                    )
             )
             if !sourceIfaces.IsDefaultOrEmpty {
                 for iface in sourceIfaces {
@@ -407,12 +407,12 @@ internal shared class MetadataTypeSubstitution {
                     }
                 ) +
                     (
-                    if baseClrIfaces.IsDefault {
-                        0
-                    } else {
-                        baseClrIfaces.Length
-                    }
-                )
+                        if baseClrIfaces.IsDefault {
+                            0
+                        } else {
+                            baseClrIfaces.Length
+                        }
+                    )
             )
             if !baseIfaces.IsDefaultOrEmpty {
                 for iface in baseIfaces {
@@ -935,12 +935,12 @@ internal shared class MetadataTypeSubstitution {
     ) TypeSymbol? {
         let openClr = imported.OpenDefinition ??
             (
-            if imported.Type.IsGenericType && !imported.Type.IsGenericTypeDefinition {
-                imported.Type.GetGenericTypeDefinition()
-            } else {
-                imported.Type
-            }
-        )
+                if imported.Type.IsGenericType && !imported.Type.IsGenericTypeDefinition {
+                    imported.Type.GetGenericTypeDefinition()
+                } else {
+                    imported.Type
+                }
+            )
         let fullName = openClr.FullName
         if fullName == nil {
             return nil

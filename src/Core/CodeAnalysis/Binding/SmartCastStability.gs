@@ -320,10 +320,14 @@ internal shared class SmartCastStability {
         }
         if IsInterfaceType(candidate) &&
             (
-            declaredCore is TypeParameterSymbol ||
-                IsInterfaceType(declaredCore) ||
-                (Conversion.IsClassLikeReferenceType(declaredCore) && !Conversion.IsSealedReferenceType(declaredCore))
-        ) {
+                declaredCore is TypeParameterSymbol ||
+                    IsInterfaceType(declaredCore) ||
+                    (
+                        Conversion.IsClassLikeReferenceType(declaredCore) && !Conversion.IsSealedReferenceType(
+                            declaredCore
+                        )
+                    )
+            ) {
             let toCandidate = Conversion.Classify(declaredCore, candidate)
             if !(toCandidate.Exists && toCandidate.IsImplicit) {
                 return true

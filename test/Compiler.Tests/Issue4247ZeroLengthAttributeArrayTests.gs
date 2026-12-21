@@ -250,9 +250,9 @@ Console.WriteLine("ok")`
             using let context = MetadataLoadContext(PathAssemblyResolver(paths.Distinct(StringComparer.Ordinal)))
             let assembly = context.LoadFromAssemblyPath(assemblyPath)
             let target = assembly.GetTypes().Single((candidate Type) -> candidate.Name == typeName)
-            let attribute = target.GetCustomAttributesData().Single(
-                (candidate CustomAttributeData) -> candidate.AttributeType.Name == "EAttribute"
-            )
+            let attribute = target
+                .GetCustomAttributesData()
+                .Single((candidate CustomAttributeData) -> candidate.AttributeType.Name == "EAttribute")
             let arrayArgument = attribute.ConstructorArguments.Single()
             let elements = Assert.IsAssignableFrom[IReadOnlyCollection[CustomAttributeTypedArgument]](
                 arrayArgument.Value
@@ -261,7 +261,7 @@ Console.WriteLine("ok")`
             return (arrayArgument.ArgumentType.FullName!!, values)
         }
 
-        private func ErrorIds(log string)[]string -> Regex
+        private func ErrorIds(log string) []string -> Regex
             .Matches(log, "error (GS[0-9]{4})")
             .Select((match Match) -> match.Groups[1].Value)
             .Distinct(StringComparer.Ordinal)

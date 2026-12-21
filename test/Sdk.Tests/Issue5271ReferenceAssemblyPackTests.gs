@@ -77,22 +77,22 @@ class Issue5271ReferenceAssemblyPackTests : IDisposable {
             .Entries
             .Select((entry ZipArchiveEntry) -> entry.FullName)
             .Where(
-            (name string) -> name.StartsWith("lib/", StringComparison.Ordinal) && name.EndsWith(
-                "/Pack.dll",
-                StringComparison.Ordinal
+                (name string) -> name.StartsWith("lib/", StringComparison.Ordinal) && name.EndsWith(
+                    "/Pack.dll",
+                    StringComparison.Ordinal
+                )
             )
-        )
             .OrderBy((name string) -> name, StringComparer.Ordinal)
             .ToArray()
         let references = archive
             .Entries
             .Select((entry ZipArchiveEntry) -> entry.FullName)
             .Where(
-            (name string) -> name.StartsWith("ref/", StringComparison.Ordinal) && name.EndsWith(
-                "/Pack.dll",
-                StringComparison.Ordinal
+                (name string) -> name.StartsWith("ref/", StringComparison.Ordinal) && name.EndsWith(
+                    "/Pack.dll",
+                    StringComparison.Ordinal
+                )
             )
-        )
             .OrderBy((name string) -> name, StringComparer.Ordinal)
             .ToArray()
         Assert.NotEmpty(libraries)

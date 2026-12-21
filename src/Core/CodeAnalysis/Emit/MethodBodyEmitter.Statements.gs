@@ -149,10 +149,9 @@ internal partial class MethodBodyEmitter {
         let sourceType = node.PinnedSource.Type ??
             throw InvalidOperationException("Span-like fixed source has no type.")
         let getPinnableReferenceToken = if node.MetadataPinnableMethod is {} selected {
-            this.GetMetadataTokenResolverFor(selected.DeclaringType).ResolveMethodToken(
-                selected.Method,
-                selected.DeclaringType
-            )
+            this
+                .GetMetadataTokenResolverFor(selected.DeclaringType)
+                .ResolveMethodToken(selected.Method, selected.DeclaringType)
         } else {
             let method = Invariant.Required(
                 node.PinnableMethod,
@@ -436,18 +435,18 @@ internal partial class MethodBodyEmitter {
             .outer
             .emitCtx
             .TryResolveType(
-            "Gsharp.Concurrency.GoroutineRuntime",
-            requireExternalVisibility: false,
-            out var runtimeType
-        ) ||
+                "Gsharp.Concurrency.GoroutineRuntime",
+                requireExternalVisibility: false,
+                out var runtimeType
+            ) ||
             runtimeType == nil {
             throw InvalidOperationException(
                 "The channel runtime (Gsharp.Concurrency.GoroutineRuntime) is not in the reference set; the binder should have reported GS0546."
             )
         }
-        let start = runtimeType.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(
-            (m MethodInfo) -> m.Name == "Start" && m.GetParameters().Length == 2
-        )
+        let start = runtimeType
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single((m MethodInfo) -> m.Name == "Start" && m.GetParameters().Length == 2)
         this.il.Call(this.outer.memberRefs.GetMethodEntityHandle(start))
     }
 

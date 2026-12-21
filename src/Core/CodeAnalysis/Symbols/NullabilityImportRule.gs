@@ -201,9 +201,9 @@ internal shared class NullabilityImportRule {
         let kind = ClassifyArgument(parameterType)
         return if kind == TypeArgumentKind.Reference ||
             (
-            kind == TypeArgumentKind.Unknown &&
-                !(parameterType.StripReferenceNullability(deep: false) is TypeParameterSymbol)
-        ) {
+                kind == TypeArgumentKind.Unknown &&
+                    !(parameterType.StripReferenceNullability(deep: false) is TypeParameterSymbol)
+            ) {
             NullableTypeSymbol.Get(parameterType)
         } else {
             parameterType
@@ -290,17 +290,17 @@ internal shared class NullabilityImportRule {
         return argument.DeclaringType is {} argumentOwner &&
             slot.DeclaringType is {} slotOwner &&
             ClrTypeUtilities.AreSame(
-            if argumentOwner.IsGenericType {
-                argumentOwner.GetGenericTypeDefinition()
-            } else {
-                argumentOwner
-            },
-            if slotOwner.IsGenericType {
-                slotOwner.GetGenericTypeDefinition()
-            } else {
-                slotOwner
-            }
-        )
+                if argumentOwner.IsGenericType {
+                    argumentOwner.GetGenericTypeDefinition()
+                } else {
+                    argumentOwner
+                },
+                if slotOwner.IsGenericType {
+                    slotOwner.GetGenericTypeDefinition()
+                } else {
+                    slotOwner
+                }
+            )
     }
 
     /// Widens only the top-level input contract to nullable for `[AllowNull]`

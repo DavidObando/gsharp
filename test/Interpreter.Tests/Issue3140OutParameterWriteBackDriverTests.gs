@@ -81,7 +81,7 @@ open class Issue3140OutParameterWriteBackDriverTests {
         Body string,
         Locals string,
         ForwardArguments string,
-        Calls[]CallSpec
+        Calls []CallSpec
     ) : IEquatable[ShapeSpec] { }
 
     private data class CallSpec(Arguments string, Output string) : IEquatable[CallSpec] { }

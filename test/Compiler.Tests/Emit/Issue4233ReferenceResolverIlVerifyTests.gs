@@ -86,10 +86,10 @@ func Make() []MarkerAttribute {
             let make = emitted
                 .GetTypes()
                 .SelectMany(
-                func (t Type) IEnumerable[MethodInfo] {
-                    return t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                }
-            )
+                    func (t Type) IEnumerable[MethodInfo] {
+                        return t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    }
+                )
                 .Single((m MethodInfo) -> m.Name == "Make")
             let elementType Type? = make.ReturnType.GetElementType()
             Assert.NotNull(elementType)

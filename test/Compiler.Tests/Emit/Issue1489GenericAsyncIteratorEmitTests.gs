@@ -63,8 +63,8 @@ class Issue1489BareRows {
         Assert.True(smType.IsGenericTypeDefinition)
         let typeParams = smType.GetGenericArguments()
         Assert.Single(typeParams)
-        AssertImplementsGenericOf(smType, typeof(IAsyncEnumerable[_]), (args[]Type) -> args[0] == typeParams[0])
-        AssertImplementsGenericOf(smType, typeof(IAsyncEnumerator[_]), (args[]Type) -> args[0] == typeParams[0])
+        AssertImplementsGenericOf(smType, typeof(IAsyncEnumerable[_]), (args []Type) -> args[0] == typeParams[0])
+        AssertImplementsGenericOf(smType, typeof(IAsyncEnumerator[_]), (args []Type) -> args[0] == typeParams[0])
         let currentField FieldInfo? = smType.GetField(
             "<>2__current",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
@@ -108,7 +108,7 @@ class Issue1489MapRows {
         AssertImplementsGenericOf(
             smType,
             typeof(IAsyncEnumerable[_]),
-            (args[]Type) -> {
+            (args []Type) -> {
                 let element = args[0]
                 return element.IsGenericType && element.GetGenericTypeDefinition() == typeof(Dictionary[_, _]) &&
                     element.GetGenericArguments()[0] == typeof(string) &&
@@ -152,7 +152,7 @@ class Issue1489FuncRows {
         AssertImplementsGenericOf(
             smType,
             typeof(IAsyncEnumerable[_]),
-            (args[]Type) -> {
+            (args []Type) -> {
                 let element = args[0]
                 return element.IsGenericType && element.GetGenericTypeDefinition() == typeof(Func[_, _]) &&
                     element.GetGenericArguments()[0] == typeParams[0] &&
@@ -402,15 +402,17 @@ for n in Issue1489SyncGeneric.Entries[int32]([]int32{7, 8, 9}) {
     }
 
     shared {
-        private func SingleStateMachine(assembly Assembly, prefix string) Type -> assembly.GetTypes().Single(
-            (t Type) -> t.IsNested && t.Name.StartsWith(prefix, StringComparison.Ordinal)
-        )
+        private func SingleStateMachine(assembly Assembly, prefix string) Type -> assembly
+            .GetTypes()
+            .Single((t Type) -> t.IsNested && t.Name.StartsWith(prefix, StringComparison.Ordinal))
 
         private func AssertImplementsGenericOf(smType Type, openInterface Type, argsMatch([]Type) -> bool) {
-            let ok = smType.GetInterfaces().Any(
-                (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == openInterface &&
-                    argsMatch(i.GetGenericArguments())
-            )
+            let ok = smType
+                .GetInterfaces()
+                .Any(
+                    (i Type) -> i.IsGenericType && i.GetGenericTypeDefinition() == openInterface &&
+                        argsMatch(i.GetGenericArguments())
+                )
             Assert.True(
                 ok,
                 "State machine '${smType.FullName}' must implement the expected reified " +

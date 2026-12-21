@@ -56,7 +56,7 @@ open class Issue3876ImportedConstructorOpenChannelTests {
     /// @param expectedLines The expected stdout lines, in order.
     @Theory
     @MemberData("Cases")
-    func AnOpenElementChannelArgument_CompilesVerifiesAndRuns(name string, source string, expectedLines[]string) {
+    func AnOpenElementChannelArgument_CompilesVerifiesAndRuns(name string, source string, expectedLines []string) {
         let tempDir = Directory.CreateTempSubdirectory("gs_3876_").FullName
         try {
             let libPath = CompileCSharpLibrary(tempDir)
@@ -394,9 +394,8 @@ Console.WriteLine(readerIntoWriteOnly[int32](chan[int32](1)))`, "GS0267"}
         }
 
         private func CompileCSharpLibrary(tempDir string) string {
-            let references = TrustedPlatformAssemblies().Select(
-                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
-            )
+            let references = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
                 .ToList()
             let compilation = CSharpCompilation.Create(
                 "Interop",
