@@ -400,7 +400,7 @@ Source and imported CLR rectangular arrays retain rank in fields, properties, pa
 
 Like other bare magic collection types, an uninitialized non-null rectangular slot receives a sound empty instance: every dimension has length zero. A nullable rectangular slot (`[,]?T`) retains `nil` as its zero value.
 
-Slices are backed by CLR arrays: `[]T` **is** `T[]`, so a slice's length is `.Length` and it has no separate capacity. The growable shape is `List[T]` + `Add`. The Go-style `len`, `cap`, `append`, `delete`, and `make` built-ins are retired (`GS0566`); see [Retired Go-style built-ins](#retired-go-style-built-ins) for the replacement table.
+`[]T` **is** the exact CLR array `T[]`, so its length is `.Length` and its capacity is its length. The growable shapes are `slice[T]` with `s = s.Append(v)` (see [Native shared-storage slices](#native-shared-storage-slices)) and `List[T]` with `Add`. The Go-style `len`, `cap`, `append`, `delete`, and `make` built-ins are retired (`GS0566`); see [Retired Go-style built-ins](#retired-go-style-built-ins) for the replacement table.
 
 #### Nullable arrays vs arrays of nullable elements
 
@@ -662,7 +662,7 @@ let counts = map[string,int32]{"g": 1, "sharp": 2}
 
 ### Channels
 
-Channels are written `chan[T]` — the element type inside brackets, like `sequence[T]` and `map[K, V]`. `in chan[T]` is a receive-only handle and `out chan[T]` a send-only one; a `chan[T]` converts implicitly to either, never the reverse, which is what makes channel ownership checkable. A channel value is constructed by applying the type clause to arguments: `chan[T]()` is a **rendezvous** channel (capacity 0 — a send completes only when a receiver takes the value), `chan[T](capacity)` is buffered, and `Chan.Unbounded[T]()` is the one unbounded form, spelled through the runtime class deliberately. Prefix receive is `<-ch` (the element's zero value on a closed, drained channel — no exception); send statements are `ch <- value`; `ch.Close()` closes (closing twice throws; `Dispose()` is the idempotent close, so `using let` works); `select` multiplexes receive and send cases. `chan[T]` **is** `System.Threading.Channels.Channel<T>` (`in`/`out` are `ChannelReader<T>`/`ChannelWriter<T>`), so any BCL channel flows in with no adapter, and the conversions run in both directions and across assemblies: the lattice reads the types, not the spelling, so a `Channel<T>` — from C#, from NuGet, or read back from a G# library's own metadata — converts implicitly to a `ChannelWriter<T>` or `ChannelReader<T>` target exactly as `chan[T]` converts to `out chan[T]` or `in chan[T]`, which is also C#'s rule for the same pair (`Channel<TWrite, TRead>` declares implicit operators to both); what `chan[T](…)` constructs is the runtime's `Gsharp.Concurrency.Chan<T>` subclass, which also carries `Length()` (a racy snapshot, hence a method) and `Capacity` (fixed, hence a property). A channel global or field **must** carry an initializer (`GS0520`). A local may be declared without one, but must be definitely assigned before use (`GS0522`). An auto-created channel has no sensible default, unlike the empty-instance values of other collection declarations. A trailing `?` marks the whole channel nullable (`chan[int32]?`); a nullable element is `chan[int32?]`.
+Channels are written `chan[T]` — the element type inside brackets, like `sequence[T]` and `map[K, V]`. `in chan[T]` is a receive-only handle and `out chan[T]` a send-only one; a `chan[T]` converts implicitly to either, never the reverse, which is what makes channel ownership checkable. A channel value is constructed by applying the type clause to arguments: `chan[T]()` is a **rendezvous** channel (capacity 0 — a send completes only when a receiver takes the value), `chan[T](capacity)` is buffered, and `Chan.Unbounded[T]()` is the one unbounded form, spelled through the runtime class deliberately because an unbounded buffer is a memory-leak risk that Go does not offer. Prefix receive is `<-ch` (the element's zero value on a closed, drained channel — no exception); send statements are `ch <- value`; `ch.Close()` closes (closing twice throws; `Dispose()` is the idempotent close, so `using let` works); `select` multiplexes receive and send cases. `chan[T]` **is** `System.Threading.Channels.Channel<T>` (`in`/`out` are `ChannelReader<T>`/`ChannelWriter<T>`), so any BCL channel flows in with no adapter, and the conversions run in both directions and across assemblies: the lattice reads the types, not the spelling, so a `Channel<T>` — from C#, from NuGet, or read back from a G# library's own metadata — converts implicitly to a `ChannelWriter<T>` or `ChannelReader<T>` target exactly as `chan[T]` converts to `out chan[T]` or `in chan[T]`, which is also C#'s rule for the same pair (`Channel<TWrite, TRead>` declares implicit operators to both); what `chan[T](…)` constructs is the runtime's `Gsharp.Concurrency.Chan<T>` subclass, which also carries `Length()` (a racy snapshot, hence a method) and `Capacity` (fixed, hence a property). A foreign channel works through the public reader/writer protocol; only a channel that G# constructs has the rendezvous guarantee. A channel global or field **must** carry an initializer (`GS0520`). A local may be declared without one, but must be definitely assigned before use (`GS0522`). An auto-created channel has no sensible default, unlike the empty-instance values of other collection declarations. A trailing `?` marks the whole channel nullable (`chan[int32]?`); a nullable element is `chan[int32?]`.
 
 The retired spellings are rejected with a replacement named in the message: the juxtaposed type clause `chan T` (`GS0567` — use `chan[T]`), and the built-ins `make(chan T[, n])` and `close(ch)` (`GS0566` — use `chan[T](…)` / `Chan.Unbounded[T]()` and `ch.Close()`). The syntax needs no import (the `import Gsharp.Extensions.Go` gate is retired, GS0316); the concurrency library lives in the implicitly imported `Gsharp.Concurrency` namespace.
 
@@ -713,8 +713,10 @@ user-defined functions, which bind as ordinary calls.
 | `len(arr)` / `len(slice)` / `len(string)` / `len(rectangular)` | `arr.Length` / `s.Length` |
 | `len(map)` | `m.Count` |
 | `len(ch)` / `cap(ch)` | `ch.Length()` / `ch.Capacity` (on a channel you constructed) |
-| `cap(slice)` | removed — a slice is a fixed CLR array whose capacity is its length, `xs.Length` |
-| `append(slice, elem)` | keep a growable `List[T]` and call `.Add(elem)` |
+| `cap(s)` on a `slice[T]` | `s.Capacity` |
+| `cap(xs)` on a `[]T` | `xs.Length` (an exact CLR array has no spare capacity) |
+| `append(s, elem)` on a `slice[T]` | `s = s.Append(elem)` |
+| `append(xs, elem)` on a `[]T` | none — `[]T` has no `Append` (`GS0159`); use a `slice[T]`, or a `List[T]` with `.Add(elem)` |
 | `delete(map, key)` | `m.Remove(k)` |
 | `make(chan T[, cap])` | `chan[T]()` / `chan[T](cap)` / `Chan.Unbounded[T]()` |
 | `close(ch)` | `ch.Close()` |
@@ -2175,7 +2177,9 @@ else-block or after the statement.
 
 `while let` and `guard let` use the same `LetBindingHeader`: their bindings
 evaluate left to right and short-circuit on the first `nil` (or closed channel
-receive in `while let v = <-ch`), a later initializer sees earlier bindings
+receive in `while let v = <-ch`; that clause is keyed on `ok`, not on `nil`, so
+a `nil` element of a `chan[T?]` reaches the body and `v` keeps the type `T?`),
+a later initializer sees earlier bindings
 narrowed, and an optional `&&` guard runs only once every binding matched with
 all bound names narrowed. For `while let`, this evaluation runs before the first
 iteration and again after every body iteration (`continue` targets that
@@ -2653,7 +2657,7 @@ AwaitForRangeStmt = "await" "for" identifier TypeClause? "in" Expression Block .
 
 ## Concurrency
 
-`go` launches concurrent function calls. The function value, the receiver, and each argument of `go f(args)` are evaluated once, in source order, on the spawning goroutine before the child starts, as in Go: `go Record(this.count)` passes the value that `count` has at the `go` statement. A value-type receiver is storage, so `go this.counter.Bump()` still mutates the field. The block form `go { … }` captures variables instead. Emitted code supports channels, `go`, `scope`, and `select` through lowering and CLR primitives. Outside `scope`, launched-task exceptions can be unobserved; inside `scope`, child tasks are registered and joined when the scope exits.
+`go` launches concurrent function calls. The function value, the receiver, and each argument of `go f(args)` are evaluated once, in source order, on the spawning goroutine before the child starts, as in Go: `go Record(this.count)` passes the value that `count` has at the `go` statement. A value-type receiver is storage, so `go this.counter.Bump()` still mutates the field. The block form `go { … }` captures variables instead. Emitted code supports channels, `go`, `scope`, and `select` through lowering and CLR primitives. Outside `scope`, an unhandled exception in a launched goroutine terminates the process, like an unrecovered Go panic, unless a `GoroutineRuntime.UnhandledGoroutineException` handler marks it handled; inside `scope`, child tasks are registered and joined when the scope exits.
 
 Channels are typed (`chan[T]`, with `in`/`out` directional handles), are rendezvous by default or buffered by capacity, and support `Close()`, send, receive, and `select`. Receiving from a closed channel yields the element's zero value without an exception, as shown by the `Channels` sample. The Go-flavored shapes (`go`, `chan[T]`, `<-` send, `<-` receive, `select`) are part of the language and need no import.
 

@@ -18,14 +18,15 @@ G#'s concurrency model is built on three pieces:
 
 This guide focuses on the structured surface. The Go-flavored layer
 (`go`, `chan[T]`, `select`, `for v in ch`) is part of the language too and
-is documented in [Go-flavored concurrency](../extensions/go-concurrency.md).
+is specified in [Concurrency](../ref/spec.md#concurrency).
 
 For runnable examples and cross-language tradeoffs, see [Ten concurrency patterns: Go and G#](/concurrency). It separates the published-SDK correctness examples from the benchmark measurements of the compiler and lower-level operations.
 
 ## `scope` — structured concurrency
 
 `scope { ... }` runs its body and, before returning, joins every
-goroutine started inside it with `go call(...)`. Inside the block an
+goroutine started inside it with `go call(...)`, including the task of an
+`async func` started with `go`. Inside the block an
 implicit `ctx` of type `Gsharp.Concurrency.Context` is bound: the first
 failing goroutine cancels it immediately, so siblings that observe
 `ctx.IsCancelled` (or park on a channel) stop before the join completes.
@@ -272,6 +273,20 @@ suspending call — and `GS0557` says so when there is none, because the arm
 would otherwise be silently unreachable. Cancellation is consulted only after
 the channel arms, so a select that can do its work does it rather than bail
 out.
+
+A `default` arm runs when no other arm is ready, so the select never waits:
+
+```gs
+let empty = chan[int32](1)
+select {
+case let v = <-empty {
+    Console.WriteLine("unexpected: $v")
+}
+default {
+    Console.WriteLine("default")
+}
+}
+```
 
 ### Spawn now, use later
 
@@ -590,7 +605,5 @@ for the full `SyncMap` API.
 ## See also
 
 - [Tutorial: Async and sequences](../tutorials/async-and-sequences.md)
-- [Go-flavored concurrency](../extensions/go-concurrency.md)
-  — channels, `go`, `select`, and `ch.Close()`; no import required.
 - [Standard library: Gsharp.Extensions.Sync](../ref/standard-library.md#gsharpextensionssync)
   — the `SyncMap[K, V]` API reference.
