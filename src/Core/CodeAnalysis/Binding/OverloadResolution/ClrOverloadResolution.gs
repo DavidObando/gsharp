@@ -8594,11 +8594,7 @@ internal shared class ClrOverloadResolution {
         let paramsIndex = parameters.Length - ignored - 1
         var expandedElement TypeSymbol? = nil
         for var i = 0; i < argumentCount; i++ {
-            let slot = if isExpanded {
-                Math.Min(mapping?[i] ?? i, paramsIndex)
-            } else {
-                mapping?[i] ?? i
-            }
+            let slot = MapArgumentToParameter(mapping, i, paramsIndex, isExpanded)
             if isExpanded && slot == paramsIndex {
                 expandedElement ??= VariadicCarriers.GetElementType(
                     GetExpandedCarrierSymbol(method, slot, symbolicParameterType, recoverTypeArgSymbols, true)
@@ -8638,8 +8634,8 @@ internal shared class ClrOverloadResolution {
         let carrier = GetExpandedCarrierSymbol(method, paramsIndex, symbolicParameterType, recoverTypeArgSymbols)
         let element = VariadicCarriers.GetElementType(carrier)
         for var i = 0; i < argumentCount; i++ {
-            let slot = mapping?[i] ?? i
-            if slot >= paramsIndex {
+            let slot = MapArgumentToParameter(mapping, i, paramsIndex, true)
+            if slot == paramsIndex {
                 result.Add(element)
             } else {
                 used[slot] = true
@@ -9503,43 +9499,113 @@ internal shared class ClrOverloadResolution {
         if trailingParametersToIgnoreFromB > 0 {
             pb = pb[.. ^trailingParametersToIgnoreFromB]
         }
-        // Issue #327/#321: like C#, compare only parameters that receive an
+        // Issue #327/#321: like C#, compare the parameters that receive the same
         // argument; omitted optionals and empty params tails do not affect
-        // specificity.
-        let shared = Math.Min(pa.Length, pb.Length)
-        let usedA = ArgumentParameterSlots(pa.Length, aMapping, argumentCount)
-        let usedB = ArgumentParameterSlots(pb.Length, bMapping, argumentCount)
-        for var i = 0; i < shared; i++ {
-            if !usedA[i] || !usedB[i] {
+        // specificity, and expanded tails compare their element types.
+        let aParamsIndex = pa.Length - 1
+        let bParamsIndex = pb.Length - 1
+        for pair in ArgumentParameterPairs(
+            aMapping,
+            aParamsIndex,
+            aExpanded,
+            bMapping,
+            bParamsIndex,
+            bExpanded,
+            argumentCount
+        ) {
+            if pair.A < 0 || pair.A >= pa.Length || pair.B < 0 || pair.B >= pb.Length {
                 continue
             }
+            let aTail = aExpanded && pair.A == aParamsIndex
+            let bTail = bExpanded && pair.B == bParamsIndex
             // a is "at least as specific" parameter-wise when each of its
             // parameter types is assignable to b's (i.e. a's parameter is
             // more derived or equal).
-            let aSymbol = GetExpandedCarrierSymbol(closedA, i, symbolicParameterType, recoverTypeArgSymbols, aExpanded)
-            let bSymbol = GetExpandedCarrierSymbol(closedB, i, symbolicParameterType, recoverTypeArgSymbols, bExpanded)
+            var aSymbol = GetExpandedCarrierSymbol(
+                closedA,
+                pair.A,
+                symbolicParameterType,
+                recoverTypeArgSymbols,
+                aExpanded
+            )
+            var bSymbol = GetExpandedCarrierSymbol(
+                closedB,
+                pair.B,
+                symbolicParameterType,
+                recoverTypeArgSymbols,
+                bExpanded
+            )
+            if aTail && aSymbol != TypeSymbol.Error {
+                aSymbol = VariadicCarriers.GetElementType(aSymbol)
+            }
+            if bTail && bSymbol != TypeSymbol.Error {
+                bSymbol = VariadicCarriers.GetElementType(bSymbol)
+            }
             if aSymbol != TypeSymbol.Error &&
                 bSymbol != TypeSymbol.Error &&
                 !ConversionMetadataHelpers.AreSameTypeIdentity(aSymbol, bSymbol) {
                 if !Conversion.ClassifyNonStructural(aSymbol, bSymbol).IsImplicit {
                     return false
                 }
-            } else if !IsParameterTypeAtLeastAsSpecific(pa[i].ParameterType, pb[i].ParameterType) {
-                return false
+            } else {
+                let aType = pa[pair.A].ParameterType
+                let bType = pb[pair.B].ParameterType
+                let aClr = if aTail {
+                    GetParamsElementClrType(aType) ?? aType
+                } else {
+                    aType
+                }
+                let bClr = if bTail {
+                    GetParamsElementClrType(bType) ?? bType
+                } else {
+                    bType
+                }
+                if !IsParameterTypeAtLeastAsSpecific(aClr, bClr) {
+                    return false
+                }
             }
         }
         return true
     }
 
-    private func ArgumentParameterSlots(parameterCount int32, mapping[]?int32, argumentCount int32)[]bool {
-        let used = [parameterCount]bool
-        for var i = 0; i < argumentCount; i++ {
-            let slot = mapping?[i] ?? i
-            if parameterCount > 0 {
-                used[Math.Min(slot, parameterCount - 1)] = true
-            }
+    /// Maps a source argument to the parameter that receives it; arguments in
+    /// an expanded params tail map to the params parameter.
+    private func MapArgumentToParameter(
+        mapping[]?int32,
+        argumentIndex int32,
+        paramsIndex int32,
+        isExpanded bool
+    ) int32 {
+        let slot = mapping?[argumentIndex] ?? argumentIndex
+        return if isExpanded {
+            Math.Min(slot, paramsIndex)
+        } else {
+            slot
         }
-        return used
+    }
+
+    /// Pairs the parameters of two candidates that receive the same source
+    /// argument, in source-argument order.
+    private func ArgumentParameterPairs(
+        aMapping[]?int32,
+        aParamsIndex int32,
+        aExpanded bool,
+        bMapping[]?int32,
+        bParamsIndex int32,
+        bExpanded bool,
+        argumentCount int32
+    ) ImmutableArray[(Argument int32, A int32, B int32)] {
+        let pairs = ImmutableArray.CreateBuilder[(Argument int32, A int32, B int32)](argumentCount)
+        for var i = 0; i < argumentCount; i++ {
+            pairs.Add(
+                (
+                    i,
+                    MapArgumentToParameter(aMapping, i, aParamsIndex, aExpanded),
+                    MapArgumentToParameter(bMapping, i, bParamsIndex, bExpanded)
+                )
+            )
+        }
+        return pairs.MoveToImmutable()
     }
 
     private func IsParameterTypeAtLeastAsSpecific(candidate Type, other Type) bool {

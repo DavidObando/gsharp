@@ -266,24 +266,32 @@ func leak(x int32) ReadOnlySpan[int32] -> Contracts.Echo(x, x)
     /// non-generic overload, and `TailCarrier(1)` picks span. The final
     /// params-collection rule compares whole carriers, so `TailSpecific(1)` and
     /// `TailSpecific(1, 2)` pick `params List<T>` over `params IEnumerable<T>`.
+    /// The more-specific rule pairs the parameters that receive the same named
+    /// argument, so `NamedSpecific` picks `List<T>` in either argument order.
     @Fact
     func OmittedParametersAndEmptyTailsFollowRoslynTieBreaks() {
         AssertRuntime(`import System
+import System.Collections.Generic
 import Probe
 Console.WriteLine(Contracts.OmitMixed(1))
 Console.WriteLine(Contracts.TailMixed(1))
 Console.WriteLine(Contracts.TailCarrier(1))
 Console.WriteLine(Contracts.TailSpecific(1))
 Console.WriteLine(Contracts.TailSpecific(1, 2))
-`, "nongeneric\nnongeneric\nspan\nlist\nlist\n")
+Console.WriteLine(Contracts.NamedSpecific(b: Object(), a: List[int]()))
+Console.WriteLine(Contracts.NamedSpecific(a: List[int](), b: Object()))
+`, "nongeneric\nnongeneric\nspan\nlist\nlist\nlist\nlist\n")
     }
 
     /// Roslyn reports CS0121 for both calls: the candidates differ only in an
     /// omitted optional parameter or in an empty params tail's element, and an
     /// omitted optional parameter does not take part in the more-specific rule.
+    /// `NamedAmbiguous` must pair `a` with `a` and `b` with `b`, not compare
+    /// declaration positions.
     @Theory
     @InlineData("Contracts.OmitGeneric(1)")
     @InlineData("Contracts.OmitSpecific(1)")
+    @InlineData("Contracts.NamedAmbiguous(a: 1, b: Object())")
     @InlineData("Contracts.TailElement(1)")
     func OmittedParametersAndEmptyTailsRemainAmbiguous(call string) {
         using let fixture = Fixture()
@@ -1083,6 +1091,10 @@ namespace Probe {
   public static string OmitSpecific<T>(T x, List<T>? y = null) => "list";
   public static string TailSpecific<T>(T x, params IEnumerable<T> ys) => "enumerable";
   public static string TailSpecific<T>(T x, params List<T> ys) => "list";
+  public static string NamedAmbiguous<T>(T a, object b, int unused = 0) => "first";
+  public static string NamedAmbiguous<T>(string unused = "", T a = default!, object b = null!) => "second";
+  public static string NamedSpecific<T>(T a, object b) => "open";
+  public static string NamedSpecific<T>(object b, List<T> a) => "list";
   public static string NormalChoice<T, U>(IEnumerable<T>? first, U second, params T[] xs) => "second";
   public static int PlusOne(int x) => x + 1;
   public static int Apply(params ReadOnlySpan<Func<int, int>> fs) => fs[0](41);
