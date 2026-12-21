@@ -114,6 +114,91 @@ var greet Action = func() {
 `)
     }
 
+    @Fact
+    func Format_NestsABrokenOperandInsideAForClauseUnderTheClause() {
+        // The header at ClrOverloadResolution.gs:4574-4575, at a depth where its condition does not fit.
+        AssertFormats(`func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
+    if ready {
+        if ready {
+            if ready {
+                if ready {
+                    if ready {
+                        if ready {
+                            if ready {
+                                for var k = 0; k < deferredLambdaExplicitParameterTypes.Length && k < boundFn.ParameterTypes.Length; k++ {
+                                    Console.WriteLine(k)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+`, `func Run(deferredLambdaExplicitParameterTypes []int32, boundFn FunctionType, ready bool) {
+    if ready {
+        if ready {
+            if ready {
+                if ready {
+                    if ready {
+                        if ready {
+                            if ready {
+                                for var k = 0;
+                                    k < deferredLambdaExplicitParameterTypes.Length &&
+                                        k < boundFn.ParameterTypes.Length;
+                                    k++ {
+                                    Console.WriteLine(k)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+`)
+    }
+
+    // A sample modeled on the `else if var b = Tick("b", a * 2); Check("b", b, 4)` header of
+    // Issue4962IfExpressionInitializerEmitTests.gs:48, with arguments that do not fit on one line.
+    @Fact
+    func Format_NestsAWrappedCallInAnIfConditionUnderTheCondition() {
+        AssertFormats(`func Run(a int32) {
+    if var b = Tick("b", a * 2); Check("b", b, "a fairly long literal argument number one", "a fairly long literal argument two that makes the line too long") {
+        Console.WriteLine(b)
+    }
+}
+`, `func Run(a int32) {
+    if var b = Tick("b", a * 2);
+        Check(
+            "b",
+            b,
+            "a fairly long literal argument number one",
+            "a fairly long literal argument two that makes the line too long"
+        ) {
+        Console.WriteLine(b)
+    }
+}
+`)
+    }
+
+    @Fact
+    func Format_KeepsAShortIfInitializerHeaderOnOneLine() {
+        AssertFormats(`func Run(a int32) {
+    if var b = Tick("b", a * 2); Check("b", b, 4) {
+        Console.WriteLine(b)
+    }
+}
+`, `func Run(a int32) {
+    if var b = Tick("b", a * 2); Check("b", b, 4) {
+        Console.WriteLine(b)
+    }
+}
+`)
+    }
+
     private func AssertFormats(input string, expected string) {
         let result = GSharpFormatter.Format(SourceText.From(input))
         Assert.Empty(result.Diagnostics)
