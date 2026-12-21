@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
 import System
 import System.Diagnostics
 import System.IO
@@ -60,10 +61,7 @@ func Main() {
     let callback = InteractionCallbackMac[InfoMessage]()
     Console.WriteLine(callback.Interact(InfoMessage()))
 }`
-        Assert.Equal(
-            "True${Environment.NewLine}",
-            CompileAndRun(Source, "AppInteractionCallbackMac_ExactGenericClosure_RunsAndVerifies")
-        )
+        Assert.Equal("True\n", CompileAndRun(Source, "AppInteractionCallbackMac_ExactGenericClosure_RunsAndVerifies"))
     }
 
     @Theory
@@ -90,7 +88,7 @@ func Main() {
     Run[` + "$type" + `](` + "$value" + `)
 }`)
         Assert.Equal(
-            expected + "True${Environment.NewLine}",
+            expected + "True\n",
             CompileAndRun(source, "GenericMethod_NonGenericCaptureField_UsesConstructedClosure" + type)
         )
     }
@@ -163,7 +161,7 @@ class InteractionCallbackMac[T InteractionMessage] {
             let error = process!!.StandardError.ReadToEnd()
             Assert.True(process!!.WaitForExit(30_000), "dotnet exec timed out")
             Assert.True(process!!.ExitCode == 0, error)
-            return output.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(output)
         }
     }
 }

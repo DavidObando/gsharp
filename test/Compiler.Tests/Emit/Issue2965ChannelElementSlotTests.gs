@@ -270,7 +270,7 @@ Console.WriteLine(asyncSelectPair().Result)`
             let error = errorTask.GetAwaiter().GetResult()
             Assert.True(process!!.ExitCode == 0, ("$name" + `: emitted program failed:
 ` + "$error"))
-            return output.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(output)
         }
     }
 }

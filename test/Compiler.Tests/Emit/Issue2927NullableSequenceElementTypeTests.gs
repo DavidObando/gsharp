@@ -142,7 +142,7 @@ Console.WriteLine(collect(values))`
         IlVerifier.Verify(assemblyPath)
         let assembly = EmittedFixture.Load(assemblyPath)
         Assert.NotEmpty(assembly.GetTypes())
-        Assert.Equal("1,nil,3,${Environment.NewLine}", RunBounded(assemblyPath, "NullableSequenceParameterAcceptsList"))
+        Assert.Equal("1,nil,3,\n", RunBounded(assemblyPath, "NullableSequenceParameterAcceptsList"))
     }
 
     @Fact
@@ -163,7 +163,7 @@ for value in values[string]("x") {
         let assembly = EmittedFixture.Load(assemblyPath)
         Assert.NotEmpty(assembly.GetTypes())
         Assert.Equal(
-            "x${Environment.NewLine}nil${Environment.NewLine}",
+            "x\nnil\n",
             RunBounded(assemblyPath, "ReferenceConstrainedGenericNullableSequenceLoadsVerifiesAndRuns")
         )
     }
@@ -193,7 +193,7 @@ for value in values[Dog](Dog()) {
         let assembly = EmittedFixture.Load(assemblyPath)
         Assert.NotEmpty(assembly.GetTypes())
         Assert.Equal(
-            "woof${Environment.NewLine}nil${Environment.NewLine}",
+            "woof\nnil\n",
             RunBounded(assemblyPath, "BaseClassConstrainedGenericNullableSequenceLoadsVerifiesAndRuns")
         )
     }
@@ -216,7 +216,7 @@ for value in values[int32](5) {
         let assembly = EmittedFixture.Load(assemblyPath)
         Assert.NotEmpty(assembly.GetTypes())
         Assert.Equal(
-            "5${Environment.NewLine}nil${Environment.NewLine}",
+            "5\nnil\n",
             RunBounded(assemblyPath, "StructConstrainedGenericNullableSequenceLoadsVerifiesAndRuns")
         )
     }
@@ -241,10 +241,7 @@ for value in values() { Console.WriteLine(text(value)) }`
         IlVerifier.Verify(assemblyPath)
         let assembly = EmittedFixture.Load(assemblyPath)
         Assert.NotEmpty(assembly.GetTypes())
-        Assert.Equal(
-            "x${Environment.NewLine}nil${Environment.NewLine}",
-            RunBounded(assemblyPath, "NullableReferenceSequenceGuardLoadsVerifiesAndRuns")
-        )
+        Assert.Equal("x\nnil\n", RunBounded(assemblyPath, "NullableReferenceSequenceGuardLoadsVerifiesAndRuns"))
     }
 
     @Fact
@@ -269,10 +266,7 @@ for value in values() { Console.WriteLine(text(value)) }`
         IlVerifier.Verify(assemblyPath)
         let assembly = EmittedFixture.Load(assemblyPath)
         Assert.NotEmpty(assembly.GetTypes())
-        Assert.Equal(
-            "A${Environment.NewLine}nil${Environment.NewLine}",
-            RunBounded(assemblyPath, "NullableUserEnumSequenceGuardLoadsVerifiesAndRuns")
-        )
+        Assert.Equal("A\nnil\n", RunBounded(assemblyPath, "NullableUserEnumSequenceGuardLoadsVerifiesAndRuns"))
     }
 
     @Fact
@@ -519,7 +513,7 @@ async func referenceAsyncValues[T class?](value T) async sequence[T?] {
         AssertSpecializedIteratorInterfaces(types, typeof(IEnumerable[_]))
         AssertSpecializedIteratorInterfaces(types, typeof(IAsyncEnumerable[_]))
         Assert.Equal(
-            "ok${Environment.NewLine}",
+            "ok\n",
             RunBounded(assemblyPath, "GenericNullableSequenceMetadataUsesMatchingSpecializedSignaturesAndInterfaces")
         )
     }
@@ -765,10 +759,7 @@ func relay[U](u U) { let values = opt(u) }`
             IlVerifier.Verify(assemblyPath)
             let assembly = EmittedFixture.Load(assemblyPath)
             Assert.NotEmpty(assembly.GetTypes())
-            Assert.Equal(
-                "$expected${Environment.NewLine}$expected${Environment.NewLine}",
-                RunBounded(assemblyPath, name)
-            )
+            Assert.Equal("$expected\n$expected\n", RunBounded(assemblyPath, name))
         }
 
         private func Compile(source string, name string) string {
@@ -849,7 +840,7 @@ func relay[U](u U) { let values = opt(u) }`
             let error = errorTask.GetAwaiter().GetResult()
             Assert.True(process!!.ExitCode == 0, ("$name" + `: emitted program failed:
 ` + "$error"))
-            return output.ReplaceLineEndings(Environment.NewLine)
+            return ProgramOutput.Text(output)
         }
     }
 }
