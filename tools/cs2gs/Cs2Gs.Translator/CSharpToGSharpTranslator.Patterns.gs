@@ -541,13 +541,46 @@ partial class CSharpToGSharpTranslator {
                         RawRoslynTypeReason.PrePassAnalysis
                     )
                     let mappedDefault = this.MapTypeSyntax(explicitDefault.Type)
-                    // Issue #6687: a default of a container that null-flow analysis can widen
-                    // states the element contract of the storage that receives it.
+                    // Issue #6687: a typed default is a null leaf of the storage that receives
+                    // it, so it states that storage's contract. A user-defined conversion on
+                    // its branch path or an argument position (overload resolution) pins it
+                    // to its own type.
+                    let model = this.context.SemanticModel
+                    let destination = this.context.GetRawCSharpConvertedType(
+                        explicitDefault,
+                        RawRoslynTypeReason.PrePassAnalysis
+                    )
+                    let (branchRoot, boundary) = ObliviousNullabilityAnalyzer.NullArgumentBranchRoot(
+                        explicitDefault,
+                        model
+                    )
+                    let contract = if !boundary &&
+                        branchRoot.Parent is not ArgumentSyntax &&
+                        destination is {IsReferenceType: true} &&
+                        ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(destination) != nil {
+                        destination
+                    } else {
+                        defaultType
+                    }
+                    let ownContract = SymbolEqualityComparer.Default.Equals(contract, defaultType)
+                    let mappedContract = if ownContract {
+                        mappedDefault
+                    } else {
+                        this.typeMapper.Map(contract, this.context, explicitDefault.GetLocation())
+                    }
+                    let promoted = if ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(
+                        contract
+                    ) != nil {
+                        this.PromoteObliviousContainerCreation(mappedContract, contract, explicitDefault)
+                    } else {
+                        mappedContract
+                    }
+                    // A destination contract that states nothing more keeps the C# spelling.
                     return DefaultValueExpression(
-                        if ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(defaultType) != nil {
-                            this.PromoteObliviousContainerCreation(mappedDefault, defaultType, explicitDefault)
-                        } else {
+                        if !ownContract && Object.ReferenceEquals(promoted, mappedContract) {
                             mappedDefault
+                        } else {
+                            promoted
                         }
                     )
                 }

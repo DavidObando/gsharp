@@ -404,6 +404,38 @@ public static class P {
             }, "ok")
     }
 
+    @Theory
+    @InlineData("if (missing) return default(Strings); return new List<string> { null! };")
+    @InlineData("return missing ? default(Strings) : new List<string> { null! };")
+    func Issue6687_DerivedTypedDefaultReturn_UsesTheWidenedContract(body string) {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Strings : List<string> {}
+public static class P {
+    static List<string>? Create(bool missing) {
+        ` + body + `
+    }
+    public static void Main() { Create(true); Create(false); Console.Write("ok"); }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
     @Fact
     func Issue6687_ArrayElementConstruction_KeepsTheArrayElementContract() {
         WithTranslation(`

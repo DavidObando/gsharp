@@ -7490,7 +7490,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // Issue #6687: the outermost value that [`leaf`](paramref) reaches through the
     // branches that (cref:NullArgumentBranchLeaves) walks, and whether the leaf is a
     // conversion boundary on the way there.
-    private func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
+    internal func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
         Root ExpressionSyntax,
         Boundary bool
     ) {
