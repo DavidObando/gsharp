@@ -437,6 +437,71 @@ public static class P {
     }
 
     @Fact
+    func Issue6687_DerivedTypedDefaultArgument_UsesTheWidenedParameter() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Strings : List<string> {}
+public static class P {
+    static void Count(List<string>? xs) { }
+    public static void Main() {
+        Count(default(Strings));
+        Count(new List<string> { null! });
+        Console.Write("ok");
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "ok"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "ok")
+    }
+
+    @Fact
+    func Issue6687_ObjectInitializerMemberWrite_UsesTheWidenedMember() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+public class Holder {
+    public List<string> Items { get; set; } = new List<string>();
+}
+public static class P {
+    public static void Main() {
+        var empty = new Holder { Items = new List<string>() };
+        var filled = new Holder { Items = new List<string> { null! } };
+        Console.Write(empty.Items.Count + filled.Items.Count);
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "1"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "1")
+    }
+
+    @Fact
     func Issue6687_TypeParameterDefaultReturn_KeepsTheStructValue() {
         WithTranslation(`
 #nullable enable

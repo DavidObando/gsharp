@@ -1017,16 +1017,16 @@ partial class CSharpToGSharpTranslator {
             )
             let initializerValue = OutermostTransparentNode(creation, stopAtAssignment: true) as ExpressionSyntax ??
                 creation
-            let (_, initializerMember) = this.InitializerWriteTarget(initializerValue)
-            // Array, collection-expression and expanded params elements fill one slot of
-            // the sink, which (cref:SinkNullablePositions) already projects.
+            // Array, collection-initializer, collection-expression and expanded params
+            // elements fill one slot of the sink, which (cref:SinkNullablePositions)
+            // already projects. A whole-member initializer write takes the member's contract.
             let wholeParent = initializerValue.Parent
             let model = this.context.SemanticModel
             let fillsSlot = wholeParent is InitializerExpressionSyntax or
                 ExpressionElementSyntax ||
                 wholeParent is ArgumentSyntax{Parent: BaseArgumentListSyntax} argument &&
                 model.GetOperation(argument) is not IArgumentOperation{ArgumentKind: ArgumentKind.Explicit}
-            if initializerMember == nil && !fillsSlot && this.ResolveValueSink(creation) is {} sink &&
+            if !fillsSlot && this.ResolveValueSink(creation) is {} sink &&
                 (
                 sink is IParameterSymbol{IsParams: true} paramsParameter &&
                     ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(

@@ -658,9 +658,16 @@ internal shared class ObliviousNullabilityAnalyzer {
             this.Incoming = Dictionary[string, List[string]](StringComparer.Ordinal)
             this.Symbols = Dictionary[string, ISymbol](StringComparer.Ordinal)
             this.UnsafeIncoming = HashSet[string](StringComparer.Ordinal)
+            this.NullLeafContracts = Dictionary[SyntaxNode, ITypeSymbol]()
         }
 
         prop UnsafeIncoming HashSet[string] {
+            get;
+        }
+
+        // Issue #6687: each typed null leaf that a container value accepts, with the
+        // storage it fills. The emitter lowers the leaf with that storage's contract.
+        prop NullLeafContracts Dictionary[SyntaxNode, ITypeSymbol] {
             get;
         }
 
@@ -2017,6 +2024,19 @@ internal shared class ObliviousNullabilityAnalyzer {
         if keys.Count == 0 {
             return nil
         }
+        let graphs = NullArgumentGraphsFor(compilation, siblingCompilations)
+        return if graphs == nil {
+            nil
+        } else {
+            NullArgumentRunFor(graphs)
+        }
+    }
+
+    private func NullArgumentGraphsFor(
+        compilation CSharpCompilation,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?,
+        requireSeeds bool = true
+    ) List[NullArgumentGraph]? {
         // The compilation being translated first, then the siblings in the
         // order the run supplied them: the answer is an existential OR, so the
         // order cannot change it, and no hash order is ever iterated.
@@ -2029,7 +2049,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
             }
         }
-        if !graphs.Any((g NullArgumentGraph) -> g.Seeds.Count != 0 || g.NullableHierarchySeeds.Count != 0) {
+        if requireSeeds && !graphs.Any(
+            (g NullArgumentGraph) -> g.Seeds.Count != 0 || g.NullableHierarchySeeds.Count != 0
+        ) {
             return nil
         }
         // Some compilation has a null argument, so the forwarding edges can
@@ -2037,7 +2059,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         for graph in graphs {
             EnsureNullArgumentForwarding(graph, graphs)
         }
-        return NullArgumentRunFor(graphs)
+        return graphs
     }
 
     /// Issue #3848 (family B): whether [`symbol`](paramref) is an
@@ -7400,8 +7422,12 @@ internal shared class ObliviousNullabilityAnalyzer {
         OriginalNullArgumentDeclaration(symbol)
     }
 
-    private func NullArgumentCollectionElementType(symbol ISymbol?) ITypeSymbol? {
-        let type = switch symbol {
+    private func NullArgumentCollectionElementType(symbol ISymbol?) ITypeSymbol? -> NullArgumentAllowedContainerElement(
+        NullArgumentStorageType(symbol)
+    )
+
+    private func NullArgumentStorageType(symbol ISymbol?) ITypeSymbol? {
+        return switch symbol {
             case parameter is IParameterSymbol: TranslationContext.GetRawCSharpParameterType(
                 parameter,
                 RawRoslynTypeReason.PrePassAnalysis
@@ -7424,7 +7450,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             )
             default: default(ITypeSymbol?)
         }
-        return NullArgumentAllowedContainerElement(type)
     }
 
     internal func NullArgumentAllowedContainerElement(type ITypeSymbol?) ITypeSymbol? {
@@ -7491,7 +7516,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // branches that (cref:NullArgumentBranchLeaves) walks, and whether the leaf is a
     // conversion boundary on the way there. The boundary reads the conversions on the
     // leaf's own ancestor path, the same nodes that the branch walk checks for it.
-    internal func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
+    private func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
         Root ExpressionSyntax,
         Boundary bool
     ) {
@@ -7526,9 +7551,70 @@ internal shared class ObliviousNullabilityAnalyzer {
         return (root, boundary)
     }
 
+    // Whether the callee of a parameter has another candidate that overload
+    // resolution could select once an argument changes its static type.
+    private func NullArgumentHasOverloads(target ISymbol?) bool {
+        if target is not IParameterSymbol parameter {
+            return false
+        }
+        let callee = parameter.ContainingSymbol
+        if callee is IMethodSymbol method {
+            if method.IsExtensionMethod || method.MethodKind == MethodKind.ReducedExtension {
+                return true
+            }
+            if method.MethodKind is (
+                MethodKind.LocalFunction or MethodKind.AnonymousFunction or MethodKind.DelegateInvoke
+            ) {
+                return false
+            }
+            if method.MethodKind == MethodKind.Constructor {
+                return method.ContainingType.InstanceConstructors.Length > 1
+            }
+        }
+        var count = 0
+        var type INamedTypeSymbol? = callee.ContainingType
+        while type != nil {
+            for member in type.GetMembers(callee.Name) {
+                if member.Kind == callee.Kind {
+                    count++
+                }
+            }
+            type = type.BaseType
+        }
+        return count > 1
+    }
+
+    /// Issue #6687: the storage type that an accepted typed null leaf
+    /// ([`leaf`](paramref), a `default(T)`) is lowered with, when that storage widens.
+    /// Null-flow analysis records it when it accepts the leaf, so acceptance and
+    /// lowering read one fact.
+    /// @param compilation The compilation being translated.
+    /// @param leaf The typed default.
+    /// @param siblingCompilations Other projects in this run.
+    /// @returns The storage type, or null when the leaf keeps its own type.
+    func NullArgumentNullLeafContract(
+        compilation CSharpCompilation?,
+        leaf ExpressionSyntax,
+        siblingCompilations IReadOnlyList[CSharpCompilation]?
+    ) ITypeSymbol? {
+        if compilation == nil {
+            return nil
+        }
+        // Element widening can come from any analysis, so the facts are needed even
+        // when this run has no null-argument seed.
+        let graphs = NullArgumentGraphsFor(compilation, siblingCompilations, requireSeeds: false)
+        return if graphs != nil && graphs[0].NullLeafContracts.TryGetValue(leaf, out var storage) {
+            storage
+        } else {
+            nil
+        }
+    }
+
     private func NullArgumentSourceContainerValue(
+        target ISymbol?,
         value ExpressionSyntax,
         model SemanticModel,
+        graph NullArgumentGraph,
         graphs List[NullArgumentGraph]
     ) bool {
         let pending = Stack[(Leaf ExpressionSyntax, Boundary bool)]()
@@ -7541,6 +7627,15 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return false
             }
             if ArgumentWritesNullValue(model, expression) {
+                if expression is DefaultExpressionSyntax && IsAuthoredNullValue(model, expression) {
+                    // A typed default is lowered with the storage's contract, which can
+                    // change which overload a call selects; it then pins the storage.
+                    let storage = NullArgumentStorageType(target)
+                    if storage == nil || NullArgumentHasOverloads(target) {
+                        return false
+                    }
+                    graph.NullLeafContracts[expression] = storage
+                }
                 continue
             }
             if expression is BaseObjectCreationExpressionSyntax creation {
@@ -7590,7 +7685,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if declaration == nil || !IsNullArgumentCollectionElementCandidate(declaration) {
             return
         }
-        if !NullArgumentSourceContainerValue(value, model, graphs) {
+        if !NullArgumentSourceContainerValue(target, value, model, graph, graphs) {
             for key in NullArgumentCollectionElementKeys(declaration) {
                 graph.Symbols[key] = declaration
                 graph.UnsafeIncoming.Add(key)

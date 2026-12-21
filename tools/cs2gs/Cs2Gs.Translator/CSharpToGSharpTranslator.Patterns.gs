@@ -536,55 +536,21 @@ partial class CSharpToGSharpTranslator {
                     return TypeOfExpression(this.MapTypeOfOperand(typeOf.Type))
                 }
                 case explicitDefault is DefaultExpressionSyntax {
-                    let defaultType = this.context.GetRawCSharpExpressionType(
-                        explicitDefault,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
+                    // Issue #6687: a typed null leaf that null-flow analysis accepted into
+                    // storage states that storage's contract once the storage widens.
                     let mappedDefault = this.MapTypeSyntax(explicitDefault.Type)
-                    // Issue #6687: an authored-null typed default is a null leaf of the storage
-                    // that receives it, so it states that storage's contract. A default whose
-                    // own type may be a value type (`default(T)`) is not null, and a
-                    // user-defined conversion on its branch path or an argument position
-                    // (overload resolution) pins it; each keeps its own type.
-                    let model = this.context.SemanticModel
-                    let destination = this.context.GetRawCSharpConvertedType(
+                    if ObliviousNullabilityAnalyzer.NullArgumentNullLeafContract(
+                        this.context.Compilation,
                         explicitDefault,
-                        RawRoslynTypeReason.PrePassAnalysis
-                    )
-                    let (branchRoot, boundary) = ObliviousNullabilityAnalyzer.NullArgumentBranchRoot(
-                        explicitDefault,
-                        model
-                    )
-                    let contract = if !boundary &&
-                        branchRoot.Parent is not ArgumentSyntax &&
-                        ObliviousNullabilityAnalyzer.IsAuthoredNullValue(model, explicitDefault) &&
-                        destination is {IsReferenceType: true} &&
-                        ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(destination) != nil {
-                        destination
-                    } else {
-                        defaultType
-                    }
-                    let ownContract = SymbolEqualityComparer.Default.Equals(contract, defaultType)
-                    let mappedContract = if ownContract {
-                        mappedDefault
-                    } else {
-                        this.typeMapper.Map(contract, this.context, explicitDefault.GetLocation())
-                    }
-                    let promoted = if ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(
-                        contract
-                    ) != nil {
-                        this.PromoteObliviousContainerCreation(mappedContract, contract, explicitDefault)
-                    } else {
-                        mappedContract
-                    }
-                    // A destination contract that states nothing more keeps the C# spelling.
-                    return DefaultValueExpression(
-                        if !ownContract && Object.ReferenceEquals(promoted, mappedContract) {
-                            mappedDefault
-                        } else {
-                            promoted
+                        this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    ) is {} storage {
+                        let mappedStorage = this.typeMapper.Map(storage, this.context, explicitDefault.GetLocation())
+                        let promoted = this.PromoteObliviousContainerCreation(mappedStorage, storage, explicitDefault)
+                        if !Object.ReferenceEquals(promoted, mappedStorage) {
+                            return DefaultValueExpression(promoted)
                         }
-                    )
+                    }
+                    return DefaultValueExpression(mappedDefault)
                 }
                 case isPattern is IsPatternExpressionSyntax {
                     return this.TranslateIsPattern(isPattern)
