@@ -1545,23 +1545,23 @@ internal partial class StatementBinder {
             .Lowering
             .SideEffectSpiller
             .CaptureRuntimeGenericStorageReceiver(
-            rebuilt,
-            receiver.Syntax,
-            prefix,
-            func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
-                let local = LocalVariableSymbol(
-                    if isDefer {
-                        "$$defer$$$role$$${binderCtx.DeferArgumentCounter++}"
-                    } else {
-                        "$$go$$$role$$${binderCtx.GoArgumentCounter++}"
-                    },
-                    isReadOnly,
-                    storageType
-                )
-                $scope.TryDeclareVariable(local)
-                return local
-            }
-        )
+                rebuilt,
+                receiver.Syntax,
+                prefix,
+                func (role string, isReadOnly bool, storageType TypeSymbol) LocalVariableSymbol {
+                    let local = LocalVariableSymbol(
+                        if isDefer {
+                            "$$defer$$$role$$${binderCtx.DeferArgumentCounter++}"
+                        } else {
+                            "$$go$$$role$$${binderCtx.GoArgumentCounter++}"
+                        },
+                        isReadOnly,
+                        storageType
+                    )
+                    $scope.TryDeclareVariable(local)
+                    return local
+                }
+            )
         if NeedsLocationProbe(captured) {
             prefix.Add(BoundExpressionStatement(nil, BoundAddressOfExpression(nil, captured)))
         } else if TryGetStaticFieldRoot(rebuilt) is {} staticRoot {
@@ -1896,13 +1896,13 @@ internal partial class StatementBinder {
         // Keep operands that read uncapturable variables in place so capture legality reports the variable name.
         if !TypeSymbol.IsByRefLike(operand.Type) &&
             (
-            (
-                operand is BoundLiteralExpression or
-                    BoundDefaultExpression ||
-                    (operand is BoundFunctionLiteralExpression fnLit && fnLit.ClosedFirstArgument == nil)
-            ) ||
-                operand is BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}}
-        ) {
+                (
+                    operand is BoundLiteralExpression or
+                        BoundDefaultExpression ||
+                        (operand is BoundFunctionLiteralExpression fnLit && fnLit.ClosedFirstArgument == nil)
+                ) ||
+                    operand is BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}}
+            ) {
             return operand
         }
         if operand is BoundAddressOfExpression address &&
@@ -1922,11 +1922,11 @@ internal partial class StatementBinder {
         for statement in block.Statements {
             if statement is BoundVariableDeclaration{Variable: {Name: var name}} &&
                 (
-                name.StartsWith("<>namedArg", StringComparison.Ordinal) || name.StartsWith(
-                    "<>expandedNamedArg",
-                    StringComparison.Ordinal
-                )
-            ) {
+                    name.StartsWith("<>namedArg", StringComparison.Ordinal) || name.StartsWith(
+                        "<>expandedNamedArg",
+                        StringComparison.Ordinal
+                    )
+                ) {
                 return true
             }
         }
@@ -1959,12 +1959,12 @@ internal partial class StatementBinder {
 
     private func MayBeValueType(type TypeSymbol?) bool -> type != nil &&
         (
-        GSharp.Core.CodeAnalysis.Emit.ReflectionMetadataEmitter.IsValueTypeSymbol(type) ||
-            type is PointerTypeSymbol or
-            FunctionPointerTypeSymbol ||
-            type is TypeParameterSymbol &&
-            !Binder.IsReferenceTypeForConstraint(type)
-    )
+            GSharp.Core.CodeAnalysis.Emit.ReflectionMetadataEmitter.IsValueTypeSymbol(type) ||
+                type is PointerTypeSymbol or
+                FunctionPointerTypeSymbol ||
+                type is TypeParameterSymbol &&
+                !Binder.IsReferenceTypeForConstraint(type)
+        )
 
     private func BindGoStatement(syntax GoStatementSyntax) BoundStatement {
         // Issue #3304: the spawned call's result is discarded (ADR-0022), so
@@ -2248,7 +2248,8 @@ internal partial class StatementBinder {
                             "send select cases have a value expression",
                             expression: "caseSyntax.Value"
                         ),
-                        Invariant.Required(chan_, "a send arm binds a channel, never a selectable", expression: "chan")
+                        Invariant
+                            .Required(chan_, "a send arm binds a channel, never a selectable", expression: "chan")
                             .ElementType
                     )
                     body = Invariant.Required(
@@ -2265,12 +2266,8 @@ internal partial class StatementBinder {
                         "a receive-bind select case has an identifier",
                         expression: "caseSyntax.Identifier"
                     )
-                    let bindElement = selectableElement ?? Invariant.Required(
-                        chan_,
-                        "a channel arm binds a channel type",
-                        expression: "chan"
-                    )
-                        .ElementType
+                    let bindElement = selectableElement ??
+                        Invariant.Required(chan_, "a channel arm binds a channel type", expression: "chan").ElementType
                     variable = bindLocalVariable(identifier, true, bindElement)
                     body = Invariant.Required(
                         BindStatement(caseSyntax.Body),
@@ -2409,12 +2406,14 @@ internal partial class StatementBinder {
                 // The conversion wrapper carries no syntax, so the span comes
                 // from the operand underneath it.
                 Diagnostics.ReportSelectChannelSentAndReceived(
-                    operand.Syntax?.Location ?? Invariant.Required(
-                        cases[i].Body.Syntax,
-                        "a select arm has a body",
-                        expression: "cases[i].Body.Syntax"
-                    )
-                        .Location,
+                    operand.Syntax?.Location ??
+                        Invariant
+                            .Required(
+                                cases[i].Body.Syntax,
+                                "a select arm has a body",
+                                expression: "cases[i].Body.Syntax"
+                            )
+                            .Location,
                     symbol.Name
                 )
                 theirs.Remove(symbol)
@@ -2818,11 +2817,12 @@ internal partial class StatementBinder {
                 // ADR-0225: a later statement of a scope that is open at the cut can await the binding.
                 let pushed = Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(syntax), PrefixPremise.RestOfBody)
                 Diagnostics.ReportAsyncLetNeverAwaited(
-                    Invariant.Required(
-                        cell.DeclaringSyntax,
-                        "an async-let binding is declared by an identifier",
-                        expression: "cell.DeclaringSyntax"
-                    )
+                    Invariant
+                        .Required(
+                            cell.DeclaringSyntax,
+                            "an async-let binding is declared by an identifier",
+                            expression: "cell.DeclaringSyntax"
+                        )
                         .Location,
                     cell.Name
                 )
@@ -3318,13 +3318,13 @@ internal partial class StatementBinder {
             }
             if expression is BoundIndirectCallExpression indirect &&
                 (
-                indirect.FunctionType.ParameterTypes.Any((type TypeSymbol) -> type is ByRefTypeSymbol) ||
-                    (
-                    !indirect.ArgumentRefKinds.IsDefaultOrEmpty && indirect.ArgumentRefKinds.Any(
-                        (kind RefKind) -> kind != RefKind.None
-                    )
-                )
-            ) {
+                    indirect.FunctionType.ParameterTypes.Any((type TypeSymbol) -> type is ByRefTypeSymbol) ||
+                        (
+                            !indirect.ArgumentRefKinds.IsDefaultOrEmpty && indirect.ArgumentRefKinds.Any(
+                                (kind RefKind) -> kind != RefKind.None
+                            )
+                        )
+                ) {
                 return true
             }
             if expression is BoundFunctionPointerInvocationExpression pointer &&
