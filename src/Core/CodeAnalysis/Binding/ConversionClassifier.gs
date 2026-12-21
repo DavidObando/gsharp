@@ -384,7 +384,15 @@ internal class ConversionClassifier {
         let targetsLambda = type != nil &&
             ContainsNestedLambdaSyntax(syntax) &&
             (!allowExplicit || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out _))
-        if syntax is BlockExpressionSyntax || targetsLambda {
+        if syntax is BlockExpressionSyntax {
+            if !allowExplicit || ExpressionBinder.IsTargetDependentBlockArgumentSyntax(
+                syntax,
+                type != nil && isFormattableStringTargetType(type),
+                targetsLambda
+            ) {
+                return bindExpressionWithTargetType(syntax, type!!)
+            }
+        } else if targetsLambda {
             return bindExpressionWithTargetType(syntax, type!!)
         }
         // ADR-0055 Tier 4: contextual conversion of an interpolated string to
