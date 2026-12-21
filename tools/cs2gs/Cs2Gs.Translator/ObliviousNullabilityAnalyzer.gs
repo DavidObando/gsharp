@@ -7489,13 +7489,21 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     // Issue #6687: the outermost value that [`leaf`](paramref) reaches through the
     // branches that (cref:NullArgumentBranchLeaves) walks, and whether the leaf is a
-    // conversion boundary on the way there.
+    // conversion boundary on the way there. The boundary reads the conversions on the
+    // leaf's own ancestor path, the same nodes that the branch walk checks for it.
     internal func NullArgumentBranchRoot(leaf ExpressionSyntax, model SemanticModel)(
         Root ExpressionSyntax,
         Boundary bool
     ) {
-        var root = leaf
+        let target = Unwrap(leaf, unwrapSuppressions: true)
+        // A branching node is not a leaf of the walk, so it is never an accepted leaf.
+        var boundary = target is ConditionalExpressionSyntax or
+            SwitchExpressionSyntax ||
+            target is BinaryExpressionSyntax targetCoalesce &&
+            targetCoalesce.IsKind(SyntaxKind.CoalesceExpression)
+        var root = target
         while true {
+            boundary = boundary || model.GetConversion(root).IsUserDefined
             let parent = root.Parent
             if parent is ParenthesizedExpressionSyntax parenthesized {
                 root = parenthesized
@@ -7515,13 +7523,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 break
             }
         }
-        let target = Unwrap(leaf, unwrapSuppressions: true)
-        for branch in NullArgumentBranchLeaves(root, model) {
-            if branch.Leaf == target {
-                return (root, branch.Boundary)
-            }
-        }
-        return (root, true)
+        return (root, boundary)
     }
 
     private func NullArgumentSourceContainerValue(

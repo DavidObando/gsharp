@@ -541,10 +541,11 @@ partial class CSharpToGSharpTranslator {
                         RawRoslynTypeReason.PrePassAnalysis
                     )
                     let mappedDefault = this.MapTypeSyntax(explicitDefault.Type)
-                    // Issue #6687: a typed default is a null leaf of the storage that receives
-                    // it, so it states that storage's contract. A user-defined conversion on
-                    // its branch path or an argument position (overload resolution) pins it
-                    // to its own type.
+                    // Issue #6687: an authored-null typed default is a null leaf of the storage
+                    // that receives it, so it states that storage's contract. A default whose
+                    // own type may be a value type (`default(T)`) is not null, and a
+                    // user-defined conversion on its branch path or an argument position
+                    // (overload resolution) pins it; each keeps its own type.
                     let model = this.context.SemanticModel
                     let destination = this.context.GetRawCSharpConvertedType(
                         explicitDefault,
@@ -556,6 +557,7 @@ partial class CSharpToGSharpTranslator {
                     )
                     let contract = if !boundary &&
                         branchRoot.Parent is not ArgumentSyntax &&
+                        ObliviousNullabilityAnalyzer.IsAuthoredNullValue(model, explicitDefault) &&
                         destination is {IsReferenceType: true} &&
                         ObliviousNullabilityAnalyzer.NullArgumentAllowedContainerElement(destination) != nil {
                         destination

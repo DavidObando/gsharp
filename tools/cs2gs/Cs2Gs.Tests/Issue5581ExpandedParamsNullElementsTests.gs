@@ -437,6 +437,48 @@ public static class P {
     }
 
     @Fact
+    func Issue6687_TypeParameterDefaultReturn_KeepsTheStructValue() {
+        WithTranslation(`
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+public struct Empty : IEnumerable<string> {
+    public IEnumerator<string> GetEnumerator() => new List<string>().GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+public static class P {
+    static IEnumerable<string>? Create<T>(bool missing) where T : IEnumerable<string> {
+        if (missing) return default(T);
+        return new List<string> { null! };
+    }
+    public static void Main() {
+        object? structDefault = Create<Empty>(true);
+        object? classDefault = Create<List<string>>(true);
+        Create<Empty>(false);
+        Console.Write(structDefault is null ? "null" : "value");
+        Console.Write("|");
+        Console.Write(classDefault is null ? "null" : "value");
+    }
+}
+`, (
+                directory string,
+                printed string,
+                compiled ProcessRunResult
+            ) -> {
+                AssertSuccessfulTarget(
+                    directory,
+                    compiled,
+                    "value|null"
+                )
+                Assert.DoesNotContain(
+                    "!!",
+                    printed
+                )
+            }, "value|null")
+    }
+
+    @Fact
     func Issue6687_ArrayElementConstruction_KeepsTheArrayElementContract() {
         WithTranslation(`
 #nullable enable
