@@ -6,6 +6,7 @@ package GSharp.Compiler.Tests.Emit
 
 import GSharp.Compiler
 import GSharp.Compiler.Tests
+import GSharp.Tests
 import System
 import System.Collections.Generic
 import System.Diagnostics
@@ -149,7 +150,7 @@ import System.Threading.Tasks
                 Assert.True(process!!.WaitForExit(30_000), "dotnet exec timed out")
                 Assert.True(process!!.ExitCode == 0, (`exited ` + "${process!!.ExitCode}" + `
 ` + "$stderr"))
-                return stdout.ReplaceLineEndings(Environment.NewLine)
+                return ProgramOutput.Text(stdout)
             } finally {
                 try {
                     Directory.Delete(directory, recursive: true)

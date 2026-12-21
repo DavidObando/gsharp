@@ -7,6 +7,10 @@ description: "Use G# channels, goroutines, select, and structured scopes with .N
 
 # Go-flavored concurrency
 
+:::note Archived
+This page is archived. Its current facts are in [Concurrency and async](../guide/concurrency.md) and the [specification](../ref/spec.md#concurrency).
+:::
+
 G#'s Go-shaped concurrency primitives — `go`, `chan[T]`, the send and
 receive arrows, and `select` — are part of the language: no
 import, no opt-in. They sit on top of the runtime types that ship with .NET

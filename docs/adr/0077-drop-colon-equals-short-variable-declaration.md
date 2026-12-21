@@ -72,7 +72,7 @@ node the legacy `:=` form did.
 The migration recipe is: rewrite `name := expr` to `let name = expr`
 unless the binding is later reassigned, mutated, or aliased in a way
 that requires `var`. The compiler enforces this: `let` is read-only;
-the existing `GS0143` "Variable 'name' is read-only and cannot be
+the existing `GS0127` "Variable 'name' is read-only and cannot be
 assigned to" diagnostic fires on any reassignment and the author flips
 the keyword to `var`. The repository-wide sweep (samples, tests, docs)
 that ships with this ADR follows the same rule.
