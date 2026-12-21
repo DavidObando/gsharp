@@ -7,6 +7,7 @@ package GSharp.Compiler.Tests
 import GSharp.Compiler
 import GSharp.Tests
 import System
+import System.Collections.Generic
 import System.IO
 import System.Reflection
 import System.Text
@@ -36,26 +37,34 @@ open class Issue6111ClosureChainEffectAnalysisTests {
     }
 
     @Fact
-    func ClosureCallChain_AllocationGrowth_IsSubQuadraticAcrossChainLengths() {
+    func ClosureCallChain_CompilerWork_IsSubQuadraticAcrossChainLengths() {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        // Warm up the compiler driver on the current thread before measuring allocations.
+        // Warm up the compiler driver before measuring.
         let warmupDll = fixture.Compile(BuildClosureChainLibrarySource(4), "warmup", false, "--workers:1")
         IlVerifier.Verify(warmupDll)
 
         let counts = []int32{8, 32, 128, 512}
-        let allocated = [counts.Length]int64
+        let work = List[IReadOnlyDictionary[string, int64]]()
         for var i = 0; i < counts.Length; i++ {
             let count = counts[i]
             let source = BuildClosureChainLibrarySource(count)
             let sourceFile = Path.Combine(fixture.Directory, "scale-${count}.gs")
             let outPath = Path.Combine(fixture.Directory, "scale-${count}.dll")
             File.WriteAllText(sourceFile, source)
-            let before = GC.GetAllocatedBytesForCurrentThread()
-            let (code, diag) = CompileWithDriver(sourceFile, outPath)
-            let bytes = GC.GetAllocatedBytesForCurrentThread() - before
+            // ADR-0238: compare compiler events, not allocated bytes.
+            var code = -1
+            var diag = ""
+            let counters = CompilerEventRecorder.Measure(
+                "issue6111-$count",
+                () -> {
+                    let compiled = CompileWithDriver(sourceFile, outPath)
+                    code = compiled.Code
+                    diag = compiled.Output
+                }
+            )
             Assert.True(code == 0, diag)
-            allocated[i] = bytes
-            output.WriteLine("count=${count}: allocated=${bytes} B")
+            work.Add(counters)
+            output.WriteLine("count=${count}: binder.expressions=${CounterOf(counters, "binder.expressions")}")
             IlVerifier.Verify(outPath)
             let assembly = EmittedFixture.Load(outPath)
             let probeType = assembly.GetType("Repro.Probe", throwOnError: true)!!
@@ -63,15 +72,19 @@ open class Issue6111ClosureChainEffectAnalysisTests {
             Assert.Equal("42", cast[string](runMethod.Invoke(nil, nil)))
         }
 
-        // Pre-fix growth from 32 -> 128 jumped +107.6 MB for +96 callbacks (quadratic, ~16x for 4x callbacks)
-        // and crashed at 512. With O(1) state sharing, 128 -> 512 (4x callbacks) stays well below 8x.
-        let deltaSmall = Math.Max(allocated[2] - allocated[1], 1L)
-        let deltaLarge = allocated[3] - allocated[2]
-        output.WriteLine("delta(32->128)=${deltaSmall} B, delta(128->512)=${deltaLarge} B")
-        Assert.True(
-            deltaLarge < deltaSmall * 8L,
-            "Expected sub-quadratic allocation growth: 32->128=${deltaSmall} B, 128->512=${deltaLarge} B"
-        )
+        // Pre-fix growth from 32 -> 128 was quadratic (~16x for 4x callbacks) and crashed at 512.
+        // With O(1) state sharing, each counter's 128 -> 512 step stays well below 8x its 32 -> 128 step.
+        Assert.True(CounterOf(work[3], "binder.expressions") > CounterOf(work[2], "binder.expressions"))
+        let violations = List[string]()
+        for name in work[3].Keys {
+            let deltaSmall = CounterOf(work[2], name) - CounterOf(work[1], name)
+            let deltaLarge = CounterOf(work[3], name) - CounterOf(work[2], name)
+            if deltaLarge > Math.Max(deltaSmall, 64L) * 8L {
+                violations.Add("$name: 32->128=$deltaSmall, 128->512=$deltaLarge")
+            }
+        }
+        violations.Sort(StringComparer.Ordinal)
+        Assert.True(violations.Count == 0, "Expected sub-quadratic compiler work:\n" + string.Join("\n", violations))
     }
 
     @Fact
@@ -137,6 +150,13 @@ open class Issue6111ClosureChainEffectAnalysisTests {
             sb.AppendLine("}")
             sb.AppendLine("}")
             return sb.ToString()
+        }
+
+        private func CounterOf(counters IReadOnlyDictionary[string, int64], name string) int64 ->
+        if counters.TryGetValue(name, out var value) {
+            value
+        } else {
+            0
         }
 
         private func CompileWithDriver(sourceFile string, outPath string)(Code int32, Output string) {

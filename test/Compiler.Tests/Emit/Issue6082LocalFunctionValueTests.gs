@@ -64,14 +64,14 @@ open class Issue6082LocalFunctionValueTests {
         readback string,
         expected string
     ) {
-        let allocations = List[int64]()
+        let curve = List[IReadOnlyDictionary[string, int64]]()
         for limit in[]int32{4, 4, 8, 12} {
             var body = leaf
             for var depth = 0; depth < limit; depth++ {
                 body = "let helper$depth = func() string {\n$body\n}\n" +
                     "let next$depth = func() string { return helper$depth() }\nreturn next$depth()"
             }
-            allocations.Add(
+            curve.Add(
                 CompileAndRun(
                     "nested-capture-planning-is-bounded-$name-$limit",
                     "class Holder { public var Value int32 }",
@@ -87,18 +87,15 @@ open class Issue6082LocalFunctionValueTests {
             )
         }
         // The first compilation warms the same source shape and reference imports.
-        allocations.RemoveAt(0)
-        Assert.True(
-            allocations[2] - allocations[1] < Math.Max(allocations[1] - allocations[0], 1024 * 1024) * 6,
-            "Nested allocation curve (depth 4/8/12): " + string.Join(", ", allocations)
-        )
+        curve.RemoveAt(0)
+        AssertWorkDoesNotMultiply("Nested", curve)
     }
 
     @Theory
     @InlineData(false)
     @InlineData(true)
     func NestedConditionalForwardTargets_DoNotMultiplyBindingWork(capturingShadow bool) {
-        let allocations = List[int64]()
+        let curve = List[IReadOnlyDictionary[string, int64]]()
         for limit in[]int32{4, 4, 8, 12} {
             var body = if capturingShadow {
                 "return calls + n"
@@ -145,7 +142,7 @@ open class Issue6082LocalFunctionValueTests {
             } else {
                 "return result.ToString()"
             }
-            allocations.Add(
+            curve.Add(
                 CompileAndRun(
                     "nested-conditional-forward-bounded-$capturingShadow-$limit",
                     "",
@@ -155,11 +152,8 @@ open class Issue6082LocalFunctionValueTests {
                 )
             )
         }
-        allocations.RemoveAt(0)
-        Assert.True(
-            allocations[2] - allocations[1] < Math.Max(allocations[1] - allocations[0], 1024 * 1024) * 6,
-            "Nested conditional forward allocation curve (depth 4/8/12): " + string.Join(", ", allocations)
-        )
+        curve.RemoveAt(0)
+        AssertWorkDoesNotMultiply("Nested conditional forward", curve)
     }
 
     @Fact
@@ -170,9 +164,9 @@ public static class CallbackContract {
     public static string Pick(Func<int> value, int rank) => "wrong";
     public static string Pick(object value, long rank) => ((Func<string>)value)();
 }`, assemblyName: "Issue6082Callbacks", deterministic: true)
-        let growth = List[float64]()
+        let curves = List[List[IReadOnlyDictionary[string, int64]]]()
         for retried in[]bool{false, true} {
-            let allocations = List[int64]()
+            let curve = List[IReadOnlyDictionary[string, int64]]()
             for count in[]int32{4, 64, 256, 1024} {
                 var body = "var offset = 42\nlet helper0 = func() string { return offset.ToString() }\n"
                 for var index = 1; index < count; index++ {
@@ -187,7 +181,7 @@ public static class CallbackContract {
                 if retried {
                     body = "return CallbackContract.Pick(() -> { return {\n$body\n} }, 1)"
                 }
-                let allocated = CompileAndRun(
+                let counters = CompileAndRun(
                     "callback-count-$retried-$count",
                     "",
                     body,
@@ -196,15 +190,26 @@ public static class CallbackContract {
                     reference: contract.AssemblyPath
                 )
                 if count > 4 {
-                    allocations.Add(allocated)
+                    curve.Add(counters)
                 }
             }
-            Assert.True(allocations[1] > allocations[0], string.Join(", ", allocations))
-            growth.Add(float64(allocations[2] - allocations[1]) / (allocations[1] - allocations[0]))
+            Assert.True(Counter(curve[1], "binder.expressions") > Counter(curve[0], "binder.expressions"))
+            curves.Add(curve)
         }
+        // Each step multiplies the writes by 4. A retry cache that rebinds every write for every retry
+        // grows faster than the ordinary-callback control.
+        let violations = List[string]()
+        for name in curves[1][2].Keys {
+            let control = Curvature(curves[0], name)
+            let retried = Curvature(curves[1], name)
+            if retried > Math.Max(control, 4.0) * 1.25 {
+                violations.Add("$name: retried ${retried.ToString("F2")}, control ${control.ToString("F2")}")
+            }
+        }
+        violations.Sort(StringComparer.Ordinal)
         Assert.True(
-            growth[1] < growth[0] * 1.05,
-            "Retry-cache allocation curvature exceeds the ordinary-callback control: " + string.Join(", ", growth)
+            violations.Count == 0,
+            "Retry-cache work curvature exceeds the ordinary-callback control:\n" + string.Join("\n", violations)
         )
     }
 
@@ -246,7 +251,7 @@ shared class Probe {
         expected string,
         verifyIl bool,
         reference string? = nil
-    ) int64 {
+    ) IReadOnlyDictionary[string, int64] {
         let directory = Path.Combine(AppContext.BaseDirectory, "issue-6082", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(directory)
         try {
@@ -272,13 +277,19 @@ shared class Probe {
                 arguments.Add("/reference:" + path)
                 File.Copy(path, Path.Combine(directory, Path.GetFileName(path)))
             }
-            let before = GC.GetAllocatedBytesForCurrentThread()
+            // ADR-0238: the curve tests compare compiler events; elapsed time is only logged.
+            var result = -1
             let start = Stopwatch.GetTimestamp()
-            let result = Program.Main(arguments.ToArray())
-            let allocated = GC.GetAllocatedBytesForCurrentThread() - before
+            let counters = CompilerEventRecorder.Measure(
+                name,
+                () -> {
+                    result = Program.Main(arguments.ToArray())
+                }
+            )
             let ticks = Stopwatch.GetTimestamp() - start
             output.WriteLine(
-                "$name: allocated=$allocated elapsedTicks=$ticks frequency=" + Stopwatch.Frequency.ToString()
+                "$name: binder.expressions=${Counter(counters, "binder.expressions")} elapsedTicks=$ticks frequency=" +
+                    Stopwatch.Frequency.ToString()
             )
             Assert.Equal(0, result)
             // ILVerify does not implement calli. Function-pointer cases execute the emitted method instead.
@@ -291,13 +302,44 @@ shared class Probe {
             }
             let emitted = EmittedFixture.Load(assembly)
             Assert.Equal(expected, emitted.GetType("Issue6082.Probe")!!.GetMethod("Run")!!.Invoke(nil, nil))
-            return allocated
+            return counters
         } finally {
             Directory.Delete(directory, recursive: true)
         }
     }
 
+    private func AssertWorkDoesNotMultiply(label string, curve List[IReadOnlyDictionary[string, int64]]) {
+        // Depths 4, 8 and 12. Linear work has equal steps; work that each nested level multiplies
+        // grows its later step many times faster.
+        let violations = List[string]()
+        for name in curve[2].Keys {
+            let first = Counter(curve[1], name) - Counter(curve[0], name)
+            let second = Counter(curve[2], name) - Counter(curve[1], name)
+            if second > Math.Max(first, 64) * 2 {
+                violations.Add(
+                    "$name: ${Counter(curve[0], name)}, ${Counter(curve[1], name)}, ${Counter(curve[2], name)}"
+                )
+            }
+        }
+        violations.Sort(StringComparer.Ordinal)
+        Assert.True(Counter(curve[2], "binder.expressions") > Counter(curve[0], "binder.expressions"))
+        Assert.True(violations.Count == 0, "$label work curve (depth 4/8/12):\n" + string.Join("\n", violations))
+    }
+
     shared {
+        private func Counter(counters IReadOnlyDictionary[string, int64], name string) int64 ->
+        if counters.TryGetValue(name, out var value) {
+            value
+        } else {
+            0
+        }
+
+        private func Curvature(curve List[IReadOnlyDictionary[string, int64]], name string) float64 {
+            let first = Counter(curve[1], name) - Counter(curve[0], name)
+            let second = Counter(curve[2], name) - Counter(curve[1], name)
+            return float64(second) / float64(Math.Max(first, 64))
+        }
+
         func Cases() sequence[[]object] {
             yield []object{"escaped-declaration-forward-call", "", `
         var calls = 0

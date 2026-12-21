@@ -28,6 +28,9 @@ open class ClrMethodGroupConversionTests {
                 Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(NestedFunction(depth)))
                 // The DAG's display name grows as 3^depth, so it is built at half the depth.
                 Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(SharedDag(depth / 2)))
+                // Each CLR level refers to the previous level twice, so the CLR walk needs its own visited set.
+                let (pairChain, _, _) = ClrPairChain(depth)
+                Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(pairChain))
             },
             10
         )
@@ -69,26 +72,7 @@ open class ClrMethodGroupConversionTests {
             openListDefClr,
             NullabilityFreeReason.TypeStructure
         )
-        let asmBuilder = System
-            .Reflection
-            .Emit
-            .AssemblyBuilder
-            .DefineDynamicAssembly(
-            System.Reflection.AssemblyName("TypeBuilderDagTest"),
-            System.Reflection.Emit.AssemblyBuilderAccess.Run
-        )
-        let modBuilder = asmBuilder.DefineDynamicModule("TypeBuilderDagTest")
-        let pairBuilder = modBuilder.DefineType("Pair`2")
-        let _ = pairBuilder.DefineGenericParameters("A", "B")
-        var tbClosed Type = typeof(int32)
-        for var i = 0; i < 28; i++ {
-            tbClosed = pairBuilder.MakeGenericType(tbClosed, tbClosed)
-        }
-        let tbClosedSym = ImportedTypeSymbol.GetConstructed(
-            tbClosed,
-            pairBuilder,
-            System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
-        )
+        let (tbClosedSym, pairBuilder, tbClosed) = ClrPairChain(28)
         let tbOpenRight = pairBuilder.MakeGenericType(tbClosed, openClrArg)
         let tbOpenSym = ImportedTypeSymbol.GetConstructed(
             tbOpenRight,
@@ -108,6 +92,31 @@ open class ClrMethodGroupConversionTests {
     }
 
     shared {
+        // A TypeBuilder-backed `Pair[Pair[...], Pair[...]]` chain of closed CLR types.
+        private func ClrPairChain(depth int32)(TypeSymbol, System.Reflection.Emit.TypeBuilder, Type) {
+            let asmBuilder = System
+                .Reflection
+                .Emit
+                .AssemblyBuilder
+                .DefineDynamicAssembly(
+                System.Reflection.AssemblyName("TypeBuilderDagTest"),
+                System.Reflection.Emit.AssemblyBuilderAccess.Run
+            )
+            let modBuilder = asmBuilder.DefineDynamicModule("TypeBuilderDagTest")
+            let pairBuilder = modBuilder.DefineType("Pair`2")
+            let _ = pairBuilder.DefineGenericParameters("A", "B")
+            var closed Type = typeof(int32)
+            for var i = 0; i < depth; i++ {
+                closed = pairBuilder.MakeGenericType(closed, closed)
+            }
+            let symbol = ImportedTypeSymbol.GetConstructed(
+                closed,
+                pairBuilder,
+                System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
+            )
+            return (symbol, pairBuilder, closed)
+        }
+
         private func NestedFunction(depth int32) TypeSymbol {
             var nested TypeSymbol = TypeSymbol.String
             for var i = 0; i < depth; i++ {

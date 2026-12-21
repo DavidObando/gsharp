@@ -804,6 +804,7 @@ open partial class TypeSymbol : Symbol {
             if clrType == nil {
                 return false
             }
+            CompilerEventSource.Log.Count("types.clr-generic-parameter-visits")
             if clrType.IsGenericParameter || clrType.IsGenericTypeDefinition {
                 return true
             }

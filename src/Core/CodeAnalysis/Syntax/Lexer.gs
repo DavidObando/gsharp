@@ -434,6 +434,9 @@ class Lexer {
             }
         }
         let length = position - start
+        // ADR-0238: one whitespace token can cover any number of characters, so tokens alone
+        // do not measure lexer work.
+        CompilerEventSource.Log.Count("lexer.chars", length)
         var text string? = SyntaxFacts.GetText(kind)
         if text == nil {
             text = if kind == SyntaxKind.IdentifierToken && internedIdentifierText != nil {

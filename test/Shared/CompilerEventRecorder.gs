@@ -48,6 +48,9 @@ sealed class CompilerEventRecorder : EventListener {
         0
     }
 
+    /// Gets the measurement request whose events this recorder receives.
+    prop Measurements CompilationMeasurements -> measurements!!
+
     /// Gets the summed amount of every counter event, by name.
     prop Counters IReadOnlyDictionary[string, int64] -> Dictionary[string, int64](counters)
 
@@ -122,15 +125,16 @@ sealed class CompilerEventRecorder : EventListener {
             return SuperlinearCounters(small, large, maxRatio)
         }
 
-        /// Runs work that must finish, and fails if it hangs. The guard is minutes long, so it never
-        /// measures performance: it only stops runaway (for example exponential) work.
+        /// Runs work that must finish, and stops the test process if it hangs. The guard is minutes
+        /// long, so it never measures performance: it only stops runaway (for example exponential) work.
+        /// Compiler work cannot be cancelled, so the guard ends the process: runaway work must not
+        /// continue beside later tests or use resources that the caller has released.
         /// @param description What the work does, for the failure message.
         /// @param work The work to run.
         func RunWithinHangGuard(description string, work Action) {
             let task = Task.Run(work)
-            let finished = Task.WhenAny(task, Task.Delay(TimeSpan.FromMinutes(5))).GetAwaiter().GetResult()
-            if !object.ReferenceEquals(finished, task) {
-                throw TimeoutException("$description did not finish within the 5-minute hang guard.")
+            if !task.Wait(TimeSpan.FromMinutes(5)) {
+                Environment.FailFast("$description did not finish within the 5-minute hang guard.")
             }
             task.GetAwaiter().GetResult()
         }

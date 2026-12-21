@@ -236,7 +236,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
     }
 
     /// Deterministic CI-safe anti-regression guard (#6426): compares N=400 vs N=4,000 filler bodies
-    /// (10x scale) on exact work counters and per-check thread allocations, proving steady-state
+    /// (10x scale) on exact work counters and compiler events (ADR-0238), proving steady-state
     /// BindPrefix(previous) is O(edited member) in both CPU work and managed allocations.
     @Fact
     func SteadyStateReuse_AllocationsAndWorkCounters_AreIndependentOfFillerCount() {
@@ -254,24 +254,16 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(1, small.Check2Rebound)
         Assert.Equal(4003, large.Check2Reused)
         Assert.Equal(1, large.Check2Rebound)
-        // 10x more filler bodies must stay near O(1) in allocated bytes (< 2.5x ratio, < 2 MiB/check).
-        Assert.True(
-            allocRatio < 2.5,
-            "10x filler increase caused ${allocRatio:F2}x allocation growth (N=400: ${small.MedianAllocBytes} B, N=4000: ${large.MedianAllocBytes} B)"
-        )
+        // 10x more filler bodies must keep the steady-state work near O(1). Allocation and time are only logged.
+        AssertWorkIndependentOfBodyCount(small, large, "10x filler")
         Assert.True(
             large.MedianAllocBytes < 2L * 1024L * 1024L,
             "N=4000 steady-state allocated ${large.MedianAllocBytes} B (expected < 2 MiB)"
         )
-        // Generous CI-safe wall-clock ratio ceiling: 10x more bodies must stay strongly sub-linear.
-        Assert.True(
-            timeRatio < 4.0,
-            "10x filler increase caused ${timeRatio:F2}x wall-clock growth (N=400: ${small.MedianMs:F2} ms, N=4000: ${large.MedianMs:F2} ms)"
-        )
     }
 
     /// Bug 2: steady-state BindPrefix(previous) across 2,000 vs 8,000 vs 16,000 filler bodies must
-    /// stay O(edited member) (sub-linear / flat in filler body count, well under 100 ms even at 16,000 bodies).
+    /// stay O(edited member): the compiler events of a check stay flat in the filler body count.
     @Fact
     func SteadyStateReuse_ScalesSubLinearlyWithFillerBodyCount() {
         let m2000 = MeasureSyntheticScaling(50, 40)
@@ -289,11 +281,8 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(1, m8000.Check2Rebound)
         Assert.Equal(16003, m16000.Check2Reused)
         Assert.Equal(1, m16000.Check2Rebound)
-        // Steady-state at 16,000 bodies must stay well under 100 ms (pre-fix was ~275 ms at ~17 us/body).
-        Assert.True(
-            m16000.MedianMs < 100.0,
-            "16,000-body steady-state check took ${m16000.MedianMs:F2} ms (expected < 100 ms)"
-        )
+        // Pre-fix steady state was ~17 us per unchanged body. The work must not grow with the body count.
+        AssertWorkIndependentOfBodyCount(m2000, m16000, "8x filler")
     }
 
     private data struct ScalingMeasurement(
@@ -301,8 +290,38 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Check2Reused int32,
         Check2Rebound int32,
         MedianMs float64,
-        MedianAllocBytes int64
+        MedianAllocBytes int64,
+        SteadyWork IReadOnlyDictionary[string, int64]
     )
+
+    // ADR-0238: steady-state checks must do work independent of the unchanged bodies. Each compiler
+    // event counter of the larger workspace may grow only by a constant factor plus setup work.
+    private func AssertWorkIndependentOfBodyCount(small ScalingMeasurement, large ScalingMeasurement, label string) {
+        Assert.True(small.SteadyWork.ContainsKey("binder.expressions"))
+        // `input.methods` counts the workspace and `bodies.cache-hits` counts one lookup per reused body;
+        // both grow with the body count by design.
+        let violations = CompilerEventRecorder
+            .SuperlinearCounters(small.SteadyWork, large.SteadyWork)
+            .Where((line string) -> !line.StartsWith("input.methods:") && !line.StartsWith("bodies.cache-hits:"))
+            .ToList()
+        Assert.True(
+            violations.Count == 0,
+            "$label steady-state work grew with the body count:\n" + string.Join("\n", violations)
+        )
+    }
+
+    private func AddWork(total Dictionary[string, int64], work IReadOnlyDictionary[string, int64]) {
+        for entry in work {
+            total[entry.Key] = (
+                if total.TryGetValue(entry.Key, out var value) {
+                    value
+                } else {
+                    0
+                }
+            ) +
+                entry.Value
+        }
+    }
 
     private func AssertDeltaReuseCounters(
         measurements CompilationMeasurements,
@@ -361,6 +380,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         var check2Rebound = 0
         let steadyTimes = List[float64]()
         let steadyAllocs = List[int64]()
+        let steadyWork = Dictionary[string, int64](StringComparer.Ordinal)
         for line in lines {
             if line == "" {
                 continue
@@ -372,15 +392,18 @@ open class Issue6426BindPrefixIncrementalReuseTests {
             let isReuseCheck = previous != nil
             var elapsedMs = 0.0
             var allocatedBytes = 0L
+            var work IReadOnlyDictionary[string, int64] = Dictionary[string, int64]()
             var result PrefixBindResult
             if isReuseCheck {
-                using let measurements = CompilationMeasurements.Start("issue6426-guard")
+                using let events = CompilerEventRecorder("issue6426-guard")
+                let measurements = events.Measurements
                 let allocBefore = GC.GetAllocatedBytesForCurrentThread()
                 let sw = Stopwatch.StartNew()
                 let fork = compilation.Fork(baseTree, tree)
                 result = fork.BindPrefix(tree, prefixText.Length, options, previous, CancellationToken.None)
                 elapsedMs = sw.Elapsed.TotalMilliseconds
                 allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore
+                work = events.Counters
                 AssertDeltaReuseCounters(
                     measurements,
                     1L,
@@ -408,6 +431,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
                 Assert.Equal(1, report.ReboundBodyCount)
                 steadyTimes.Add(elapsedMs)
                 steadyAllocs.Add(allocatedBytes)
+                AddWork(steadyWork, work)
             }
             previous = result
         }
@@ -415,12 +439,12 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         steadyAllocs.Sort()
         let median = steadyTimes[steadyTimes.Count / 2]
         let medianAlloc = steadyAllocs[steadyAllocs.Count / 2]
-        return ScalingMeasurement(check2Ms, check2Reused, check2Rebound, median, medianAlloc)
+        return ScalingMeasurement(check2Ms, check2Reused, check2Rebound, median, medianAlloc, steadyWork)
     }
 
     /// Bug 1 + Bug 2 + Bug 3 on real src/Core: replay Binder.gs `BindNonNullableTypeClause` across
     /// 12 statement cuts with balanced host text. Asserts 0 OverlayMappingFailed fallbacks, immediate
-    /// reuse on check 2, steady-state <= 100 ms, and exact parity on sampled cuts.
+    /// reuse on check 2, one rebound body per steady-state check, and exact parity on sampled cuts.
     @Fact
     func RealSrcCore_BinderBindNonNullableTypeClause_ReusesEveryCutWithinBudget() {
         let root = RepositoryRootMarker.Locate()
@@ -558,11 +582,8 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         let medianMs = steadyTimes[steadyTimes.Count / 2]
         output.WriteLine("src/Core Binder.gs steady-state median: ${medianMs:F1} ms")
         // Binder.gs is a 14,000-line partial file with a 920-line target method; pre-fix was 15,356 ms on
-        // check 2 and 25,000+ ms on alternate FullRebind/OverlayMappingFailed checks.
-        Assert.True(
-            medianMs <= 1000.0,
-            "src/Core Binder.gs steady-state median ${medianMs:F1} ms exceeded 1000 ms CI ceiling"
-        )
+        // check 2 and 25,000+ ms on alternate FullRebind/OverlayMappingFailed checks. ADR-0238: the reuse
+        // counters above are the assertion; the time is only logged.
 
         // Also verify BoundScope.gs (non-partial src/Core file from issue #6426: pre-fix check 2 rebound
         // all bodies in ~15 s and steady-state was ~1.05 s).
@@ -613,10 +634,6 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         bsSteadyTimes.Sort()
         let bsMedianMs = bsSteadyTimes[bsSteadyTimes.Count / 2]
         output.WriteLine("src/Core BoundScope.gs steady-state median: ${bsMedianMs:F1} ms")
-        Assert.True(
-            bsMedianMs <= 250.0,
-            "src/Core BoundScope.gs steady-state median ${bsMedianMs:F1} ms exceeded 250 ms CI ceiling"
-        )
     }
 
     /// Parity: when the open member grows/shrinks (shifting later member spans) and other members in the
@@ -683,7 +700,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
     /// Guard (#6426 review): a compilation with N top-level functions (not class methods) must also
     /// stay O(1) per steady-state BindPrefix(previous) check in both work counters and allocations.
     @Fact
-    func TopLevelFunctions_SteadyStateReuse_ScalesSubLinearlyInWorkAndAllocations() {
+    func TopLevelFunctions_SteadyStateReuse_ScalesSubLinearlyInWork() {
         let small = MeasureTopLevelFunctionScaling(400)
         let large = MeasureTopLevelFunctionScaling(4000)
         let allocRatio = float64(large.MedianAllocBytes) / float64(Math.Max(1L, small.MedianAllocBytes))
@@ -697,14 +714,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(1, small.Check2Rebound)
         Assert.Equal(4003, large.Check2Reused)
         Assert.Equal(1, large.Check2Rebound)
-        Assert.True(
-            allocRatio < 2.5,
-            "10x top-level function increase caused ${allocRatio:F2}x allocation growth (N=400: ${small.MedianAllocBytes} B, N=4000: ${large.MedianAllocBytes} B)"
-        )
-        Assert.True(
-            timeRatio < 4.0,
-            "10x top-level function increase caused ${timeRatio:F2}x wall-clock growth (N=400: ${small.MedianMs:F2} ms, N=4000: ${large.MedianMs:F2} ms)"
-        )
+        AssertWorkIndependentOfBodyCount(small, large, "10x top-level function")
     }
 
     private func MeasureTopLevelFunctionScaling(topLevelCount int32) ScalingMeasurement {
@@ -732,6 +742,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         var check2Rebound = 0
         let steadyTimes = List[float64]()
         let steadyAllocs = List[int64]()
+        let steadyWork = Dictionary[string, int64](StringComparer.Ordinal)
         for line in lines {
             if line == "" {
                 continue
@@ -742,15 +753,18 @@ open class Issue6426BindPrefixIncrementalReuseTests {
             let tree = SyntaxTree.Parse(SourceText.From(full, "workspace.gs"))
             var elapsedMs = 0.0
             var allocatedBytes = 0L
+            var work IReadOnlyDictionary[string, int64] = Dictionary[string, int64]()
             var result PrefixBindResult
             if previous != nil {
-                using let measurements = CompilationMeasurements.Start("issue6426-toplevel-guard")
+                using let events = CompilerEventRecorder("issue6426-toplevel-guard")
+                let measurements = events.Measurements
                 let allocBefore = GC.GetAllocatedBytesForCurrentThread()
                 let sw = Stopwatch.StartNew()
                 let fork = compilation.Fork(baseTree, tree)
                 result = fork.BindPrefix(tree, prefixText.Length, options, previous, CancellationToken.None)
                 elapsedMs = sw.Elapsed.TotalMilliseconds
                 allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore
+                work = events.Counters
                 AssertDeltaReuseCounters(measurements, 1L, "top-level N=${topLevelCount} check ${check + 1}")
             } else {
                 let sw = Stopwatch.StartNew()
@@ -772,6 +786,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
                 Assert.Equal(1, report.ReboundBodyCount)
                 steadyTimes.Add(elapsedMs)
                 steadyAllocs.Add(allocatedBytes)
+                AddWork(steadyWork, work)
             }
             previous = result
         }
@@ -782,7 +797,8 @@ open class Issue6426BindPrefixIncrementalReuseTests {
             check2Reused,
             check2Rebound,
             steadyTimes[steadyTimes.Count / 2],
-            steadyAllocs[steadyAllocs.Count / 2]
+            steadyAllocs[steadyAllocs.Count / 2],
+            steadyWork
         )
     }
 

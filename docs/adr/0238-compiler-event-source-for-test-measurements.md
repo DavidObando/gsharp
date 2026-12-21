@@ -29,7 +29,8 @@ Tests observe the events with an in-process `EventListener` (`test/Shared/Compil
 - Scaling tests run the same work at size N and 2N and fail when a counter grows faster than linearly (`large * 2 > small * 5 + 128`).
 - Bounded-work tests assert a constant or per-item bound on a named counter.
 - Process, pipe and synchronization tests assert the observable result (the timeout exception, the reaped child, the captured bytes), not how long it took.
-- A wait remains only as a hang guard of minutes. Elapsed times may be written to the test output, never asserted.
+- A wait remains only as a hang guard of minutes. Compiler work cannot be cancelled, so an expired guard ends the test process with `Environment.FailFast`; runaway work never continues beside later tests. Elapsed times may be written to the test output, never asserted.
+- Allocation-byte growth curves and ratios are as noisy as elapsed time on shared runners, so tests assert event counts instead. An absolute allocation limit on a small fixed workload stays allowed.
 
 Built-in CLR attribute reads on shared host types are outside this event set; #6703 tracks them.
 

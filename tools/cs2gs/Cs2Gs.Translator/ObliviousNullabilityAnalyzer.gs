@@ -4807,6 +4807,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         siblingCompilations IReadOnlyList[CSharpCompilation]?,
         visited HashSet[TupleElementQuery]
     ) bool {
+        CompilationMeasurements.Count("translation.tuple_contract_closure_visits")
         var symbol = symbol
         symbol = OwningMember(symbol)
         if IsSubstitutableMethodPosition(symbol, path) || IsDeclaredNullablePosition(TuplePositionType(symbol, path)) {

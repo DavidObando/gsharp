@@ -4049,6 +4049,12 @@ public static class Obj {
             visits > 0 && visits <= int64(count) * 4,
             "Cached local queries made $visits closure visits for $count queries."
         )
+        // Without other siblings, no query may walk the contract closure of the interface and its implementations.
+        let contractVisits = counters.GetValueOrDefault("translation.tuple_contract_closure_visits")
+        Assert.True(
+            contractVisits <= int64(count) * 4,
+            "Local queries made $contractVisits contract-closure visits for $count queries."
+        )
     }
 
     @Theory
