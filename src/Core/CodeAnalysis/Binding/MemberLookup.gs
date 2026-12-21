@@ -5109,6 +5109,13 @@ internal class MemberLookup {
         /// @returns `true` when the duck-typed shape matches.
         func TryGetUserPatternEnumerableElementType(type StructSymbol, out elementType TypeSymbol?) bool {
             elementType = nil
+            if TryGetInheritedImportedEnumerable(type, out var importedBase, out var inheritedGetEnumerator) {
+                return inheritedGetEnumerator != nil &&
+                    TryGetClrEnumeratorElementType(
+                    GetClrMethodReturnTypeSymbol(importedBase, inheritedGetEnumerator).StripToBareShape(),
+                    out elementType
+                )
+            }
             if !TypeMemberModel.TryGetMethodIncludingInherited(type, "GetEnumerator", out var getEnumerator) ||
                 getEnumerator.Parameters.Length != 0 ||
                 getEnumerator.Type == nil {
@@ -5132,6 +5139,37 @@ internal class MemberLookup {
             }
             return effectiveEnumeratorType != nil &&
                 TryGetClrEnumeratorElementType(effectiveEnumeratorType, out elementType)
+        }
+
+        /// Issue #6688: finds the imported base whose enumerator a source class inherits.
+        /// @remarks A `GetEnumerator` that any source level declares takes precedence.
+        /// @param type The source class.
+        /// @param importedBase The nearest imported base, substituted for this construction.
+        /// @param getEnumerator The base's `GetEnumerator`, or null when its selection is ambiguous.
+        /// @returns Whether the class iterates through its imported base.
+        func TryGetInheritedImportedEnumerable(
+            type StructSymbol,
+            @NotNullWhen(true) out importedBase TypeSymbol?,
+            out getEnumerator MethodInfo?
+        ) bool {
+            importedBase = nil
+            getEnumerator = nil
+            if TypeMemberModel.TryGetMethodIncludingInherited(type, "GetEnumerator", out _) ||
+                TypeMemberModel.GetNearestImportedBase(type) is not{} candidate ||
+                !MemberLookupHandleQueries.TryGetReflectionType(
+                candidate,
+                references: nil,
+                out var candidateClr,
+                allowSymbolicErasure: true
+            ) {
+                return false
+            }
+            getEnumerator = ResolveGetEnumerator(candidateClr, out var isAmbiguous)
+            if getEnumerator == nil && !isAmbiguous {
+                return false
+            }
+            importedBase = candidate
+            return true
         }
 
         /// Resolves the readable instance `Current` member shared by pattern binding and lowering.

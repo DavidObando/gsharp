@@ -2665,7 +2665,7 @@ internal partial class ExpressionBinder {
                 let inferenceDiagMark = Diagnostics.Count
                 let inferenceNarrowing = CaptureNarrowingBindSnapshot()
                 let inferenceCallsDataConstructor = structSymbol.UsesConstructorOwnedDataConstruction
-                let inferenceCallsPrimary = BoundStructLiteralExpression.UsesPrimaryConstructor(structSymbol)
+                let inferenceCallsPrimary = BoundStructLiteralExpression.StagesPositionalInputs(structSymbol)
                 let inferenceHasOrderedSteps = syntax.Elements.Any(
                     (el SyntaxNode) -> el is StructLiteralContentElementSyntax ||
                         (
@@ -3020,7 +3020,7 @@ internal partial class ExpressionBinder {
         let seenFieldNames = HashSet[string]()
         var inits = ImmutableArray.CreateBuilder[BoundFieldInitializer]()
         let callsDataConstructor = structSymbol!!.UsesConstructorOwnedDataConstruction
-        let callsPrimary = BoundStructLiteralExpression.UsesPrimaryConstructor(structSymbol!!)
+        let callsPrimary = BoundStructLiteralExpression.StagesPositionalInputs(structSymbol!!)
         if !BoundStructLiteralExpression.ValidateDataConstructor(
             structSymbol!!,
             Diagnostics,
@@ -3545,6 +3545,8 @@ internal partial class ExpressionBinder {
                 )
                 stagedMemberNames.Add(member.FieldIdentifier.ValueText)
             }
+            inits = BoundStructLiteralExpression.PreparePrimaryArguments(syntax, structSymbol!!, inits.ToImmutable())
+                .ToBuilder()
         }
         let structLiteral = BoundStructLiteralExpression(syntax, structSymbol!!, inits.ToImmutable())
         if orderedInitializers == nil {

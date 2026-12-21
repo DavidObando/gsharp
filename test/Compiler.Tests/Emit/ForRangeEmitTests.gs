@@ -174,6 +174,67 @@ for line in File.ReadLines("` + "${dataPath.Replace("\\", "\\\\")}" + `") {
         Directory.Delete(dataDir)
     }
 
+    @Fact
+    func SourceClassOverImportedCollection_IteratesAsImportedBase() {
+        let source = `package P
+import System
+import System.Collections.Concurrent
+import System.Collections.Generic
+import System.Collections.ObjectModel
+
+internal class Closed(d Dictionary[string, int32]) : ReadOnlyDictionary[string, int32](d) {}
+internal class Items(l List[int32]) : ReadOnlyCollection[int32](l) {}
+internal class Table[K notnull, V](d Dictionary[K, V]) : ReadOnlyDictionary[K, V](d) {
+    func FirstKey() K {
+        for pair in this {
+            return pair.Key
+        }
+        throw InvalidOperationException()
+    }
+}
+internal open class Middle(l List[int32]) : ReadOnlyCollection[int32](l) {}
+internal open class Lower(l List[int32]) : Middle(l) {}
+internal class Top(l List[int32]) : Lower(l) {}
+internal class Queue : BlockingCollection[int32] {}
+internal class Own(l List[int32]) : ReadOnlyCollection[int32](l) {
+    func GetEnumerator() IEnumerator[string] {
+        return List[string]{ "own" }.GetEnumerator()
+    }
+}
+
+for pair in Closed(Dictionary[string, int32]{ "closed": 1 }) {
+  Console.WriteLine(pair.Key)
+}
+for k, v in Closed(Dictionary[string, int32]{ "kv": 2 }) {
+  Console.WriteLine("${k}=${v}")
+}
+for item in Items(List[int32]{ 7 }) {
+  Console.WriteLine(item)
+}
+let table = Table[string, int32](Dictionary[string, int32]{ "table": 3 })
+for pair in table {
+  Console.WriteLine("${pair.Key}:${pair.Value}")
+}
+Console.WriteLine(table.FirstKey())
+for item in Top(List[int32]{ 8 }) {
+  Console.WriteLine(item)
+}
+let queue = Queue()
+queue.Add(9)
+for item in queue {
+  Console.WriteLine(item)
+}
+for text in Own(List[int32]{ 1 }) {
+  Console.WriteLine(text)
+}`
+        let output = CompileAndRun(source)
+        Assert.Equal(
+            String.Join(Environment.NewLine, "closed", "kv=2", "7", "table:3", "table", "8", "9", "own") +
+                Environment.NewLine,
+            output
+        )
+    }
+
     private struct ImmutableExceptionRegionList {
         private let regions List[ExceptionRegion]
 

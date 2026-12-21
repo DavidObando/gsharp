@@ -255,6 +255,9 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
     @InlineData("RequiredRecordStruct{ Id: 1, Value: 7 }")
     @InlineData("RequiredRecord{ Id: 1, Value: 7 }")
     @InlineData("RequiredRecordStruct{ Id: 1, Items: { 1 }, Value: 7 }")
+    @InlineData("RequiredRecord{ Id: 1, Items: { 1 }, Value: 7 }")
+    @InlineData("RequiredRecord{ Value: 7, Id: 1, Items: { 1 } }")
+    @InlineData("RequiredRecord{ Id: 1, Value: 7, Items: { 1, 2 } }")
     @InlineData("RequiredPositional(7){ Value = 7 }")
     func RequiredMembers_CompleteInitializer_Executes(expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -278,6 +281,7 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
     @InlineData("RequiredRecordStruct(1)")
     @InlineData("RequiredRecordStruct{ Id: 1 }")
     @InlineData("RequiredRecord{ Id: 1 }")
+    @InlineData("RequiredRecord{ Id: 1, Items: { 1 } }")
     @InlineData("RequiredPositional{ Value: 7 }")
     func RequiredMembers_MissingInitializer_ReportsMember(expression string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
@@ -290,6 +294,41 @@ Console.WriteLine(a + b + d.Value + rs.Value + reqOk.Value)
         )
         Assert.NotEqual(0, code)
         Assert.True(output.Contains("(2,23,2,") && output.Contains("GS0651") && output.Contains("Value"), output)
+    }
+
+    @Fact
+    func ImportedPositionalRecord_BraceInputs_ConstructInSourceOrder() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let program = fixture.Compile(`import System
+import FeatureLib6331
+func Say[T](label string, value T) T {
+    Console.Write(label)
+    return value
+}
+let a = OrderedRecord{ Value: Say("v", 3), Name: Say("n", "x"), Id: Say("i", 2) }
+Console.WriteLine(" ${a.Id} ${a.Name} ${a.Value} ${a.Items.Count}")
+let b = OrderedRecord{ Name: Say("n", "y"), Id: Say("i", 4), Nested: OrderedBox{ X: Say("x", 5), L: { 6 } }, Items: { Say("a", 1), 2 } }
+Console.WriteLine(" ${b.Id} ${b.Name} ${b.Nested.X} ${b.Nested.L.Count} ${b.Items.Count}")
+let c = OrderedRecord{ Items: { 7 }, Value: 8 }
+Console.WriteLine("${c.Id} ${c.Name == nil} ${c.Items[0]} ${c.Value}")
+`, "imported-positional-order", executable: true, "/r:" + library)
+        IlVerifier.Verify(program, []string{library})
+        Assert.Equal("vni 2 x 3 0\nnixa 4 y 5 1 2\n0 True 7 8\n", fixture.Run(program))
+    }
+
+    @Fact
+    func ImportedPositionalRecord_PositionalAfterCompositeElement_ReportsSourceOrder() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let library = CompileFeatureLibrary(fixture)
+        let (code, output) = fixture.TryCompile(
+            "import FeatureLib6331\nfunc Main() { let _ = RequiredRecord{ Items: { 1 }, Id: 1, Value: 7 } }\n",
+            "imported-positional-after-composite",
+            executable: true,
+            "/r:" + library
+        )
+        Assert.NotEqual(0, code)
+        Assert.True(output.Contains("GS0622") && output.Contains("'Id'") && !output.Contains("GS9998"), output)
     }
 
     @Theory
@@ -1227,6 +1266,18 @@ namespace FeatureLib6331 {
 
     public record RequiredRecord(int Id) {
         public required int Value { get; init; }
+        public List<int> Items { get; init; } = new();
+    }
+
+    public record OrderedRecord(int Id, string Name) {
+        public List<int> Items { get; init; } = new();
+        public OrderedBox Nested { get; init; }
+        public int Value { get; init; }
+    }
+
+    public class OrderedBox {
+        public int X { get; set; }
+        public List<int> L { get; } = new();
     }
 
     public record struct RequiredRecordStruct(int Id) {

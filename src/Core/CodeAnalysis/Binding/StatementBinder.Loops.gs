@@ -187,6 +187,14 @@ internal partial class StatementBinder {
         ) {
             return BindForInChannelStatement(syntax, collection, labelName, originatingSyntax, bindLoopPrelude)
         }
+        // Issue #6688: a source class without its own enumerator iterates as its imported base.
+        if collection.Type is StructSymbol sourceCollection && MemberLookup.TryGetInheritedImportedEnumerable(
+            sourceCollection,
+            out var importedCollectionBase,
+            out _
+        ) {
+            collection = BoundConversionExpression(syntax.Collection, importedCollectionBase, collection)
+        }
         if StatementBinderHandleQueries.IsGetEnumeratorAmbiguous(collection.Type) {
             Diagnostics.ReportAmbiguousImportedMember(syntax.Collection.Location, collection.Type, "GetEnumerator")
             return BindForRangeBodyWithoutIteration(syntax, labelName, originatingSyntax, bindLoopPrelude, collection)
