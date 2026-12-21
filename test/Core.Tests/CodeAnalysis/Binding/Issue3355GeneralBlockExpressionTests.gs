@@ -12,6 +12,116 @@ import Xunit
 /// Issue #3355 end-to-end binding and emitted-runtime coverage for general
 /// block expressions.
 open class Issue3355GeneralBlockExpressionTests {
+    @Theory
+    @InlineData("let value object = \"hello\"\n__CAST__", "string", "let n = 1", "value")
+    @InlineData(
+        "unsafe func run() int32 {\n let p *int32 = __CAST__\n return 42\n}\nrun()",
+        "*int32",
+        "let n = 1",
+        "stackalloc [n]int32"
+    )
+    @InlineData(
+        "unsafe func run() int32 {\n let p *int32 = __CAST__\n return 42\n}\nrun()",
+        "*int32",
+        "let n = 1",
+        "checked((stackalloc [n]int32))"
+    )
+    @InlineData(
+        "unsafe func run() int32 {\n let p *int32 = __CAST__\n return 42\n}\nrun()",
+        "*int32",
+        "let n = 1",
+        "({ let m = n\n stackalloc [m]int32 })"
+    )
+    @InlineData(
+        "import System\nlet f Action[string] = __CAST__\nf(\"ok\")\n0",
+        "Action[string]",
+        "defer Console.Write(\"cleanup;\")",
+        "Console.WriteLine"
+    )
+    @InlineData(
+        "let pair ((int32) -> int32, int32) = __CAST__\npair.Item1(pair.Item2)",
+        "((int32) -> int32, int32)",
+        "let n = 1",
+        "((x) -> x + n, n)"
+    )
+    @InlineData(
+        "let flag = true\nlet value object? = \"hello\"\n__CAST__",
+        "string?",
+        "let n = 1",
+        "flag ? value : default"
+    )
+    @InlineData("let f (int32) -> int32 = __CAST__\nf(2)", "(int32) -> int32", "let n = 1", "checked((x) -> x + n)")
+    @InlineData(
+        "import System\nlet f FormattableString = __CAST__\nf.ToString()",
+        "FormattableString",
+        "let n = 1",
+        "\"value=$${n}\""
+    )
+    @InlineData(
+        "import System\nlet f FormattableString = __CAST__\nf.ToString()",
+        "FormattableString",
+        "let n = 1",
+        "checked(\"value=$${n}\")"
+    )
+    @InlineData(
+        "import System\nlet f FormattableString = __CAST__\nf.ToString()",
+        "FormattableString",
+        "let n = 1",
+        "unchecked((checked(\"value=$${n}\")))"
+    )
+    @InlineData(
+        "import System\nclass Source { }\nfunc operator explicit(value Source) string { Console.Write(\"cast;\") return \"ok\" }\nlet value string = __CAST__\nvalue",
+        "string",
+        "defer Console.Write(\"cleanup;\")",
+        "Source()"
+    )
+    func ExplicitCast_BlockTailMatchesPlainCast(template string, target string, statements string, tail string) {
+        let plainCast = "cast[" + target + "](" + tail + ")"
+        let plain = EmittedOracle.Evaluate(template.Replace("__CAST__", "{ " + statements + "\n " + plainCast + " }"))
+        let block = EmittedOracle.Evaluate(
+            template.Replace("__CAST__", "cast[" + target + "]({ " + statements + "\n " + tail + " })")
+        )
+        let plainErrors = plain
+            .Diagnostics
+            .Where((d Diagnostic) -> d.IsError)
+            .Select((d Diagnostic) -> d.Id + d.Message)
+            .ToArray()
+        let blockErrors = block
+            .Diagnostics
+            .Where((d Diagnostic) -> d.IsError)
+            .Select((d Diagnostic) -> d.Id + d.Message)
+            .ToArray()
+        Assert.Equal(plainErrors, blockErrors)
+        Assert.Empty(plainErrors)
+        Assert.Null(plain.UnhandledException)
+        Assert.Null(block.UnhandledException)
+        Assert.Equal(plain.Value, block.Value)
+        Assert.Equal(plain.Output, block.Output)
+        Assert.Equal(plain.ErrorOutput, block.ErrorOutput)
+    }
+
+    @Theory
+    @InlineData("checked", "overflow")
+    @InlineData("unchecked", "value=-2147483648")
+    func FormattableInterpolation_PreservesOverflowContext(keyword string, expected string) {
+        let source = `import System
+func run() string {
+    var n = 2147483647
+    try {
+        let f FormattableString = cast[FormattableString]({ let x = 1
+            __KEYWORD__("value=${n + x}") })
+        return f.ToString()
+    } catch (e OverflowException) {
+        return "overflow"
+    }
+}
+run()`
+        let result = EmittedOracle.Evaluate(source.Replace("__KEYWORD__", keyword))
+        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(expected, result.Value)
+    }
+
     @Fact
     func StatementBlocksFollowedByPrefixIncrementDecrement_RemainSeparateStatements() {
         let result = EmittedOracle.Evaluate(`func run() int32 {

@@ -173,6 +173,10 @@ partial class Binder {
                 syntax ExpressionSyntax,
                 targetType TypeSymbol
             ) -> Expressions.BindExpression(syntax, targetType),
+            bindExplicitBlockConversion: (
+                syntax BlockExpressionSyntax,
+                targetType TypeSymbol
+            ) -> Expressions.BindExplicitBlockConversion(syntax, targetType),
             isFormattableStringTargetType: ExpressionBinder.IsFormattableStringTargetType,
             bindInterpolatedStringAsFormattable: (syntax InterpolatedStringExpressionSyntax, targetType TypeSymbol) -> {
                 return Expressions.BindInterpolatedStringAsFormattable(syntax, targetType)

@@ -1753,7 +1753,8 @@ internal partial class ExpressionBinder {
         expression ExpressionSyntax,
         canBeVoid bool,
         targetType TypeSymbol? = nil,
-        enclosingBlock SyntaxNode? = nil
+        enclosingBlock SyntaxNode? = nil,
+        explicitTailCast bool = false
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
         // Issue #6480: prefix statements (such as `let n = if b { 1 } else { 2 }`)
         // must not consume the outer targetless-conditional deferral flag before
@@ -1765,6 +1766,9 @@ internal partial class ExpressionBinder {
             this.binderCtx.DeferTargetlessConditional = deferTail
             try {
                 if targetType != nil {
+                    if explicitTailCast {
+                        return conversions.BindConversion(expression, targetType, allowExplicit: true)
+                    }
                     return BindExpression(expression, targetType)
                 }
                 return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
@@ -1879,11 +1883,15 @@ internal partial class ExpressionBinder {
         return (boundStatements, resultExpression)
     }
 
+    internal func BindExplicitBlockConversion(syntax BlockExpressionSyntax, targetType TypeSymbol) BoundExpression ->
+    BindBlockExpressionValue(syntax, targetType: targetType, explicitTailCast: true)
+
     private func BindBlockExpressionValue(
         syntax BlockExpressionSyntax,
         canBeVoid bool = false,
         targetType TypeSymbol? = nil,
-        preserveEmptyBlock bool = false
+        preserveEmptyBlock bool = false,
+        explicitTailCast bool = false
     ) BoundExpression {
         let deferBlock = targetType == nil && binderCtx.DeferTargetlessConditional
         return bindDeferrableConditional(
@@ -1891,7 +1899,13 @@ internal partial class ExpressionBinder {
             deferBlock,
             () -> BindInBlockExpressionScope(
                 () -> {
-                    return BindBlockExpressionValueCore(syntax, canBeVoid, targetType, preserveEmptyBlock)
+                    return BindBlockExpressionValueCore(
+                        syntax,
+                        canBeVoid,
+                        targetType,
+                        preserveEmptyBlock,
+                        explicitTailCast
+                    )
                 }
             )
         )
@@ -1901,7 +1915,8 @@ internal partial class ExpressionBinder {
         syntax BlockExpressionSyntax,
         canBeVoid bool,
         targetType TypeSymbol?,
-        preserveEmptyBlock bool
+        preserveEmptyBlock bool,
+        explicitTailCast bool
     ) BoundExpression {
         if syntax.Expression == nil {
             return BindValuelessBlockExpression(syntax, canBeVoid)
@@ -1917,7 +1932,8 @@ internal partial class ExpressionBinder {
             ),
             canBeVoid,
             targetType,
-            enclosingBlock: syntax
+            enclosingBlock: syntax,
+            explicitTailCast
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
             return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})
