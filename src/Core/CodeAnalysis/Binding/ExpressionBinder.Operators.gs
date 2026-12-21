@@ -1748,13 +1748,27 @@ internal partial class ExpressionBinder {
         allowFirstArmFallback
     )
 
+    private func BindExplicitCastOperand(syntax ExpressionSyntax, targetType TypeSymbol) BoundExpression {
+        var operand = syntax
+        while operand is ParenthesizedExpressionSyntax parenthesized {
+            operand = parenthesized.Expression
+        }
+        if operand is BlockExpressionSyntax block {
+            return BindBlockExpressionValue(
+                block,
+                bindTail: (tail ExpressionSyntax) -> BindExplicitCastOperand(tail, targetType)
+            )
+        }
+        return conversions.BindConversion(syntax, targetType, allowExplicit: true)
+    }
+
     private func BindBlockExpressionParts(
         statements ImmutableArray[StatementSyntax],
         expression ExpressionSyntax,
         canBeVoid bool,
         targetType TypeSymbol? = nil,
         enclosingBlock SyntaxNode? = nil,
-        explicitTailCast bool = false
+        bindTail((ExpressionSyntax) -> BoundExpression)? = nil
     )(Statements ImmutableArray[BoundStatement], Expression BoundExpression) {
         // Issue #6480: prefix statements (such as `let n = if b { 1 } else { 2 }`)
         // must not consume the outer targetless-conditional deferral flag before
@@ -1765,10 +1779,10 @@ internal partial class ExpressionBinder {
             let prevDefer = binderCtx.DeferTargetlessConditional
             this.binderCtx.DeferTargetlessConditional = deferTail
             try {
+                if bindTail != nil {
+                    return bindTail(expression)
+                }
                 if targetType != nil {
-                    if explicitTailCast {
-                        return conversions.BindConversion(expression, targetType, allowExplicit: true)
-                    }
                     return BindExpression(expression, targetType)
                 }
                 return MaterializeRefKindLiteralIfNeeded(expression.Location, BindExpression(expression, canBeVoid))
@@ -1883,15 +1897,12 @@ internal partial class ExpressionBinder {
         return (boundStatements, resultExpression)
     }
 
-    internal func BindExplicitBlockConversion(syntax BlockExpressionSyntax, targetType TypeSymbol) BoundExpression ->
-    BindBlockExpressionValue(syntax, targetType: targetType, explicitTailCast: true)
-
     private func BindBlockExpressionValue(
         syntax BlockExpressionSyntax,
         canBeVoid bool = false,
         targetType TypeSymbol? = nil,
         preserveEmptyBlock bool = false,
-        explicitTailCast bool = false
+        bindTail((ExpressionSyntax) -> BoundExpression)? = nil
     ) BoundExpression {
         let deferBlock = targetType == nil && binderCtx.DeferTargetlessConditional
         return bindDeferrableConditional(
@@ -1899,13 +1910,7 @@ internal partial class ExpressionBinder {
             deferBlock,
             () -> BindInBlockExpressionScope(
                 () -> {
-                    return BindBlockExpressionValueCore(
-                        syntax,
-                        canBeVoid,
-                        targetType,
-                        preserveEmptyBlock,
-                        explicitTailCast
-                    )
+                    return BindBlockExpressionValueCore(syntax, canBeVoid, targetType, preserveEmptyBlock, bindTail)
                 }
             )
         )
@@ -1916,7 +1921,7 @@ internal partial class ExpressionBinder {
         canBeVoid bool,
         targetType TypeSymbol?,
         preserveEmptyBlock bool,
-        explicitTailCast bool
+        bindTail((ExpressionSyntax) -> BoundExpression)?
     ) BoundExpression {
         if syntax.Expression == nil {
             return BindValuelessBlockExpression(syntax, canBeVoid)
@@ -1933,7 +1938,7 @@ internal partial class ExpressionBinder {
             canBeVoid,
             targetType,
             enclosingBlock: syntax,
-            explicitTailCast
+            bindTail
         )
         if IsDeferredBranchyArgumentPlaceholder(boundExpression, out _) {
             return BoundErrorExpression.ForDeferredBranchy(syntax, []BoundExpression{boundExpression})

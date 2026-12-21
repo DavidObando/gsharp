@@ -68,7 +68,6 @@ internal class ConversionClassifier {
     internal prop References ReferenceResolver? -> binderCtx.References
     private let bindExpression(ExpressionSyntax) -> BoundExpression
     private let bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression
-    private let bindExplicitBlockConversion(BlockExpressionSyntax, TypeSymbol) -> BoundExpression
     private let isFormattableStringTargetType(TypeSymbol) -> bool
     private let bindInterpolatedStringAsFormattable(InterpolatedStringExpressionSyntax, TypeSymbol) -> BoundExpression
     private let createErasedFunctionLiteralAdapter(
@@ -256,7 +255,6 @@ internal class ConversionClassifier {
     /// expression with a target-type hint (used by
     /// (cref:BindConditionalRefArgument) to bind the condition as
     /// (cref:TypeSymbol.Bool)).
-    /// @param bindExplicitBlockConversion Callback to bind an explicit conversion of a block's tail.
     /// @param isFormattableStringTargetType Callback to test whether
     /// a target type is one of the ADR-0055 Tier 4 formattable-string
     /// shapes (`IFormattable` / `FormattableString`). Kept on
@@ -290,7 +288,6 @@ internal class ConversionClassifier {
         memberLookup MemberLookup,
         bindExpression(ExpressionSyntax) -> BoundExpression,
         bindExpressionWithTargetType(ExpressionSyntax, TypeSymbol) -> BoundExpression,
-        bindExplicitBlockConversion(BlockExpressionSyntax, TypeSymbol) -> BoundExpression,
         isFormattableStringTargetType(TypeSymbol) -> bool,
         bindInterpolatedStringAsFormattable(InterpolatedStringExpressionSyntax, TypeSymbol) -> BoundExpression,
         createErasedFunctionLiteralAdapter(
@@ -323,8 +320,6 @@ internal class ConversionClassifier {
         this.bindExpression = bindExpression ?? throw ArgumentNullException("bindExpression")
         this.bindExpressionWithTargetType = bindExpressionWithTargetType ??
             throw ArgumentNullException("bindExpressionWithTargetType")
-        this.bindExplicitBlockConversion = bindExplicitBlockConversion ??
-            throw ArgumentNullException("bindExplicitBlockConversion")
         this.isFormattableStringTargetType = isFormattableStringTargetType ??
             throw ArgumentNullException("isFormattableStringTargetType")
         this.bindInterpolatedStringAsFormattable = bindInterpolatedStringAsFormattable ??
@@ -383,25 +378,20 @@ internal class ConversionClassifier {
     /// (cref:BoundErrorExpression) on failure with diagnostics
     /// already reported).
     func BindConversion(syntax ExpressionSyntax, type TypeSymbol?, allowExplicit bool = false) BoundExpression {
-        if allowExplicit && type != nil && syntax is ParenthesizedExpressionSyntax parenthesized {
-            return BindConversion(parenthesized.Expression, type, allowExplicit: true)
-        }
-        if allowExplicit && type != nil && syntax is BlockExpressionSyntax block {
-            return bindExplicitBlockConversion(block, type)
-        }
         // Issue #3355: bind a block against its target before converting so
         // target-only trailing forms (`default`, untyped lambdas, branchy
         // expressions) receive their expected type.
-        if syntax is BlockExpressionSyntax ||
-            type != nil &&
+        let targetsLambda = type != nil &&
             ContainsNestedLambdaSyntax(syntax) &&
-            (!allowExplicit || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out _)) {
+            (!allowExplicit || MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(type, out _))
+        if syntax is BlockExpressionSyntax || targetsLambda {
             return bindExpressionWithTargetType(syntax, type!!)
         }
-        // Bind pointer stackalloc and formattable interpolation before their
-        // eager span/string lowering, including through transparent wrappers.
-        if type != nil && TryBindContextualLeaf(syntax, type, out var contextual) {
-            return contextual!!
+        // ADR-0055 Tier 4: contextual conversion of an interpolated string to
+        // IFormattable/FormattableString. Handled here, before eager string
+        // lowering, so the format/alignment intent is preserved.
+        if syntax is InterpolatedStringExpressionSyntax interpolated && isFormattableStringTargetType(type!!) {
+            return bindInterpolatedStringAsFormattable(interpolated, type!!)
         }
         // ADR-0100 / issue #795: bare `default` (no type clause) takes its
         // type from the surrounding target type. The explicit `default(T)`
@@ -417,26 +407,6 @@ internal class ConversionClassifier {
         }
         let expression = bindExpression(syntax)
         return BindConversion(syntax.Location, expression, type, allowExplicit)
-    }
-
-    private func TryBindContextualLeaf(syntax ExpressionSyntax, type TypeSymbol, out result BoundExpression?) bool {
-        if syntax is ParenthesizedExpressionSyntax parenthesized {
-            return TryBindContextualLeaf(parenthesized.Expression, type, out result)
-        }
-        if syntax is CheckedExpressionSyntax checkedExpression {
-            using let scope_ = binderCtx.PushCheckedContext(checkedExpression.IsChecked)
-            return TryBindContextualLeaf(checkedExpression.Expression, type, out result)
-        }
-        if syntax is StackAllocExpressionSyntax && type is PointerTypeSymbol {
-            result = bindExpressionWithTargetType(syntax, type)
-            return true
-        }
-        if syntax is InterpolatedStringExpressionSyntax interpolated && isFormattableStringTargetType(type) {
-            result = bindInterpolatedStringAsFormattable(interpolated, type)
-            return true
-        }
-        result = nil
-        return false
     }
 
     /// Binds an explicit ADR-0148 spread projection.

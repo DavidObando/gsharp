@@ -427,7 +427,7 @@ public class Derived : Base {
     }
 
     @Fact
-    func CrossProjectMetadataReference_PinsTheImportedBase() {
+    func CrossProjectMetadataReference_PromotesSourceOwnedBase() {
         let library = Compile("Library", NullableContextOptions.Enable, nil, ("Base.cs", `
 public class Base { public virtual bool Accept(string parent) => true; }
 `))
@@ -456,8 +456,8 @@ public class Derived : Base {
             .OfType[IMethodSymbol]()
             .Single()
             .Parameters[0]
-        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
-        Assert.False(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
+        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(library, baseParameter, siblings))
+        Assert.True(ObliviousNullabilityAnalyzer.IsNullArgumentTarget(consumer, childParameter, siblings))
     }
 
     @Fact

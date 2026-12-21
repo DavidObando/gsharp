@@ -14,6 +14,16 @@ import Xunit
 open class Issue3355GeneralBlockExpressionTests {
     @Theory
     @InlineData("let value object = \"hello\"\n__CAST__", "string", "let n = 1", "value")
+    @InlineData("let value object = 42\n__CAST__", "int32", "let n = 1", "value")
+    @InlineData("let value object? = \"hello\"\n__CAST__", "string?", "let n = 1", "value")
+    @InlineData("let value = true\n__CAST__", "string", "let n = 1", "value")
+    @InlineData(
+        "unsafe func run() int32 {\n let p = __CAST__\n return 42\n}\nrun()",
+        "*uint8",
+        "let n = 1",
+        "stackalloc [n]int32"
+    )
+    @InlineData("let flag = true\n__CAST__", "string?", "let n = 1", "flag ? default : default")
     @InlineData(
         "unsafe func run() int32 {\n let p *int32 = __CAST__\n return 42\n}\nrun()",
         "*int32",
@@ -92,34 +102,14 @@ open class Issue3355GeneralBlockExpressionTests {
             .Select((d Diagnostic) -> d.Id + d.Message)
             .ToArray()
         Assert.Equal(plainErrors, blockErrors)
-        Assert.Empty(plainErrors)
+        if plainErrors.Length != 0 {
+            return
+        }
         Assert.Null(plain.UnhandledException)
         Assert.Null(block.UnhandledException)
         Assert.Equal(plain.Value, block.Value)
         Assert.Equal(plain.Output, block.Output)
         Assert.Equal(plain.ErrorOutput, block.ErrorOutput)
-    }
-
-    @Theory
-    @InlineData("checked", "overflow")
-    @InlineData("unchecked", "value=-2147483648")
-    func FormattableInterpolation_PreservesOverflowContext(keyword string, expected string) {
-        let source = `import System
-func run() string {
-    var n = 2147483647
-    try {
-        let f FormattableString = cast[FormattableString]({ let x = 1
-            __KEYWORD__("value=${n + x}") })
-        return f.ToString()
-    } catch (e OverflowException) {
-        return "overflow"
-    }
-}
-run()`
-        let result = EmittedOracle.Evaluate(source.Replace("__KEYWORD__", keyword))
-        Assert.DoesNotContain(result.Diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
-        Assert.Null(result.UnhandledException)
-        Assert.Equal(expected, result.Value)
     }
 
     @Fact

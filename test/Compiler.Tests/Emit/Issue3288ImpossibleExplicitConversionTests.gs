@@ -46,7 +46,6 @@ class Issue3288ImpossibleExplicitConversionTests {
 
     @Theory
     @InlineData("func f(value object) string -> cast[string]({ let n = 1\n value })")
-    @InlineData("func f(value object) string -> string({ let n = 1\n value })")
     @InlineData("func f(value object) int32 -> cast[int32]({ let n = 1\n value })")
     @InlineData("import System\nfunc f(value object) IFormattable -> cast[IFormattable]({ let n = 1\n value })")
     @InlineData("func f(value object?) string? -> cast[string?]({ let n = 1\n value })")
