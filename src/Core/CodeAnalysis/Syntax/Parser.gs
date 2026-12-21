@@ -26,6 +26,7 @@ open partial class Parser {
 
     private var tokens ImmutableArray[SyntaxToken]
     private var position int32
+    private var peeks int64
     // Token identities survive speculative resets and token-index shifts.
     private var definedStatementLookahead Dictionary[SyntaxToken, bool]?
 
@@ -197,6 +198,9 @@ open partial class Parser {
             Diagnostics.ReportNestingTooDeep(TextLocation(syntaxTree.Text, Current.Span))
             let endOfFileToken = tokens[tokens.Length - 1]
             return CompilationUnitSyntax(syntaxTree, ImmutableArray[MemberSyntax].Empty, endOfFileToken)
+        } finally {
+            // ADR-0238: token reads measure parser work, including speculative lookahead.
+            CompilerEventSource.Log.Count("parser.peeks", peeks)
         }
     }
 
@@ -680,6 +684,7 @@ open partial class Parser {
     }
 
     private func Peek(offset int32) SyntaxToken {
+        peeks++
         let index = position + offset
         if index >= tokens.Length {
             return tokens[tokens.Length - 1]

@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Compilation
 import System
 import System.Collections.Concurrent
 import System.Collections.Generic
@@ -333,6 +334,7 @@ internal class ReferenceImageSet {
         var visited HashSet[TypeSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
+            CompilerEventSource.Log.Count("types.ownership-visits")
             let node = current
             current = nil
             if node.IsBuiltInOnlyOwnership {
@@ -498,6 +500,7 @@ internal class ReferenceImageSet {
         var visited HashSet[TypeSymbol]? = nil
         var current TypeSymbol? = type
         while current != nil {
+            CompilerEventSource.Log.Count("types.permanence-visits")
             let node = current
             current = nil
             if node.IsBuiltInSingleton {

@@ -9,6 +9,7 @@ import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Text
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.CodeAnalysis
@@ -92,6 +93,7 @@ class Lexer {
     /// Returns the next syntax token from the source text document.
     /// @returns A syntax token.
     func Lex() SyntaxToken {
+        CompilerEventSource.Log.Count("lexer.tokens")
         start = position
         kind = SyntaxKind.BadToken
         value = nil

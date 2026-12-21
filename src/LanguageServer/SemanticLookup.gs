@@ -1699,6 +1699,7 @@ shared class SemanticLookup {
         useIncrementalCaches bool,
         ct CancellationToken = default(CancellationToken)
     ) SemanticModel {
+        using let phase = CompilationMeasurements.BeginPhase("lsp.model-build")
         let trees = compilation.SyntaxTrees
         let bucketsByTree = Dictionary[SyntaxTree, NodeBuckets](trees.Length)
         for tree in trees {
@@ -2045,9 +2046,11 @@ shared class SemanticLookup {
         }
         if NodeBucketCache.TryGetValue(tree, out var cached) {
             Interlocked.Increment(&nodeBucketCacheHits)
+            CompilationMeasurements.Count("lsp.node-buckets.hits")
             return cached
         }
         Interlocked.Increment(&nodeBucketCacheMisses)
+        CompilationMeasurements.Count("lsp.node-buckets.misses")
         return NodeBucketCache.GetValue(tree, (t SyntaxTree) -> CollectNodes(t.Root))
     }
 

@@ -7532,6 +7532,7 @@ partial class Binder {
             (recordingUseSiteCall == nil || binderCtx.Services.AttributeUseSiteInterceptors.IsDefaultOrEmpty) {
             return
         }
+        CompilerEventSource.Log.Count("use-site.queued")
         let captured = if useSitePremises is {} capturedPremises && capturedPremises.TryGetValue(
             (location, target),
             out var premise
@@ -7566,6 +7567,7 @@ partial class Binder {
         let previousOwner = binderCtx.CurrentContainingType
         try {
             for pending in pendingUseSites {
+                CompilerEventSource.Log.Count("use-site.checked")
                 requiresUseSiteTarget = nil
                 let interceptors = binderCtx.Services.AttributeUseSiteInterceptors
                 if !interceptors.IsDefaultOrEmpty && pending.Call is {} call && InvocationInterception.Key(
@@ -10930,6 +10932,7 @@ partial class Binder {
             allPathsReturnLocation TextLocation?,
             convenienceConstructor ConstructorSymbol?
         ) BodyBindResult {
+            CompilationMeasurements.Count("bodies.bound")
             let services = parentScope.GetBindingServices()
             let previousConsumer = services.CurrentCallEffectConsumer
             services.CurrentCallEffectConsumer = member

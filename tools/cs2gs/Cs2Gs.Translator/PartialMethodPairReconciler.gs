@@ -4,6 +4,7 @@
 
 package Cs2Gs.Translator
 
+import CompilationMeasurements = GSharp.Core.CodeAnalysis.Compilation.CompilationMeasurements
 import Cs2Gs.CodeModel.Ast
 import Cs2Gs.CodeModel.Printing
 import System
@@ -59,6 +60,7 @@ shared class PartialMethodPairReconciler {
             units.Add(translateUnit(i, suppressed.ToList()))
         }
         for var round = 0; ; round++ {
+            CompilationMeasurements.Count("translation.partial_pair_rounds")
             let mismatched = FindMismatchedPairKeys(units)
             if mismatched.Count == 0 {
                 return units

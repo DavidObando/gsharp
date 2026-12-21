@@ -4700,6 +4700,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         scalarVisited HashSet[ScalarQuery],
         tupleVisited HashSet[TupleElementQuery]
     ) bool {
+        CompilationMeasurements.Count("translation.tuple_element_query_visits")
         var symbol = symbol
         symbol = OwningMember(symbol)
         if !CanPromoteTuplePosition(compilation, symbol, path) {

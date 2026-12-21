@@ -12,6 +12,7 @@ import System.Linq
 import System.Reflection
 import System.Text
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Lowering
 import GSharp.Core.CodeAnalysis.Lowering.Async
 import GSharp.Core.CodeAnalysis.Symbols
@@ -1433,6 +1434,7 @@ internal partial class ExpressionBinder {
         }
         try {
             expressionBindStep++
+            CompilerEventSource.Log.Count("binder.expressions")
             let entryStep = expressionBindStep
             let entryAliases = GetCurrentExpressionCallableAliases()
             // ADR-0169: guarantee the dispatch-level anchor (see the canBeVoid
@@ -1647,6 +1649,7 @@ internal partial class ExpressionBinder {
                 lambdaSyntaxScopes[syntax] = $scope
             }
             expressionBindStep++
+            CompilerEventSource.Log.Count("binder.expressions")
             let entryStep = expressionBindStep
             let entryAliases = GetCurrentExpressionCallableAliases()
             // Issue #2620: discard context must reach wrappers and tail-if arms,
