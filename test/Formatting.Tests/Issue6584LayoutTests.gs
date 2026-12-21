@@ -44,6 +44,15 @@ class Issue6584LayoutTests {
     }
 
     @Fact
+    func Format_LaysOutATwoLinkChainWhoseFirstNullableGenericCallWrapsLinkByLink() {
+        AssertFormats(`func Index(entries IEnumerable[string]) string -> entries.Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long").Aggregate((left string, right string) -> left + ", " + right)
+`, `func Index(entries IEnumerable[string]) string -> entries
+    .Select[string, string]?((entry string) -> entry.Trim() + " with a suffix that makes it long")
+    .Aggregate((left string, right string) -> left + ", " + right)
+`)
+    }
+
+    @Fact
     func Format_SeparatesANameFromItsArrayTypeButNotIndexesGenericsOrLiterals() {
         AssertFormats(`class Stock(Items[]Item, Lookup map[string, []int32], Pairs List[[]int32])
 
@@ -122,6 +131,93 @@ func Literal() []int32 -> []int32{1, 2}
 )
     .WithOptionalValue()
     .WithAliases("platformnilchecks")
+`)
+    }
+
+    @Fact
+    func Format_NestsTheLinksOfAChainThatWrapsAfterACoalescingOperator() {
+        AssertFormats(`func Report(operand Operand, cases []Case, i int32, symbol Symbol) {
+    Diagnostics.ReportSelectChannelSentAndReceived(operand.Syntax?.Location ?? Invariant.Required(cases[i].Body.Syntax, "a select arm has a body", expression: "cases[i].Body.Syntax").Location, symbol.Name)
+}
+`, `func Report(operand Operand, cases []Case, i int32, symbol Symbol) {
+    Diagnostics.ReportSelectChannelSentAndReceived(
+        operand.Syntax?.Location ??
+            Invariant
+                .Required(cases[i].Body.Syntax, "a select arm has a body", expression: "cases[i].Body.Syntax")
+                .Location,
+        symbol.Name
+    )
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsTheContentsOfAParenthesizedOperandThatWrapsAfterAnOperator() {
+        AssertFormats(`func Joins(previous LayoutToken, current LayoutToken) int32 {
+    if previous.Token.Kind == SyntaxKind.CloseBraceToken && (current.Token.Kind is SyntaxKind.ElseKeyword or SyntaxKind.CatchKeyword or SyntaxKind.FinallyKeyword or SyntaxKind.WhileKeyword) {
+        return 0
+    }
+    return current.NewlinesBefore
+}
+`, `func Joins(previous LayoutToken, current LayoutToken) int32 {
+    if previous.Token.Kind == SyntaxKind.CloseBraceToken &&
+        (
+            current.Token.Kind is SyntaxKind.ElseKeyword or
+                SyntaxKind.CatchKeyword or
+                SyntaxKind.FinallyKeyword or
+                SyntaxKind.WhileKeyword
+        ) {
+        return 0
+    }
+    return current.NewlinesBefore
+}
+`)
+    }
+
+    // The chain of Issue6345UnmanagedConstraintIlVerifyTests.gs:496-497 with a block argument:
+    // a prefix that fits stays on one line, and one that breaks at its dots nests the arguments.
+    @Fact
+    func Format_NestsTheArgumentsOfAGroupedPrefixWithABlockArgumentWhenThePrefixBreaks() {
+        AssertFormats(`func Build() {
+    BlobEncoder(genericIntSigBlob).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(0, (p ParametersEncoder) -> {
+        p.AddParameter().Type().Int32()
+    })
+    BlobEncoder(genericIntSigBlob).MethodSignature(genericParameterCount: 1, isInstanceMethod: false, callingConvention: 0).Parameters(0, (p ParametersEncoder) -> {
+        p.AddParameter().Type().Int32()
+    })
+}
+`, `func Build() {
+    BlobEncoder(genericIntSigBlob).MethodSignature(genericParameterCount: 1, isInstanceMethod: false).Parameters(
+        0,
+        (p ParametersEncoder) -> {
+            p.AddParameter().Type().Int32()
+        }
+    )
+    BlobEncoder(genericIntSigBlob)
+        .MethodSignature(genericParameterCount: 1, isInstanceMethod: false, callingConvention: 0)
+        .Parameters(
+            0,
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().Int32()
+            }
+        )
+}
+`)
+    }
+
+    @Fact
+    func Format_NestsTheArgumentsOfAnOverWideTwoLinkPrefixThatBreaks() {
+        AssertFormats(`func Report() {
+    binderContextForTheSelectStatement.DiagnosticsOfTheEnclosingFunctionBody.ReportSelectChannelSentAndReceivedForOperand(operandLocationOfTheSelectArm, symbolNameOfTheChannelThatTheArmUses)
+}
+`, `func Report() {
+    binderContextForTheSelectStatement
+        .DiagnosticsOfTheEnclosingFunctionBody
+        .ReportSelectChannelSentAndReceivedForOperand(
+            operandLocationOfTheSelectArm,
+            symbolNameOfTheChannelThatTheArmUses
+        )
+}
 `)
     }
 

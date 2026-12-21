@@ -244,16 +244,15 @@ shared class GSharpFormatter {
                         // argument can then break the argument list without also
                         // forcing a short `Console.WriteLine` prefix to break,
                         // while an over-wide short chain can still break at `.`.
-                        if ShouldGroupMemberCallPrefix(index, close) {
+                        // The arguments of a grouped prefix nest only when that prefix breaks at its dots.
+                        if ShouldGroupMemberCallPrefix(index, close) && segment.Count > 0 {
                             FlushSegment(completed, segment, operandSeparators, group: true)
+                            segment.Add(Doc.NestIfBroken(completed[completed.Count - 1], 4, delimited))
+                        } else if ShouldNestLinkArguments(index, close) {
+                            segment.Add(Doc.Nest(4, delimited))
+                        } else {
+                            segment.Add(delimited)
                         }
-                        segment.Add(
-                            if ShouldNestLinkArguments(index, close) {
-                                Doc.Nest(4, delimited)
-                            } else {
-                                delimited
-                            }
-                        )
                     }
                     previous = tokens[close]
                     index = close + 1
@@ -322,11 +321,11 @@ shared class GSharpFormatter {
             }
             if previous.Token.Kind == SyntaxKind.CloseBraceToken &&
                 (
-                current.Token.Kind is SyntaxKind.ElseKeyword or
-                    SyntaxKind.CatchKeyword or
-                    SyntaxKind.FinallyKeyword or
-                    SyntaxKind.WhileKeyword
-            ) {
+                    current.Token.Kind is SyntaxKind.ElseKeyword or
+                        SyntaxKind.CatchKeyword or
+                        SyntaxKind.FinallyKeyword or
+                        SyntaxKind.WhileKeyword
+                ) {
                 return 0
             }
             return current.NewlinesBefore
@@ -387,11 +386,16 @@ shared class GSharpFormatter {
                     if index < tokens.Count && !IsDelimiterOpen(tokens[index].Token.Kind) {
                         index++
                     }
-                    if index < tokens.Count && IsCallNullableMarker(tokens[index]) {
-                        index++
-                    }
                     var called = false
-                    while index < tokens.Count && matchingDelimiters.TryGetValue(index, out var close) {
+                    // The call's nullable marker may follow any group: `a.F?(…)`, `a.F[T]?(…)`.
+                    while index < tokens.Count {
+                        if IsCallNullableMarker(tokens[index]) {
+                            index++
+                            continue
+                        }
+                        if !matchingDelimiters.TryGetValue(index, out var close) {
+                            break
+                        }
                         called = called || tokens[index].Token.Kind == SyntaxKind.OpenParenthesisToken
                         index = close + 1
                     }
@@ -472,7 +476,7 @@ shared class GSharpFormatter {
                 return Doc.Line
             }
             if IsOperandSeparator(previous) {
-                return Doc.Nest(4, Doc.Line)
+                return Doc.Line
             }
             // A header clause separator `;` behaves like `,`: a wrap point that
             // flattens to a single space, not a hard terminator. This must be
@@ -516,11 +520,11 @@ shared class GSharpFormatter {
             // is spelled everywhere else in the repo.
             if right == SyntaxKind.OpenParenthesisToken &&
                 (
-                left == SyntaxKind.IdentifierToken ||
-                    left == SyntaxKind.DefaultKeyword ||
-                    left == SyntaxKind.CloseParenthesisToken ||
-                    left == SyntaxKind.CloseSquareBracketToken
-            ) {
+                    left == SyntaxKind.IdentifierToken ||
+                        left == SyntaxKind.DefaultKeyword ||
+                        left == SyntaxKind.CloseParenthesisToken ||
+                        left == SyntaxKind.CloseSquareBracketToken
+                ) {
                 return Doc.Empty
             }
             // `callee?(args)` (null-conditional invocation) and `int32?(n)`
@@ -543,13 +547,13 @@ shared class GSharpFormatter {
             }
             if right == SyntaxKind.OpenSquareBracketToken &&
                 (
-                left == SyntaxKind.IdentifierToken ||
-                    left == SyntaxKind.ChanKeyword ||
-                    left == SyntaxKind.MapKeyword ||
-                    left == SyntaxKind.SequenceKeyword ||
-                    left == SyntaxKind.CloseParenthesisToken ||
-                    left == SyntaxKind.CloseSquareBracketToken
-            ) {
+                    left == SyntaxKind.IdentifierToken ||
+                        left == SyntaxKind.ChanKeyword ||
+                        left == SyntaxKind.MapKeyword ||
+                        left == SyntaxKind.SequenceKeyword ||
+                        left == SyntaxKind.CloseParenthesisToken ||
+                        left == SyntaxKind.CloseSquareBracketToken
+                ) {
                 return Doc.Empty
             }
             if right == SyntaxKind.QuestionOpenBracketToken {
@@ -724,9 +728,9 @@ shared class GSharpFormatter {
                 $open == SyntaxKind.OpenParenthesisToken && close == SyntaxKind.CloseParenthesisToken
             ) ||
                 (
-                ($open == SyntaxKind.OpenSquareBracketToken || $open == SyntaxKind.QuestionOpenBracketToken) &&
-                    close == SyntaxKind.CloseSquareBracketToken
-            ) ||
+                    ($open == SyntaxKind.OpenSquareBracketToken || $open == SyntaxKind.QuestionOpenBracketToken) &&
+                        close == SyntaxKind.CloseSquareBracketToken
+                ) ||
                 ($open == SyntaxKind.OpenBraceToken && close == SyntaxKind.CloseBraceToken)
 
             private func IsLineContainer(node SyntaxNode) bool -> node is CompilationUnitSyntax ||
@@ -784,10 +788,10 @@ shared class GSharpFormatter {
                 .Token
                 .Kind == SyntaxKind.SemicolonToken &&
                 (
-                token.Parent is ForClauseStatementSyntax ||
-                    token.Parent is IfStatementSyntax ||
-                    token.Parent is IfExpressionSyntax
-            )
+                    token.Parent is ForClauseStatementSyntax ||
+                        token.Parent is IfStatementSyntax ||
+                        token.Parent is IfExpressionSyntax
+                )
 
             // `case A or B or C:` — G# spells pattern disjunction and conjunction as
             // the contextual identifiers `or` and `and` rather than as operator
@@ -801,12 +805,12 @@ shared class GSharpFormatter {
                 .Kind == SyntaxKind.IdentifierToken &&
                 token.Parent is BinaryPatternSyntax &&
                 (
-                string.Equals(token.Token.Text, "or", StringComparison.Ordinal) || string.Equals(
-                    token.Token.Text,
-                    "and",
-                    StringComparison.Ordinal
+                    string.Equals(token.Token.Text, "or", StringComparison.Ordinal) || string.Equals(
+                        token.Token.Text,
+                        "and",
+                        StringComparison.Ordinal
+                    )
                 )
-            )
 
             private func IsOperandSeparator(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.PlusToken ||
                 token.Token.Kind == SyntaxKind.AmpersandAmpersandToken ||
@@ -883,8 +887,9 @@ shared class GSharpFormatter {
             private func IsPostfix(token LayoutToken) bool -> token.Token.Kind == SyntaxKind.BangBangToken ||
                 IsPostfixIncrementDecrement(token) ||
                 (
-                token.Token.Kind == SyntaxKind.QuestionToken && (IsNullableMarker(token) || IsCallNullableMarker(token))
-            )
+                    token.Token.Kind == SyntaxKind.QuestionToken &&
+                        (IsNullableMarker(token) || IsCallNullableMarker(token))
+                )
 
             private func IsPrefix(token LayoutToken) bool {
                 if (
@@ -899,13 +904,13 @@ shared class GSharpFormatter {
                 }
                 return (token.Token.Kind is SyntaxKind.BangToken or SyntaxKind.AtToken) ||
                     (
-                    (
-                        token.Token.Kind is SyntaxKind.StarToken or
-                            SyntaxKind.AmpersandToken or
-                            SyntaxKind.EllipsisToken
-                    ) &&
-                        (token.Parent is TypeClauseSyntax or ParameterSyntax)
-                )
+                        (
+                            token.Token.Kind is SyntaxKind.StarToken or
+                                SyntaxKind.AmpersandToken or
+                                SyntaxKind.EllipsisToken
+                        ) &&
+                            (token.Parent is TypeClauseSyntax or ParameterSyntax)
+                    )
             }
 
             private func IsPrefixIncrementDecrement(token LayoutToken) bool -> (
@@ -947,14 +952,18 @@ shared class GSharpFormatter {
                 var document = Doc.Concat(segment)
                 if operandSeparators.Count > 0 {
                     // Keep operand groups inside the enclosing line or list-element group.
-                    let operands = List[Doc]()
-                    var start = 0
-                    for separator in operandSeparators {
-                        operands.Add(Doc.Group(Doc.Concat(segment.GetRange(start, separator - start))))
-                        operands.Add(segment[separator])
-                        start = separator + 1
+                    // Each right operand nests with its separator, so a chain that breaks inside
+                    // the operand indents its links from the operand, not from the statement.
+                    let bounds = operandSeparators.Append(segment.Count).ToList()
+                    let operands = List[Doc](bounds.Count)
+                    operands.Add(Doc.Group(Doc.Concat(segment.GetRange(0, bounds[0]))))
+                    for var i = 0; i < operandSeparators.Count; i++ {
+                        let separator = bounds[i]
+                        let operand = Doc.Group(
+                            Doc.Concat(segment.GetRange(separator + 1, bounds[i + 1] - separator - 1))
+                        )
+                        operands.Add(Doc.Nest(4, Doc.Concat(segment[separator], operand)))
                     }
-                    operands.Add(Doc.Group(Doc.Concat(segment.GetRange(start, segment.Count - start))))
                     document = Doc.Concat(operands)
                 }
                 completed.Add(
@@ -1064,12 +1073,12 @@ shared class GSharpFormatter {
         let localNames = imports.Select(
             ($import ImportSyntax) -> $import.AliasIdentifier?.ValueText ??
                 (
-                if $import.Identifiers.Length == 0 {
-                    string.Empty
-                } else {
-                    $import.Identifiers[^1].ValueText
-                }
-            )
+                    if $import.Identifiers.Length == 0 {
+                        string.Empty
+                    } else {
+                        $import.Identifiers[^1].ValueText
+                    }
+                )
         )
             .ToArray()
         if localNames
@@ -1164,10 +1173,10 @@ shared class GSharpFormatter {
                 if leftToken.IsMissing != rightToken.IsMissing ||
                     (leftToken.Value == nil) != (rightToken.Value == nil) ||
                     !string.Equals(
-                    leftToken.Value?.ToString(),
-                    rightToken.Value?.ToString(),
-                    StringComparison.Ordinal
-                ) {
+                        leftToken.Value?.ToString(),
+                        rightToken.Value?.ToString(),
+                        StringComparison.Ordinal
+                    ) {
                     return false
                 }
                 continue
